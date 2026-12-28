@@ -181,6 +181,10 @@ does not have.
 - Settings > Virtual camera sets the **Camera name** other apps list it
   under, and removes the component (**Remove the camera component**,
   after a question).
+- On Windows, once started, the camera stays in the list of other
+  applications, even with Open Record closed. While it is off, they see the
+  Open Record picture. Removing the component takes it out of the list. On
+  Linux it has no picture once Open Record has closed.
 - While another application watches the camera, it is fed with the
   studio Program, or the active scene outside studio mode, with the same
   kinds of source as Record and Go Live

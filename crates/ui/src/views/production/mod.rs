@@ -342,6 +342,14 @@ fn has_scene(cx: &App) -> bool {
     cx.global::<UiServices>().scenes.service.active().is_some()
 }
 
+/// Go Live and Record as they open, with a scene to send or without.
+fn outputs(scene: bool) -> (LiveState, RecordState) {
+    let (mut live, mut record) = (LiveState::default(), RecordState::default());
+    live.set_scene(scene);
+    record.set_scene(scene);
+    (live, record)
+}
+
 impl ProductionView {
     /// A Production view that redraws when the appearance changes. Window
     /// observers are installed by the first render.
@@ -382,16 +390,9 @@ impl ProductionView {
         // Go Live and Record wait for a scene (ADR-0411), which the rail
         // follows.
         let first_scene = cx.observe(&scenes, |view: &mut Self, _, cx| {
-            let scene = has_scene(cx);
-            let (live, record) = (view.live.set_scene(scene), view.record.set_scene(scene));
-            if live || record {
-                view.request_redraw(cx);
-            }
+            view.follow_first_scene(cx);
         });
-        let mut live = LiveState::default();
-        live.set_scene(has_scene(cx));
-        let mut record = RecordState::default();
-        record.set_scene(has_scene(cx));
+        let (live, record) = outputs(has_scene(cx));
         let library = cx.new(LibraryView::new);
         let delay = cx.new(QuickDelay::new);
         let chat = cx.new(ChatPanel::new);
@@ -463,6 +464,15 @@ impl ProductionView {
             seed_demo_channels: false,
         }
         .with_demo()
+    }
+
+    /// Go Live and Record open with the first scene and close with the last.
+    fn follow_first_scene(&mut self, cx: &mut Context<'_, Self>) {
+        let scene = has_scene(cx);
+        let (live, record) = (self.live.set_scene(scene), self.record.set_scene(scene));
+        if live || record {
+            self.request_redraw(cx);
+        }
     }
 
     /// Debug builds: apply the `OPENRECORD_UI_DEMO` switch (see [`demo`]).

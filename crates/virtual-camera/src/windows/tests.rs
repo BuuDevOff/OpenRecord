@@ -23,6 +23,7 @@ struct FakeEnvironment {
     file_exists: bool,
     allowed: Option<Vec<String>>,
     user: Option<String>,
+    kept: Arc<Mutex<Vec<String>>>,
 }
 
 impl FakeEnvironment {
@@ -33,6 +34,7 @@ impl FakeEnvironment {
             file_exists: true,
             allowed: Some(vec!["S-1-5-21-1-2-3-500".into(), USER.into()]),
             user: Some(USER.into()),
+            kept: Arc::default(),
         }
     }
 }
@@ -57,6 +59,15 @@ impl Environment for FakeEnvironment {
     fn current_user(&self) -> Option<String> {
         self.user.clone()
     }
+
+    fn kept_cameras(&self) -> Vec<String> {
+        self.kept.lock().unwrap().clone()
+    }
+
+    fn set_kept_cameras(&self, names: &[String]) -> Result<(), String> {
+        *self.kept.lock().unwrap() = names.to_vec();
+        Ok(())
+    }
 }
 
 #[derive(Debug, Default)]
@@ -65,6 +76,11 @@ struct Calls {
     shut_down: AtomicU32,
     /// The name of every camera created.
     names: Mutex<Vec<String>>,
+    /// The name of every camera removed from the list.
+    removed: Mutex<Vec<String>>,
+    /// Whether the system refuses to keep a camera, or to remove one.
+    keeps_none: AtomicBool,
+    removes_none: AtomicBool,
 }
 
 #[derive(Debug)]
@@ -120,11 +136,24 @@ impl MfApi for FakeMf {
             entered.send(()).unwrap();
             release.recv().unwrap();
         }
+        if request.lifetime == Lifetime::Kept && self.calls.keeps_none.load(Ordering::SeqCst) {
+            return Err(ApplicationError::Adapter("not kept".into()));
+        }
         if let Some(error) = &self.fail_start {
             return Err(ApplicationError::Adapter(error.clone()));
         }
         self.calls.started.fetch_add(1, Ordering::SeqCst);
         Ok(Box::new(FakeSession(Arc::clone(&self.calls))))
+    }
+
+    fn remove_camera(&self, request: &CameraRequest) -> Result<(), ApplicationError> {
+        assert_eq!(request.lifetime, Lifetime::Kept);
+        if self.calls.removes_none.load(Ordering::SeqCst) {
+            return Err(ApplicationError::Adapter("not removed".into()));
+        }
+        let name = request.friendly_name.clone();
+        self.calls.removed.lock().unwrap().push(name);
+        Ok(())
     }
 }
 
@@ -285,6 +314,59 @@ fn start_and_stop_drive_the_session() {
     assert_eq!(calls.shut_down.load(Ordering::SeqCst), 2, "Drop shuts down");
 }
 
+type FakeCamera = WindowsVirtualCamera<FakeEnvironment, FakeMf>;
+type KeptNames = Arc<Mutex<Vec<String>>>;
+
+/// A camera, what it asked of Media Foundation and the names it keeps.
+fn kept_camera() -> (FakeCamera, Arc<Calls>, KeptNames) {
+    let mf = FakeMf::working();
+    let calls = Arc::clone(&mf.calls);
+    let env = FakeEnvironment::ready();
+    let kept = Arc::clone(&env.kept);
+    (camera(env, mf), calls, kept)
+}
+
+#[test]
+fn a_started_camera_stays_listed_until_it_is_forgotten() {
+    let (camera, calls, kept) = kept_camera();
+    assert!(!camera.forget().unwrap(), "no camera yet");
+    camera.start(&CameraName::default()).unwrap();
+    camera.stop().unwrap();
+    assert_eq!(*kept.lock().unwrap(), ["Open Record"]);
+    assert!(calls.removed.lock().unwrap().is_empty());
+
+    camera.start(&CameraName::default()).unwrap();
+    assert!(camera.forget().unwrap());
+    assert_eq!(camera.status(), VirtualCameraStatus::Ready, "stopped too");
+    assert_eq!(calls.shut_down.load(Ordering::SeqCst), 2);
+    assert_eq!(*calls.removed.lock().unwrap(), ["Open Record"]);
+    assert!(kept.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_name_that_could_not_be_removed_goes_at_the_next_start() {
+    let (camera, calls, kept) = kept_camera();
+    camera.start(&CameraName::default()).unwrap();
+    calls.removes_none.store(true, Ordering::SeqCst);
+    assert!(camera.forget().is_err());
+    assert_eq!(*kept.lock().unwrap(), ["Open Record"], "still known");
+
+    calls.removes_none.store(false, Ordering::SeqCst);
+    camera.start(&CameraName::parse("Desk").unwrap()).unwrap();
+    assert_eq!(*calls.removed.lock().unwrap(), ["Open Record"]);
+    assert_eq!(*kept.lock().unwrap(), ["Desk"]);
+}
+
+#[test]
+fn a_system_that_keeps_no_camera_still_runs_one() {
+    let (camera, calls, kept) = kept_camera();
+    calls.keeps_none.store(true, Ordering::SeqCst);
+    camera.start(&CameraName::default()).unwrap();
+    assert_eq!(camera.status(), VirtualCameraStatus::Running);
+    assert_eq!(calls.started.load(Ordering::SeqCst), 1);
+    assert!(kept.lock().unwrap().is_empty(), "nothing to remove later");
+}
+
 /// A fake environment the test changes while the camera holds it, as
 /// the install step (ADR-0033) changes the machine.
 #[derive(Debug, Clone)]
@@ -315,6 +397,14 @@ impl Environment for Changing {
 
     fn current_user(&self) -> Option<String> {
         self.0.lock().unwrap().current_user()
+    }
+
+    fn kept_cameras(&self) -> Vec<String> {
+        self.0.lock().unwrap().kept_cameras()
+    }
+
+    fn set_kept_cameras(&self, names: &[String]) -> Result<(), String> {
+        self.0.lock().unwrap().set_kept_cameras(names)
     }
 }
 

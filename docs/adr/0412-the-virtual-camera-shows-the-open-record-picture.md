@@ -49,5 +49,5 @@ is updated before its camera source shows it no more either.
   program is known. Whether every version of v4l2loopback then accepts
   another size is not tried on a real device; when it refuses, the program is
   fitted into that size.
-- The camera still leaves the system's list when Open Record closes on
-  Windows. Keeping it there is a decision of its own.
+- Keeping the camera in Windows' list once Open Record has closed is a
+  decision of its own (ADR-0415).

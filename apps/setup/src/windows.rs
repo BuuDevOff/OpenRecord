@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use openrecord_application::ports::program_setup::{
     Found, ProgramSetup, SetupChoices, SetupDone, SetupProblem,
 };
+use openrecord_application::ports::virtual_camera::VirtualCameraPort;
 use openrecord_platform::{
     SystemAnimations, SystemDisplayLanguages, SystemHighContrast, SystemWindowBackdrop,
 };
@@ -28,7 +29,9 @@ use openrecord_virtual_camera::setup::{Machine, MIN_WINDOWS_BUILD};
 use openrecord_virtual_camera::windows::setup::{
     LaunchError, Launcher, ShellLauncher, SystemMachine,
 };
-use openrecord_virtual_camera::windows::{current_user_sid, Environment, SystemEnvironment};
+use openrecord_virtual_camera::windows::{
+    current_user_sid, Environment, SystemEnvironment, WindowsVirtualCamera,
+};
 use windows::core::{Interface, GUID, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, ERROR_SHARING_VIOLATION, ERROR_SUCCESS, HANDLE};
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
@@ -561,6 +564,12 @@ impl Desk for System {
             on_desktop: known_folder(&FOLDERID_Desktop)
                 .is_some_and(|desktop| desktop.join(SHORTCUT).is_file()),
         })
+    }
+
+    fn forget_cameras(&self) {
+        // One that cannot go is an entry without a picture; the rest is
+        // removed all the same.
+        let _ = WindowsVirtualCamera::system().forget();
     }
 
     fn remove_own_copy(&self) -> bool {

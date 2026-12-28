@@ -1,6 +1,8 @@
 //! The virtual camera's use cases (ADR-0016, ADR-0033): start under the
 //! saved name, install the camera component then start, rename (a running
-//! camera restarts under its new name) and remove the component.
+//! camera restarts under its new name) and remove the component. Once
+//! started, a camera may stay in the system's list while Open Record is
+//! closed (ADR-0415): only renaming and removing take it out.
 //!
 //! Every call may block (Media Foundation, the operating system's
 //! permission prompt, a disk sync): call them from a background executor.
@@ -129,15 +131,24 @@ impl VirtualCameraService {
     }
 
     /// Save `name`. A running camera is stopped and started again under
-    /// it, since the name is given when the camera is created.
+    /// it, since the name is given when the camera is created. One that is
+    /// only listed is listed under its new name.
     pub fn rename(&self, name: &CameraName) -> Result<Renamed, CameraServiceError> {
         self.preferences
             .save_camera_name(name)
             .map_err(CameraServiceError::SaveName)?;
-        if self.camera.status() != VirtualCameraStatus::Running {
+        let running = self.camera.status() == VirtualCameraStatus::Running;
+        let listed = self.camera.forget().unwrap_or_else(|error| {
+            // Tried again at the next start.
+            warn!(%error, "the camera is still listed under its former name");
+            false
+        });
+        if !running {
+            if listed {
+                self.list_again(name);
+            }
             return Ok(Renamed::Saved);
         }
-        self.camera.stop().map_err(CameraServiceError::Camera)?;
         self.camera
             .start(name)
             .map_err(CameraServiceError::Camera)?;
@@ -145,11 +156,33 @@ impl VirtualCameraService {
         Ok(Renamed::Restarted)
     }
 
-    /// Stop the camera, then remove the component (the operating system
-    /// asks for permission).
+    /// A camera started once stays listed.
+    fn list_again(&self, name: &CameraName) {
+        let listed = self.camera.start(name).and_then(|()| self.camera.stop());
+        if let Err(error) = listed {
+            warn!(%error, "the camera left the list until it is started");
+        }
+    }
+
+    /// Stop the camera, take it out of the system's list, then remove the
+    /// component (the operating system asks for permission). Without that
+    /// permission the camera is listed again, off.
     pub fn uninstall(&self) -> Result<(), CameraServiceError> {
-        self.camera.stop().map_err(CameraServiceError::Camera)?;
-        self.setup.uninstall()?;
+        // Before its component goes: an entry without one shows nothing.
+        let listed = match self.camera.forget() {
+            Ok(listed) => listed,
+            Err(error) => {
+                warn!(%error, "the camera could not be taken out of the list");
+                self.camera.stop().map_err(CameraServiceError::Camera)?;
+                false
+            }
+        };
+        if let Err(error) = self.setup.uninstall() {
+            if listed {
+                self.list_again(&self.name());
+            }
+            return Err(error.into());
+        }
         info!("virtual camera component removed");
         Ok(())
     }
@@ -181,6 +214,7 @@ mod tests {
     struct FakeCamera {
         log: Arc<Log>,
         running: Mutex<bool>,
+        listed: Mutex<bool>,
         installed: Arc<Mutex<bool>>,
         fail_start: bool,
     }
@@ -204,7 +238,14 @@ mod tests {
                 return Err(ApplicationError::Adapter("no camera".into()));
             }
             *self.running.lock().unwrap() = true;
+            *self.listed.lock().unwrap() = true;
             Ok(())
+        }
+
+        fn forget(&self) -> Result<bool, ApplicationError> {
+            self.log.push("forget");
+            *self.running.lock().unwrap() = false;
+            Ok(std::mem::take(&mut *self.listed.lock().unwrap()))
         }
 
         fn stop(&self) -> Result<(), ApplicationError> {
@@ -258,6 +299,7 @@ mod tests {
             Arc::new(FakeCamera {
                 log: Arc::clone(&log),
                 running: Mutex::new(false),
+                listed: Mutex::new(false),
                 installed: Arc::clone(&flag),
                 fail_start,
             }),
@@ -329,22 +371,46 @@ mod tests {
     fn renaming_a_running_camera_restarts_it_under_the_new_name() {
         let rig = rig(true, Ok(()), false);
         assert_eq!(rig.service.rename(&name("Idle")).unwrap(), Renamed::Saved);
-        assert_eq!(rig.log.take(), Vec::<String>::new());
+        assert_eq!(rig.log.take(), ["forget"], "nothing was listed");
         rig.service.start().unwrap();
         assert_eq!(
             rig.service.rename(&name("Live")).unwrap(),
             Renamed::Restarted
         );
-        assert_eq!(rig.log.take(), ["start Idle", "stop", "start Live"]);
+        assert_eq!(rig.log.take(), ["start Idle", "forget", "start Live"]);
         assert_eq!(rig.service.status(), VirtualCameraStatus::Running);
     }
 
     #[test]
-    fn removing_stops_the_camera_first() {
+    fn renaming_a_camera_that_is_only_listed_lists_it_under_the_new_name() {
+        let rig = rig(true, Ok(()), false);
+        rig.service.start().unwrap();
+        rig.service.stop().unwrap();
+        rig.log.take();
+        assert_eq!(rig.service.rename(&name("Desk")).unwrap(), Renamed::Saved);
+        assert_eq!(rig.log.take(), ["forget", "start Desk", "stop"]);
+        assert_eq!(rig.service.status(), VirtualCameraStatus::Ready);
+    }
+
+    #[test]
+    fn a_declined_removal_leaves_the_camera_listed_and_off() {
+        let rig = rig(true, Err(SetupError::Declined), false);
+        rig.service.start().unwrap();
+        rig.log.take();
+        assert!(rig.service.uninstall().is_err());
+        assert_eq!(
+            rig.log.take(),
+            ["forget", "uninstall", "start Open Record", "stop"]
+        );
+        assert_eq!(rig.service.status(), VirtualCameraStatus::Ready);
+    }
+
+    #[test]
+    fn removing_takes_the_camera_out_of_the_list_first() {
         let rig = rig(true, Ok(()), false);
         rig.service.start().unwrap();
         rig.service.uninstall().unwrap();
-        assert_eq!(rig.log.take(), ["start Open Record", "stop", "uninstall"]);
+        assert_eq!(rig.log.take(), ["start Open Record", "forget", "uninstall"]);
         assert!(matches!(
             rig.service.status(),
             VirtualCameraStatus::NotInstalled { .. }

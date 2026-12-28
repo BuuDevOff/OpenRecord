@@ -2,8 +2,9 @@
 //!
 //! Windows 11 (build 22000+) lets an app create a camera backed by a COM
 //! media source that the Windows Camera Frame Server loads. Open Record
-//! creates a per-user camera, under the name the user chose, that lasts
-//! only while it runs; the media source (`openrecord-virtual-camera-source`,
+//! creates a per-user camera, under the name the user chose, that stays in
+//! the system's list once started, Open Record running or not, until
+//! `forget` (ADR-0415); the media source (`openrecord-virtual-camera-source`,
 //! installed by the app itself through one permission prompt, ADR-0033,
 //! see [`setup`]) reads frames from the shared frame ring this backend
 //! writes.
@@ -46,7 +47,7 @@ use openrecord_application::ApplicationError;
 use openrecord_media_core::{FrameRate, VideoFrame};
 use tracing::{debug, info, warn};
 
-pub use session::{CameraRequest, CameraSession, MfApi, SystemMf};
+pub use session::{CameraRequest, CameraSession, Lifetime, MfApi, SystemMf};
 pub use setup::WindowsCameraSetup;
 pub use shared_memory::RingMapping;
 pub use token::current_user_sid;
@@ -73,7 +74,8 @@ const COMPONENT_MISSING: &str = "The camera component is missing. Install it aga
 const ACCOUNT_NOT_ALLOWED: &str = "This Windows account is not set up for the camera yet.";
 const ACCOUNT_UNKNOWN: &str = "This Windows account cannot be identified.";
 
-/// The facts the status depends on, read from the system.
+/// The facts the status depends on, read from the system, and the list of
+/// the cameras kept there.
 pub trait Environment: Send + Sync + 'static {
     /// The Windows build number.
     fn os_build(&self) -> Option<u32>;
@@ -85,9 +87,14 @@ pub trait Environment: Send + Sync + 'static {
     fn allowed_users(&self) -> Option<Vec<String>>;
     /// The SID of the account running Open Record.
     fn current_user(&self) -> Option<String>;
+    /// The names of this account's cameras that stay listed.
+    fn kept_cameras(&self) -> Vec<String>;
+    /// Replace that list.
+    fn set_kept_cameras(&self, names: &[String]) -> Result<(), String>;
 }
 
-/// The real registry, file system and process token. Read-only.
+/// The real registry, file system and process token. Only the list of the
+/// kept cameras is written.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SystemEnvironment;
 
@@ -112,6 +119,14 @@ impl Environment for SystemEnvironment {
 
     fn current_user(&self) -> Option<String> {
         token::current_user_sid()
+    }
+
+    fn kept_cameras(&self) -> Vec<String> {
+        registry::read_own_list(ids::SETTINGS_KEY, ids::KEPT_CAMERAS_VALUE)
+    }
+
+    fn set_kept_cameras(&self, names: &[String]) -> Result<(), String> {
+        registry::write_own_list(ids::SETTINGS_KEY, ids::KEPT_CAMERAS_VALUE, names)
     }
 }
 
@@ -435,6 +450,72 @@ impl<E: Environment, M: MfApi> WindowsVirtualCamera<E, M> {
         VirtualCameraStatus::Ready
     }
 
+    fn request(&self, name: &str, lifetime: Lifetime) -> CameraRequest {
+        CameraRequest {
+            friendly_name: name.to_owned(),
+            source_clsid: ids::SOURCE_CLSID.into(),
+            writer_mutex: self.names.writer_mutex.clone(),
+            lifetime,
+        }
+    }
+
+    /// Start the camera `name`, kept by the system from then on. Where the
+    /// system does not keep it, it is there while Open Record runs it.
+    fn start_kept(&self, name: &str) -> Result<Box<dyn CameraSession>, ApplicationError> {
+        // An earlier name whose removal failed is tried again.
+        let mut kept = self.remove_kept(Some(name)).0;
+        let known = kept.iter().any(|listed| listed == name);
+        if !known {
+            kept.push(name.to_owned());
+        }
+        // Written first: a camera nobody remembers could not be removed.
+        let error = match self.environment.set_kept_cameras(&kept) {
+            Ok(()) => match self
+                .media_foundation
+                .start_camera(&self.request(name, Lifetime::Kept))
+            {
+                Ok(session) => return Ok(session),
+                Err(error) => error.to_string(),
+            },
+            Err(error) => error,
+        };
+        let session = self
+            .media_foundation
+            .start_camera(&self.request(name, Lifetime::Session))?;
+        warn!("the virtual camera will leave the list when Open Record closes: {error}");
+        if !known {
+            kept.retain(|listed| listed != name);
+            if let Err(error) = self.environment.set_kept_cameras(&kept) {
+                warn!("the list of kept cameras could not be written: {error}");
+            }
+        }
+        Ok(session)
+    }
+
+    /// Remove every kept camera but `except`. Those still listed, and the
+    /// first failure.
+    fn remove_kept(&self, except: Option<&str>) -> (Vec<String>, Option<ApplicationError>) {
+        let mut failure = None;
+        let mut kept = self.environment.kept_cameras();
+        kept.retain(|name| {
+            if Some(name.as_str()) == except {
+                return true;
+            }
+            match self
+                .media_foundation
+                .remove_camera(&self.request(name, Lifetime::Kept))
+            {
+                Ok(()) => false,
+                Err(error) => {
+                    warn!("a virtual camera could not be removed from the list: {error}");
+                    failure.get_or_insert(error);
+                    true
+                }
+            }
+        });
+        (kept, failure)
+    }
+
     fn shut_down(running: Running) -> Result<(), ApplicationError> {
         let Running {
             session,
@@ -476,12 +557,7 @@ impl<E: Environment, M: MfApi> VirtualCameraPort for WindowsVirtualCamera<E, M> 
             }
             VirtualCameraStatus::Running => return Ok(()),
         }
-        let request = CameraRequest {
-            friendly_name: name.as_str().to_owned(),
-            source_clsid: ids::SOURCE_CLSID.into(),
-            writer_mutex: self.names.writer_mutex.clone(),
-        };
-        let session = self.media_foundation.start_camera(&request)?;
+        let session = self.start_kept(name.as_str())?;
         let link = Arc::new(RingLink::new(self.names.ring.clone(), self.layout));
         let sink = RingSink::new(Arc::clone(&link));
         let worker = match FrameWorker::spawn("virtual camera writer", sink) {
@@ -510,6 +586,21 @@ impl<E: Environment, M: MfApi> VirtualCameraPort for WindowsVirtualCamera<E, M> 
             running.take()
         };
         running.map_or(Ok(()), Self::shut_down)
+    }
+
+    fn forget(&self) -> Result<bool, ApplicationError> {
+        self.stop()?;
+        // Held so that no `start` comes in between.
+        let _running = self.running()?;
+        let before = self.environment.kept_cameras().len();
+        if before == 0 {
+            return Ok(false);
+        }
+        let (kept, failure) = self.remove_kept(None);
+        self.environment
+            .set_kept_cameras(&kept)
+            .map_err(|error| ApplicationError::Adapter(format!("virtual camera: {error}")))?;
+        failure.map_or(Ok(true), Err)
     }
 
     fn push_frame(&self, frame: &VideoFrame) -> Result<(), ApplicationError> {

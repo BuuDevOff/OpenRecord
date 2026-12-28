@@ -1,13 +1,16 @@
-//! The Media Foundation session camera, owned by a control thread.
+//! The Media Foundation camera, owned by a control thread.
 //!
 //! `start` spawns a thread that enters the multithreaded COM apartment,
 //! claims the single-writer mutex, calls `MFStartup`, creates the camera
-//! with `MFCreateVirtualCamera(SoftwareCameraSource, Session,
-//! CurrentUser, <the user's camera name>, CLSID)` and starts it. A session camera
-//! needs no administrator rights and disappears when it is shut down or
-//! the process ends. The thread keeps the camera until `shutdown`, then
-//! undoes everything in reverse order on the same thread, which the
-//! mutex (owned by a thread) and COM require.
+//! with `MFCreateVirtualCamera(SoftwareCameraSource, <lifetime>,
+//! CurrentUser, <the user's camera name>, CLSID)` and starts it. For the
+//! current user neither lifetime needs administrator rights. A
+//! [`Lifetime::Kept`] camera stays in the system's list after `shutdown`
+//! and after the process, until [`MfApi::remove_camera`]; a
+//! [`Lifetime::Session`] one leaves it with either (ADR-0415). The thread
+//! holds the camera until `shutdown`, then undoes everything in reverse
+//! order on the same thread, which the mutex (owned by a thread) and COM
+//! require.
 //!
 //! <https://learn.microsoft.com/en-us/windows/win32/api/mfvirtualcamera/nf-mfvirtualcamera-mfcreatevirtualcamera>
 
@@ -23,8 +26,8 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Media::MediaFoundation::{
     IMFAsyncCallback, IMFVirtualCamera, MFVirtualCameraAccess_CurrentUser,
-    MFVirtualCameraLifetime_Session, MFVirtualCameraType_SoftwareCameraSource, MFSTARTUP_FULL,
-    MF_VERSION,
+    MFVirtualCameraLifetime_Session, MFVirtualCameraLifetime_System,
+    MFVirtualCameraType_SoftwareCameraSource, MFSTARTUP_FULL, MF_VERSION,
 };
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
 use windows::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
@@ -32,7 +35,17 @@ use windows::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingl
 use super::registry::wide;
 use super::system::{media_foundation, MfFunctions};
 
-/// What the camera is created with.
+/// How long the system lists a camera.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lifetime {
+    /// Until it is removed, Open Record running or not.
+    Kept,
+    /// While it runs.
+    Session,
+}
+
+/// What the camera is created with. Windows finds a kept camera again by
+/// the same values.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CameraRequest {
     /// Friendly name; Windows appends "Windows Virtual Camera".
@@ -41,11 +54,14 @@ pub struct CameraRequest {
     pub source_clsid: String,
     /// Name of the single-writer mutex.
     pub writer_mutex: String,
+    /// How long it stays listed.
+    pub lifetime: Lifetime,
 }
 
 /// A running camera.
 pub trait CameraSession: Send + fmt::Debug {
-    /// Shut the camera down and release everything it holds.
+    /// Release the camera and everything it holds. A [`Lifetime::Kept`]
+    /// camera stays listed.
     fn shutdown(self: Box<Self>) -> Result<(), String>;
 }
 
@@ -60,6 +76,10 @@ pub trait MfApi: Send + Sync + 'static {
         &self,
         request: &CameraRequest,
     ) -> Result<Box<dyn CameraSession>, ApplicationError>;
+
+    /// Take the kept camera of `request` out of the system's list. One
+    /// that is not there is not an error.
+    fn remove_camera(&self, request: &CameraRequest) -> Result<(), ApplicationError>;
 }
 
 /// The real Media Foundation, resolved at run time.
@@ -77,6 +97,18 @@ impl MfApi for SystemMf {
     ) -> Result<Box<dyn CameraSession>, ApplicationError> {
         let functions = media_foundation().map_err(adapter)?;
         MfSession::start(functions, request.clone())
+    }
+
+    fn remove_camera(&self, request: &CameraRequest) -> Result<(), ApplicationError> {
+        let functions = media_foundation().map_err(adapter)?;
+        let request = request.clone();
+        // COM is entered on a thread of its own, as for `start_camera`.
+        thread::Builder::new()
+            .name("virtual camera removal".into())
+            .spawn(move || remove(functions, &request))
+            .map_err(|error| adapter(format!("cannot start the removal thread: {error}")))?
+            .join()
+            .map_err(|_| adapter("the removal thread ended unexpectedly"))?
     }
 }
 
@@ -231,12 +263,30 @@ impl Running {
     }
 }
 
+/// Creating a camera that is already listed gives that camera, so this
+/// needs nothing from the process that made it.
+fn remove(functions: MfFunctions, request: &CameraRequest) -> Result<(), ApplicationError> {
+    let _apartment = Apartment::enter()?;
+    let _media_foundation = MfStarted::start(functions)?;
+    let camera = create(functions, request)?;
+    // SAFETY: `camera` is a live IMFVirtualCamera.
+    let removed = unsafe { camera.Remove() }
+        .map_err(|error| adapter(describe("IMFVirtualCamera::Remove", error.code())));
+    // SAFETY: as above; nothing uses the camera after this.
+    let _ = unsafe { camera.Shutdown() };
+    removed
+}
+
 fn create(
     functions: MfFunctions,
     request: &CameraRequest,
 ) -> Result<IMFVirtualCamera, ApplicationError> {
     let name = wide(&request.friendly_name);
     let source = wide(&request.source_clsid);
+    let lifetime = match request.lifetime {
+        Lifetime::Kept => MFVirtualCameraLifetime_System,
+        Lifetime::Session => MFVirtualCameraLifetime_Session,
+    };
     let mut raw = std::ptr::null_mut();
     // SAFETY: `create_virtual_camera` is MFCreateVirtualCamera (see
     // system.rs); both strings are NUL-terminated and alive for the call;
@@ -245,7 +295,7 @@ fn create(
     let result = unsafe {
         (functions.create_virtual_camera)(
             MFVirtualCameraType_SoftwareCameraSource,
-            MFVirtualCameraLifetime_Session,
+            lifetime,
             MFVirtualCameraAccess_CurrentUser,
             PCWSTR(name.as_ptr()),
             PCWSTR(source.as_ptr()),

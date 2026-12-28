@@ -28,6 +28,9 @@ pub trait Desk {
     /// Whether an older installer left a copy in the person's folders, and
     /// if so whether it has a desktop shortcut.
     fn own_copy(&self) -> Option<OwnCopy>;
+    /// Take this person's virtual cameras out of Windows' list (ADR-0415).
+    /// It is theirs, so the step with administrator rights cannot.
+    fn forget_cameras(&self);
     /// Remove that copy with its own uninstaller; whether it is gone.
     fn remove_own_copy(&self) -> bool;
     /// Open the installed program; whether it started.
@@ -87,6 +90,11 @@ pub fn install(desk: &dyn Desk, choices: Choices, wait: Duration) -> Outcome {
         (Choice::Keep, Some(OwnCopy { on_desktop: true })) => Choice::On,
         (desktop, _) => desktop,
     };
+    // Before their component goes. Without permission for the step, the
+    // camera is listed again the next time it is started.
+    if choices.camera == Choice::Off {
+        desk.forget_cameras();
+    }
     let outcome = desk.elevated(&Step::Install {
         user,
         camera: choices.camera,
@@ -103,6 +111,7 @@ pub fn uninstall(desk: &dyn Desk) -> Outcome {
     if desk.open_record_runs() {
         return Outcome::Running;
     }
+    desk.forget_cameras();
     desk.elevated(&Step::Uninstall)
 }
 
@@ -118,6 +127,8 @@ mod tests {
         answer: Outcome,
         own_copy: Cell<Option<OwnCopy>>,
         steps: RefCell<Vec<Step>>,
+        /// How many steps were done when the cameras were forgotten.
+        forgotten: Cell<Option<usize>>,
         waited: Cell<Duration>,
     }
 
@@ -128,6 +139,7 @@ mod tests {
                 answer,
                 own_copy: Cell::new(None),
                 steps: RefCell::default(),
+                forgotten: Cell::default(),
                 waited: Cell::default(),
             }
         }
@@ -152,12 +164,34 @@ mod tests {
         fn own_copy(&self) -> Option<OwnCopy> {
             self.own_copy.get()
         }
+        fn forget_cameras(&self) {
+            self.forgotten.set(Some(self.steps.borrow().len()));
+        }
         fn remove_own_copy(&self) -> bool {
             self.own_copy.take().is_some()
         }
         fn open_program(&self) -> bool {
             true
         }
+    }
+
+    #[test]
+    fn cameras_leave_the_list_before_their_component_goes() {
+        let desk = Fake::answering(Outcome::Done);
+        install(&desk, Choices::UPDATE, UPDATE_WAIT);
+        assert_eq!(desk.forgotten.get(), None, "an update keeps them");
+
+        let without = Choices {
+            camera: Choice::Off,
+            ..Choices::UPDATE
+        };
+        let desk = Fake::answering(Outcome::Done);
+        install(&desk, without, UPDATE_WAIT);
+        assert_eq!(desk.forgotten.get(), Some(0));
+
+        let desk = Fake::answering(Outcome::Done);
+        uninstall(&desk);
+        assert_eq!(desk.forgotten.get(), Some(0));
     }
 
     #[test]

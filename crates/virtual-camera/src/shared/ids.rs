@@ -60,6 +60,11 @@ pub const SETTINGS_KEY: &str = "SOFTWARE\\OpenRecord\\VirtualCamera";
 /// `REG_MULTI_SZ` value listing the SIDs allowed to write the ring.
 pub const ALLOWED_USERS_VALUE: &str = "AllowedUsers";
 
+/// `REG_MULTI_SZ` value (under HKCU, same key) listing the names of this
+/// account's cameras that stay in the system's list while Open Record is
+/// closed (ADR-0415).
+pub const KEPT_CAMERAS_VALUE: &str = "KeptCameras";
+
 /// `REG_DWORD` value holding the installed [`PROTOCOL_VERSION`].
 pub const PROTOCOL_VERSION_VALUE: &str = "ProtocolVersion";
 

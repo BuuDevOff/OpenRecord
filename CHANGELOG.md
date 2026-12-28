@@ -73,6 +73,9 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   showing the primary display.
 - The virtual camera shows the Open Record logo while there is no picture yet,
   instead of a grey bar.
+- On Windows, the virtual camera stays in the list of other applications once it
+  was started, even with Open Record closed. They then see that logo. Removing
+  the camera component in Settings takes it out of the list.
 
 ### Fixed
 

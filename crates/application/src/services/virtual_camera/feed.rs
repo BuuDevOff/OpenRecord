@@ -545,6 +545,11 @@ impl VirtualCameraPort for FedVirtualCamera {
         self.camera.stop()
     }
 
+    fn forget(&self) -> Result<bool, ApplicationError> {
+        self.feed.stop();
+        self.camera.forget()
+    }
+
     fn push_frame(&self, frame: &VideoFrame) -> Result<(), ApplicationError> {
         self.camera.push_frame(frame)
     }

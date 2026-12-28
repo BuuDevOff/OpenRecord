@@ -141,8 +141,18 @@ pub trait VirtualCameraPort: Send + Sync {
     /// nothing, so a new name needs a stop and a start.
     fn start(&self, name: &CameraName) -> Result<(), ApplicationError>;
 
-    /// Stop publishing. Stopping a stopped camera is not an error.
+    /// Stop publishing. Stopping a stopped camera is not an error. Where
+    /// the system keeps cameras, this one stays in its list, with a picture
+    /// that stands for the program.
     fn stop(&self) -> Result<(), ApplicationError>;
+
+    /// Stop publishing and take every camera Open Record made out of the
+    /// system's list. Whether there was one. By default a camera is listed
+    /// only while it runs.
+    fn forget(&self) -> Result<bool, ApplicationError> {
+        self.stop()?;
+        Ok(false)
+    }
 
     /// Publish one program frame. Frames sent while stopped are dropped.
     fn push_frame(&self, frame: &VideoFrame) -> Result<(), ApplicationError>;

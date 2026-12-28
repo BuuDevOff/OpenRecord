@@ -372,45 +372,52 @@ impl SettingsView {
             limits = limits.children(self.delay_limit_field(Limit::Disk, language, palette));
         }
         if mode != DelayStorageMode::Memory {
-            let title = text(Key::DelayPerformance, language);
-            let about = if policy.performance {
-                Key::DelayPerformanceOnHelp
-            } else {
-                Key::DelayPerformanceOffHelp
-            };
-            let focus = self.focus.get(PERFORMANCE, 0, cx);
-            let switch = self
-                .focusable(
-                    toggle((PERFORMANCE, 0u64), policy.performance, palette)
-                        .role(Role::Switch)
-                        .aria_label(title)
-                        .aria_toggled(if policy.performance {
-                            Toggled::True
-                        } else {
-                            Toggled::False
-                        }),
-                    &focus,
-                    SWITCH_RADIUS,
-                    palette,
-                )
-                .on_click(cx.listener(|view, _, _, cx| {
-                    view.edit_delay_policy(
-                        |policy| DelayPolicyPreferences {
-                            performance: !policy.performance,
-                            ..policy
-                        },
-                        cx,
-                    );
-                }))
-                .into_any_element();
             panel = panel
-                .child(row(title, text(about, language), Some(switch), palette))
+                .child(self.delay_performance_row(policy.performance, palette, cx))
                 .child(note(text(Key::DelayPerformanceWhere, language), palette));
         }
         panel
             .child(limits)
             .children(self.delay_estimate(language, palette, cx))
             .children(problem)
+    }
+
+    /// Performance mode: how the delay's file goes to the disk (ADR-0414).
+    fn delay_performance_row(
+        &mut self,
+        on: bool,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> impl IntoElement {
+        let language = locale::language(cx);
+        let title = text(Key::DelayPerformance, language);
+        let about = if on {
+            Key::DelayPerformanceOnHelp
+        } else {
+            Key::DelayPerformanceOffHelp
+        };
+        let focus = self.focus.get(PERFORMANCE, 0, cx);
+        let switch = self
+            .focusable(
+                toggle((PERFORMANCE, 0u64), on, palette)
+                    .role(Role::Switch)
+                    .aria_label(title)
+                    .aria_toggled(if on { Toggled::True } else { Toggled::False }),
+                &focus,
+                SWITCH_RADIUS,
+                palette,
+            )
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.edit_delay_policy(
+                    |policy| DelayPolicyPreferences {
+                        performance: !policy.performance,
+                        ..policy
+                    },
+                    cx,
+                );
+            }))
+            .into_any_element();
+        row(title, text(about, language), Some(switch), palette)
     }
 
     /// What a channel does when its delayed content cannot be used.
