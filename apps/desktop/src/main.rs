@@ -352,8 +352,7 @@ fn main() {
         stream_service,
     );
     let conditions = routing_conditions(&mut services, &recorder, &live, &audio, &program, &inbox);
-    keep_clips(&mut services, &program, &shelf, &run);
-    let background = background::services(media::on_air(&program, canvases.as_deref()));
+    let background = keep_clips(&mut services, &program, canvases.as_deref(), &shelf, &run);
     let readers = start_readers(&run, &mut services, program.outputs, canvases.as_deref());
     let saved_scenes = (services.scenes.persistence == ScenePersistence::Saved)
         .then(|| Arc::clone(&services.scenes.service));
@@ -1664,15 +1663,18 @@ fn end_adaptive(run: &lifecycle::Run, adaptive: Option<AdaptiveLoop>) {
 /// switch asks for it (ADR-0364), or a game `shelf` sees is open and the
 /// user has clips start with games (ADR-0389), until the exit of `run` stops their
 /// capture with the outputs. Not on a safe start, which captures nothing
-/// by itself.
+/// by itself. Returned is what keeps them without the window, while
+/// neither `program` nor one of `canvases` records or streams (ADR-0391).
 fn keep_clips(
     services: &mut UiServices,
     program: &recording::Program,
+    canvases: Option<&recording::canvases::Canvases>,
     shelf: &clip_shelf::ClipShelf,
     run: &lifecycle::Run,
-) {
+) -> Option<openrecord_ui::BackgroundServices> {
+    let background = background::services(media::on_air(program, canvases));
     if run.mode().is_safe() {
-        return;
+        return background;
     }
     let keeper = ClipKeeper::start(
         Arc::clone(&program.outputs),
@@ -1683,6 +1685,7 @@ fn keep_clips(
     );
     services.media.clips = Some(Arc::new(keeper.status()));
     run.stop_at_exit("clips", keeper);
+    background
 }
 
 /// Follow the replay settings and the routing conditions no more. The
