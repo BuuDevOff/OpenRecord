@@ -115,12 +115,32 @@ futures.workspace = true
 serde.workspace = true
 zbus = { version = "6.9", default-features = false, features = ["default-rt"] }
 
+# Global hotkeys (ADR-0397), both already in the build: the X11 protocol in
+# Rust (MIT OR Apache-2.0), without libxcb, and the desktops' portals (MIT)
+# as the capture crate has them.
+[target.'cfg(target_os = "linux")'.dependencies.x11rb]
+version = "0.13"
+default-features = false
+features = ["xkb"]
+
+[target.'cfg(target_os = "linux")'.dependencies.ashpd]
+version = "0.14"
+default-features = false
+features = ["async-io", "global_shortcuts"]
+
 # Core Foundation strings (Zlib OR Apache-2.0 OR MIT), already in the build,
 # for the power assertion (ADR-0397).
 [target.'cfg(target_os = "macos")'.dependencies.objc2-core-foundation]
 version = "0.3.2"
 default-features = false
-features = ["std", "CFString"]
+features = ["std", "CFData", "CFDictionary", "CFNotificationCenter", "CFString"]
+
+# The main queue, for the global hotkeys (Zlib OR Apache-2.0 OR MIT),
+# already in the build (ADR-0397).
+[target.'cfg(target_os = "macos")'.dependencies.dispatch2]
+version = "0.3.1"
+default-features = false
+features = ["std"]
 
 # Notification Center (Zlib OR Apache-2.0 OR MIT), as GPUI has it, for the
 # notifications of an app bundle (ADR-0397).
@@ -174,6 +194,12 @@ windows = { version = "0.101", features = [
 # service of the tests' own, on a bus of their own.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 zbus = { version = "6.9", default-features = false, features = ["service"] }
+
+# The run loop of a window's application, for the hotkeys' probe example.
+[target.'cfg(target_os = "macos")'.dev-dependencies.objc2-app-kit]
+version = "0.3.2"
+default-features = false
+features = ["std", "NSApplication", "NSResponder", "NSRunningApplication"]
 
 [lints]
 workspace = true

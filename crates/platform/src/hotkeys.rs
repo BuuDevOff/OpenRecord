@@ -10,10 +10,13 @@
 //! program, the cause `RegisterHotKey`'s page gives. Dropping the
 //! registration posts `WM_QUIT` to the thread, which unregisters every
 //! chord and exits before the drop returns, so the next registration
-//! finds the chords free. macOS and Linux answer
-//! [`HotkeyError::Unavailable`] (ADR-0065 leaves them for later).
+//! finds the chords free.
+//!
+//! On Linux (ADR-0397), an X11 desktop grabs the chords and a Wayland one
+//! is asked for them through its portal, where it has one. On macOS, Carbon
+//! registers them on the main thread. The errors and the states mean the
+//! same everywhere; which chords are refused is each system's own.
 
-// The plan of a registration is used on Windows only, and by the tests.
 #![cfg_attr(not(windows), allow(dead_code))]
 
 use std::sync::{Arc, Mutex, PoisonError};
@@ -22,8 +25,19 @@ use openrecord_application::ports::global_hotkeys::{
     Chord, ChordKey, GlobalHotkeys, HotkeyBinding, HotkeyError, HotkeyId, HotkeyRegistration,
 };
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(windows)]
 mod win32;
+
+#[cfg(target_os = "linux")]
+use linux as system;
+#[cfg(target_os = "macos")]
+use macos as system;
+#[cfg(windows)]
+use win32 as system;
 
 /// Presses queued before the oldest is read; later ones are dropped.
 const PRESS_QUEUE: usize = 32;
@@ -39,6 +53,8 @@ mod modifier {
     pub const SHIFT: u32 = 0x0004;
     pub const NO_REPEAT: u32 = 0x4000;
 }
+
+// The plan of a registration on Windows; the tests run it everywhere.
 
 /// One chord as `RegisterHotKey` takes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,10 +108,12 @@ fn virtual_key(key: ChordKey) -> u32 {
     }
 }
 
-/// The chord as Windows users read it, for example "Ctrl+Shift+R".
+/// The chord as Windows and Linux users read it, for example
+/// "Ctrl+Shift+R".
 fn trigger(chord: Chord) -> String {
     let held = chord.modifiers;
     let mut parts: Vec<String> = [
+        (held.platform, "Super"),
         (held.control, "Ctrl"),
         (held.alt, "Alt"),
         (held.shift, "Shift"),
@@ -129,23 +147,29 @@ impl SystemGlobalHotkeys {
 
 impl GlobalHotkeys for SystemGlobalHotkeys {
     fn register(&self, bindings: &[HotkeyBinding]) -> Result<HotkeyRegistration, HotkeyError> {
-        let busy = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
-        if *busy {
-            return Err(HotkeyError::Busy);
-        }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         {
-            let mut busy = busy;
+            {
+                let mut busy = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
+                if *busy {
+                    return Err(HotkeyError::Busy);
+                }
+                *busy = true;
+            }
+            // Not locked meanwhile: a desktop may wait for its user.
+            let free = |busy: &Mutex<bool>| {
+                *busy.lock().unwrap_or_else(PoisonError::into_inner) = false;
+            };
             let freed = Arc::clone(&self.busy);
-            let registration = win32::register(bindings, move || {
-                *freed.lock().unwrap_or_else(PoisonError::into_inner) = false;
-            })?;
-            *busy = true;
-            Ok(registration)
+            let registration = system::register(bindings, move || free(&freed));
+            if registration.is_err() {
+                free(&self.busy);
+            }
+            registration
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         {
-            let _ = (bindings, busy);
+            let _ = bindings;
             Err(HotkeyError::Unavailable)
         }
     }
@@ -217,16 +241,6 @@ mod tests {
             assert_eq!(plan(&refused), None, "{refused:?}");
         }
         assert!(plan(&binding(0xBFFF, CONTROL_SHIFT, ChordKey::Letter(b'R'))).is_some());
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn other_systems_say_global_shortcuts_are_not_available() {
-        let hotkeys = SystemGlobalHotkeys::new();
-        assert!(matches!(
-            hotkeys.register(&[]),
-            Err(HotkeyError::Unavailable)
-        ));
     }
 
     /// Registers Ctrl+Alt+Shift+F11 with the real system and drops it,
