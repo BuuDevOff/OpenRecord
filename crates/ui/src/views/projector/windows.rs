@@ -127,6 +127,7 @@ impl ProjectorWindows for GpuiProjectorWindows<'_> {
             show: true,
             kind: WindowKind::Normal,
             window_background: WindowBackgroundAppearance::Opaque,
+            app_id: Some(crate::app::APP_ID.into()),
             ..WindowOptions::default()
         };
         let id = window.id;

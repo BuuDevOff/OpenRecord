@@ -200,19 +200,20 @@ fn the_installers_shortcuts_carry_the_app_id() {
     assert!(installer.contains(&wanted));
 }
 
-/// Opening only asks Windows about the app id: it shows nothing and
-/// writes nothing. What it answers depends on the machine (an installed
+/// Opening only asks the system, Windows about the app id: it shows
+/// nothing and writes nothing. What it answers depends on the machine (an installed
 /// Open Record registers the id); a development machine, where no Start
 /// menu shortcut carries it, is refused.
 #[test]
-fn opening_asks_windows_and_answers_in_time() {
+fn opening_asks_the_system_and_answers_in_time() {
     let started = Instant::now();
     let opened = SystemToasts::open();
     println!("toasts: {:?}", opened.as_ref().map(|_| ()));
     assert!(started.elapsed() <= OPEN_WAIT + PATIENCE);
-    #[cfg(not(windows))]
-    assert_eq!(opened.unwrap_err(), ToastsUnavailable::Unsupported);
-    #[cfg(windows)]
+    // The test program is in no bundle: asking further would end it.
+    #[cfg(target_os = "macos")]
+    assert_eq!(opened.unwrap_err(), ToastsUnavailable::NotBundled);
+    #[cfg(not(target_os = "macos"))]
     assert_ne!(opened.err(), Some(ToastsUnavailable::Unsupported));
 }
 
@@ -220,7 +221,7 @@ fn opening_asks_windows_and_answers_in_time() {
 /// id; says why not otherwise. Not run by default: it puts a notification
 /// on the screen of the machine running it.
 #[test]
-#[ignore = "shows a real Windows notification"]
+#[ignore = "shows a real notification"]
 fn live_toast() {
     match SystemToasts::open() {
         Ok(toasts) => {

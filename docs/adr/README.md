@@ -306,6 +306,7 @@ supersede an earlier one; we never edit history.
 | [0392](0392-clips-of-the-mobile-canvas.md) | Clips of the Mobile canvas | Proposed |
 | [0393](0393-compose-on-vulkan-and-metal.md) | Scenes are composed on the graphics card on Linux and macOS | Proposed |
 | [0396](0396-assembly-of-the-software-av1-encoder.md) | Assembly of the software AV1 encoder | Proposed |
+| [0397](0397-system-adapters-on-linux-and-macos.md) | Notifications, shortcuts, staying awake and one instance on Linux and macOS | Proposed |
 | [0401](0401-nvenc-on-linux.md) | NVENC on Linux, from frames in CPU memory | Proposed |
 | [0403](0403-late-frames-take-the-next-slot.md) | A frame that comes late takes the next free slot | Proposed |
 

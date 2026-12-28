@@ -16,6 +16,9 @@ use crate::theme::ThemeSettings;
 use crate::views::as_the_system_asks;
 use crate::views::Shell;
 
+/// The application id of the windows on Linux: the name of the desktop entry
+/// (`tools/release/fr.buudevoff.openrecord.desktop`).
+pub(crate) const APP_ID: &str = "fr.buudevoff.openrecord";
 /// The smallest window the layout is drawn for, in logical pixels.
 const MIN_WIDTH: f32 = 960.0;
 /// The smallest window height.
@@ -63,6 +66,7 @@ pub fn run(services: UiServices) -> bool {
             window_background: settings.background_appearance(),
             show: !hidden,
             focus: !hidden,
+            app_id: Some(APP_ID.into()),
             ..Default::default()
         };
 

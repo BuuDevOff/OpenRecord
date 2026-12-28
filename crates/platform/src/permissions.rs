@@ -11,8 +11,10 @@
 //! request answers where the permission stands, and `RegisterHotKey`
 //! names no permission, so global shortcuts are always allowed.
 //!
-//! macOS and Linux are not asked yet: every state is unknown there and a
-//! request is refused as unavailable.
+//! On Linux and macOS the notifications' state is read the same way, from
+//! the desktop's service or Notification Center (ADR-0397); macOS asks the
+//! user at the first notice. Whether global shortcuts are allowed is not
+//! known there, and a request is refused as unavailable.
 
 use openrecord_application::ports::system_permissions::{
     PermissionRequestError, SystemPermission, SystemPermissionState, SystemPermissions,
@@ -45,8 +47,11 @@ fn notifications_state(toasts: Result<(), ToastsUnavailable>) -> SystemPermissio
         Err(
             ToastsUnavailable::NotRegistered
             | ToastsUnavailable::Unsupported
+            | ToastsUnavailable::NoService
+            | ToastsUnavailable::NotBundled
             | ToastsUnavailable::NoAnswer,
         ) => SystemPermissionState::Unknown,
+        Err(ToastsUnavailable::NotAsked) => SystemPermissionState::NotDetermined,
     }
 }
 
@@ -98,6 +103,8 @@ mod tests {
         for not_known in [
             ToastsUnavailable::NotRegistered,
             ToastsUnavailable::Unsupported,
+            ToastsUnavailable::NoService,
+            ToastsUnavailable::NotBundled,
             ToastsUnavailable::NoAnswer,
         ] {
             assert_eq!(
@@ -135,13 +142,15 @@ mod tests {
 
     #[cfg(not(windows))]
     #[test]
-    fn elsewhere_nothing_is_known_and_nothing_can_be_asked() {
+    fn elsewhere_nothing_can_be_asked() {
         let port: &dyn SystemPermissions = &SystemPermissionsAdapter;
         for permission in [
             SystemPermission::Notifications,
             SystemPermission::GlobalHotkeys,
         ] {
-            assert_eq!(port.state(permission), SystemPermissionState::Unknown);
+            // Read from the desktop, whatever it is: never a refusal, which
+            // only macOS could give, to a bundle.
+            assert_ne!(port.state(permission), SystemPermissionState::Denied);
             assert_eq!(
                 port.request(permission),
                 Err(PermissionRequestError::Unavailable)

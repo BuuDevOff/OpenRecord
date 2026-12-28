@@ -29,7 +29,8 @@
 //! Errors are mapped by kind to fixed messages: the store's own error is
 //! never formatted, because some variants carry the raw secret bytes.
 //! The store is created on first use and retried after a failure (a Secret
-//! Service may start after Open Record). Every call holds one lock for its
+//! Service may start after Open Record, or start anew while it runs). A
+//! Linux session without one is told so: nothing is kept there. Every call holds one lock for its
 //! whole duration and can block on an unlock prompt: call the port from a
 //! background executor, never from the UI thread.
 
@@ -154,6 +155,27 @@ const UNREADABLE: &str = "the stored secret is unreadable";
 const TOO_LONG: &str = "the secret exceeds the credential store limit";
 const AMBIGUOUS: &str = "several stored credentials match this destination";
 const UNAVAILABLE: &str = "secure credential storage is unavailable";
+/// A Linux session in which nothing offers the Secret Service: the user can
+/// start one.
+const NO_SECRET_SERVICE: &str = "secure credential storage is unavailable: no Secret Service, \
+                                 such as GNOME Keyring or KWallet, answers in this session";
+
+/// Why a call on a secret failed.
+enum Failure {
+    /// The Secret Service could not be reached.
+    NoSecretService,
+    /// The store refused the call or failed.
+    Call(KeyringError),
+}
+
+impl From<Failure> for ApplicationError {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::NoSecretService => Self::Adapter(NO_SECRET_SERVICE.to_owned()),
+            Failure::Call(error) => map_error(error),
+        }
+    }
+}
 
 /// Map a store error to a fixed message. The error is never formatted:
 /// `BadEncoding` and `BadDataFormat` carry the secret's bytes, which are
@@ -210,20 +232,39 @@ impl OsCredentialStore {
     }
 
     /// Run `operation` on the entry of `key`, creating the backend if
-    /// needed.
+    /// needed. A Secret Service that ended took its session with it, and
+    /// the next one knows nothing of it: a failure there is tried once more
+    /// with a new backend.
     fn with_entry<T>(
         &self,
         key: CredentialKey,
-        operation: impl FnOnce(&Entry) -> keyring_core::Result<T>,
-    ) -> keyring_core::Result<T> {
+        operation: impl Fn(&Entry) -> keyring_core::Result<T>,
+    ) -> Result<T, Failure> {
         let mut backend = self.backend.lock().unwrap_or_else(PoisonError::into_inner);
-        let store = if let Some(store) = backend.as_ref() {
-            Arc::clone(store)
-        } else {
-            let store = (self.factory)()?;
-            *backend = Some(Arc::clone(&store));
-            store
-        };
+        if let Some(store) = backend.as_ref() {
+            let done = self.on_entry(store, key, &operation);
+            let ended = self.naming == Naming::SecretService
+                && matches!(done, Err(KeyringError::PlatformFailure(_)));
+            if !ended {
+                return done.map_err(Failure::Call);
+            }
+            *backend = None;
+        }
+        let store = (self.factory)().map_err(|error| match self.naming {
+            Naming::SecretService => Failure::NoSecretService,
+            _ => Failure::Call(error),
+        })?;
+        let done = self.on_entry(&store, key, &operation);
+        *backend = Some(store);
+        done.map_err(Failure::Call)
+    }
+
+    fn on_entry<T>(
+        &self,
+        store: &Arc<Backend>,
+        key: CredentialKey,
+        operation: &impl Fn(&Entry) -> keyring_core::Result<T>,
+    ) -> keyring_core::Result<T> {
         let name = entry_name(self.naming, &self.profile, key);
         let modifiers: HashMap<&str, &str> = name
             .modifiers
@@ -242,24 +283,28 @@ impl OsCredentialStore {
 impl CredentialStore for OsCredentialStore {
     fn store(&self, key: CredentialKey, secret: &Secret) -> Result<(), ApplicationError> {
         self.with_entry(key, |entry| entry.set_password(secret.expose()))
-            .map_err(map_error)
+            .map_err(ApplicationError::from)
     }
 
     fn load(&self, key: CredentialKey) -> Result<Option<Secret>, ApplicationError> {
         match self.with_entry(key, Entry::get_password) {
             Ok(password) => Ok(Some(Secret::new(password))),
-            Err(KeyringError::NoEntry) => Ok(None),
-            Err(error) => Err(map_error(error)),
+            Err(Failure::Call(KeyringError::NoEntry)) => Ok(None),
+            Err(failure) => Err(failure.into()),
         }
     }
 
     fn delete(&self, key: CredentialKey) -> Result<(), ApplicationError> {
         match self.with_entry(key, Entry::delete_credential) {
-            Ok(()) | Err(KeyringError::NoEntry) => Ok(()),
-            Err(error) => Err(map_error(error)),
+            Ok(()) | Err(Failure::Call(KeyringError::NoEntry)) => Ok(()),
+            Err(failure) => Err(failure.into()),
         }
     }
 }
+
+/// The system's own store, on machines made for the test.
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod live_tests;
 
 #[cfg(test)]
 mod tests {
@@ -457,12 +502,20 @@ mod tests {
 
     #[test]
     fn an_unavailable_store_fails_cleanly_and_is_retried() {
-        let store = OsCredentialStore {
+        let of = |naming| OsCredentialStore {
             profile: "0123456789abcdef".to_owned(),
-            naming: Naming::Plain,
+            naming,
             factory: counting_unavailable_backend,
             backend: Mutex::new(None),
         };
+        let linux = of(Naming::SecretService);
+        let error = linux.load(stream_key(1)).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!("adapter failure: {NO_SECRET_SERVICE}")
+        );
+        FACTORY_CALLS.store(0, Ordering::SeqCst);
+        let store = of(Naming::Plain);
         let error = store.load(stream_key(1)).unwrap_err();
         assert_eq!(error.to_string(), format!("adapter failure: {FAILED}"));
         assert!(store.store(stream_key(1), &Secret::new(SECRET)).is_err());

@@ -3,7 +3,7 @@
 //! automatic remux's event for the window's inbox.
 //!
 //! - The system's notifier is opened the first time the window tells it
-//!   something, on a thread of its own ([`LazyNotifier`]): asking Windows
+//!   something, on a thread of its own ([`LazyNotifier`]): asking the system
 //!   whether it shows Open Record's toasts may take seconds, and most
 //!   runs never need it, so the start does not wait for it. Until it
 //!   answers, what is posted waits; once it refused, every post answers
@@ -176,12 +176,11 @@ pub fn delay_clip_notice(inbox: Arc<NotificationInbox>) -> Box<dyn Fn(bool) + Se
     })
 }
 
-/// `services` with the system's notifier as Windows toasts (none
-/// elsewhere), the global hotkeys of the system and whether it allows
+/// `services` with the system's notifier, the global hotkeys of the system and whether it allows
 /// them (ADR-0065). None is opened, registers or reads anything here.
 pub fn with_system_notices(mut services: UiServices) -> UiServices {
     services.system_permissions = Arc::new(openrecord_platform::SystemPermissionsAdapter);
-    let toasts: Option<OpenNotifier> = cfg!(windows).then(|| Box::new(open_toasts) as _);
+    let toasts: Option<OpenNotifier> = Some(Box::new(open_toasts));
     with_system_notices_over(
         services,
         toasts,
@@ -189,7 +188,7 @@ pub fn with_system_notices(mut services: UiServices) -> UiServices {
     )
 }
 
-/// Windows toasts, or why not (ADR-0247).
+/// The system's notifications, or why not (ADR-0247, ADR-0397).
 fn open_toasts() -> Result<Arc<dyn SystemNotifier>, String> {
     openrecord_platform::SystemToasts::open()
         .map(|toasts| Arc::new(toasts) as Arc<dyn SystemNotifier>)

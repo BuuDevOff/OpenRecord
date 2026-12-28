@@ -66,6 +66,7 @@ pub(super) fn open(
         show: !background::is_hidden(cx),
         window_min_size: Some(gpui::size(gpui::px(opening.min.0), gpui::px(opening.min.1))),
         window_background: settings.background_appearance(),
+        app_id: Some(crate::app::APP_ID.into()),
         ..WindowOptions::default()
     };
     let kind = opening.kind;

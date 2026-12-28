@@ -94,6 +94,87 @@ windows = { version = "0.101", features = [
 libc = "0.2"
 mach2 = "0.6"
 
+# The lock file and the socket of the running instance (ADR-0397): the
+# user's folders (MIT OR Apache-2.0), and waiting on two descriptors and
+# the user's id as safe calls (Apache-2.0 OR MIT). Both already in the
+# build.
+[target.'cfg(unix)'.dependencies]
+dirs = "6"
+rustix = { version = "1.1", features = ["event", "process"] }
+
+# D-Bus in Rust (MIT), the version the capture crate uses: staying awake,
+# notifications and the shortcuts' portal (ADR-0397), with zbus's own
+# runtime as the callers' threads have none.
+[target.'cfg(target_os = "linux")'.dependencies]
+# The PulseAudio protocol in Rust (MIT), which PipeWire speaks too, for the
+# sound of a saved clip: only its messages are used, as in ADR-0384.
+pulseaudio = "0.3.2"
+# Timers for the waits on D-Bus (Apache-2.0 OR MIT), already in the build.
+async-io = "2.6"
+futures.workspace = true
+serde.workspace = true
+zbus = { version = "6.9", default-features = false, features = ["default-rt"] }
+
+# Global hotkeys (ADR-0397), both already in the build: the X11 protocol in
+# Rust (MIT OR Apache-2.0), without libxcb, and the desktops' portals (MIT)
+# as the capture crate has them.
+[target.'cfg(target_os = "linux")'.dependencies.x11rb]
+version = "0.13"
+default-features = false
+features = ["xkb"]
+
+[target.'cfg(target_os = "linux")'.dependencies.ashpd]
+version = "0.14"
+default-features = false
+features = ["async-io", "global_shortcuts"]
+
+# Core Foundation strings (Zlib OR Apache-2.0 OR MIT), already in the build,
+# for the power assertion (ADR-0397).
+[target.'cfg(target_os = "macos")'.dependencies.objc2-core-foundation]
+version = "0.3.2"
+default-features = false
+features = ["std", "CFData", "CFDictionary", "CFNotificationCenter", "CFString"]
+
+# The main queue, for the global hotkeys (Zlib OR Apache-2.0 OR MIT),
+# already in the build (ADR-0397).
+[target.'cfg(target_os = "macos")'.dependencies.dispatch2]
+version = "0.3.1"
+default-features = false
+features = ["std"]
+
+# Notification Center (Zlib OR Apache-2.0 OR MIT), as GPUI has it, for the
+# notifications of an app bundle (ADR-0397).
+[target.'cfg(target_os = "macos")'.dependencies.block2]
+version = "0.6.2"
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2]
+version = "0.6.5"
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2-foundation]
+version = "0.3.2"
+default-features = false
+features = ["std", "NSArray", "NSBundle", "NSData", "NSError", "NSString"]
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2-user-notifications]
+version = "0.3.2"
+default-features = false
+features = [
+    "std",
+    "UNNotificationContent",
+    "UNNotificationRequest",
+    "UNNotificationSettings",
+    "UNNotificationTrigger",
+    "UNUserNotificationCenter",
+    "bitflags",
+    "block2",
+]
+
+# The sound of a saved clip (Zlib OR Apache-2.0 OR MIT), of the same family.
+[target.'cfg(target_os = "macos")'.dependencies.objc2-avf-audio]
+version = "0.3.2"
+default-features = false
+features = ["std", "AVAudioPlayer"]
+
 [dev-dependencies]
 # Prints the monitor's debug log (adapter classification) in the live
 # test and the probe example.
@@ -108,6 +189,17 @@ windows = { version = "0.101", features = [
     "Win32_Graphics_Direct3D11",
     "Win32_Graphics_Dxgi_Common",
 ] }
+
+# The other side of the calls: a logind, a portal and a notification
+# service of the tests' own, on a bus of their own.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = { version = "6.9", default-features = false, features = ["service"] }
+
+# The run loop of a window's application, for the hotkeys' probe example.
+[target.'cfg(target_os = "macos")'.dev-dependencies.objc2-app-kit]
+version = "0.3.2"
+default-features = false
+features = ["std", "NSApplication", "NSResponder", "NSRunningApplication"]
 
 [lints]
 workspace = true

@@ -4302,6 +4302,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-avf-audio"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13a380031deed8e99db00065c45937da434ca987c034e13b87e4441f9e4090be"
+dependencies = [
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
 name = "objc2-core-audio"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4902,14 +4912,30 @@ dependencies = [
 name = "openrecord-platform"
 version = "0.8.3-alpha.3"
 dependencies = [
+ "ashpd 0.14.3",
+ "async-io",
  "async-trait",
+ "block2 0.6.2",
+ "dirs",
+ "dispatch2",
  "futures",
  "libc",
  "mach2",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-avf-audio",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+ "objc2-user-notifications",
  "openrecord-application",
+ "pulseaudio",
+ "rustix",
+ "serde",
  "tracing",
  "tracing-subscriber",
  "windows 0.101.0",
+ "x11rb",
+ "zbus 6.9.0",
 ]
 
 [[package]]

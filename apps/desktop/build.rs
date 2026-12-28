@@ -4,7 +4,7 @@
 //! The icon is resource 1, the one GPUI loads for its windows, so the same
 //! icon shows in Explorer, on the taskbar and in the title bar. Other
 //! platforms carry the icon outside the program: `Open Record.app` on
-//! macOS, `openrecord.desktop` on Linux (see the release workflow).
+//! macOS, `fr.buudevoff.openrecord.desktop` on Linux (see the release workflow).
 
 const ICON: &str = "assets/openrecord.ico";
 

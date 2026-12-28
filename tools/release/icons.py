@@ -5,7 +5,7 @@ Writes, from docs/assets/logo.png:
 
   apps/desktop/assets/openrecord.ico   Windows: embedded in openrecord.exe
   apps/desktop/assets/openrecord.icns  macOS: the icon of Open Record.app
-  apps/desktop/assets/openrecord.png   Linux: the icon of openrecord.desktop
+  apps/desktop/assets/openrecord.png   Linux: the icon of fr.buudevoff.openrecord.desktop
 
 The logo's rounded square sits in a transparent 1254 x 1254 canvas with a
 glow around it; the icons keep a 1024 x 1024 square centred on it.

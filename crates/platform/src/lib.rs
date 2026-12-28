@@ -13,11 +13,10 @@
 //! ([`SystemAnimations`]), the system's version and window
 //! transparency for the capability report ([`SystemPlatformCapabilities`]),
 //! the recycle bin the recordings library deletes to
-//! ([`SystemRecycleBin`]), system notifications as Windows toasts
-//! ([`SystemToasts`]), the shortcuts that work while the app is in the
-//! background ([`SystemGlobalHotkeys`]), the power request that keeps
-//! the system awake while a recording or a stream runs
-//! ([`SystemKeepAwake`]), whether notifications and global shortcuts are
+//! ([`SystemRecycleBin`]), system notifications ([`SystemToasts`]), the
+//! shortcuts that work while the app is in the background
+//! ([`SystemGlobalHotkeys`]), the request that keeps the system awake while
+//! a recording or a stream runs ([`SystemKeepAwake`]), whether notifications and global shortcuts are
 //! allowed ([`SystemPermissionsAdapter`]) and, on Windows, the launcher that confines
 //! plugin processes to their limits (`SystemPluginLauncher`, ADR-0269).
 //! The web pages of browser sources are each drawn by a process of its own
@@ -33,17 +32,19 @@
 //! transparency settings (`contrast/win32.rs`), of the animation setting (`motion/win32.rs`),
 //! of the capability probe (`capabilities/win32.rs`) and of the recycle
 //! bin (`recycle_bin/win32.rs` with its `volume.rs` and `sink.rs`), of
-//! the toasts' app id (`toast/win32.rs`), of the clip notice
-//! (`clip_notice/win32.rs`), of the notification area
-//! (`notification_area/win32.rs`), of the start with the system
+//! the toasts' app id (`toast/win32.rs`) and of Notification Center
+//! (`toast/macos.rs`), of the clip notice
+//! (`clip_notice/win32.rs`, `clip_notice/macos.rs`), of the notification
+//! area (`notification_area/win32.rs`), of the start with the system
 //! (`system_start/win32.rs`), of the global hotkeys
-//! (`hotkeys/win32.rs`), of the keep-awake power request
-//! (`keep_awake/win32.rs`), of the instance guard
+//! (`hotkeys/win32.rs`, `hotkeys/macos.rs` with its `carbon.rs` and
+//! `keys.rs`), of the keep-awake power request
+//! (`keep_awake/win32.rs`, `keep_awake/macos.rs`), of the instance guard
 //! (`single_instance/win32.rs`) and of the plugin launcher
 //! (`plugin_launcher/win32.rs`) allow it, with
 //! `clippy::undocumented_unsafe_blocks` enabled (ADR-0015, ADR-0027,
 //! ADR-0032, ADR-0034, ADR-0065, ADR-0118, ADR-0157, ADR-0161, ADR-0167,
-//! ADR-0228, ADR-0241, ADR-0247, ADR-0248, ADR-0269, same policy as ADR-0008 for
+//! ADR-0228, ADR-0241, ADR-0247, ADR-0248, ADR-0269, ADR-0397, same policy as ADR-0008 for
 //! the capture crate). So do the modules that draw a browser source's page
 //! (`browser_source/webview/`, ADR-0313).
 
@@ -57,6 +58,8 @@ pub mod clip_notice;
 pub mod clock;
 pub mod computer;
 pub mod contrast;
+#[cfg(target_os = "linux")]
+mod dbus;
 pub mod exposure;
 pub mod hotkeys;
 pub mod keep_awake;

@@ -59,9 +59,10 @@ pub(super) fn claim(name: &str, safe_mode: bool, waits: Waits) -> Claim {
     for slot in 0..SLOTS {
         match Names::open(&format!("Local\\{name}.{slot}")) {
             Ok(names) => match names.claim(safe_mode, waits) {
-                Ok(Taken::Ours(held, starts)) => {
+                Ok(Taken::Ours(held, sender, starts)) => {
                     return Claim::Ours(Instance {
                         held: Some(held),
+                        sender,
                         starts: Arc::new(starts),
                     })
                 }
@@ -87,7 +88,7 @@ pub(super) fn claim(name: &str, safe_mode: bool, waits: Waits) -> Claim {
 
 /// What became of a claim on one name.
 enum Taken {
-    Ours(Held, SecondStarts),
+    Ours(Held, SecondStartSender, SecondStarts),
     HandedOver,
     NoAnswer,
 }
@@ -193,6 +194,7 @@ impl Names {
         let (sender, starts) = SecondStarts::channel();
         let hears = {
             let (names, stop) = (Arc::clone(&names), Arc::clone(&stop));
+            let sender = sender.clone();
             std::thread::Builder::new()
                 .name(THREAD.into())
                 .spawn(move || names.hear(&sender, &stop, waits.starting))
@@ -210,7 +212,7 @@ impl Names {
             hears,
             _thread: PhantomData,
         };
-        Ok(Taken::Ours(held, starts))
+        Ok(Taken::Ours(held, sender, starts))
     }
 
     /// Hand each start that asks over to the window until `stop` is set.

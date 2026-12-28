@@ -4,5 +4,6 @@ Name=Open Record
 Comment=Record and stream your screen
 Exec=openrecord
 Icon=openrecord
+StartupWMClass=fr.buudevoff.openrecord
 Terminal=false
 Categories=AudioVideo;Video;Recorder;

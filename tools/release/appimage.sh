@@ -39,7 +39,7 @@ app="$work/OpenRecord.AppDir"
 mkdir -p "$app/usr/bin" "$app/usr/share/doc/openrecord"
 cp "$stage/openrecord" "$app/usr/bin/openrecord"
 chmod 755 "$app/usr/bin/openrecord"
-cp "$stage/openrecord.desktop" "$stage/openrecord.png" "$app/"
+cp "$stage/fr.buudevoff.openrecord.desktop" "$stage/openrecord.png" "$app/"
 ln -s openrecord.png "$app/.DirIcon"
 ln -s usr/bin/openrecord "$app/AppRun"
 for doc in LICENSE NOTICE README.md CHANGELOG.md THIRD-PARTY-NOTICES.html; do

@@ -8,7 +8,7 @@
 #                 program by `cargo run -p xtask -- camera-source`; the app
 #                 installs it from there, ADR-0033) and the documents (the
 #                 icon is embedded by apps/desktop/build.rs)
-#   linux-x64     openrecord, openrecord.png, openrecord.desktop and the
+#   linux-x64     openrecord, openrecord.png, fr.buudevoff.openrecord.desktop and the
 #                 documents
 #   macos-arm64   Open Record.app with the documents in Contents/Resources,
 #                 ad-hoc signed (needs macOS: codesign, plutil)
@@ -41,7 +41,7 @@ case "$platform" in
   linux-x64)
     cp "$program" "$out/openrecord"
     chmod 755 "$out/openrecord"
-    cp "$assets/openrecord.png" "$root/tools/release/openrecord.desktop" "$out/"
+    cp "$assets/openrecord.png" "$root/tools/release/fr.buudevoff.openrecord.desktop" "$out/"
     cp "${docs[@]}" "$out/"
     ;;
   macos-arm64)

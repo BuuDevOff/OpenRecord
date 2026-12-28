@@ -8,15 +8,22 @@
 //! still put the computer to sleep. Nothing is asked of the system until
 //! the first hold: building the adapter costs nothing at launch.
 //!
-//! macOS (`IOPMAssertionCreateWithName`) and Linux (the Inhibit portal)
-//! are not reached yet: there every hold is refused as unavailable, which
-//! [`StayAwake`](openrecord_application::services::stay_awake::StayAwake)
-//! logs once and goes on.
+//! On Linux a hold asks two sides (ADR-0397), and lasts when either says
+//! yes: the desktop, through the Inhibit portal with the suspend flag, or
+//! through `org.freedesktop.PowerManagement` where there is no portal, as
+//! the desktop is what suspends an idle computer; and logind, through its
+//! `idle` lock. Its `sleep` lock is not taken: it would refuse the user's
+//! own request too. On macOS a hold is a power assertion against idle
+//! system sleep, which `pmset -g assertions` lists.
 
 use openrecord_application::ports::keep_awake::{
     AwakeHold, AwakeReason, KeepAwake, KeepAwakeError,
 };
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(windows)]
 mod win32;
 
@@ -25,7 +32,8 @@ mod win32;
 pub struct SystemKeepAwake;
 
 /// What the system is told a hold is for, as the power request's reason
-/// (`powercfg /requests` lists it).
+/// (`powercfg /requests`, `systemd-inhibit --list` and `pmset -g
+/// assertions` list it).
 #[must_use]
 pub fn reason_text(reason: AwakeReason) -> &'static str {
     match reason {
@@ -41,7 +49,16 @@ impl KeepAwake for SystemKeepAwake {
             let request = win32::PowerRequest::system_required(reason_text(reason))?;
             Ok(AwakeHold::new(move || drop(request)))
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
+        {
+            linux::hold(reason_text(reason))
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let assertion = macos::Assertion::system(reason_text(reason))?;
+            Ok(AwakeHold::new(move || drop(assertion)))
+        }
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         {
             let _ = reason;
             Err(KeepAwakeError::Unavailable)
@@ -67,13 +84,13 @@ mod tests {
     /// A hold is a power request of this process only: taking one and
     /// dropping it changes no setting, and it ends with the test at the
     /// latest.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
-    fn a_hold_is_taken_and_released_on_windows() {
+    fn a_hold_is_taken_and_released() {
         let port: &dyn KeepAwake = &SystemKeepAwake;
         let recording = port
             .hold(AwakeReason::Recording)
-            .expect("Windows takes a power request");
+            .expect("the system takes a power request");
         let streaming = port
             .hold(AwakeReason::Streaming)
             .expect("two requests live side by side");
@@ -83,7 +100,7 @@ mod tests {
         drop(port.hold(AwakeReason::Recording).expect("taken again"));
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     #[test]
     fn a_hold_is_unavailable_elsewhere() {
         let port: &dyn KeepAwake = &SystemKeepAwake;
