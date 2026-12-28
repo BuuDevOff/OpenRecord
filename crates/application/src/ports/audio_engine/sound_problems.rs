@@ -26,13 +26,21 @@ pub enum SoundProblem {
     Unreadable,
 }
 
+/// What a decoder says of a sound it does not know: on Windows, then on
+/// the other systems.
+const FORMAT: [&str; 2] = [
+    "Windows has no decoder for the sound of this file.",
+    "This computer has no decoder for the sound of this file.",
+];
+
 impl SoundProblem {
     /// The sentence a decoder refuses a file with for this problem.
     #[must_use]
     pub const fn reason(self) -> &'static str {
         match self {
             Self::NoSound => "This file has no sound.",
-            Self::Format => "Windows has no decoder for the sound of this file.",
+            Self::Format if cfg!(windows) => FORMAT[0],
+            Self::Format => FORMAT[1],
             Self::Missing => "The audio file is missing.",
             Self::Unreadable => "The sound of the file could not be read.",
         }
@@ -43,11 +51,14 @@ impl SoundProblem {
     #[must_use]
     pub fn of_reason(reason: &str) -> Self {
         /// What a decoder says of a container the system does not know.
-        const UNKNOWN_KIND: &str = "Windows cannot read this kind of file.";
-        if reason == UNKNOWN_KIND {
+        const UNKNOWN_KIND: [&str; 2] = [
+            "Windows cannot read this kind of file.",
+            "This computer cannot read this kind of file.",
+        ];
+        if UNKNOWN_KIND.contains(&reason) || FORMAT.contains(&reason) {
             return Self::Format;
         }
-        [Self::NoSound, Self::Format, Self::Missing]
+        [Self::NoSound, Self::Missing]
             .into_iter()
             .find(|problem| problem.reason() == reason)
             .unwrap_or(Self::Unreadable)
@@ -86,10 +97,14 @@ mod tests {
         ] {
             assert_eq!(SoundProblem::of_reason(problem.reason()), problem);
         }
-        assert_eq!(
-            SoundProblem::of_reason("Windows cannot read this kind of file."),
-            SoundProblem::Format
-        );
+        for reason in [
+            "Windows cannot read this kind of file.",
+            "This computer cannot read this kind of file.",
+            FORMAT[0],
+            FORMAT[1],
+        ] {
+            assert_eq!(SoundProblem::of_reason(reason), SoundProblem::Format);
+        }
         assert_eq!(
             SoundProblem::of_reason("The audio file is in use by another program."),
             SoundProblem::Unreadable

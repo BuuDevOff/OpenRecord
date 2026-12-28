@@ -1493,6 +1493,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Windows cannot read this kind of file.",
     ),
     (
+        Key::ServiceThisComputerCannotReadThisKindOf,
+        "This computer cannot read this kind of file.",
+    ),
+    (
         Key::ServiceTheVideoFileCouldNotBe,
         "The video file could not be opened.",
     ),
@@ -1501,8 +1505,16 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Windows has no decoder for this video's format ({name}).",
     ),
     (
+        Key::ServiceThisComputerHasNoDecoderForThis,
+        "This computer has no decoder for this video's format ({name}).",
+    ),
+    (
         Key::ServiceWindowsHasNoDecoderForThisVideo,
         "Windows has no decoder for this video's format.",
+    ),
+    (
+        Key::ServiceThisComputerHasNoDecoderForThisVideo,
+        "This computer has no decoder for this video's format.",
     ),
     (Key::ServiceThisFileHasNoVideo, "This file has no video."),
     (
@@ -1969,6 +1981,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::ServiceWindowsCannotReadWhatThis,
         "Windows cannot read what this address sends.",
+    ),
+    (
+        Key::ServiceThisComputerCannotReadWhatThisAddress,
+        "This computer cannot read what this address sends.",
     ),
     (
         Key::ServiceChooseTheSlideshowImages,
