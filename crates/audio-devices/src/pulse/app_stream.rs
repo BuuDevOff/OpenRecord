@@ -42,7 +42,7 @@ use super::layout::float_spec;
 use super::mix::{Mixer, Track, FRAME_BYTES};
 use super::stream::{fragments, latency_request, lost, read_latency, record_flags, Requests};
 use super::thread::{backend_error, Capture, Context};
-use super::timing::{Reading, MAX_ROUND_TRIP_NS};
+use super::timing::{Observed, Reading, MAX_ROUND_TRIP_NS};
 use super::wake::Wake;
 use super::wire::{self, first_integer, Message};
 use crate::format::default_channel_mask;
@@ -336,7 +336,10 @@ impl ApplicationStream {
                                     APPLICATION_RATE,
                                     (asked_ns, answered_ns),
                                 );
-                                mixer.observe(number, &mut input.track, reading);
+                                let observed = mixer.observe(number, &mut input.track, reading);
+                                if observed == Observed::Doubtful {
+                                    input.requests.hurry();
+                                }
                             }
                         }
                         break;

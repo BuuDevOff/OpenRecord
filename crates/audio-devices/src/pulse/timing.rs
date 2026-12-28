@@ -14,8 +14,9 @@
 //! Each answer gives the time of frame 0. [`Timeline`] averages them, so
 //! the times are regular to a few microseconds and follow the drift of
 //! the device, which the audio engine measures (ADR-0020). An answer far
-//! from the average is left out, and several in a row mean the stream
-//! really moved: it stopped for a while, or lost frames.
+//! from the average is left out: on a busy computer the server answers
+//! with late figures. Only when the answers agree on another time for a
+//! while did the stream really move, because it lost frames.
 //!
 //! Reference: `calc_time` of libpulse (`src/pulse/stream.c`), described
 //! in <https://www.freedesktop.org/software/pulseaudio/doxygen/structpa__timing__info.html>.
@@ -25,8 +26,14 @@ use pulseaudio::protocol::RecordLatency;
 /// Distance from the average beyond which an answer is left out.
 const OUTLIER_NS: f64 = 3_000_000.0;
 
-/// Answers in a row beyond [`OUTLIER_NS`] that mean the stream moved.
-const OUTLIER_STREAK: u32 = 3;
+/// Time during which answers beyond [`OUTLIER_NS`] have to agree, to
+/// [`AGREE_NS`], for the stream to have moved.
+const AGREED_FOR_NS: i64 = 400_000_000;
+const AGREE_NS: f64 = 1_500_000.0;
+
+/// Time after which the stream is said to have moved even if they do not:
+/// it loses frames again and again.
+const LOST_FOR_NS: i64 = 2_000_000_000;
 
 /// Answers averaged evenly before the older ones start to fade.
 const MEMORY: f64 = 12.0;
@@ -67,13 +74,27 @@ impl Reading {
 /// What a reading changed.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Observed {
-    /// It refined the times, or was left out.
+    /// It refined the times.
     Steady,
+    /// It is far from the others and was left out. The next ones tell
+    /// whether the stream moved, so they are worth having soon.
+    Doubtful,
     /// The first times are known.
     Started,
     /// Every frame is this much later than it was said to be: earlier
     /// when negative. The times now follow the reading.
     Moved(f64),
+}
+
+/// Answers in a row that are far from the times known.
+#[derive(Debug, Clone, Copy)]
+struct Doubt {
+    /// When the first came, and the first of those that agree, in
+    /// nanoseconds.
+    since: i64,
+    agreed_since: i64,
+    /// Media time of frame 0 they agree on, in nanoseconds.
+    zero: f64,
 }
 
 /// The time of the frames of one stream.
@@ -83,7 +104,7 @@ pub(super) struct Timeline {
     /// Media time of frame 0 at the nominal rate.
     zero_ns: Option<f64>,
     readings: f64,
-    streak: u32,
+    doubt: Option<Doubt>,
     trust_next: bool,
 }
 
@@ -93,7 +114,7 @@ impl Timeline {
             rate: f64::from(rate.max(1)),
             zero_ns: None,
             readings: 0.0,
-            streak: 0,
+            doubt: None,
             trust_next: false,
         }
     }
@@ -133,14 +154,27 @@ impl Timeline {
         let distance = zero - known;
         let trusted = std::mem::take(&mut self.trust_next);
         if distance.abs() > OUTLIER_NS {
-            self.streak += 1;
-            if trusted || self.streak >= OUTLIER_STREAK {
+            let at_ns = reading.at_ns;
+            let mut doubt = self.doubt.unwrap_or(Doubt {
+                since: at_ns,
+                agreed_since: at_ns,
+                zero,
+            });
+            if (zero - doubt.zero).abs() > AGREE_NS {
+                doubt.agreed_since = at_ns;
+                doubt.zero = zero;
+            }
+            if trusted
+                || at_ns - doubt.agreed_since >= AGREED_FOR_NS
+                || at_ns - doubt.since >= LOST_FOR_NS
+            {
                 self.follow(zero);
                 return Observed::Moved(distance);
             }
-            return Observed::Steady;
+            self.doubt = Some(doubt);
+            return Observed::Doubtful;
         }
-        self.streak = 0;
+        self.doubt = None;
         self.readings = (self.readings + 1.0).min(MEMORY);
         self.zero_ns = Some(known + distance / self.readings);
         Observed::Steady
@@ -149,7 +183,7 @@ impl Timeline {
     fn follow(&mut self, zero: f64) {
         self.zero_ns = Some(zero);
         self.readings = 1.0;
-        self.streak = 0;
+        self.doubt = None;
     }
 }
 
@@ -203,10 +237,10 @@ mod tests {
             });
             assert_eq!(
                 observed,
-                if step == 0 {
-                    Observed::Started
-                } else {
-                    Observed::Steady
+                match step {
+                    0 => Observed::Started,
+                    50 => Observed::Doubtful,
+                    _ => Observed::Steady,
                 }
             );
             frame += 4_800.0;
@@ -249,13 +283,42 @@ mod tests {
         );
         assert!(timeline.is_known());
         assert_eq!(timeline.time_ns(4_800), Some(600_000_000));
-        // Unannounced: three in a row.
-        for _ in 0..2 {
-            assert_eq!(timeline.observe(reading(650, 4_800.0)), Observed::Steady);
+        // Unannounced: once the answers agreed for 400 ms.
+        for step in 0..8_i32 {
+            let late = reading(
+                650 + i64::from(step) * 50,
+                4_800.0 + f64::from(step) * 2_400.0,
+            );
+            assert_eq!(timeline.observe(late), Observed::Doubtful);
         }
-        assert!(matches!(
-            timeline.observe(reading(650, 4_800.0)),
-            Observed::Moved(_)
-        ));
+        assert_eq!(
+            timeline.observe(reading(1_050, 24_000.0)),
+            Observed::Moved(50_000_000.0)
+        );
+    }
+
+    #[test]
+    fn answers_that_do_not_agree_move_nothing_at_first() {
+        let mut timeline = Timeline::new(48_000);
+        let reading = |step: i32, late_ms: i64| Reading {
+            at_ns: (i64::from(step) * 50 + late_ms) * 1_000_000,
+            frame: f64::from(step) * 2_400.0,
+        };
+        timeline.observe(reading(0, 0));
+        // A busy computer: late by 5 to 20 ms, never the same.
+        for step in 1..30 {
+            let late_ms = 5 + i64::from(step * 7 % 16);
+            assert_eq!(timeline.observe(reading(step, late_ms)), Observed::Doubtful);
+        }
+        assert_eq!(timeline.observe(reading(30, 0)), Observed::Steady);
+        assert_eq!(timeline.time_ns(0), Some(0));
+        // Later and later: it loses frames all the time.
+        let moved = (31..80)
+            .find(|&step| {
+                let late_ms = i64::from(step - 30) * 5;
+                matches!(timeline.observe(reading(step, late_ms)), Observed::Moved(_))
+            })
+            .expect("followed in the end");
+        assert!((60..75).contains(&moved), "{moved}");
     }
 }

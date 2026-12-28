@@ -107,6 +107,11 @@ impl Requests {
         *self = Self::new();
     }
 
+    /// Send the next ones at the first pace again.
+    pub(super) fn hurry(&mut self) {
+        self.sent = 0;
+    }
+
     pub(super) fn sent(&mut self, seq: u32, now_ns: i64) {
         self.pending = Some((seq, now_ns));
         self.last_ns = Some(now_ns);
@@ -360,9 +365,13 @@ impl DeviceStream {
                             self.format.sample_rate,
                             (asked_ns, answered_ns),
                         );
-                        if let Observed::Moved(late_ns) = self.timeline.observe(reading) {
-                            self.missed += frames_missed(late_ns, self.format.sample_rate);
-                            self.after_gap = true;
+                        match self.timeline.observe(reading) {
+                            Observed::Started | Observed::Steady => {}
+                            Observed::Doubtful => self.requests.hurry(),
+                            Observed::Moved(late_ns) => {
+                                self.missed += frames_missed(late_ns, self.format.sample_rate);
+                                self.after_gap = true;
+                            }
                         }
                     } else if self.device.is_removed(tag, body) {
                         return Ok(Some(StreamEnd::DeviceLost));

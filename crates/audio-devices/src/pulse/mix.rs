@@ -179,14 +179,19 @@ impl Mixer {
     /// Track `number` learned the time of a frame: place it, or follow
     /// it if it is the reference.
     #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
-    pub(super) fn observe(&mut self, number: usize, track: &mut Track, reading: Reading) {
+    pub(super) fn observe(
+        &mut self,
+        number: usize,
+        track: &mut Track,
+        reading: Reading,
+    ) -> Observed {
         let observed = track.timeline.observe(reading);
         let Some(zero_ns) = track.timeline.zero_ns() else {
-            return;
+            return observed;
         };
         let wanted = (zero_ns - self.zero_ns) / NS_PER_FRAME;
         match track.place {
-            Some(place) if observed == Observed::Steady => {
+            Some(place) if !matches!(observed, Observed::Started | Observed::Moved(_)) => {
                 if self.reference == Some(number) {
                     self.zero_ns = zero_ns - place as f64 * NS_PER_FRAME;
                 } else if (wanted - place as f64).abs() > MISPLACED {
@@ -195,6 +200,7 @@ impl Mixer {
             }
             _ => track.place = Some(wanted.round() as i64),
         }
+        observed
     }
 
     /// The frames that can be mixed at `now_ns`. `tracks` yields the
@@ -367,8 +373,8 @@ mod tests {
             mixer.observe(number, track, reading(0, 0));
         }
         mixer.ready(tracks.iter().enumerate(), 10 * MS);
-        // The clocks drift apart, 0.4 ms at a time.
-        for step in 1..200_i32 {
+        // The clocks drift apart, 0.02 ms at a time.
+        for step in 1..1_500_i32 {
             let at_ns = i64::from(step) * 10 * MS;
             let frame = f64::from(step) * 480.0;
             mixer.observe(0, &mut tracks[0], Reading { at_ns, frame });
@@ -376,7 +382,7 @@ mod tests {
                 1,
                 &mut tracks[1],
                 Reading {
-                    at_ns: at_ns + i64::from(step) * 400_000,
+                    at_ns: at_ns + i64::from(step) * 20_000,
                     frame,
                 },
             );
