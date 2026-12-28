@@ -108,6 +108,7 @@ rustix = { version = "1", default-features = false, features = [
 # The displays, the compositor and the state of a window on X11: the
 # protocol in Rust, without libxcb.
 x11rb = { version = "0.13", default-features = false, features = [
+    "dpms",
     "randr",
     "xkb",
 ] }
@@ -191,8 +192,11 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
     "CGColorSpace",
     "CGContext",
     "CGDirectDisplay",
+    "CGDisplayConfiguration",
     "CGError",
     "CGImage",
+    "CGSession",
+    "libc",
 ] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "std",

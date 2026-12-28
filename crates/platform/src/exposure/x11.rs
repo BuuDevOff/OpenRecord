@@ -6,7 +6,9 @@
 //! Sources: `VisibilityNotify` and `GetWindowAttributes`,
 //! <https://www.x.org/releases/current/doc/xproto/x11protocol.html>;
 //! `_NET_WM_STATE_HIDDEN`,
-//! <https://specifications.freedesktop.org/wm-spec/latest/ar01s05.html>.
+//! <https://specifications.freedesktop.org/wm-spec/latest/ar01s05.html>;
+//! the DPMS extension, whose version 1.2 (X.Org 21.1) tells its changes,
+//! <https://gitlab.freedesktop.org/xorg/proto/xorgproto/-/blob/master/dpmsproto.txt>.
 
 use std::collections::hash_map::{Entry, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
@@ -17,8 +19,9 @@ use openrecord_application::ports::exposure::{
 };
 use rustix::event::{poll, PollFd, PollFlags, Timespec};
 use tracing::{debug, warn};
-use x11rb::connection::Connection as _;
+use x11rb::connection::{Connection as _, RequestConnection as _};
 use x11rb::errors::{ConnectionError, ReplyError, ReplyOrIdError};
+use x11rb::protocol::dpms::{self, ConnectionExt as _, DPMSMode};
 use x11rb::protocol::randr::{ConnectionExt as _, NotifyMask};
 use x11rb::protocol::xproto::{
     Atom, AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConnectionExt as _,
@@ -28,6 +31,7 @@ use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
 
 use super::schedule::{Schedule, Step};
+use super::session::Session;
 use crate::x11::{self, Monitor};
 
 /// The names this module uses.
@@ -91,6 +95,8 @@ enum Worker {
 struct Inner {
     watches: Vec<Arc<WatchedRegion>>,
     worker: Worker,
+    /// Whether a change of the session wakes the thread.
+    follows_session: bool,
 }
 
 /// What the tracker and its thread share.
@@ -122,11 +128,27 @@ impl Tracker {
             shared: Arc::new(Shared(Mutex::new(Inner {
                 watches: Vec::new(),
                 worker: Worker::Stopped,
+                follows_session: false,
             }))),
         }
     }
 
     pub(super) fn watch(&self, window: NativeWindow, region: ClientRect) -> ExposureWatch {
+        let session = Session::of_this_desktop();
+        if window == NativeWindow::UNNAMED {
+            return session.watch(window, region);
+        }
+        let follows = std::mem::replace(&mut self.shared.lock().follows_session, true);
+        if !follows {
+            let shared = Arc::downgrade(&self.shared);
+            session.listen(move |_| {
+                let shared = shared.upgrade();
+                if let Some(shared) = &shared {
+                    shared.wake();
+                }
+                shared.is_some()
+            });
+        }
         let shared: Weak<Shared> = Arc::downgrade(&self.shared);
         let (watch, region) = ExposureWatch::new(window, region, Exposure::Visible, move || {
             if let Some(shared) = shared.upgrade() {
@@ -263,6 +285,8 @@ struct Desktop {
     root: Window,
     atoms: Atoms,
     monitors: Vec<Monitor>,
+    /// The server turned the displays off, or dimmed them to save power.
+    asleep: bool,
     /// The windows followed, and whether nothing of each shows. The server
     /// tells changes only: a window is taken as showing until then.
     followed: HashMap<Window, bool>,
@@ -281,6 +305,7 @@ impl Desktop {
                 root,
                 atoms,
                 monitors,
+                asleep: false,
                 followed: HashMap::new(),
             })
         };
@@ -301,6 +326,11 @@ impl Desktop {
         )?;
         self.connection
             .randr_select_input(self.root, NotifyMask::SCREEN_CHANGE)?;
+        match self.follow_power() {
+            // Refused: the displays count as on.
+            Err(ReplyError::X11Error(error)) => debug!(?error, "no display power to follow"),
+            followed => followed?,
+        }
         shared.lock().worker = Worker::Running(doorbell);
         let mut schedule = Schedule::default();
         loop {
@@ -327,6 +357,31 @@ impl Desktop {
                 }
             }
         }
+    }
+
+    /// Ask to be told when the displays are turned off and on. An older
+    /// server tells nothing: its displays then count as on.
+    fn follow_power(&mut self) -> Result<(), ReplyError> {
+        let extension = self
+            .connection
+            .extension_information(dpms::X11_EXTENSION_NAME)?;
+        if extension.is_none() {
+            return Ok(());
+        }
+        let version = self.connection.dpms_get_version(1, 2)?.reply()?;
+        if (version.server_major_version, version.server_minor_version) < (1, 2) {
+            return Ok(());
+        }
+        self.connection
+            .dpms_select_input(dpms::EventMask::INFO_NOTIFY)?;
+        self.asleep = self.power()?;
+        Ok(())
+    }
+
+    /// Whether the displays are off now.
+    fn power(&self) -> Result<bool, ReplyError> {
+        let now = self.connection.dpms_info()?.reply()?;
+        Ok(now.state && now.power_level != DPMSMode::ON)
     }
 
     /// Wait for the server to send something, at most `timeout`.
@@ -422,12 +477,31 @@ impl Desktop {
                     self.monitors = monitors;
                 }
             }
+            Event::DpmsInfoNotify(event) => {
+                self.asleep = event.state && event.power_level != DPMSMode::ON;
+            }
             _ => {}
         }
     }
 
-    fn check(&self, watches: &[Arc<WatchedRegion>]) -> Result<(), ReplyError> {
+    fn check(&mut self, watches: &[Arc<WatchedRegion>]) -> Result<(), ReplyError> {
+        if self.asleep {
+            // Asked again, as every answer that stops a preview is.
+            self.asleep = match self.power() {
+                Err(ReplyError::X11Error(_)) => false,
+                asleep => asleep?,
+            };
+        }
+        let away = Session::of_this_desktop()
+            .away()
+            .or(self.asleep.then_some(Exposure::DisplayOff));
         for watch in watches {
+            if let Some(away) = away {
+                if watch.publish(away) {
+                    debug!(exposure = ?away, "region exposure changed");
+                }
+                continue;
+            }
             let Some(window) = window_of(watch) else {
                 watch.publish(Exposure::Unknown);
                 continue;

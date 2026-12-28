@@ -38,12 +38,17 @@
 //! which a compositor silences: the window then counts as visible), and
 //! the region off screen when it is on no monitor. On macOS the window
 //! server tells whether anything of the window shows (`occlusionState`).
-//! Neither tells a display turned off or a locked session. Both tell the
-//! refresh rate of the display that holds most of the window.
+//! Both tell the refresh rate of the display that holds most of the window.
+//!
+//! A locked session and a display turned off (ADR-0409) are told on Linux
+//! by logind and the desktop's screen saver, on X11 and Wayland, and by the
+//! X server's DPMS; on macOS by the window server's session and by the
+//! workspace's notices.
 //!
 //! When unsure, the answer is "visible". Wayland tells a program nothing of
-//! where its window is or what covers it: the answer there is
-//! [`Exposure::Unknown`], and callers rely on GPUI's own visibility.
+//! where its window is or what covers it: while the session is neither
+//! locked nor blanked the answer there is [`Exposure::Unknown`], and
+//! callers rely on GPUI's own visibility.
 //!
 //! The rectangle arithmetic ([`region`]), the decisions ([`occlusion`]) and
 //! the schedule ([`schedule`]) are pure and tested on every platform.
@@ -56,6 +61,8 @@ mod occlusion;
 mod region;
 #[cfg(any(windows, target_os = "linux", test))]
 mod schedule;
+#[cfg(target_os = "linux")]
+mod session;
 #[cfg(windows)]
 mod windows;
 #[cfg(target_os = "linux")]

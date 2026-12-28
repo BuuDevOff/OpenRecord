@@ -63,6 +63,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Fixed
 
+- On Linux, the preview stops while the session is locked or the screen saver
+  covers the screen.
 - A screenshot has the size of the PC canvas, 1920 x 1080, instead of the size
   the preview has in the window.
 - The search of the Settings finds the saved clips, the video encoder, your

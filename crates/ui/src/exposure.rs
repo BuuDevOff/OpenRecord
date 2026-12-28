@@ -245,7 +245,7 @@ fn test_window(_cx: &gpui::App) -> Option<NativeWindow> {
 
 /// The native handle of `window`, for the trackers that use one: the
 /// `HWND` on Windows, the window's number on X11, its `NSView` on macOS.
-/// `None` on Wayland, where the tracker cannot tell anyway.
+/// Wayland names none: the tracker still tells a locked session there.
 fn native_window(window: &Window) -> Option<NativeWindow> {
     // `Window` has an inherent `window_handle` too: call the trait's.
     let handle = HasWindowHandle::window_handle(window).ok()?;
@@ -254,6 +254,7 @@ fn native_window(window: &Window) -> Option<NativeWindow> {
         RawWindowHandle::Xcb(handle) => isize::try_from(handle.window.get())
             .ok()
             .map(NativeWindow::from_raw),
+        RawWindowHandle::Wayland(_) => Some(NativeWindow::UNNAMED),
         RawWindowHandle::AppKit(handle) => {
             Some(NativeWindow::from_raw(handle.ns_view.as_ptr() as isize))
         }

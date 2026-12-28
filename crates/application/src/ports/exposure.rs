@@ -38,11 +38,16 @@ pub use openrecord_media_core::FrameRate;
 
 /// A native top-level window, opaque to the application layer: the `HWND`
 /// on Windows, the window's number on X11, the address of the `NSView` it
-/// draws in on macOS.
+/// draws in on macOS, and nothing on Wayland
+/// ([`UNNAMED`](Self::UNNAMED)).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NativeWindow(isize);
 
 impl NativeWindow {
+    /// A window its desktop gives no name, as on Wayland: a tracker can
+    /// only tell what holds for the whole session.
+    pub const UNNAMED: Self = Self(0);
+
     /// The window the platform names `raw`.
     #[must_use]
     pub const fn from_raw(raw: isize) -> Self {

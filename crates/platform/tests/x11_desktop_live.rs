@@ -16,6 +16,7 @@ use openrecord_application::ports::exposure::{
 use openrecord_application::ports::system_capabilities::{Availability, PlatformCapabilities};
 use openrecord_platform::{Computer, SystemExposureTracker, SystemPlatformCapabilities};
 use x11rb::connection::Connection as _;
+use x11rb::protocol::dpms::{ConnectionExt as _, DPMSMode};
 use x11rb::protocol::xproto::{
     ClientMessageEvent, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, EventMask,
     StackMode, Window, WindowClass,
@@ -181,6 +182,26 @@ fn a_window_is_followed_as_it_is_covered_minimised_moved_and_closed_live() {
     desktop.connection.unmap_window(again).unwrap();
     desktop.connection.sync();
     expect(&watch, Exposure::Hidden, "not shown");
+}
+
+#[test]
+#[ignore = "turns the displays of an X11 desktop off, with DPMS 1.2"]
+fn displays_turned_off_and_on_are_told_live() {
+    let desktop = Desktop::open();
+    let window = desktop.window([100, 100], [400, 300], true);
+    let tracker = SystemExposureTracker::new();
+    let watch = tracker.watch(native(window), REGION);
+    std::thread::sleep(Duration::from_millis(300));
+    expect(&watch, Exposure::Visible, "shown");
+    desktop.connection.dpms_enable().unwrap();
+    for level in [DPMSMode::OFF, DPMSMode::STANDBY] {
+        desktop.connection.dpms_force_level(level).unwrap();
+        desktop.connection.sync();
+        expect(&watch, Exposure::DisplayOff, "displays off");
+        desktop.connection.dpms_force_level(DPMSMode::ON).unwrap();
+        desktop.connection.sync();
+        expect(&watch, Exposure::Visible, "displays on");
+    }
 }
 
 #[test]

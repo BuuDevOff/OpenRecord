@@ -317,6 +317,7 @@ supersede an earlier one; we never edit history.
 | [0406](0406-vertical-version-of-a-video.md) | A vertical version of a video | Proposed |
 | [0407](0407-nvdec-on-linux.md) | H.264 and HEVC files decoded by NVIDIA cards on Linux | Proposed |
 | [0408](0408-screenshots-at-the-size-of-the-canvas.md) | Screenshots at the size of the canvas | Proposed |
+| [0409](0409-locked-sessions-and-displays-off-on-linux-and-macos.md) | Locked sessions and displays off on Linux and macOS | Proposed |
 
 ## Writing a new ADR
 
