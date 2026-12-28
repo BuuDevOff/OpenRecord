@@ -382,7 +382,11 @@ fn a_mix_that_fails_is_drawn_as_a_cut() {
     }
     opened.session.stop().unwrap();
     let delivered: Vec<_> = opened.frames.try_iter().collect();
-    assert!(delivered.iter().any(|frame| frame.capture_pts == ms(300)));
+    // Stamped with its slot, begun a little before.
+    assert!(delivered.iter().any(|frame| {
+        let at = frame.capture_pts.as_nanos().unwrap();
+        (250_000_001..=300_000_000).contains(&at)
+    }));
 }
 
 /// Identifiers are per collection (ADR-0129): a switch made while a fade

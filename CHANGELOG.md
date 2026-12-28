@@ -11,6 +11,12 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ## [Unreleased]
 
+### Fixed
+
+- Recordings and streams keep pictures that were composed and then replaced by
+  the next one when the computer was a little late, which made a video less
+  smooth, above all at 60 pictures a second or more (ADR-0418).
+
 ## [0.9.0-alpha.4] - 2026-12-28
 
 The fourth alpha, and the first one that captures, records and plays on Linux

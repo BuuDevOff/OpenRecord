@@ -39,6 +39,12 @@ pub(crate) fn reasons(inputs: &Inputs, skipped: &[(SourceId, layers::Skipped)]) 
     not_drawn
 }
 
+/// How late a wait on a channel may end: a period of the system's timer,
+/// 15.6 ms on Windows unless a program asks for a finer one. That is longer
+/// than a frame at 120 a second, so the end of a wait is slept instead,
+/// which Windows times precisely.
+pub(crate) const LATE_WAKE: Duration = Duration::from_millis(16);
+
 /// Time between two frames at `rate`; 30 fps for an invalid rate.
 pub(crate) fn frame_interval(rate: FrameRate) -> Duration {
     if rate.is_valid() {

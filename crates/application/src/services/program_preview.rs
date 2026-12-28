@@ -79,7 +79,7 @@ use crate::services::scene::SceneService;
 use crate::services::scene_sources::inputs::alert_widget::AlertPorts;
 use crate::services::scene_sources::inputs::chat_widget::{system_wall_clock, ChatPorts};
 use crate::services::scene_sources::inputs::{InputPorts, Inputs};
-use crate::services::scene_sources::{frame_interval, reasons};
+use crate::services::scene_sources::{frame_interval, reasons, LATE_WAKE};
 use crate::services::source_status::SourceReconnects;
 use crate::services::studio::{CollectionOnAir, ProgramTrack, StudioService};
 use crate::services::video_devices::VideoDeviceFeeds;
@@ -162,12 +162,6 @@ struct Worker {
     stop: Sender<()>,
     thread: JoinHandle<()>,
 }
-
-/// How late a wait on a channel may end: a period of the system's timer,
-/// 15.6 ms on Windows unless a program asks for a finer one. That is longer
-/// than a frame at 120 a second, so the end of a wait is slept instead,
-/// which Windows times precisely.
-const LATE_WAKE: Duration = Duration::from_millis(16);
 
 /// Longest a picture at the size of the canvas is waited for before the
 /// newest frame is given instead.

@@ -8,7 +8,7 @@
 //! lays the active scene out as the preview does (ADR-0028: the same
 //! render list, layers and inputs, from [`super::scene_sources`]),
 //! composes it with a [`SceneComposer`] and delivers the frame stamped
-//! with the media clock. A still scene therefore gives one frame per slot
+//! with the time of its slot on the media clock (ADR-0418). A still scene therefore gives one frame per slot
 //! and the program needs no repeats. The first frame waits, up to
 //! [`FIRST_FRAME_WAIT`], until every source of the scene has a frame or
 //! is known not to be drawn, so a recording does not open on a picture
@@ -110,6 +110,7 @@ use crate::services::alerts::AlertService;
 use crate::services::browser_pages::BrowserPages;
 use crate::services::chat::ChatService;
 use crate::services::game_picture::{GamePicture, GAME_FRAME};
+use crate::services::recording::DEFAULT_REPEAT_AFTER;
 use crate::services::scene::sounds::{SoundBoard, SoundRank};
 use crate::services::scene::SceneService;
 use crate::services::scene_sources::inputs::alert_widget::AlertPorts;
@@ -117,7 +118,7 @@ use crate::services::scene_sources::inputs::chat_widget::{system_wall_clock, Cha
 use crate::services::scene_sources::inputs::{InputPorts, Inputs};
 use crate::services::scene_sources::layers::Skipped;
 use crate::services::scene_sources::stage::Layout;
-use crate::services::scene_sources::{frame_interval, reasons};
+use crate::services::scene_sources::{frame_interval, reasons, LATE_WAKE};
 use crate::services::studio::CollectionOnAir;
 
 use self::game::GameView;
@@ -720,7 +721,17 @@ impl Runner {
             let began = Instant::now();
             inputs.poll();
             masks.poll();
+            // The grid begins with the first frame, and is taken up again
+            // after a stop too long to catch up.
+            let at = Instant::now();
+            slot = if holding.is_some() {
+                at
+            } else {
+                slot_begun(slot, at, interval)
+            };
+            // Transitions follow the clock; the picture has its slot's time.
             let pts = self.clock.now();
+            let slot_pts = stamp(pts, at.saturating_duration_since(slot));
             let (showing, collection) =
                 if let (Some(program), Some(track)) = (&self.program, track.as_mut()) {
                     program.on_air(track, pts, self.composer.mixes())
@@ -748,7 +759,6 @@ impl Runner {
                     // drawn from the first frame on.
                     (laid, _) = self.lay_out(&mut inputs, &mut masks, false, shown);
                 }
-                slot = Instant::now();
             }
             // Drawn over nothing of the scene, its transition included.
             let size = Size::new(self.config.canvas.width, self.config.canvas.height);
@@ -762,9 +772,9 @@ impl Runner {
                 Ok(frame) => {
                     failed = false;
                     let captured = CapturedVideoFrame {
-                        frame,
+                        frame: frame.with_pts(slot_pts),
                         source,
-                        capture_pts: pts,
+                        capture_pts: slot_pts,
                         dropped_since_last,
                     };
                     match self.frames.try_send(captured) {
@@ -790,9 +800,8 @@ impl Runner {
                 }
             }
             slot = next_slot(slot, Instant::now(), interval);
-            crossbeam_channel::select! {
-                recv(stop) -> _ => break,
-                default(slot.saturating_duration_since(Instant::now())) => {}
+            if !wait_until(slot, stop) {
+                break;
             }
         }
         inputs.close_all();
@@ -1002,10 +1011,47 @@ fn next_slot(slot: Instant, now: Instant, interval: Duration) -> Instant {
     if late < interval {
         return next;
     }
-    // The last slot begun, still on the grid.
-    let into_slot = late.as_nanos() % interval.as_nanos().max(1);
+    last_begun(next, now, interval)
+}
+
+/// The slot of a round for the one at `slot` that begins at `now`: the same
+/// one, unless it begins so late that its picture would only be repeated.
+fn slot_begun(slot: Instant, now: Instant, interval: Duration) -> Instant {
+    if now.saturating_duration_since(slot) < interval.max(DEFAULT_REPEAT_AFTER) {
+        slot
+    } else {
+        last_begun(slot, now, interval)
+    }
+}
+
+/// The last slot begun at `now`, on the grid of `slot`.
+fn last_begun(slot: Instant, now: Instant, interval: Duration) -> Instant {
+    let into_slot = now.saturating_duration_since(slot).as_nanos() % interval.as_nanos().max(1);
     let into_slot = Duration::from_nanos(u64::try_from(into_slot).unwrap_or(0));
     now.checked_sub(into_slot).unwrap_or(now)
+}
+
+/// The time of the slot of a round that begins `late` after it, at `now`.
+/// Stamped with `now`, two rounds close together would give one slot two
+/// pictures, one of them dropped, and leave the next slot without any
+/// (ADR-0418).
+fn stamp(now: Timestamp, late: Duration) -> Timestamp {
+    now.as_nanos().map_or(now, |nanos| {
+        let late = i64::try_from(late.as_nanos()).unwrap_or(i64::MAX);
+        Timestamp::from_nanos(nanos.saturating_sub(late))
+    })
+}
+
+/// Wait until `slot`; `false` once told to stop. The end of the wait is
+/// slept, as a wait on a channel may end [`LATE_WAKE`] late.
+fn wait_until(slot: Instant, stop: &Receiver<()>) -> bool {
+    let left = slot.saturating_duration_since(Instant::now());
+    crossbeam_channel::select! {
+        recv(stop) -> _ => return false,
+        default(left.saturating_sub(LATE_WAKE)) => {}
+    }
+    std::thread::sleep(slot.saturating_duration_since(Instant::now()));
+    true
 }
 
 /// Time from `captured` to `now` on the media clock; `None` when either

@@ -326,6 +326,7 @@ supersede an earlier one; we never edit history.
 | [0415](0415-the-virtual-camera-stays-listed-while-open-record-is-closed.md) | The virtual camera stays listed while Open Record is closed | Proposed |
 | [0416](0416-studio-mode-controls-in-the-preview.md) | Studio mode controls stand in the preview, not above it | Proposed |
 | [0417](0417-only-errors-are-reported.md) | Only errors are reported, never warnings | Proposed |
+| [0418](0418-a-composed-picture-has-the-time-of-its-slot.md) | A composed picture has the time of its slot | Proposed |
 
 ## Writing a new ADR
 

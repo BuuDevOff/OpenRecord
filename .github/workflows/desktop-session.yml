@@ -16,6 +16,7 @@ on:
       - crates/platform/tests/exposure_live.rs
       - crates/capture/src/windows/**
       - crates/capture/tests/window_affinity.rs
+      - crates/application/src/services/program_canvas*
   workflow_dispatch: {}
 
 permissions:
@@ -50,6 +51,12 @@ jobs:
           cargo test --locked -p openrecord-capture --test window_affinity --
           --ignored --exact --nocapture
           a_protected_window_is_not_seen_in_the_capture_of_its_display
+
+      - name: How steady the canvas is, and how late Windows ends a wait
+        if: ${{ !cancelled() }}
+        run: >-
+          cargo test --locked -p openrecord-application --lib --
+          --ignored --nocapture how_steady_the_canvas_is
 
       - name: A window raised in Z order alone
         if: ${{ !cancelled() }}

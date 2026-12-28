@@ -321,6 +321,118 @@ fn a_source_smaller_than_its_crop_stays_open() {
     assert_eq!(text.0.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
+/// What the pacer does in ten seconds, on a clock the test moves, of rounds
+/// that take `round` and whose waits end on the next tick of a timer of
+/// `timer`: new pictures shown, pictures dropped, repeats.
+fn placed_with_a_coarse_timer(fps: u32, round: Duration, timer: Duration) -> (u64, u64, u64) {
+    use crate::services::canvas_loop::{CanvasPacer, PacingConfig, PacingMode};
+
+    let rate = FrameRate { num: fps, den: 1 };
+    let interval = frame_interval(rate);
+    let mut pacer = CanvasPacer::new(PacingConfig {
+        rate,
+        repeat_after: Some(Duration::from_millis(50)),
+        mode: PacingMode::OnArrival,
+    });
+    let mut out = Vec::new();
+    let start = Instant::now();
+    let (mut slot, mut now) = (start, start);
+    while now < start + Duration::from_secs(10) {
+        let at = i64::try_from((now - start).as_nanos()).unwrap();
+        slot = slot_begun(slot, now, interval);
+        let pts = stamp(Timestamp::from_nanos(at), now - slot);
+        let mut frame = display_frame(0);
+        frame.frame = frame.frame.with_pts(pts);
+        pacer.on_frame(frame, &mut out);
+        now += round;
+        slot = next_slot(slot, now, interval);
+        if now < slot {
+            let ticks = (slot - start).as_nanos().div_ceil(timer.as_nanos());
+            now = start + timer * u32::try_from(ticks).unwrap();
+        }
+    }
+    let stats = pacer.stats();
+    (
+        stats.frames_presented,
+        stats.frames_superseded + stats.frames_late,
+        stats.repeats,
+    )
+}
+
+/// Windows ends a wait on its timer, every 15.6 ms unless a program asks
+/// for better: the rounds begin late and by turns close together, and each
+/// still gives the picture of its own slot.
+#[test]
+fn rounds_that_begin_late_keep_a_picture_for_every_slot() {
+    let timer = Duration::from_micros(15_625);
+    for (fps, round) in [(30, 250), (60, 250), (60, 12_000), (120, 250)] {
+        let (new, dropped, repeats) =
+            placed_with_a_coarse_timer(fps, Duration::from_micros(round), timer);
+        println!("{fps} fps, {round} us: {new} new, {dropped} dropped, {repeats} repeats");
+        assert!(new >= u64::from(fps) * 10 - 4, "{fps} fps: {new} new");
+        assert_eq!((dropped, repeats), (0, 0), "{fps} fps, {round} us");
+    }
+}
+
+/// How the pacer places what the canvas composes for `watched` at `fps`: the
+/// pictures a second, and those of them the pacer replaced or repeated.
+fn placed_at(fps: u32, watched: Duration) -> (u64, u64, u64) {
+    use crate::services::canvas_loop::{CanvasPacer, PacingConfig, PacingMode};
+
+    let f = fixture();
+    let rate = FrameRate { num: fps, den: 1 };
+    let mut opened = open(&f, rate, 4096);
+    let mut pacer = CanvasPacer::new(PacingConfig {
+        rate,
+        repeat_after: Some(Duration::from_millis(50)),
+        mode: PacingMode::OnArrival,
+    });
+    opened.session.start().unwrap();
+    std::thread::sleep(watched);
+    opened.session.stop().unwrap();
+    let mut out = Vec::new();
+    for frame in opened.frames.try_iter() {
+        pacer.on_frame(frame, &mut out);
+    }
+    let stats = pacer.stats();
+    (
+        stats.frames_in * 1_000 / u64::try_from(watched.as_millis()).unwrap(),
+        stats.frames_superseded + stats.frames_late,
+        stats.repeats,
+    )
+}
+
+/// Measured, not checked: a loaded machine misses slots.
+#[test]
+#[ignore = "prints how steady the canvas is on this computer"]
+fn how_steady_the_canvas_is() {
+    // How late the system ends a wait on a channel here, and a sleep.
+    let (_open, never) = crossbeam_channel::bounded::<()>(1);
+    let on_a_channel = |left| assert!(never.recv_timeout(left).is_err());
+    for (name, wait) in [
+        ("channel", &on_a_channel as &dyn Fn(Duration)),
+        ("sleep", &std::thread::sleep),
+    ] {
+        let wanted = Duration::from_millis(5);
+        let mut late: Vec<Duration> = (0..200)
+            .map(|_| {
+                let began = Instant::now();
+                wait(wanted);
+                began.elapsed().saturating_sub(wanted)
+            })
+            .collect();
+        late.sort_unstable();
+        println!(
+            "5 ms on a {name}: {:?} late, {:?} at p95",
+            late[100], late[190]
+        );
+    }
+    for fps in [30, 60, 120, 180, 240] {
+        let (a_second, replaced, repeated) = placed_at(fps, Duration::from_secs(4));
+        println!("{fps} fps: {a_second} a second, {replaced} replaced, {repeated} repeated in 4 s");
+    }
+}
+
 /// The new pictures the pacer presents in the first second of a 60 fps
 /// canvas showing a 30 fps camera, on a clock the test moves: a frame
 /// takes `filtered` when the camera has a new picture, 2 ms otherwise.
@@ -375,6 +487,20 @@ fn slots_missed_whole_are_skipped_and_the_grid_is_kept() {
     // Late by more: the last slot begun, none of those before it.
     assert_eq!(after(20), ms(20));
     assert_eq!(after(57), ms(50));
+}
+
+#[test]
+fn a_round_that_begins_late_is_stamped_with_its_slot() {
+    let slot = Instant::now();
+    let ms = Duration::from_millis;
+    let begun = |late, interval| slot_begun(slot, slot + ms(late), ms(interval)) - slot;
+    assert_eq!(begun(0, 10), ms(0));
+    assert_eq!(begun(49, 10), ms(0));
+    // Repeated by then, as after the computer slept: the last slot begun.
+    assert_eq!(begun(57, 10), ms(50));
+    assert_eq!(begun(57, 100), ms(0));
+    let now = Timestamp::from_nanos(20_000_000);
+    assert_eq!(stamp(now, ms(15)).as_nanos().unwrap(), 5_000_000);
 }
 
 #[test]

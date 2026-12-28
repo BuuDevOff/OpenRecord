@@ -95,13 +95,15 @@ fn max_difference(a: &[u8], b: &[u8]) -> u8 {
         .unwrap_or(0)
 }
 
-/// Wait up to 30 seconds for a frame stamped `pts`.
+/// Wait up to 30 seconds for a frame composed at `pts`: stamped with its
+/// slot, which began less than 50 ms before (ADR-0418).
 fn frame_at(frames: &VideoFrameReceiver, pts: Timestamp) -> Vec<u8> {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
         let frame = frames.recv_timeout(left).expect("a frame stamped in time");
-        if frame.capture_pts == pts {
+        let early = pts.as_nanos().unwrap() - frame.capture_pts.as_nanos().unwrap();
+        if (0..50_000_000).contains(&early) {
             return bytes(&frame.frame);
         }
     }
