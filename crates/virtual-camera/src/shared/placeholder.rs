@@ -161,27 +161,27 @@ pub fn fill(format: &MediaFormat, out: &mut [u8]) -> bool {
     let (cb, cr) = (half(chroma), half(chroma.get(1..).unwrap_or_default()));
     match format.fourcc {
         Fourcc::Nv12 => {
-            let (plane, pairs) = out.split_at_mut(len.saturating_sub(len.saturating_div(3)));
-            plane.fill(BACKGROUND_LUMA);
-            for (y, row) in plane.chunks_mut(stride).enumerate() {
+            let (brightness, colors) = out.split_at_mut(len.saturating_sub(len.saturating_div(3)));
+            brightness.fill(BACKGROUND_LUMA);
+            for (y, row) in brightness.chunks_mut(stride).enumerate() {
                 place.draw(luma, row, y, &grid(1, 1, 0, 1));
             }
-            for pair in pairs.chunks_exact_mut(2) {
-                pair.copy_from_slice(&[BACKGROUND_CB, BACKGROUND_CR]);
+            for pair in colors.as_chunks_mut::<2>().0 {
+                *pair = [BACKGROUND_CB, BACKGROUND_CR];
             }
-            for (y, row) in pairs.chunks_mut(stride).enumerate() {
+            for (y, row) in colors.chunks_mut(stride).enumerate() {
                 place.draw(cb, row, y, &grid(2, 2, 0, 2));
                 place.draw(cr, row, y, &grid(2, 2, 1, 2));
             }
         }
         Fourcc::Yuy2 => {
-            for pixels in out.chunks_exact_mut(4) {
-                pixels.copy_from_slice(&[
+            for pixels in out.as_chunks_mut::<4>().0 {
+                *pixels = [
                     BACKGROUND_LUMA,
                     BACKGROUND_CB,
                     BACKGROUND_LUMA,
                     BACKGROUND_CR,
-                ]);
+                ];
             }
             for (y, row) in out.chunks_mut(stride).enumerate() {
                 place.draw(luma, row, y, &grid(1, 1, 0, 2));
