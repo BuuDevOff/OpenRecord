@@ -54,6 +54,17 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-28 — A protected window in the capture of its display
+
+- **0.9.0-alpha.4 is published** (commit abac00d9): Windows, Linux and macOS
+  files, their sums and their attestations checked after downloading them.
+- **TASK.md 4.9:** a test puts a white window over a grey one on a display and
+  captures the whole display, with Windows.Graphics.Capture and with desktop
+  duplication. Without protection the window is white in the capture; with
+  `WDA_MONITOR` it is black; with `WDA_EXCLUDEFROMCAPTURE` the grey one behind is
+  seen in its place. Run 52385520312 of `desktop-session`, on GitHub's Windows.
+- **Not done:** a video under DRM. It needs an account of a service that uses it.
+
 ### 2026-12-28 — 0.9.0-alpha.4, and what counts as an error once more
 
 - **The level follows the cause.** The lines raised to `ERROR` in the entry
