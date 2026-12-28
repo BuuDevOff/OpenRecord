@@ -621,7 +621,18 @@ impl std::io::Write for Captured {
 
 /// What this thread logs while `run` runs, in the format of the app's
 /// own log.
+///
+/// Every other thread logs too, to nowhere. `tracing` keeps for a line
+/// whether anyone wants it, and the first thread to reach the line answers:
+/// a test without a log beside this one would answer no for both.
 fn logged<T>(run: impl FnOnce() -> T) -> (T, String) {
+    static NOWHERE: std::sync::Once = std::sync::Once::new();
+    NOWHERE.call_once(|| {
+        let nowhere = tracing_subscriber::fmt()
+            .with_writer(std::io::sink)
+            .finish();
+        tracing::subscriber::set_global_default(nowhere).expect("no other log for every thread");
+    });
     let captured = Captured::default();
     let writer = captured.clone();
     let subscriber = tracing_subscriber::fmt()
