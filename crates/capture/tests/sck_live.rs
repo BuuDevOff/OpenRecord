@@ -4,6 +4,7 @@
 //! Recording permission for the program that starts them. Run them with:
 //!
 //! ```text
+//! cargo build -p openrecord-capture --example mac_window
 //! cargo test -p openrecord-capture --test sck_live -- --ignored --nocapture --test-threads 1
 //! ```
 //!
@@ -124,14 +125,18 @@ struct TestWindow {
 
 impl TestWindow {
     fn open() -> Self {
-        // target/<profile>/deps/<this test>, beside target/<profile>/examples.
+        // In target/<profile>/examples, somewhere above this test program.
         let here = std::env::current_exe().unwrap();
-        let program = here.ancestors().nth(2).unwrap().join("examples/mac_window");
+        let program = here
+            .ancestors()
+            .map(|folder| folder.join("examples/mac_window"))
+            .find(|program| program.is_file())
+            .expect("cargo build -p openrecord-capture --example mac_window");
         let mut process = Command::new(program)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
-            .expect("cargo builds the example with the tests");
+            .expect("the test window starts");
         let orders = process.stdin.take().unwrap();
         let mut line = String::new();
         BufReader::new(process.stdout.take().unwrap())

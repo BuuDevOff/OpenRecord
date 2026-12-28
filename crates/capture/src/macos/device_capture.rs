@@ -18,8 +18,8 @@ use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, AnyThread, DefinedClass};
 use objc2_av_foundation::{
-    AVCaptureConnection, AVCaptureDevice, AVCaptureDeviceInput, AVCaptureOutput, AVCaptureSession,
-    AVCaptureVideoDataOutput, AVCaptureVideoDataOutputSampleBufferDelegate,
+    AVCaptureConnection, AVCaptureDevice, AVCaptureDeviceInput, AVCaptureInput, AVCaptureOutput,
+    AVCaptureSession, AVCaptureVideoDataOutput, AVCaptureVideoDataOutputSampleBufferDelegate,
 };
 use objc2_core_media::CMSampleBuffer;
 use objc2_core_video::{
@@ -37,7 +37,7 @@ use openrecord_application::ports::video_devices::{
 use openrecord_media_core::{Timestamp, VideoFrame};
 use tracing::warn;
 
-use super::video_devices::{device_error, find, offered, Offered, BACKEND};
+use super::video_devices::{device_error, find, offered, BACKEND};
 use super::{permissions, pixels};
 
 /// How long a read waits for a picture before it says there is none.
@@ -124,20 +124,93 @@ fn frame_of(sample: &CMSampleBuffer) -> Option<VideoFrame> {
     pixels::copy(&buffer, CaptureRegion::whole(width, height), pts)
 }
 
-/// The running session of one device.
-struct Running {
-    session: Retained<AVCaptureSession>,
+/// A capture session that hands the pictures of one input over.
+struct Session {
+    running: Retained<AVCaptureSession>,
     output: Retained<AVCaptureVideoDataOutput>,
-    device: Retained<AVCaptureDevice>,
     // Kept: the output does not.
     _handover: Retained<Handover>,
 }
 
-// SAFETY: a capture session, its output and its device take calls from any
-// thread, one at a time, which owning them ensures.
+// SAFETY: a capture session and its output take calls from any thread, one
+// at a time, which owning them ensures.
+unsafe impl Send for Session {}
+
+impl Session {
+    /// A session, not started, that gives the pictures of `input` in the
+    /// size of `mode`.
+    fn of(
+        input: &AVCaptureInput,
+        mode: VideoDeviceMode,
+        frames: Sender<VideoFrame>,
+    ) -> Result<Self, VideoDeviceError> {
+        let handover = Handover::new(frames);
+        let queue = DispatchQueue::new("fr.buudevoff.openrecord.camera", None);
+        // SAFETY: objects of this call's own, used on this thread; each is
+        // added only once the session says it can be, and the output gets a
+        // serial queue.
+        unsafe {
+            let session = AVCaptureSession::new();
+            let output = AVCaptureVideoDataOutput::new();
+            if !session.canAddInput(input) || !session.canAddOutput(&output) {
+                return Err(failed("the device cannot be read"));
+            }
+            session.beginConfiguration();
+            session.addInput(input);
+            session.addOutput(&output);
+            output.setVideoSettings(Some(&settings(mode)));
+            output.setSampleBufferDelegate_queue(
+                Some(ProtocolObject::from_ref(&*handover)),
+                Some(&queue),
+            );
+            session.commitConfiguration();
+            Ok(Self {
+                running: session,
+                output,
+                _handover: handover,
+            })
+        }
+    }
+
+    /// Start, and wait until the session runs or gave up.
+    fn start(&self) -> Result<(), VideoDeviceError> {
+        // SAFETY: a session with its input and output.
+        let runs = unsafe {
+            self.running.startRunning();
+            self.running.isRunning()
+        };
+        if runs {
+            Ok(())
+        } else {
+            Err(failed("the device did not start"))
+        }
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        // SAFETY: no picture is handed over past the first call, and the
+        // session lets the device go before the second returns.
+        unsafe {
+            self.output.setSampleBufferDelegate_queue(None, None);
+            self.running.stopRunning();
+        }
+    }
+}
+
+/// The running session of one device.
+struct Running {
+    session: Session,
+    device: Retained<AVCaptureDevice>,
+}
+
+// SAFETY: a device takes calls from any thread, one at a time, which owning
+// it ensures.
 unsafe impl Send for Running {}
 
 impl Running {
+    /// Open `device` and start it in `mode`. The device stays locked until
+    /// the session runs, or macOS would choose the format itself.
     fn start(
         device: Retained<AVCaptureDevice>,
         mode: VideoDeviceMode,
@@ -147,68 +220,25 @@ impl Running {
             .into_iter()
             .find(|offered| offered.mode == mode)
             .ok_or_else(|| failed("the device no longer offers the mode"))?;
-        let handover = Handover::new(frames);
-        let queue = DispatchQueue::new("fr.buudevoff.openrecord.camera", None);
-        // SAFETY: objects of this call's own, used on this thread; each is
-        // added only once the session says it can be.
-        let running = unsafe {
-            let input = AVCaptureDeviceInput::deviceInputWithDevice_error(&device)
-                .map_err(|error| device_error("opening the device", error.code()))?;
-            let session = AVCaptureSession::new();
-            let output = AVCaptureVideoDataOutput::new();
-            output.setVideoSettings(Some(&settings(mode)));
-            output.setSampleBufferDelegate_queue(
-                Some(ProtocolObject::from_ref(&*handover)),
-                Some(&queue),
-            );
-            if !session.canAddInput(&input) || !session.canAddOutput(&output) {
-                return Err(failed("the device cannot be read"));
-            }
-            session.beginConfiguration();
-            session.addInput(&input);
-            session.addOutput(&output);
-            session.commitConfiguration();
-            Self {
-                session,
-                output,
-                device,
-                _handover: handover,
-            }
-        };
-        running.run(&offered)?;
-        Ok(running)
-    }
-
-    /// Set the device's mode and start. The device stays locked until the
-    /// session runs, or macOS would choose the format itself.
-    fn run(&self, offered: &Offered) -> Result<(), VideoDeviceError> {
+        // SAFETY: a live device.
+        let input = unsafe { AVCaptureDeviceInput::deviceInputWithDevice_error(&device) }
+            .map_err(|error| device_error("opening the device", error.code()))?;
+        let session = Session::of(&input, mode, frames)?;
         // SAFETY: a format of this very device and a frame time inside one
-        // of its ranges, set while the device is locked.
-        unsafe {
-            self.device
+        // of its ranges, set while the device is locked, which it is until
+        // the last call.
+        let started = unsafe {
+            device
                 .lockForConfiguration()
                 .map_err(|error| device_error("setting the mode", error.code()))?;
-            self.device.setActiveFormat(&offered.format);
-            self.device.setActiveVideoMinFrameDuration(offered.frame);
-            self.device.setActiveVideoMaxFrameDuration(offered.frame);
-            self.session.startRunning();
-            self.device.unlockForConfiguration();
-            if !self.session.isRunning() {
-                return Err(failed("the device did not start"));
-            }
-        }
-        Ok(())
-    }
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        // SAFETY: no picture is handed over past the first call, and the
-        // session lets the device go before the second returns.
-        unsafe {
-            self.output.setSampleBufferDelegate_queue(None, None);
-            self.session.stopRunning();
-        }
+            device.setActiveFormat(&offered.format);
+            device.setActiveVideoMinFrameDuration(offered.frame);
+            device.setActiveVideoMaxFrameDuration(offered.frame);
+            let started = session.start();
+            device.unlockForConfiguration();
+            started
+        };
+        started.map(|()| Self { session, device })
     }
 }
 
@@ -264,8 +294,12 @@ impl VideoDeviceStream for AvDeviceStream {
             return Ok(None);
         };
         // SAFETY: reads of a live device and session.
-        let (connected, runs) =
-            unsafe { (running.device.isConnected(), running.session.isRunning()) };
+        let (connected, runs) = unsafe {
+            (
+                running.device.isConnected(),
+                running.session.running.isRunning(),
+            )
+        };
         if !connected {
             Err(VideoDeviceError::NotFound)
         } else if !runs {
@@ -297,6 +331,7 @@ impl Drop for AvDeviceStream {
 #[cfg(test)]
 mod tests {
     use objc2::sel;
+    use objc2_av_foundation::AVCaptureScreenInput;
     use openrecord_application::ports::video_devices::DevicePixelFormat;
     use openrecord_media_core::FrameRate;
 
@@ -315,21 +350,68 @@ mod tests {
         assert_eq!(opened.err(), Some(VideoDeviceError::NotFound));
     }
 
-    /// Objective-C checks the class and the settings when they are first
-    /// used; no device is opened.
+    /// Objective-C checks a class against its protocol when it is first
+    /// used.
     #[test]
-    fn the_output_takes_its_settings_and_its_delegate() {
+    fn the_output_answers_to_its_protocol() {
         let (frames, _waiting) = bounded(1);
         let handover = Handover::new(frames);
         assert!(
             handover.respondsToSelector(sel!(captureOutput:didOutputSampleBuffer:fromConnection:))
         );
-        // SAFETY: an output of this test's own, never added to a session.
-        let kept = unsafe {
-            let output = AVCaptureVideoDataOutput::new();
-            output.setVideoSettings(Some(&settings(MODE)));
-            output.videoSettings()
+        assert_eq!(settings(MODE).len(), 3);
+    }
+
+    /// The screen in place of a camera, which the machines this runs on do
+    /// not have: the same session, output and conversion.
+    #[test]
+    #[ignore = "records the screen; run with --ignored"]
+    fn a_session_gives_pictures_of_the_size_asked_for_live() {
+        use std::time::Instant;
+
+        // SAFETY: the main display's number, and an input of this test's
+        // own.
+        #[allow(deprecated)]
+        let screen = unsafe {
+            AVCaptureScreenInput::initWithDisplayID(
+                AVCaptureScreenInput::alloc(),
+                objc2_core_graphics::CGMainDisplayID(),
+            )
+        }
+        .expect("the main display");
+        let (sender, frames) = bounded(WAITING);
+        let mode = VideoDeviceMode {
+            width: 640,
+            height: 480,
+            ..MODE
         };
-        assert_eq!(kept.len(), 3);
+        let session = Session::of(&screen, mode, sender).expect("a session");
+        let started = Instant::now();
+        session.start().expect("starting");
+        let frame = frames
+            .recv_timeout(Duration::from_secs(20))
+            .expect("a picture");
+        println!("first picture after {:?}", started.elapsed());
+        let VideoFrame::Cpu {
+            width,
+            height,
+            stride,
+            data,
+            pts,
+            ..
+        } = frame
+        else {
+            panic!("a picture on the CPU");
+        };
+        assert_eq!((width, height, stride), (640, 480, 2_560));
+        assert_eq!(data.len(), 2_560 * 480);
+        assert!(data.iter().any(|byte| *byte != data[0]), "a flat picture");
+        let late = pixels::host_nanos().unwrap() - pts.ticks;
+        assert!((0..20_000_000_000).contains(&late), "{late} ns late");
+        let stopping = Instant::now();
+        drop(session);
+        println!("closed in {:?}", stopping.elapsed());
+        while frames.try_recv().is_ok() {}
+        assert!(frames.recv_timeout(READ_WAIT).is_err(), "still running");
     }
 }
