@@ -107,7 +107,10 @@ fn pictures_are_decoded_again_and_again() {
         let mut decoder = StreamVideoDecoding.open(&av1()).unwrap();
         let mut frames = Vec::new();
         for (number, packet) in packets.iter().enumerate() {
-            if let Err(error) = decoder.feed(packet).and_then(|()| decoder.drain(&mut frames)) {
+            if let Err(error) = decoder
+                .feed(packet)
+                .and_then(|()| decoder.drain(&mut frames))
+            {
                 wrong.push(format!("{time}: packet {number}: {error}"));
             }
         }

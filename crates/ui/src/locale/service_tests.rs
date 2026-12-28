@@ -68,10 +68,7 @@ const ELSEWHERE: &[(&str, &str)] = &[
         "capture/src/audio_file.rs",
         "read back as a problem of a sound",
     ),
-    (
-        "system_files/sound.rs",
-        "read back as a problem of a sound",
-    ),
+    ("system_files/sound.rs", "read back as a problem of a sound"),
     (
         "system_files/refusals.rs",
         "the catalog names the kind of file",

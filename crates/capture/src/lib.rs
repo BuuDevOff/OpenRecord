@@ -40,7 +40,10 @@ mod shared;
 mod still_image;
 mod stinger_folder;
 #[cfg(any(not(target_os = "windows"), test))]
-#[cfg_attr(target_os = "windows", allow(dead_code, unreachable_pub, clippy::duplicate_mod))]
+#[cfg_attr(
+    target_os = "windows",
+    allow(dead_code, unreachable_pub, clippy::duplicate_mod)
+)]
 pub mod system_files;
 
 #[cfg(target_os = "linux")]
