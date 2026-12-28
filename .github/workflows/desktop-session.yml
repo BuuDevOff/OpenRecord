@@ -2,7 +2,8 @@ name: desktop-session
 
 # Whether a window can be seen, on a real desktop: raised in Z order alone,
 # with the display off and with the session locked (TASK.md 13.2e,
-# ADR-0034). These tests put windows on the screen and lock the session, so
+# ADR-0034); and what the capture of a display holds of a window that asks not
+# to be captured (TASK.md 4.9, ADR-0132). These tests put windows on the screen and lock the session, so
 # `cargo test` skips them everywhere; here the machine is made for the run
 # and thrown away after it.
 
@@ -13,6 +14,8 @@ on:
       - .github/workflows/desktop-session.yml
       - crates/platform/src/exposure/**
       - crates/platform/tests/exposure_live.rs
+      - crates/capture/src/windows/**
+      - crates/capture/tests/window_affinity.rs
   workflow_dispatch: {}
 
 permissions:
@@ -37,9 +40,19 @@ jobs:
           toolchain: 1.100.1
 
       - name: Build
-        run: cargo test --locked -p openrecord-platform --test exposure_live --no-run
+        run: >-
+          cargo test --locked -p openrecord-platform -p openrecord-capture
+          --test exposure_live --test window_affinity --no-run
+
+      - name: A protected window in the capture of its display
+        if: ${{ !cancelled() }}
+        run: >-
+          cargo test --locked -p openrecord-capture --test window_affinity --
+          --ignored --exact --nocapture
+          a_protected_window_is_not_seen_in_the_capture_of_its_display
 
       - name: A window raised in Z order alone
+        if: ${{ !cancelled() }}
         run: >-
           cargo test --locked -p openrecord-platform --test exposure_live --
           --ignored --exact --nocapture a_window_raised_in_z_order_alone_is_noticed
