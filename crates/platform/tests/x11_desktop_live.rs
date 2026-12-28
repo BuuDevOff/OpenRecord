@@ -133,7 +133,10 @@ fn a_window_is_followed_as_it_is_covered_minimised_moved_and_closed_live() {
     // Over its frame too, and out of the window manager's hands.
     let cover = desktop.window([0, 0], [900, 700], false);
     expect(&watch, Exposure::Covered, "under another window");
-    desktop.configure(cover, ConfigureWindowAux::new().stack_mode(StackMode::BELOW));
+    desktop.configure(
+        cover,
+        ConfigureWindowAux::new().stack_mode(StackMode::BELOW),
+    );
     expect(&watch, Exposure::Visible, "raised above it");
     desktop.connection.destroy_window(cover).unwrap();
 

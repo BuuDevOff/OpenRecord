@@ -5,10 +5,11 @@
 //! of `SPI_GETHIGHCONTRAST` (a contrast theme is active) and the switch
 //! "Transparency effects" of Settings > Personalization > Colors, which
 //! Windows keeps as `EnableTransparency` under the current user's
-//! `Themes\Personalize` key; the value is read, never written. macOS
-//! ("Increase contrast" and "Reduce transparency", `NSWorkspace`) and Linux
-//! (the desktop's high-contrast theme) are not read yet: there it always
-//! answers off, and the interface keeps its standard palette.
+//! `Themes\Personalize` key; the value is read, never written. On macOS
+//! they are "Increase contrast" and "Reduce transparency" of Accessibility >
+//! Display (`NSWorkspace`). On Linux the desktop's Settings portal tells
+//! the contrast (`desktop_settings.rs`, ADR-0398); no desktop has a setting
+//! for transparency there, so it always answers that it is not reduced.
 
 use openrecord_application::ports::system_contrast::SystemContrast;
 
@@ -25,7 +26,18 @@ impl SystemContrast for SystemHighContrast {
         {
             win32::high_contrast_on()
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
+        {
+            crate::desktop_settings::DesktopSettings::now()
+                .high_contrast
+                .unwrap_or(false)
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let workspace = objc2_app_kit::NSWorkspace::sharedWorkspace();
+            workspace.accessibilityDisplayShouldIncreaseContrast()
+        }
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         {
             false
         }
@@ -36,7 +48,12 @@ impl SystemContrast for SystemHighContrast {
         {
             turned_off(win32::transparency_effects())
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        {
+            let workspace = objc2_app_kit::NSWorkspace::sharedWorkspace();
+            workspace.accessibilityDisplayShouldReduceTransparency()
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
         {
             false
         }
@@ -60,11 +77,9 @@ mod tests {
         // it twice in a row gives the same answer.
         let port: &dyn SystemContrast = &SystemHighContrast;
         assert_eq!(port.high_contrast(), port.high_contrast());
-        #[cfg(not(windows))]
-        assert!(!port.high_contrast(), "not read outside Windows");
         assert_eq!(port.reduces_transparency(), port.reduces_transparency());
-        #[cfg(not(windows))]
-        assert!(!port.reduces_transparency(), "not read outside Windows");
+        #[cfg(target_os = "linux")]
+        assert!(!port.reduces_transparency(), "no desktop has it");
     }
 
     #[cfg(windows)]

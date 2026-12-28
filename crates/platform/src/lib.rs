@@ -55,6 +55,8 @@ pub mod clip_notice;
 pub mod clock;
 pub mod computer;
 pub mod contrast;
+#[cfg(target_os = "linux")]
+mod desktop_settings;
 pub mod exposure;
 pub mod hotkeys;
 pub mod keep_awake;

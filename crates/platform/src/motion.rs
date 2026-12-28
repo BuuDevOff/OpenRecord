@@ -2,10 +2,11 @@
 //!
 //! On Windows, [`SystemAnimations`] reads `SPI_GETCLIENTAREAANIMATION`,
 //! the switch of Settings > Accessibility > Visual effects > Animation
-//! effects. macOS ("Reduce motion",
-//! `NSWorkspace.accessibilityDisplayShouldReduceMotion`) and Linux (the
-//! desktop's animation setting) are not read yet: there it answers that
-//! it cannot tell, and motion stays full under the System choice.
+//! effects. On macOS it is "Reduce motion" of Accessibility > Display
+//! (`NSWorkspace.accessibilityDisplayShouldReduceMotion`), and on Linux
+//! what the desktop's Settings portal says (`desktop_settings.rs`,
+//! ADR-0398). A desktop that says nothing keeps motion full under the
+//! System choice.
 
 use openrecord_application::ports::system_motion::SystemMotion;
 
@@ -22,7 +23,16 @@ impl SystemMotion for SystemAnimations {
         {
             win32::animations_on().map(|on| !on)
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
+        {
+            crate::desktop_settings::DesktopSettings::now().reduced_motion
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let workspace = objc2_app_kit::NSWorkspace::sharedWorkspace();
+            Some(workspace.accessibilityDisplayShouldReduceMotion())
+        }
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         {
             None
         }
@@ -39,9 +49,7 @@ mod tests {
         // it twice in a row gives the same answer.
         let port: &dyn SystemMotion = &SystemAnimations;
         assert_eq!(port.reduces_motion(), port.reduces_motion());
-        #[cfg(windows)]
-        assert!(port.reduces_motion().is_some(), "Windows always answers");
-        #[cfg(not(windows))]
-        assert_eq!(port.reduces_motion(), None, "not read outside Windows");
+        #[cfg(any(windows, target_os = "macos"))]
+        assert!(port.reduces_motion().is_some(), "the system always answers");
     }
 }

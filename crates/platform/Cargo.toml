@@ -186,5 +186,9 @@ windows = { version = "0.101", features = [
     "Win32_Graphics_Dxgi_Common",
 ] }
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# The desktop portal the settings test stands in for.
+zbus = { version = "6.9", default-features = false, features = ["service"] }
+
 [lints]
 workspace = true
