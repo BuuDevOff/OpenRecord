@@ -544,19 +544,18 @@ impl ProgramPreview for ProgramPreviewService {
         {
             return;
         }
+        // Before the thread, which tells at once what it cannot draw.
+        self.inner.shared().status = PreviewStatus::Running {
+            not_drawn: Vec::new(),
+            problem: None,
+        };
         let (stop, stopped) = crossbeam_channel::bounded(1);
         let inner = Arc::clone(&self.inner);
         let spawned = std::thread::Builder::new()
             .name("openrecord-preview".into())
             .spawn(move || inner.run(&stopped));
         match spawned {
-            Ok(thread) => {
-                self.inner.shared().status = PreviewStatus::Running {
-                    not_drawn: Vec::new(),
-                    problem: None,
-                };
-                *worker = Some(Worker { stop, thread });
-            }
+            Ok(thread) => *worker = Some(Worker { stop, thread }),
             Err(error) => {
                 warn!(%error, "could not start the preview thread");
                 self.inner.shared().status = PreviewStatus::Unavailable {

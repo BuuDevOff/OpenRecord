@@ -500,6 +500,23 @@ fn sources_without_a_target_and_kinds_not_drawn_yet_say_why() {
 }
 
 #[test]
+fn a_reason_told_as_the_preview_starts_is_kept() {
+    let f = fixture();
+    f.scenes
+        .add_source(f.scene, SourceKindTag::Text.default_kind(), None)
+        .unwrap();
+    // The thread may tell it before `start` returns: often enough to see
+    // it here.
+    for _ in 0..50 {
+        f.preview.start(192, 108);
+        wait_for("the reason", || {
+            not_drawn(&f.preview) == ["Text is not drawn yet."]
+        });
+        f.preview.stop();
+    }
+}
+
+#[test]
 fn an_image_is_decoded_once_and_drawn_at_its_size() {
     let f = fixture();
     f.scenes
