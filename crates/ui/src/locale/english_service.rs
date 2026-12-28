@@ -2078,7 +2078,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceV4l2loopbackHasNoDevice,
-        "v4l2loopback is loaded but has no device. Unload it with: sudo modprobe -r v4l2loopback, \
+        "The v4l2loopback module is loaded but has no device. Unload it with: sudo modprobe -r v4l2loopback, \
          then load it with: sudo modprobe v4l2loopback exclusive_caps=1 card_label=\"Open Record\"",
     ),
     (

@@ -2017,7 +2017,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceV4l2loopbackHasNoDevice,
-        "v4l2loopback est chargé mais n’a aucun périphérique. Déchargez-le avec\u{a0}: sudo modprobe \
+        "Le module v4l2loopback est chargé mais n’a aucun périphérique. Déchargez-le avec\u{a0}: sudo modprobe \
          -r v4l2loopback, puis chargez-le avec\u{a0}: sudo modprobe v4l2loopback exclusive_caps=1 \
          card_label=\"Open Record\"",
     ),

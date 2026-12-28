@@ -105,7 +105,9 @@ pub fn detect(sys_root: &Path) -> Result<LoopbackDevice, String> {
         .find(|device| device.name == LINUX_CARD_LABEL)
         .or_else(|| devices.first())
         .cloned()
-        .ok_or_else(|| format!("v4l2loopback is loaded but has no device. {RELOAD_HINT}"))
+        .ok_or_else(|| {
+            format!("The v4l2loopback module is loaded but has no device. {RELOAD_HINT}")
+        })
 }
 
 /// Output size for a `width`x`height` program: even, at most 1920x1080,
