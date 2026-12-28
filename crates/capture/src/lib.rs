@@ -24,7 +24,8 @@
 //! video file sources with Media Foundation (ADR-0193), and `audio_file`
 //! the sound of files for the audio engine (ADR-0304), and
 //! `network_video` the videos of the network (ADR-0304); like `windows`,
-//! they may use `unsafe` for their COM calls.
+//! they may use `unsafe` for their COM calls. Off Windows,
+//! `system_files` does the same with readers of this crate (ADR-0394).
 
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
@@ -38,6 +39,9 @@ pub mod region;
 mod shared;
 mod still_image;
 mod stinger_folder;
+#[cfg(any(not(target_os = "windows"), test))]
+#[cfg_attr(target_os = "windows", allow(dead_code, unreachable_pub, clippy::duplicate_mod))]
+pub mod system_files;
 
 #[cfg(target_os = "linux")]
 pub mod linux;
