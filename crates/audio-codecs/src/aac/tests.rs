@@ -145,6 +145,16 @@ impl Random {
     }
 }
 
+/// The windows of a packet of two channels, and which of their bands are
+/// coded as middle and side: 0 for none, 1 for some, 2 for all.
+fn pair_header(packet: &[u8]) -> (u8, u8) {
+    let bits = |at: usize, count: usize| {
+        (at..at + count).fold(0, |value, n| value << 1 | packet[n / 8] >> (7 - n % 8) & 1)
+    };
+    let sequence = bits(9, 2);
+    (sequence, bits(if sequence == 2 { 23 } else { 19 }, 2))
+}
+
 /// `seconds` of a stereo sound: plucked chords across the stage, a noise and
 /// a click twice a second.
 fn music(sample_rate: u32, seconds: usize) -> Vec<f32> {
@@ -200,6 +210,7 @@ fn ffmpeg_reads_every_entry_of_every_codebook() {
     let layout = Layout::new(Sequence::Long, vec![1], 49);
     let mut packets = Vec::new();
     let mut expected = Vec::new();
+    let mut steps = std::collections::BTreeSet::new();
     let sizes = [1_i32, 1, 2, 2, 4, 4, 7, 7, 12, 12, 16];
     // One frame for each codebook, then one for the escapes.
     for number in 1..=12_u8 {
@@ -244,6 +255,7 @@ fn ffmpeg_reads_every_entry_of_every_codebook() {
                 };
             }
         }
+        steps.extend(scales.windows(2).map(|pair| pair[1] - pair[0]));
         let mut coded = Coded::new(&layout, scales.clone().into_iter(), values.clone());
         coded.books = vec![number.min(11); 49];
         for (edge, scale) in layout.edges.windows(2).zip(&scales) {
@@ -255,6 +267,8 @@ fn ffmpeg_reads_every_entry_of_every_codebook() {
         }
         packets.push(write_frame(&layout, &[coded], &[]));
     }
+    // All 121 differences of scale factors as well.
+    assert!(steps.into_iter().eq(-60..=60));
     // The transform is its own inverse: that of the decoded sound gives the
     // lines back.
     packets.push(packets[0].clone());
@@ -342,6 +356,17 @@ fn music_keeps_its_bitrate_and_little_noise() {
         let started = std::time::Instant::now();
         let packets = payloads(&encode(config(sample_rate, 2, kbps), &given, 0));
         let speed = seconds as f64 / started.elapsed().as_secs_f64();
+        let headers: Vec<_> = packets.iter().map(|packet| pair_header(packet)).collect();
+        let count = |test: &dyn Fn(&(u8, u8)) -> bool| headers.iter().filter(|h| test(h)).count();
+        let shorts = count(&|h| h.0 == 2);
+        let mixed = [0, 2].map(|kind| count(&|h| (h.0 == 2) == (kind == 2) && h.1 == 1));
+        println!(
+            "{} frames, {shorts} short; middle and side in some bands of {} long and {} short",
+            headers.len(),
+            mixed[0],
+            mixed[1]
+        );
+        assert!(shorts > 0 && mixed[0] > 0 && mixed[1] > 0);
         let decoded = decode(&packets, sample_rate, 2);
         let decoded = &decoded[2 * FRAME..][..given.len()];
         let block = sample_rate as usize / 5;
@@ -377,6 +402,31 @@ fn music_keeps_its_bitrate_and_little_noise() {
         // A build without optimisation says nothing of the speed.
         assert!(speed > 1.0 || cfg!(debug_assertions));
     }
+}
+
+#[test]
+fn the_same_sound_on_both_sides_is_coded_once() {
+    let mono: Vec<f32> = music(48_000, 2).into_iter().step_by(2).collect();
+    let given: Vec<f32> = mono.iter().flat_map(|x| [*x, *x]).collect();
+    let packets = payloads(&encode(config(48_000, 2, 128), &given, 0));
+    let headers: Vec<_> = packets.iter().map(|packet| pair_header(packet)).collect();
+    assert!(headers.iter().any(|header| header.0 == 2));
+    let all = headers.iter().filter(|header| header.1 == 2).count();
+    println!(
+        "middle and side in all bands of {all} frames of {}",
+        headers.len()
+    );
+    assert!(all > 0);
+    if !ffmpeg_available() {
+        return;
+    }
+    let decoded = decode(&packets, 48_000, 2);
+    let (both, worst) = noise(&given, &decoded[2 * FRAME..], 9_600);
+    let alone = payloads(&encode(config(48_000, 1, 64), &mono, 0));
+    let alone = noise(&mono, &decode(&alone, 48_000, 1)[FRAME..], 4_800).0;
+    println!("{both:.1} dB (worst 100 ms {worst:.1}), {alone:.1} dB in mono at half the bitrate");
+    // Coded as two channels it would be no better than one at half the rate.
+    assert!(both > alone + 1.5, "{both} {alone}");
 }
 
 /// A second decoder, that shares nothing with ffmpeg's.
