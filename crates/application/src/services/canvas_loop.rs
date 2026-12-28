@@ -19,6 +19,11 @@
 //! slot arrives, so the newest frame of a slot wins, at the cost of one
 //! frame of latency; [`PacingMode::OnArrival`] presents a frame as soon as
 //! it arrives and discards later frames of the same slot.
+//!
+//! A frame that comes after its slot was repeated, as when scenes are
+//! composed on a slow processor, takes the next free slot once that one is
+//! over (ADR-0403): dropping it would leave the picture still for as long
+//! as frames come late.
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -107,7 +112,8 @@ pub struct PacingStats {
     pub frames_presented: u64,
     /// Frames replaced by a newer frame of the same slot.
     pub frames_superseded: u64,
-    /// Frames whose slot had already been presented.
+    /// Frames dropped because their slot, or a later one, already showed a
+    /// captured frame.
     pub frames_late: u64,
     /// Of `frames_late`: frames of a slot an earlier frame was presented
     /// in on arrival ([`PacingMode::OnArrival`]), because the source runs
@@ -178,10 +184,9 @@ pub struct CanvasPacer {
     pending: Option<(i64, CapturedVideoFrame)>,
     /// Doubled offset of the last frame received.
     previous_offset: Option<i128>,
-    /// Slot of the last frame given a slot (pending or presented).
+    /// The slot the last frame kept (pending or presented) was stamped in.
+    /// A frame that came late was given a later one.
     last_placed: Option<i64>,
-    /// Slot of the last captured frame presented.
-    last_presented: Option<i64>,
     stats: PacingStats,
 }
 
@@ -203,7 +208,6 @@ impl CanvasPacer {
             pending: None,
             previous_offset: None,
             last_placed: None,
-            last_presented: None,
             stats: PacingStats::default(),
         }
     }
@@ -283,7 +287,6 @@ impl CanvasPacer {
         });
         self.stats.frames_presented += 1;
         self.presented_any = true;
-        self.last_presented = Some(slot);
         self.next_slot = slot + 1;
     }
 
@@ -307,7 +310,8 @@ impl CanvasPacer {
     }
 
     /// A captured frame arrived. With [`PacingMode::OnArrival`] it is
-    /// presented in this call, unless its slot was already presented.
+    /// presented in this call, unless its slot was already presented: when
+    /// it was a repeat, the frame waits for the next slot to be over.
     pub fn on_frame(&mut self, frame: CapturedVideoFrame, out: &mut Vec<Paced>) {
         self.stats.frames_in += 1;
         let rate = self.config.rate;
@@ -321,30 +325,37 @@ impl CanvasPacer {
         let offset = self.doubled_offset(origin, nanos.ticks);
         let slot = self.choose_slot(offset);
         self.previous_offset = Some(offset);
+        let mut given = slot;
         if slot < self.next_slot {
-            self.stats.frames_late += 1;
-            if self.config.mode == PacingMode::OnArrival && self.last_presented == Some(slot) {
-                self.stats.frames_late_same_slot += 1;
+            // Only repeats fill slots after that of the last frame kept.
+            if self.last_placed.is_some_and(|last| slot <= last) {
+                self.stats.frames_late += 1;
+                if self.config.mode == PacingMode::OnArrival && self.last_placed == Some(slot) {
+                    self.stats.frames_late_same_slot += 1;
+                }
+                return;
             }
-            return;
+            given = self.next_slot;
         }
         match &self.pending {
-            Some((pending, _)) if *pending == slot => {
+            Some((pending, _)) if *pending == given => {
                 self.stats.frames_superseded += 1;
-                self.pending = Some((slot, frame));
+                self.pending = Some((given, frame));
             }
-            Some((pending, _)) if *pending > slot => {
+            Some((pending, _)) if *pending > given => {
                 self.stats.frames_late += 1;
                 return;
             }
             Some(_) => {
                 self.present_pending(out);
-                self.pending = Some((slot, frame));
+                self.pending = Some((given, frame));
             }
-            None => self.pending = Some((slot, frame)),
+            None => self.pending = Some((given, frame)),
         }
         self.last_placed = Some(slot);
-        if self.config.mode == PacingMode::OnArrival {
+        // At once, late frames that come together would fill slots before
+        // their time.
+        if self.config.mode == PacingMode::OnArrival && given == slot {
             self.present_pending(out);
         }
     }
@@ -761,12 +772,48 @@ mod tests {
             summary(&out),
             vec![(0, Some(7)), (1, None), (2, None), (3, None)]
         );
-        // A frame stamped in a repeated slot is late; a later one is new.
+        // A frame stamped in a repeated slot takes the next one, unless a
+        // newer frame comes for it.
         pacer.on_frame(at(1000 + 2 * 1000 / 30, 2), &mut out);
-        assert_eq!(pacer.stats().frames_late, 1);
+        assert_eq!(pacer.stats().frames_late, 0);
+        assert_eq!(out.len(), 4);
         pacer.on_frame(at(1000 + 5 * 1000 / 30, 5), &mut out);
+        // An older one is late.
+        pacer.on_frame(at(1000 + 1000 / 30, 1), &mut out);
+        assert_eq!(pacer.stats().frames_late, 1);
         pacer.finish(&mut out);
-        assert_eq!(summary(&out)[4..], [(4, None), (5, Some(5))]);
+        assert_eq!(summary(&out)[4..], [(4, Some(2)), (5, Some(5))]);
+    }
+
+    /// Scenes composed on a slow processor: every frame comes after its
+    /// slot was repeated. The picture still moves, and no slot is filled
+    /// before its time.
+    #[test]
+    fn frames_that_are_always_late_still_move_the_picture() {
+        for mode in [PacingMode::NewestInSlot, PacingMode::OnArrival] {
+            let mut pacer = CanvasPacer::new(PacingConfig {
+                mode,
+                ..repeating(50)
+            });
+            let mut out = Vec::new();
+            // Ten frames a second, each 200 ms after its picture was taken.
+            for millis in (1_000..3_000).step_by(10) {
+                if millis >= 1_200 && millis % 100 == 0 {
+                    let taken = millis - 200;
+                    let tag = u8::try_from((taken - 1_000) / 100).unwrap();
+                    pacer.on_frame(at(taken, tag), &mut out);
+                }
+                pacer.on_tick(Timestamp::from_nanos(millis * 1_000_000), &mut out);
+                let last = summary(&out).last().map_or(0, |(slot, _)| *slot);
+                assert!(1_000 + last * 1_000 / 30 <= millis, "{mode:?} {millis}");
+            }
+            let shown = summary(&out);
+            let new: Vec<u8> = shown.iter().filter_map(|(_, tag)| *tag).collect();
+            assert_eq!(new, (0..18).collect::<Vec<u8>>(), "{mode:?}");
+            // Every slot once, in order.
+            assert!((0..).zip(&shown).all(|(slot, (shown, _))| slot == *shown));
+            assert_eq!(pacer.stats().frames_late, 0);
+        }
     }
 
     #[test]
@@ -998,8 +1045,13 @@ mod tests {
         // Slot 5 closes at 1183.3 ms; with 50 ms of grace, at 1233.3.
         pacer.on_tick(Timestamp::from_nanos(1_240_000_000), &mut out);
         assert_eq!(summary(&out)[5..], [(5, None)]);
-        // A frame of a repeated slot is late, but not of a presented one.
+        // A frame of a repeated slot waits for the next one to be over.
         pacer.on_frame(at(1000 + 5 * 1000 / 30, 5), &mut out);
+        assert_eq!(out.len(), 6);
+        pacer.on_tick(Timestamp::from_nanos(1_270_000_000), &mut out);
+        assert_eq!(summary(&out)[6..], [(6, Some(5))]);
+        // An older one is late, but not of a presented slot.
+        pacer.on_frame(at(1000 + 3 * 1000 / 30, 3), &mut out);
         let stats = pacer.stats();
         assert_eq!((stats.frames_late, stats.frames_late_same_slot), (1, 0));
     }

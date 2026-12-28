@@ -184,7 +184,7 @@ fn irregular_timestamps_keep_a_strict_grid_and_every_frame_is_counted() {
 }
 
 #[test]
-fn a_source_clock_stepping_back_is_counted_late_while_repeats_hold_the_grid() {
+fn a_source_clock_stepping_back_is_counted_late_until_it_passes_the_last_frame() {
     let slot = 1_000 * MILLI / 30;
     let at = |slot_index: i64| 1_000 * MILLI + slot_index * slot;
     let mut pacer = CanvasPacer::new(PacingConfig {
@@ -197,7 +197,9 @@ fn a_source_clock_stepping_back_is_counted_late_while_repeats_hold_the_grid() {
         pacer.on_frame(frame(at(index), 1), &mut out);
     }
     // The source's clock steps back 600 ms: 25 frames stamped before the
-    // slots already over arrive one slot apart from 1100 ms on.
+    // slots already over arrive one slot apart from 1100 ms on. The last
+    // four are stamped after the last frame shown: each takes the slot
+    // that is next when it comes.
     for index in 0..25 {
         pacer.on_frame(frame(400 * MILLI + index * slot, 2), &mut out);
         pacer.on_tick(
@@ -209,10 +211,10 @@ fn a_source_clock_stepping_back_is_counted_late_while_repeats_hold_the_grid() {
     // with the 50 ms grace) are over.
     pacer.on_tick(Timestamp::from_nanos(2_010 * MILLI), &mut out);
     let stats = pacer.stats();
-    assert_eq!(stats.frames_late, 25);
-    assert_eq!(stats.frames_presented, 3);
-    assert_eq!(stats.repeats, 26);
-    assert_eq!(stats.frames_lost(), 25);
+    assert_eq!(stats.frames_late, 21);
+    assert_eq!(stats.frames_presented, 7);
+    assert_eq!(stats.repeats, 22);
+    assert_eq!(stats.frames_lost(), 21);
     // The source catches up with the grid again; the seven slots before
     // its frame are filled (at most eight at once).
     pacer.on_frame(frame(at(36), 3), &mut out);
@@ -233,13 +235,13 @@ fn a_source_clock_stepping_back_is_counted_late_while_repeats_hold_the_grid() {
         })
         .collect();
     let mut expected = vec![(0, Some(1)), (1, Some(1)), (2, Some(1))];
-    expected.extend((3..36).map(|slot_index| (slot_index, None)));
+    expected.extend((3..36).map(|slot| (slot, (21..25).contains(&slot).then_some(2))));
     expected.push((36, Some(3)));
     assert_eq!(slots, expected);
     let stats = pacer.stats();
     assert_eq!(
         (stats.frames_in, stats.frames_presented, stats.repeats),
-        (29, 4, 33)
+        (29, 8, 29)
     );
     assert_eq!(stats.slots_skipped, 0);
 }
