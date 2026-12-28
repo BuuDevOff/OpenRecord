@@ -30,7 +30,7 @@ not keep the app from starting.
    (rav1d issue 1497). The fix is on its main branch only, so the app takes
    `glycin-ng-rav1d` 1.1.1, that branch under another name, pinned; its source
    was compared with rav1d's. It goes back to `rav1d` at its next release. Its
-   assembly is off: it needs nasm to build.
+   assembly is off: on Intel and AMD processors it needs nasm to build.
 3. **H.264 and HEVC are decoded by the system.** On Linux, by the graphics card
    through VA-API; the parameter sets, slice headers and reference lists are read
    here. libva is loaded when a video first needs it. On macOS, by VideoToolbox.
@@ -58,6 +58,10 @@ not keep the app from starting.
 - The decoders of AV1 and AAC are large programs fed with files from anywhere.
   Release builds abort on a panic, so a fault in one ends the app, a recording
   included. Damaged files are part of the tests; that is no proof.
+- `to_method`, a small crate rav1d uses, is CC0-1.0. deny.toml allows that
+  licence; it is for the owner to confirm.
+- Without its assembly, AV1 took 14 to 16 ms for each 1080p picture on the two
+  computers measured, against 17 ms available at 60 pictures a second.
 - The AV1 decoder is, until its next release, a package someone other than its
   authors publishes.
 
