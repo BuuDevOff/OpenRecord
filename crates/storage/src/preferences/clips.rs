@@ -1,18 +1,31 @@
 //! What the preferences file keeps about clips (ADR-0364): the field
 //! `clips`, added in version 34. Version 35 added `with_games`,
-//! `game_folders`, `in_background` and `max_gib`, which read as off before it.
+//! `game_folders`, `in_background` and `max_gib`, which read as off before
+//! it, and `canvases`, which reads as the program's.
 
-use openrecord_application::ports::preferences::{ClipPreferences, CLIP_LENGTHS};
+use openrecord_application::ports::preferences::{ClipCanvases, ClipPreferences, CLIP_LENGTHS};
 use openrecord_application::ports::recorder::RecordedTracks;
 use openrecord_domain::ids::AudioTrackId;
 use serde::{Deserialize, Serialize};
 
 use super::DecodeError;
 
+/// [`ClipCanvases`] as stored.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum StoredCanvases {
+    #[default]
+    Program,
+    Mobile,
+    Both,
+}
+
 /// [`ClipPreferences`] as stored.
 #[allow(clippy::struct_excessive_bools)] // One switch each.
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct StoredClips {
+    #[serde(default)]
+    canvases: StoredCanvases,
     /// The tracks a clip holds, `null` for every recorded one.
     tracks: Option<Vec<u64>>,
     lengths: [u32; CLIP_LENGTHS],
@@ -32,6 +45,11 @@ pub(super) struct StoredClips {
 /// `clips` as stored, `None` while nothing was changed.
 pub(super) fn encode_clips(clips: &ClipPreferences) -> Option<StoredClips> {
     (*clips != ClipPreferences::default()).then(|| StoredClips {
+        canvases: match clips.canvases {
+            ClipCanvases::Program => StoredCanvases::Program,
+            ClipCanvases::Mobile => StoredCanvases::Mobile,
+            ClipCanvases::Both => StoredCanvases::Both,
+        },
         tracks: match &clips.tracks {
             RecordedTracks::All => None,
             RecordedTracks::Only(ids) => Some(ids.iter().map(|id| id.get()).collect()),
@@ -54,6 +72,11 @@ pub(super) fn decode_clips(stored: Option<StoredClips>) -> Result<ClipPreference
         return Ok(ClipPreferences::default());
     };
     let clips = ClipPreferences {
+        canvases: match stored.canvases {
+            StoredCanvases::Program => ClipCanvases::Program,
+            StoredCanvases::Mobile => ClipCanvases::Mobile,
+            StoredCanvases::Both => ClipCanvases::Both,
+        },
         tracks: stored.tracks.map_or(RecordedTracks::All, |ids| {
             RecordedTracks::Only(ids.into_iter().map(AudioTrackId::from_raw).collect())
         }),
@@ -78,7 +101,9 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
-    use openrecord_application::ports::preferences::{ClipPreferences, PreferencesStore};
+    use openrecord_application::ports::preferences::{
+        ClipCanvases, ClipPreferences, PreferencesStore,
+    };
     use openrecord_application::ports::recorder::RecordedTracks;
     use openrecord_domain::ids::AudioTrackId;
 
@@ -109,6 +134,7 @@ mod tests {
         );
 
         let chosen = ClipPreferences {
+            canvases: ClipCanvases::Both,
             tracks: RecordedTracks::only([AudioTrackId::from_raw(3), AudioTrackId::from_raw(1)]),
             lengths: [10, 45, 300],
             game: false,

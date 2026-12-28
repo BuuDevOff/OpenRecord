@@ -120,8 +120,12 @@ impl LibraryEntry {
 }
 
 /// What Open Record adds to the name of a file made from another one,
-/// before its extension: a repaired copy, a cut, a tall version.
-pub const MADE_FROM: [&str; 3] = [".recovered", ".cut", ".vertical"];
+/// before its extension: a repaired copy, a cut, a tall version; and what
+/// tells a clip of the Mobile canvas from the other of the same moment.
+pub const MADE_FROM: [&str; 4] = [".recovered", ".cut", ".vertical", MOBILE_CLIP];
+
+/// See [`MADE_FROM`].
+pub const MOBILE_CLIP: &str = ".mobile";
 
 /// The game in the name of a clip: what follows its time, and its number
 /// when several have the same one, up to its extension, as in
@@ -298,6 +302,8 @@ mod tests {
                 "Replay 2026-12-22 14-03-05 F.E.A.R.recovered.mp4",
                 Some("F.E.A.R"),
             ),
+            ("Replay 2026-12-22 14-03-05 Ori.mobile.mp4", Some("Ori")),
+            ("Replay 2026-12-22 14-03-05.mobile.mp4", None),
             ("Replay 2026-12-22 14-03-05.mp4", None),
             ("Replay 2026-12-22 14-03-05-2.mp4", None),
             ("Replay 2026-12-22 14-03-05.cut.mp4", None),

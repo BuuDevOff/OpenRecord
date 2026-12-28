@@ -8,11 +8,12 @@ use gpui::{Entity, Focusable, VisualTestContext};
 use openrecord_application::in_memory::InMemoryPreferencesStore;
 use openrecord_application::ports::clip_book::{ClipBook, KnownProgram};
 use openrecord_application::ports::clips::NoClips;
-use openrecord_application::ports::preferences::{ClipPreferences, PreferencesStore};
+use openrecord_application::ports::preferences::{ClipCanvases, ClipPreferences, PreferencesStore};
 use openrecord_application::ports::system_start::{SystemStart, SystemStartError};
 use openrecord_application::stand_ins::InMemoryClipBook;
 
 use super::clip_background::{IN_BACKGROUND, WITH_SYSTEM};
+use super::clip_canvases::CANVASES;
 use super::clip_games::{corrected, FORGET, GAME_FOLDERS, IS_GAME, WITH_GAMES};
 use super::clip_space::{parse_limit, FIRST_LIMIT, LIMIT, LIMIT_SAVE};
 use super::output_tests::{control, open_with, press, tab_to};
@@ -243,4 +244,32 @@ fn a_start_the_user_refused_in_the_system_stays_off_and_a_failure_is_said() {
 
     let (page, _starts) = open_in_background(Err(SystemStartError::Unavailable));
     assert!(failed(&page));
+}
+
+#[test]
+fn the_canvases_of_a_clip_are_chosen_from_the_keyboard() {
+    assert!(!open(false, &[]).drawn(CANVASES), "one canvas, no choice");
+
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let (cx, view) = open_with(UiServices {
+        preferences: Arc::clone(&preferences) as _,
+        media: MediaServices {
+            replay: Some(FakeReplay::answering(Ok(PathBuf::from("clip.mkv")))),
+            clips_mobile: true,
+            ..MediaServices::none()
+        },
+        ..UiServices::in_memory()
+    });
+    let mut page = Page {
+        cx,
+        view,
+        preferences,
+        book: Arc::new(InMemoryClipBook::default()),
+    };
+    let target = control(&page.view, &page.cx, CANVASES);
+    tab_to(&mut page.cx, &target, CANVASES);
+    press(&mut page.cx, "right");
+    assert_eq!(page.saved().canvases, ClipCanvases::Mobile);
+    press(&mut page.cx, "right");
+    assert_eq!(page.saved().canvases, ClipCanvases::Both);
 }

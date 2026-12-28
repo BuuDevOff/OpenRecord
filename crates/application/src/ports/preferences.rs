@@ -44,7 +44,7 @@ mod processing;
 mod startup;
 mod upkeep;
 
-pub use clips::{ClipLength, ClipPreferences, CLIP_LENGTHS};
+pub use clips::{ClipCanvases, ClipLength, ClipPreferences, CLIP_LENGTHS};
 pub use startup::{is_valid_language_tag, RecoveryPreferences, MAX_LANGUAGE_TAG};
 
 pub use upkeep::{

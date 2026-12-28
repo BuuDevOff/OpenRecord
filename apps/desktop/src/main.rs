@@ -1678,6 +1678,7 @@ fn keep_clips(
     }
     let keeper = ClipKeeper::start(
         Arc::clone(&program.outputs),
+        canvases.map(recording::canvases::Canvases::outputs),
         Arc::clone(&services.preferences),
         shelf.games(),
         run.open(),

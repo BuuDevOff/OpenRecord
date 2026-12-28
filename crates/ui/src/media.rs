@@ -286,6 +286,9 @@ pub struct MediaServices {
     pub files: Option<Arc<dyn RecordingFiles>>,
     /// The favourites, the clips and the programs remembered (ADR-0389).
     pub book: Option<Arc<dyn ClipBook>>,
+    /// Whether the Mobile canvas can be clipped beside the program's
+    /// (ADR-0392).
+    pub clips_mobile: bool,
     /// Whether this build tells which game is in full screen.
     pub knows_games: bool,
     /// The library's Open folder and Show in folder.
@@ -311,6 +314,7 @@ impl MediaServices {
             stems: None,
             files: None,
             book: None,
+            clips_mobile: false,
             knows_games: false,
             opener: Arc::new(SystemFolderOpener),
         }
@@ -339,6 +343,7 @@ impl std::fmt::Debug for MediaServices {
             .field("stems", &self.stems.is_some())
             .field("files", &self.files.is_some())
             .field("book", &self.book.is_some())
+            .field("clips_mobile", &self.clips_mobile)
             .field("knows_games", &self.knows_games)
             .finish_non_exhaustive()
     }

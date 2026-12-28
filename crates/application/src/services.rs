@@ -14,6 +14,7 @@ pub mod canvas_loop;
 pub mod canvas_previews;
 pub mod capabilities;
 pub mod chat;
+pub mod clip_canvases;
 pub mod clip_games;
 pub mod clip_keeper;
 pub mod clip_player;

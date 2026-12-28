@@ -1195,6 +1195,10 @@ keys! {
     ServiceThisPictureCouldNotBeRead = "service.this_picture_could_not_be_read",
     ServiceOpenRecordCannotPlayVideosOn = "service.open_record_cannot_play_videos_on",
     ServiceClipsNeedAnEncoder = "service.clips_need_an_encoder",
+    /// Clips are kept of the Mobile canvas, which is off.
+    ServiceClipsNeedMobile = "service.clips_need_mobile",
+    /// One canvas of a clip was not saved.
+    ServiceClipOneCanvas = "service.clip_one_canvas",
     ServiceClipsCouldNotStart = "service.clips_could_not_start",
 
     /// The language section's header.
@@ -1462,6 +1466,10 @@ keys! {
     ClipLimitFieldHelp = "settings.recording.clips.limit.field.help",
     /// A limit that cannot be used.
     ClipLimitRange = "settings.recording.clips.limit.range",
+    /// Which canvases clips are kept of.
+    ClipCanvases = "settings.recording.clips.canvases",
+    /// Under the choice.
+    ClipCanvasesHelp = "settings.recording.clips.canvases.help",
     /// The switch that keeps clipping once the window is closed.
     ClipInBackground = "settings.recording.clips.in_background",
     /// Under it.

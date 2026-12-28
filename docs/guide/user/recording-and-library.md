@@ -177,6 +177,10 @@ again every few seconds.
 - When a game or another program fills the screen in front, clips show it
   instead of your scene. Recordings and streams always show your scene, and so
   do clips while one runs. **Show the full-screen game** turns this off.
+- **Canvas of clips** chooses the PC canvas, the Mobile one or both. With both,
+  a clip makes two files, the second ending in `.mobile`, and clips take twice
+  the memory and a second encoder. The Mobile canvas must be on in Settings >
+  Video, and shows its scene, never the full-screen game.
 - **Audio tracks** chooses what a clip holds. Until you save one, every recorded
   track stays in memory.
 - Shift+F8, Ctrl+F8 and Alt+F8 save the last 15, 30 and 60 seconds. You can

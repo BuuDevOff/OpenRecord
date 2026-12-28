@@ -490,6 +490,14 @@ const TABLE: &[(Key, &str)] = &[
         "Saisissez un nombre entier de 1 à 100\u{a0}000.",
     ),
     (
+        Key::ClipCanvases,
+        "Canevas des clips",
+    ),
+    (
+        Key::ClipCanvasesHelp,
+        "Avec les deux, un clip fait deux fichiers, et les clips prennent deux fois plus de mémoire et un second encodeur. Le canevas mobile montre sa scène, jamais le jeu en plein écran.",
+    ),
+    (
         Key::ClipInBackground,
         "Continuer les clips une fois la fenêtre fermée",
     ),

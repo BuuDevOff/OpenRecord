@@ -28,6 +28,9 @@
 //! as classic MP4 or MOV is known for a recording. While it is written the
 //! file is listed in progress ([`ReplaySaver::with_outputs_in_use`]).
 //!
+//! [`ReplaySaver::save_clips`] saves each canvas the user has clips kept of
+//! (ADR-0392), the Mobile one in a file whose name ends in `.mobile`.
+//!
 //! With [`ReplaySaver::with_games`] a clip takes the name of the game it
 //! shows after its time (ADR-0389), and goes in a folder of that name when
 //! the user asked for one per game.
@@ -46,17 +49,19 @@ use openrecord_application::ports::muxing::{
 };
 use openrecord_application::ports::preferences::{ClipLength, ClipPreferences, PreferencesStore};
 use openrecord_application::ports::recorder::{LocalTime, RecordingContainer, RecordingFolder};
+use openrecord_application::ports::recording_library::MOBILE_CLIP;
 use openrecord_application::ports::recovery::RecoveryJournal;
 use openrecord_application::ports::volume_space::{
     SpaceThresholds, VolumeSpaceError, VolumeSpaceProbe,
 };
+use openrecord_application::services::clip_canvases::{ClippedCanvases, NO_MOBILE_CANVAS};
 use openrecord_application::services::clip_games::{file_words, GameWatch};
 use openrecord_application::services::live::delay::clip::{ClipError, DelayClip};
 use openrecord_application::services::multi_canvas::CanvasOutputs;
 use openrecord_application::services::program_output::ProgramOutputs;
 use openrecord_application::services::recorder_space::{is_full, OutputSpaceWatch, WatchedOutput};
 use openrecord_application::services::replay_buffer::{
-    ReplayBuffer, ReplayError, ReplaySettings, PACKET_OVERHEAD,
+    ReplayBuffer, ReplayClip, ReplayError, ReplaySettings, PACKET_OVERHEAD,
 };
 use openrecord_recovery::{
     create_journal_file, create_recording_file, journal_container, journal_path_for, JournalHeader,
@@ -78,6 +83,15 @@ pub struct SavedReplay {
     pub bytes: u64,
     /// Video time it holds.
     pub duration: Duration,
+}
+
+/// What one press saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedClips {
+    /// The files, one per canvas; never empty.
+    pub clips: Vec<SavedReplay>,
+    /// Why a second canvas is not among them.
+    pub missed: Option<ReplaySaveError>,
 }
 
 /// Why no replay was saved. Each sentence is for the user's screen and
@@ -114,6 +128,10 @@ pub enum ReplaySaveError {
     Full,
     /// The choices about clips could not be read.
     Choices,
+    /// Clips are kept of the Mobile canvas only, which is off.
+    NoMobile,
+    /// One canvas was saved and this one was not.
+    OtherSaved(Box<ReplaySaveError>),
     /// The file could not be created or written.
     Write,
 }
@@ -138,6 +156,10 @@ impl std::fmt::Display for ReplaySaveError {
             Self::Full => f.write_str(
                 "The disk filled up while the replay was saved, so it was not kept: free some space and save again.",
             ),
+            Self::NoMobile => f.write_str(NO_MOBILE_CANVAS),
+            Self::OtherSaved(reason) => {
+                write!(f, "Only one of the two canvases was saved. {reason}")
+            }
             Self::Choices => f.write_str("The clip settings could not be read."),
             Self::Write => f.write_str("The replay could not be written."),
         }
@@ -342,18 +364,93 @@ impl ReplaySaver {
     ///
     /// As [`Self::save`].
     pub fn save_length(&self, length: ClipLength) -> Result<SavedReplay, ReplaySaveError> {
-        let replay = self.outputs.replay().ok_or(ReplaySaveError::Off)?;
-        let clip = replay.snapshot().map_err(|error| match error {
-            ReplayError::Empty => self.nothing_held(),
+        let held = self.held_by_program()?;
+        self.write_clip(held, length, &self.clip_choices()?, None)
+    }
+
+    /// Save each canvas the user has clips kept of, as [`Self::save_length`]
+    /// does. A canvas that holds nothing is left out when another holds
+    /// something.
+    ///
+    /// # Errors
+    ///
+    /// Why nothing was saved; nothing is left on disk then.
+    pub fn save_clips(&self, length: ClipLength) -> Result<SavedClips, ReplaySaveError> {
+        let choices = self.clip_choices()?;
+        let clipped = ClippedCanvases::of(choices.canvases, self.canvases.as_ref());
+        if !clipped.program && clipped.no_mobile {
+            return Err(ReplaySaveError::NoMobile);
+        }
+        // Both are taken before either is written: the same moment.
+        let mut held = Vec::new();
+        if clipped.program {
+            held.push((self.held_by_program(), None));
+        }
+        if let Some(mobile) = &clipped.mobile {
+            let empty = || ReplaySaveError::Empty;
+            held.push((Self::held_by(mobile, empty), Some(MOBILE_CLIP)));
+        }
+        let mut clips = Vec::new();
+        let mut missed = None;
+        for (held, tag) in held {
+            match held.and_then(|held| self.write_clip(held, length, &choices, tag)) {
+                Ok(saved) => clips.push(saved),
+                // The first canvas, or a precise reason, is what is told.
+                Err(error) if missed.is_none() || missed == Some(ReplaySaveError::Empty) => {
+                    missed = Some(error);
+                }
+                Err(_) => {}
+            }
+        }
+        let nothing_there = |error: &ReplaySaveError| {
+            matches!(
+                error,
+                ReplaySaveError::Empty | ReplaySaveError::OtherCanvas(_)
+            )
+        };
+        match missed {
+            Some(error) if clips.is_empty() => Err(error),
+            missed => Ok(SavedClips {
+                clips,
+                missed: missed
+                    .filter(|error| !nothing_there(error))
+                    .map(|error| ReplaySaveError::OtherSaved(Box::new(error))),
+            }),
+        }
+    }
+
+    fn held_by_program(&self) -> Result<ReplayClip, ReplaySaveError> {
+        Self::held_by(&self.outputs, || self.nothing_held())
+    }
+
+    /// What the buffer of `outputs` holds now; `empty` says why it holds
+    /// nothing.
+    fn held_by(
+        outputs: &ProgramOutputs,
+        empty: impl FnOnce() -> ReplaySaveError,
+    ) -> Result<ReplayClip, ReplaySaveError> {
+        let replay = outputs.replay().ok_or(ReplaySaveError::Off)?;
+        replay.snapshot().map_err(|error| match error {
+            ReplayError::Empty => empty(),
             other => {
                 warn!(error = %other, "the replay could not be taken");
                 ReplaySaveError::Write
             }
-        })?;
-        let choices = self.clip_choices()?;
+        })
+    }
+
+    /// Write what `length` asks of `held`, with `tag` at the end of its
+    /// name.
+    fn write_clip(
+        &self,
+        held: ReplayClip,
+        length: ClipLength,
+        choices: &ClipPreferences,
+        tag: Option<&'static str>,
+    ) -> Result<SavedReplay, ReplaySaveError> {
         let clip = match choices.seconds(length) {
-            Some(seconds) => clip.last(Duration::from_secs(u64::from(seconds))),
-            None => clip,
+            Some(seconds) => held.last(Duration::from_secs(u64::from(seconds))),
+            None => held,
         }
         .keeping(&choices.tracks);
         let container = self.folder.recording_container();
@@ -371,6 +468,7 @@ impl ReplaySaver {
                 .and_then(|games| games.game_within(clip.duration()))
                 .and_then(|game| file_words(&game)),
             own_folder: choices.game_folders,
+            tag,
         };
         self.write_new(&named, container, estimate, |sink| {
             clip.write(self.muxing.as_ref(), container.container(), sink)
@@ -407,6 +505,7 @@ impl ReplaySaver {
             stem: delayed_stem(self.folder.local_time()),
             game: None,
             own_folder: false,
+            tag: None,
         };
         self.write_new(&named, container, clip.estimate(), |sink| {
             clip.write(self.muxing.as_ref(), container.container(), sink)
@@ -580,6 +679,8 @@ struct Named {
     game: Option<String>,
     /// Whether it goes in the folder of its game.
     own_folder: bool,
+    /// What its name ends in, before its extension.
+    tag: Option<&'static str>,
 }
 
 impl Named {
@@ -595,6 +696,7 @@ impl Named {
         if let Some(game) = &self.game {
             let _ = write!(name, " {game}");
         }
+        name.push_str(self.tag.unwrap_or_default());
         let _ = write!(name, ".{extension}");
         name
     }
@@ -1549,6 +1651,9 @@ mod tests {
         }
         assert_eq!(replay_stem(TIME), "Replay 2026-12-22 14-03-05");
     }
+
+    /// Clips of one canvas or of both (ADR-0392).
+    mod canvases;
 
     /// Clips named and sorted by game (ADR-0389).
     mod games;

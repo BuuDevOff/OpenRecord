@@ -20,10 +20,24 @@ pub enum ClipLength {
     Short(usize),
 }
 
+/// The canvases clips are kept of (ADR-0392).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub enum ClipCanvases {
+    /// The program's: the PC canvas, unless it is off.
+    #[default]
+    Program,
+    /// The Mobile canvas.
+    Mobile,
+    /// Both, each in a file of its own.
+    Both,
+}
+
 /// The choices of Settings > Recording about clips.
 #[allow(clippy::struct_excessive_bools)] // One switch each.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClipPreferences {
+    /// The canvases clips are kept of.
+    pub canvases: ClipCanvases,
     /// The recorded audio tracks a clip holds. Applied as the clip is
     /// saved: the buffer holds every recorded track until then.
     pub tracks: RecordedTracks,
@@ -87,6 +101,7 @@ impl ClipPreferences {
 impl Default for ClipPreferences {
     fn default() -> Self {
         Self {
+            canvases: ClipCanvases::Program,
             tracks: RecordedTracks::All,
             lengths: [15, 30, 60],
             game: true,

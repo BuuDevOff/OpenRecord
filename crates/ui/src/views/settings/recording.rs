@@ -40,6 +40,7 @@ use openrecord_application::ports::recordings_folder::{
 };
 
 mod clip_background;
+mod clip_canvases;
 mod clip_games;
 #[cfg(test)]
 mod clip_games_tests;

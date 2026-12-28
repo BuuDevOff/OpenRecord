@@ -75,7 +75,7 @@ use tracing::warn;
 
 use crate::clip_feedback::ClipTold;
 use crate::clip_shelf::ClipShelf;
-use crate::recording::RemuxJobs;
+use crate::recording::{RemuxJobs, ReplaySaveError};
 
 /// The extension of the marker a dismissal writes next to a recording
 /// (ADR-0126): `clip.mp4.ordismissed`.
@@ -125,10 +125,17 @@ pub fn services(
     let kept = shelf.kept(Arc::clone(&trash), Arc::clone(&services.preferences));
     let media = MediaServices {
         replay: Some(Arc::new(ReplayControl::new(move |length| {
-            replay
-                .save_length(length)
-                .map(|saved| kept(saved.path))
-                .map_err(|error| error.to_string())
+            let written = replay
+                .save_clips(length)
+                .map_err(|error| error.to_string())?;
+            let mut paths = written.clips.into_iter().map(|clip| kept(clip.path));
+            // The window shows one: the program's when it is there.
+            let first = paths.next();
+            paths.for_each(drop);
+            match (first, written.missed) {
+                (Some(path), None) => Ok(path),
+                (_, missed) => Err(missed.unwrap_or(ReplaySaveError::Empty).to_string()),
+            }
         })) as _),
         feedback: Some(Arc::new(ClipTold::new(
             SystemClipSignals::new(),
@@ -156,6 +163,7 @@ pub fn services(
         }) as _),
         files: Some(trash as _),
         book: Some(shelf.book()),
+        clips_mobile: canvases.is_some(),
         knows_games: shelf.games().is_some(),
         ..MediaServices::none()
     };

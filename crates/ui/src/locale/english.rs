@@ -429,6 +429,14 @@ const TABLE: &[(Key, &str)] = &[
         "Type a whole number from 1 to 100,000.",
     ),
     (
+        Key::ClipCanvases,
+        "Canvas of clips",
+    ),
+    (
+        Key::ClipCanvasesHelp,
+        "With both, a clip makes two files, and clips take twice the memory and a second encoder. The Mobile canvas shows its scene, never the full-screen game.",
+    ),
+    (
         Key::ClipInBackground,
         "Keep clipping when the window closes",
     ),
