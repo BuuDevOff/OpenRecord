@@ -9,12 +9,20 @@ use std::time::Duration;
 use openrecord_application::cancellation::cancellation_pair;
 use openrecord_application::in_memory::InMemoryPreferencesStore;
 use openrecord_application::ports::remux::edit::TallFrame;
-use openrecord_application::services::encoder_settings::output::OutputVideoSettings;
+use openrecord_application::services::recorder_space::SpaceValve;
 use openrecord_application::services::remux::edit::EditPorts;
 use openrecord_application::services::remux::RemuxService;
+use openrecord_application::services::scene::SceneService;
+use openrecord_capture::ImageFileLoader;
+use openrecord_domain::canvas::{CanvasSet, Size};
+use openrecord_domain::source::SourceKind;
+use openrecord_media_core::{MediaClock, SystemMediaClock};
 use openrecord_muxing::FileRemuxer;
 
+use super::super::program_live::Scratch;
+use super::super::{launcher, program_on_canvases, SceneLinks};
 use super::*;
+use crate::sound::{AppAudio, AudioEncoders, NoSound};
 
 struct Folder(PathBuf);
 
@@ -226,4 +234,129 @@ fn the_cards_encoder_edits_a_file_live() {
 #[ignore = "encodes with rav1e, and needs FFmpeg"]
 fn rav1e_edits_a_file_live() {
     edits_on(VideoPath::SoftwareAv1, "640x360");
+}
+
+/// Record about five seconds of changing colours, 1920 by 1080 at 60 frames
+/// a second, as the app does with the settings of `preferences`: no screen
+/// is captured, and there is no sound.
+fn recorded(
+    name: &str,
+    preferences: &Arc<InMemoryPreferencesStore>,
+) -> (Scratch, PathBuf, Program) {
+    let scenes = Arc::new(SceneService::in_memory());
+    let colors: [u32; 5] = [
+        0xDC14_14FF,
+        0x14DC_DCFF,
+        0x20C0_20FF,
+        0xE0E0_20FF,
+        0x3030_D0FF,
+    ];
+    let shown = colors.map(|rgba| {
+        let scene = scenes
+            .add_scene(Some(&format!("Color {rgba:08x}")))
+            .unwrap();
+        let size = Size::new(1920, 1920);
+        let color = SourceKind::Color { rgba, size };
+        scenes.add_source(scene, color, None).unwrap();
+        scene
+    });
+    scenes.set_active(shown[0]).unwrap();
+    let mut set = CanvasSet::standard();
+    let canvas = set.canvases()[0].id();
+    set.set_size(canvas, Size::new(1920, 1080)).unwrap();
+    set.set_frame_rate(canvas, FrameRate { num: 60, den: 1 })
+        .unwrap();
+    preferences.save_canvas_set(Some(&set)).unwrap();
+
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let sound = AppAudio::unavailable(NoSound::NoDevices, AudioEncoders::platform());
+    let sound = Arc::new(sound);
+    let program = program_on_canvases(
+        Arc::clone(&clock),
+        Arc::clone(&sound),
+        Arc::clone(&scenes),
+        Arc::new(ImageFileLoader::new()),
+        Arc::clone(preferences) as _,
+        None,
+        SceneLinks::default(),
+    );
+    let launcher = launcher(clock, sound, &program, SpaceValve::new(), None);
+    let scratch = Scratch::new(name);
+    std::fs::create_dir_all(&scratch.0).unwrap();
+    let path = scratch.0.join("recorded.mp4");
+    let run = launcher
+        .launch(&path)
+        .unwrap_or_else(|error| panic!("it records: {error:?}"));
+    // Never the same number of pictures between two changes.
+    for turn in 0..40_usize {
+        std::thread::sleep(Duration::from_millis(90 + 17 * (turn as u64 % 4)));
+        scenes.set_active(shown[turn % shown.len()]).unwrap();
+    }
+    assert!(run.stop().expect("the recording stops").complete);
+    (scratch, path, program)
+}
+
+/// When each picture of `file` is shown.
+fn times(file: &Path) -> Vec<Duration> {
+    let probed = Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "v", "-show_entries"])
+        .args(["frame=pts_time", "-of", "csv=p=0"])
+        .arg(file)
+        .output()
+        .expect("ffprobe is on the path");
+    String::from_utf8_lossy(&probed.stdout)
+        .lines()
+        .map(|line| Duration::from_secs_f64(line.trim_end_matches(',').parse().unwrap()))
+        .collect()
+}
+
+/// What the app records is what it can cut.
+fn a_recording_is_cut(name: &str, kept: Option<OutputVideoSettings>) {
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    if let Some(kept) = kept {
+        preferences.save_output_video(kept).unwrap();
+    }
+    let (_scratch, path, program) = recorded(name, &preferences);
+    let service = crate::media::remux(0, None).with_edits(Some(EditPorts {
+        files: Arc::new(FileRemuxer),
+        videos: crate::scene_inputs::video_files().unwrap(),
+        encoders: program.edit_encoders(preferences),
+    }));
+    let times = times(&path);
+    println!("{name}: {} pictures recorded", times.len());
+    let (_keep, cancel) = cancellation_pair();
+    for (from, to) in [(37_usize, 170_usize), (150, 201)] {
+        let cut = service
+            .cut_exact(&path, (times[from], times[to]), &cancel)
+            .unwrap_or_else(|failure| panic!("{name}: {failure}"));
+        let (pictures, errors) = decoded(&cut.output);
+        let first = u32::try_from(from).unwrap();
+        let like = |first| likeness(&cut.output, &path, first);
+        let (right, before, after) = (like(first), like(first - 1), like(first + 1));
+        println!(
+            "{name}: exact cut {from} to {to}, {pictures} pictures, {errors:?}, {right} dB, \
+             {before} and {after} beside"
+        );
+        assert_eq!((pictures as usize, errors.as_str()), (to - from, ""));
+        assert!(right > before && right > after && right > 25.0);
+    }
+}
+
+#[test]
+#[ignore = "records colours for about 5 s with this computer's encoder, and needs FFmpeg"]
+fn a_recording_of_the_app_is_cut_to_the_exact_frame_live() {
+    a_recording_is_cut("openrecord-cut-live", None);
+}
+
+#[test]
+#[ignore = "records colours for about 5 s with this computer's encoder, and needs FFmpeg"]
+fn a_recording_with_settings_kept_is_cut_to_the_exact_frame_live() {
+    let controls = Opened::of(VideoPath::NvencH264).unwrap().controls.unwrap();
+    let kept = OutputVideoSettings {
+        b_frames: 2,
+        low_latency: false,
+        keyframe_seconds: 1,
+        ..OutputVideoSettings::stream_default(&controls)
+    };
+    a_recording_is_cut("openrecord-cut-kept-live", Some(kept));
 }

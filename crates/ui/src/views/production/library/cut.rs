@@ -91,6 +91,11 @@ impl LibraryView {
         (offer.path == path && self.model.cut(path).is_some()).then_some(offer.part)
     }
 
+    /// Another part is chosen: the one offered no longer stands.
+    pub(in crate::views) fn drop_offer(&mut self) {
+        self.offer = None;
+    }
+
     /// Save the part of `path` between the two times as a new file, as
     /// `keep` says.
     pub(in crate::views) fn save_part(

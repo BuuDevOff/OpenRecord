@@ -127,6 +127,7 @@ impl LibraryTab {
                     } else {
                         tab.trim.end = Some(at);
                     }
+                    tab.list.update(cx, |list, _| list.drop_offer());
                     cx.notify();
                 }))
             })

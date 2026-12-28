@@ -862,6 +862,11 @@ fn an_exact_part_that_cannot_be_is_offered_from_a_keyframe() {
     *opened.remux.refuses.lock().unwrap() = Some(RemuxFailure::Remux(RemuxError::Differs));
     opened.click("library-trim-exact");
     assert!(opened.is_drawn("library-trim-offer"));
+    opened.click("library-trim-end");
+    assert!(!opened.is_drawn("library-trim-offer"), "of another part");
+    opened.click("library-line-1");
+    let part = a_part_chosen(&mut opened);
+    opened.click("library-trim-exact");
     assert_eq!(opened.cuts().len(), 0, "nothing is written unasked");
     let offer = opened
         .tab

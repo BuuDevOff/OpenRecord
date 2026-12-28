@@ -13,14 +13,16 @@ use std::sync::Arc;
 
 use openrecord_application::ports::compositor::{CanvasFormat, FrameConverter};
 use openrecord_application::ports::encoding::{
-    BackendDescriptor, BackendId, EncodingPort, VideoCodec, VideoEncoderConfig,
+    BackendDescriptor, BackendId, EncodingPort, GopConfig, VideoCodec, VideoEncoderConfig,
 };
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::remux::edit::EditedVideo;
 use openrecord_application::services::delay_protection::clip::{
     ClipEncoders, ClipVideoFactory, ClipVideoParts,
 };
-use openrecord_application::services::encoder_settings::output::{EncoderControls, OutputEncoder};
+use openrecord_application::services::encoder_settings::output::{
+    EncoderControls, OutputEncoder, OutputVideoSettings,
+};
 use openrecord_application::services::program_output::ProgramRate;
 use openrecord_application::services::remux::edit::EditEncoders;
 use openrecord_compositor::CpuConverter;
@@ -32,7 +34,7 @@ use super::graphics::{
     controls, enumerate_adapters, listed, nvenc, nvenc_h264_device, AdapterPreference, Compositor,
     Device, SystemEncoder, ENCODER_READS_TEXTURES, NVIDIA_VENDOR_ID,
 };
-use super::plan::VideoPath;
+use super::plan::{VideoPath, FRAME_RATE, KEYFRAME_INTERVAL};
 use super::Program;
 
 /// The rates a file of Open Record may have been started at. Neither the
@@ -61,6 +63,14 @@ fn offering(id: &BackendId) -> Option<(i64, BackendDescriptor)> {
         let found = offered.into_iter().find(|encoder| encoder.id == *id)?;
         Some((adapter.luid, found))
     })
+}
+
+/// Frames between two keyframes at `rate`: as many seconds as the program
+/// has at its own.
+fn keyframe_interval(rate: FrameRate) -> u32 {
+    let frames = u64::from(KEYFRAME_INTERVAL) * u64::from(rate.num) * u64::from(FRAME_RATE.den);
+    let interval = frames.div_ceil(u64::from(FRAME_RATE.num) * u64::from(rate.den.max(1)));
+    u32::try_from(interval).unwrap_or(u32::MAX).max(1)
 }
 
 impl Opened {
@@ -117,9 +127,21 @@ impl Opened {
             height: base.height,
             frame_rate: base.frame_rate,
             color_space: base.color_space,
+            gop: GopConfig {
+                keyframe_interval_frames: keyframe_interval(base.frame_rate),
+                ..config.gop
+            },
             ..config
         };
         let saved = preferences.and_then(|kept| kept.output_video().ok().flatten());
+        // AV1 is recorded without them, whatever is kept.
+        let saved = saved.map(|saved| match config.codec {
+            VideoCodec::Av1 => OutputVideoSettings {
+                b_frames: 0,
+                ..saved
+            },
+            _ => saved,
+        });
         let (Some(controls), Some(saved)) = (&self.controls, saved) else {
             return Some(config);
         };
@@ -235,6 +257,19 @@ impl Program {
             path: move || system.path(),
             preferences,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_keyframe_comes_every_two_seconds_as_in_a_recording() {
+        let every = |num, den| keyframe_interval(FrameRate { num, den });
+        assert_eq!((every(30, 1), every(60, 1)), (60, 120));
+        assert_eq!(every(60_000, 1_001), 120);
+        assert_eq!(every(0, 1), 1);
     }
 }
 
