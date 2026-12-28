@@ -23,7 +23,7 @@
 //! the rights of the user, as any program they start, with no share of the
 //! processor set. On Linux it may hold no more memory than its manifest
 //! says; on macOS nothing holds it. Stopping it stops the programs it
-//! started. When Open Record ends without stopping it, a crash included,
+//! started, unless it had already ended by itself. When Open Record ends without stopping it, a crash included,
 //! its pipes close, which tells it to end but does not force it to.
 //! Plugins that are components are not concerned: the WebAssembly sandbox
 //! holds them the same way on every system (ADR-0311).
@@ -318,15 +318,16 @@ impl PluginChild for UnconfinedChild {
 }
 
 /// End `child` and, on Linux and macOS, the programs it started, which are
-/// in its process group. On Windows they are the job's (ADR-0269).
+/// in its process group. One that had ended by itself leaves those running. On Windows they are the job's (ADR-0269).
 fn end(child: &mut Child) {
-    // Before the wait: its number may be another program's after it.
+    // Only while it runs: once it has ended and been waited for, its number
+    // may be another program's.
     #[cfg(unix)]
-    if let Some(group) = i32::try_from(child.id())
-        .ok()
-        .and_then(rustix::process::Pid::from_raw)
-    {
-        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+    if matches!(child.try_wait(), Ok(None)) {
+        let group = i32::try_from(child.id()).ok();
+        if let Some(group) = group.and_then(rustix::process::Pid::from_raw) {
+            let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+        }
     }
     let _ = child.kill();
     let _ = child.wait();
@@ -401,6 +402,20 @@ mod tests {
         pipes.child.kill();
         assert_eq!(pipes.output.read_to_end(&mut Vec::new()).unwrap(), 0);
         assert!(began.elapsed() < Duration::from_secs(30));
+    }
+
+    #[test]
+    fn a_plugin_that_ended_is_not_signalled_by_its_old_number() {
+        // Its child stays in the group: it would end if the group were
+        // still signalled.
+        let mut pipes = shell("(/bin/sleep 1; echo alive) & exit 0", 256 << 20);
+        while pipes.child.exit_code().is_none() {
+            thread::sleep(Duration::from_millis(5));
+        }
+        pipes.child.kill();
+        let mut said = String::new();
+        pipes.output.read_to_string(&mut said).unwrap();
+        assert_eq!(said, "alive\n");
     }
 
     #[test]
