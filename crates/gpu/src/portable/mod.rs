@@ -12,9 +12,9 @@
 //! one there is no adapter, and the callers say so and draw on the CPU.
 //!
 //! The passes are compute shaders on storage buffers. Blending on 32-bit
-//! float render targets, which the Direct3D 11 passes use, is optional in
-//! Vulkan and absent from older Macs, and a buffer is read back without the
-//! row padding textures have.
+//! float render targets, which the Direct3D 11 passes use, is not something
+//! every card offers there, and a buffer is read back without the row
+//! padding textures have.
 
 mod device;
 mod engine;
@@ -26,3 +26,7 @@ pub use device::{
 };
 pub use engine::{LayerDraw, OutputFormat, SceneEngine};
 pub use upload::{SourceTexture, UploadSlot};
+
+pub use crate::params::{
+    ClipLines, FitPlacement, LayerBlend, LayerFilter, LayerParams, TransitionMix, YuvMatrix,
+};
