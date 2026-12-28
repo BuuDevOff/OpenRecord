@@ -1,6 +1,6 @@
 [package]
 name = "openrecord-audio-devices"
-description = "Audio device backends: WASAPI, and PulseAudio or PipeWire on Linux; Core Audio later (ADR-0019, ADR-0384)."
+description = "Audio device backends: WASAPI (ADR-0019), PulseAudio or PipeWire on Linux (ADR-0384), Core Audio on macOS (ADR-0387)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -46,6 +46,51 @@ pulseaudio = "0.3.2"
 rustix = { version = "1.1", features = ["event", "process"] }
 # Thread scheduling, which rustix does not cover (MIT OR Apache-2.0).
 libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Core Audio's HAL, its playback unit and the process taps (ADR-0387):
+# bindings of the objc2 family (Zlib OR Apache-2.0 OR MIT) GPUI already
+# brings in; only the headers used. libc looks up the functions newer than
+# macOS 11 and reads the system's version and a process's executable.
+block2 = "0.6.2"
+libc = "0.2"
+objc2 = "0.6.4"
+objc2-audio-toolbox = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "AUComponent",
+    "AudioComponent",
+    "AudioOutputUnit",
+    "AudioUnitProperties",
+    "objc2-core-audio-types",
+] }
+objc2-core-audio = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "AudioHardware",
+    "HostTime",
+    "objc2-core-audio-types",
+] }
+objc2-core-audio-types = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "bitflags",
+    "CoreAudioBaseTypes",
+] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CFArray",
+    "CFDictionary",
+    "CFNumber",
+    "CFString",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSBundle",
+    "NSDictionary",
+    "NSObject",
+    "NSString",
+    "NSUUID",
+    "NSValue",
+] }
 
 [lints]
 workspace = true

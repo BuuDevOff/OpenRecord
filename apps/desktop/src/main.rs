@@ -798,8 +798,7 @@ fn audio_engine(
 /// did not load, stamped on `clock` (ADR-0074): WASAPI on Windows, with
 /// its mixer thread in MMCSS "Pro Audio"; PipeWire or PulseAudio on Linux
 /// (ADR-0384), which also works when its server starts after the
-/// application.
-#[cfg(any(windows, target_os = "linux"))]
+/// application; Core Audio on macOS (ADR-0387).
 fn start_audio(
     clock: &Arc<dyn MediaClock>,
     routing: Option<Arc<AudioRoutingService>>,
@@ -816,15 +815,6 @@ fn start_audio(
         // The buffer sizes chosen in Settings > Audio (ADR-0285).
         sound::kept_buffer_sizes(),
     )
-}
-
-/// No audio device backend on the other systems yet.
-#[cfg(not(any(windows, target_os = "linux")))]
-fn start_audio(
-    _clock: &Arc<dyn MediaClock>,
-    _routing: Option<Arc<AudioRoutingService>>,
-) -> sound::AppAudio {
-    sound::AppAudio::unavailable(sound::NoSound::NoDevices, sound::AudioEncoders::platform())
 }
 
 /// The crash and error reports, sent once the user said yes (ADR-0367, ADR-0377). A development build never sends any.

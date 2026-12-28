@@ -1,7 +1,8 @@
 //! Linux and macOS: scenes are composed on the graphics card through Vulkan
 //! or Metal (ADR-0393), or by the reference compositor on the processor
 //! where there is no card. The encoder of the system is VA-API's on Linux
-//! ([`vaapi`], ADR-0388); macOS has none yet ([`none`]).
+//! (`vaapi`, ADR-0388) and VideoToolbox's on macOS (`video_toolbox`,
+//! ADR-0386).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -18,26 +19,25 @@ use openrecord_gpu::{portable as card, GpuError, TransferStats};
 use openrecord_media_core::{Timestamp, VideoFrame};
 use tracing::{info, warn};
 
-#[cfg(not(target_os = "linux"))]
-mod none;
 #[cfg(target_os = "linux")]
 mod vaapi;
-
 #[cfg(not(target_os = "linux"))]
-use none as encoder;
+mod video_toolbox;
+
 #[cfg(target_os = "linux")]
 use vaapi as encoder;
+#[cfg(not(target_os = "linux"))]
+use video_toolbox as encoder;
 
-pub(in crate::recording) use encoder::{controls, listed, SystemEncoder, HARDWARE_ENCODER_ID};
+pub(in crate::recording) use encoder::{
+    controls, listed, SystemEncoder, HARDWARE_ENCODER_ID, SOFTWARE_ENCODER_ID,
+};
 
 /// The PCI vendor id of NVIDIA.
 pub(in crate::recording) const NVIDIA_VENDOR_ID: u32 = 0x10DE;
 
 /// The storage of frames kept on a device; none is here.
 pub(in crate::recording) const BACKEND: &str = "none";
-
-/// The encoder of the system that runs on the processor.
-pub(in crate::recording) const SOFTWARE_ENCODER_ID: &str = "system.software";
 
 /// No encoder of these systems reads composed textures yet: each takes
 /// CPU frames.

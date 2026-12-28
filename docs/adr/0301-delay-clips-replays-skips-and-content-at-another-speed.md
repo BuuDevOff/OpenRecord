@@ -19,7 +19,7 @@
   `DelayDirector` and `DelayLane::retime` in
   `services/delay_controller/source.rs`,
   `crates/encoding/src/media_foundation/decoder.rs`,
-  `crates/audio-codecs/src/mf_decoding.rs`,
+  `crates/audio-codecs/src/aac_decoding.rs`,
   `apps/desktop/src/recording/windows/clips.rs`,
   `apps/desktop/src/instant_delay/effects.rs`,
   `crates/ui/src/views/settings/delay/effects.rs`.

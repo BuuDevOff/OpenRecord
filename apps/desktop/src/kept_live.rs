@@ -164,7 +164,7 @@ impl KeptSources {
 }
 
 /// The codecs of a track mixed as `config` encodes.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn codecs(
     config: openrecord_application::ports::encoding::AudioEncoderConfig,
 ) -> openrecord_application::services::delay_live_audio::kept_lane::LiveCodecs {
@@ -176,8 +176,8 @@ pub fn codecs(
     })
 }
 
-/// No AAC adapter off Windows (ADR-0022): nothing is mixed in.
-#[cfg(not(windows))]
+/// No AAC decoder on Linux: nothing is mixed in.
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn codecs(
     _config: openrecord_application::ports::encoding::AudioEncoderConfig,
 ) -> openrecord_application::services::delay_live_audio::kept_lane::LiveCodecs {

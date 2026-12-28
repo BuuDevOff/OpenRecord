@@ -1,12 +1,14 @@
-//! Media Foundation AAC: encode synthetic tones, decode them with the
-//! system decoder, and check timing, channel isolation and settings.
+//! The system's AAC, Media Foundation's on Windows and AudioToolbox's on
+//! macOS: encode synthetic tones, decode them with the system decoder, and
+//! check timing, channel isolation and settings. On macOS, ffmpeg decodes
+//! them too (`at_aac_ffmpeg.rs`).
 //!
-//! Skipped (with a printed note) when the AAC encoder MFT cannot be
-//! created, unless `OPENRECORD_REQUIRE_MF=1`. (On a Windows edition
+//! Skipped (with a printed note) when the AAC encoder cannot be created,
+//! unless `OPENRECORD_REQUIRE_MF=1`. (On a Windows edition
 //! without Media Foundation at all, the test executable does not start:
 //! `mfplat.dll` is a load-time import, ADR-0022.)
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 use std::f32::consts::TAU;
 use std::sync::Arc;
@@ -16,7 +18,7 @@ use openrecord_application::ports::encoding::{
     EncodingPort,
 };
 use openrecord_audio_codecs::{
-    asc, AudioCodecRegistry, MfAacDecoder, MfAacEncoder, AAC_FRAME_SAMPLES, MF_AAC_BACKEND,
+    asc, AacDecoder, AacEncoder, AudioCodecRegistry, AAC_FRAME_SAMPLES, SYSTEM_AAC_BACKEND,
 };
 use openrecord_media_core::{AudioFrame, ChannelLayout, SampleFormat, Timestamp};
 
@@ -25,14 +27,14 @@ const RATE: u32 = 48_000;
 const TONES: [f32; 6] = [300.0, 500.0, 700.0, 90.0, 1100.0, 1300.0];
 
 fn available() -> bool {
-    if AudioCodecRegistry::mf_aac_descriptor().is_some() {
+    if AudioCodecRegistry::system_aac_descriptor().is_some() {
         return true;
     }
     assert!(
         std::env::var("OPENRECORD_REQUIRE_MF").as_deref() != Ok("1"),
-        "OPENRECORD_REQUIRE_MF=1 but the Media Foundation AAC encoder is missing"
+        "OPENRECORD_REQUIRE_MF=1 but the system's AAC encoder is missing"
     );
-    println!("SKIPPED: the Media Foundation AAC encoder is not available");
+    println!("SKIPPED: the system's AAC encoder is not available");
     false
 }
 
@@ -78,7 +80,7 @@ fn frame(samples: &[f32], channels: u8, at: i64) -> AudioFrame {
 
 /// Feed `samples` in 480-sample blocks from `start`, then flush.
 fn encode(
-    encoder: &mut MfAacEncoder,
+    encoder: &mut AacEncoder,
     samples: &[f32],
     channels: u8,
     start: i64,
@@ -94,9 +96,9 @@ fn encode(
     packets
 }
 
-fn decode(encoder: &MfAacEncoder, packets: &[EncodedPacket], channels: u8) -> Vec<f32> {
+fn decode(encoder: &AacEncoder, packets: &[EncodedPacket], channels: u8) -> Vec<f32> {
     let asc = encoder.codec_config().unwrap();
-    let mut aac = MfAacDecoder::new(RATE, channels, &asc).unwrap();
+    let mut aac = AacDecoder::new(RATE, channels, &asc).unwrap();
     let mut decoded = Vec::new();
     for packet in packets {
         aac.decode(&packet.data, &mut decoded).unwrap();
@@ -127,7 +129,7 @@ fn db(ratio: f32) -> f32 {
 }
 
 fn round_trip(channels: u8, bitrate_kbps: u32) {
-    let mut encoder = MfAacEncoder::open(config(channels, bitrate_kbps)).unwrap();
+    let mut encoder = AacEncoder::open(config(channels, bitrate_kbps)).unwrap();
     let delay = encoder.delay_samples();
     println!("{channels} channel(s) at {bitrate_kbps} kbps: encoder delay {delay} samples");
     assert!(delay <= 4096, "a plausible AAC delay, got {delay}");
@@ -253,7 +255,7 @@ fn higher_bitrates_produce_more_bytes() {
         })
         .collect();
     let bytes = |kbps| {
-        let mut encoder = MfAacEncoder::open(config(2, kbps)).unwrap();
+        let mut encoder = AacEncoder::open(config(2, kbps)).unwrap();
         encode(&mut encoder, &noise, 2, 0)
             .iter()
             .map(|p| p.data.len())
@@ -270,7 +272,7 @@ fn clipping_gaps_and_threads_are_handled() {
         return;
     }
     // Opened on one thread, used on another.
-    let mut encoder = std::thread::spawn(|| MfAacEncoder::open(config(2, 128)).unwrap())
+    let mut encoder = std::thread::spawn(|| AacEncoder::open(config(2, 128)).unwrap())
         .join()
         .unwrap();
     let packets = std::thread::spawn(move || {
@@ -305,14 +307,14 @@ fn the_registry_opens_aac_and_refuses_the_rest() {
         descriptors.len(),
         1 + AudioCodecRegistry::software_descriptors().len()
     );
-    assert_eq!(descriptors[0].id.as_str(), MF_AAC_BACKEND);
-    let backend = BackendId::new(MF_AAC_BACKEND);
+    assert_eq!(descriptors[0].id.as_str(), SYSTEM_AAC_BACKEND);
+    let backend = BackendId::new(SYSTEM_AAC_BACKEND);
     let encoder = block_on(registry.open_audio_encoder(&backend, config(2, 128))).unwrap();
     assert_eq!(encoder.config().channels, 2);
     assert!(encoder.delay_samples() <= 4096);
     let seven_one = block_on(registry.open_audio_encoder(&backend, config(8, 768)));
     assert!(matches!(seven_one, Err(EncoderError::UnsupportedConfig(_))));
-    let odd_rate = block_on(registry.open_audio_encoder(&backend, config(2, 100)));
+    let odd_rate = block_on(registry.open_audio_encoder(&backend, config(2, 1)));
     assert!(matches!(odd_rate, Err(EncoderError::UnsupportedConfig(_))));
 }
 

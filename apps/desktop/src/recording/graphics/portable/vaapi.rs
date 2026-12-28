@@ -25,6 +25,10 @@ use super::AdapterInfo;
 /// The encoder of a graphics card, reached through the system.
 pub(in crate::recording) const HARDWARE_ENCODER_ID: &str = VAAPI_BACKEND_ID;
 
+/// The encoder of the system that runs on the processor; Linux has none,
+/// and nothing lists this one.
+pub(in crate::recording) const SOFTWARE_ENCODER_ID: &str = "system.software";
+
 /// A render node that encodes H.264.
 #[derive(Debug, Clone)]
 struct Node {

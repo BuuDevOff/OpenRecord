@@ -297,6 +297,8 @@ supersede an earlier one; we never edit history.
 | [0383](0383-linux-capture.md) | Linux capture: X11, the portal with PipeWire, and V4L2 | Proposed |
 | [0384](0384-linux-audio-over-the-pulseaudio-protocol.md) | Linux audio over the PulseAudio protocol, spoken directly | Proposed |
 | [0385](0385-macos-screen-and-camera-capture.md) | macOS captures with ScreenCaptureKit and AVFoundation | Proposed |
+| [0386](0386-apples-encoders-through-videotoolbox-and-audiotoolbox.md) | Apple's encoders through VideoToolbox and AudioToolbox | Proposed |
+| [0387](0387-core-audio-devices-and-process-taps.md) | Core Audio devices and process taps | Proposed |
 | [0388](0388-vaapi-encoders-on-linux.md) | The graphics card encodes on Linux through VA-API | Proposed |
 | [0393](0393-compose-on-vulkan-and-metal.md) | Scenes are composed on the graphics card on Linux and macOS | Proposed |
 | [0396](0396-assembly-of-the-software-av1-encoder.md) | Assembly of the software AV1 encoder | Proposed |
