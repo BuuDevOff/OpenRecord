@@ -24,6 +24,7 @@ use openrecord_application::services::studio::stingers::in_memory::InMemorySting
 use openrecord_application::services::studio::stingers::{StingerLoader, StudioStingers};
 use openrecord_application::services::studio::StudioService;
 use openrecord_domain::canvas::FrameRate;
+use openrecord_domain::source::SourceKindTag;
 use openrecord_domain::studio::{
     CanvasStingers, CanvasTarget, StingerSettings, StudioCanvas, Transition, TransitionKind,
     WipeDirection,
@@ -666,4 +667,136 @@ fn a_folder_refused_once_the_settings_are_closed_is_still_said() {
     // Read once: closing the settings lets it go.
     press(&mut rig.cx, "escape");
     assert_eq!(rig.trouble(), None);
+}
+
+impl Rig {
+    fn click(&mut self, at: gpui::Point<gpui::Pixels>) {
+        self.cx.simulate_click(at, gpui::Modifiers::default());
+        frames(&mut self.cx, 4);
+    }
+
+    fn click_opener(&mut self) {
+        let button = self.cx.debug_bounds("studio-settings-button");
+        self.click(button.expect("the transition's button").center());
+    }
+}
+
+/// The settings float over the stage, whose arrow keys move the selected
+/// source: there the arrows choose, and the source stays in place. Opened
+/// with the pointer, they close with Escape, a press elsewhere or their
+/// button, in studio mode and out of it.
+#[test]
+fn the_settings_take_the_keys_from_the_selected_source_and_close_from_outside() {
+    for (width, height) in SIZES {
+        for enabled in [false, true] {
+            let case = format!("{width}x{height}, studio mode {enabled}");
+            let mut rig = open(width, height);
+            let scenes = rig
+                .cx
+                .update(|_, cx| Arc::clone(&cx.global::<UiServices>().scenes.service));
+            let scene = scenes.active().expect("a scene");
+            let (_, item) = scenes
+                .add_source(scene, SourceKindTag::Color.default_kind(), None)
+                .expect("a source");
+            let rail = rig.view.read_with(&rig.cx, |view, _| view.scenes.clone());
+            rail.update(&mut rig.cx, |rail, cx| rail.select_from_canvas(item, cx));
+            if enabled {
+                press(&mut rig.cx, STUDIO_MODE.keys);
+            }
+            frames(&mut rig.cx, 2);
+            let place = |scenes: &openrecord_application::services::scene::SceneService| {
+                let snapshot = scenes.snapshot();
+                snapshot.item(scene, item).expect("the source").transform
+            };
+            let before = place(&scenes);
+
+            rig.click_opener();
+            assert!(rig.is_open(), "{case}");
+            press(&mut rig.cx, "right");
+            assert_eq!(
+                rig.transitions(),
+                [Transition::wipe(300).unwrap(); 2],
+                "{case}"
+            );
+            rig.tab_to_number(Number::Duration);
+            press(&mut rig.cx, "up");
+            assert_eq!(rig.number(Number::Duration), "350", "{case}");
+            assert_eq!(place(&scenes), before, "{case}: the source stays");
+            press(&mut rig.cx, "escape");
+            assert!(!rig.is_open(), "{case}: Escape");
+
+            // On screen, whole.
+            rig.click_opener();
+            let shown = rig.cx.debug_bounds("studio-settings").expect("drawn");
+            assert!(
+                shown.left() >= px(0.0)
+                    && shown.top() >= px(0.0)
+                    && shown.right() <= px(width)
+                    && shown.bottom() <= px(height),
+                "{case}: {shown:?}"
+            );
+            // The press that closes them on their button opens nothing. In
+            // the smallest window they can cover it.
+            let button = rig.cx.debug_bounds("studio-settings-button");
+            if !shown.contains(&button.expect("the button").center()) {
+                rig.click_opener();
+                assert!(!rig.is_open(), "{case}: the button");
+                rig.click_opener();
+            }
+
+            // A press elsewhere takes the number typed and closes them.
+            rig.tab_to_number(Number::Duration);
+            rig.type_over("900");
+            rig.click(gpui::point(px(2.0), px(height - 2.0)));
+            assert!(!rig.is_open(), "{case}: elsewhere");
+            assert_eq!(
+                rig.transitions(),
+                [Transition::wipe(900).unwrap(); 2],
+                "{case}"
+            );
+            rig.assert_no_output();
+        }
+    }
+}
+
+/// The Preview and the Program are as wide as each other, start at the top
+/// of the tab and hold their header's controls.
+#[test]
+fn the_preview_and_the_program_line_up_and_hold_their_controls() {
+    for (width, height) in SIZES {
+        let case = format!("{width}x{height}");
+        let mut rig = open(width, height);
+        let inside = |rig: &mut Rig, controls: &[&'static str]| {
+            let host = rig.cx.debug_bounds("stage-host").expect("the stage");
+            for control in controls {
+                let at = rig.cx.debug_bounds(control).expect("a control");
+                assert!(
+                    at.left() >= host.left() && at.right() <= host.right(),
+                    "{case}: {control} {at:?} in {host:?}"
+                );
+            }
+        };
+        inside(
+            &mut rig,
+            &["studio-mode", "studio-settings-button", "preview-switch-pc"],
+        );
+        press(&mut rig.cx, STUDIO_MODE.keys);
+        let host = rig.cx.debug_bounds("stage-host").expect("the stage");
+        let preview = rig.cx.debug_bounds("preview-column").expect("the Preview");
+        let program = rig.cx.debug_bounds("program-panel").expect("the Program");
+        assert_eq!(preview.top(), host.top(), "{case}");
+        assert_eq!(program.top(), host.top(), "{case}");
+        let off = f32::from(preview.size.width - program.size.width).abs();
+        assert!(off <= 1.0, "{case}: {preview:?} and {program:?}");
+        inside(
+            &mut rig,
+            &[
+                "studio-mode",
+                "studio-swap",
+                "studio-settings-button",
+                "studio-transition",
+                "preview-switch-mobile",
+            ],
+        );
+    }
 }

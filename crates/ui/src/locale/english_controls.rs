@@ -311,7 +311,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PanelNotDrawn, "1 source is not shown"),
     (Key::PanelProgram, "Program"),
     (Key::PanelProgramPc, "Program, PC canvas"),
-    (Key::PanelPcProgram, "PC · Program"),
     // The layout buttons and menu.
     (Key::PanelLayoutLeft, "Scenes and sources panel"),
     (Key::PanelLayoutRight, "Channels panel"),

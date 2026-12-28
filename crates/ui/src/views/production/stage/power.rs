@@ -10,16 +10,18 @@
 
 use std::sync::Arc;
 
-use gpui::{prelude::*, Context, Div, FocusHandle, Task, Window};
+use gpui::{div, prelude::*, App, Context, Div, Entity, FocusHandle, Task, Window};
 use openrecord_application::services::studio::StudioService;
 use openrecord_domain::studio::StudioCanvas;
 
 use super::super::layout::header_meta;
 use super::super::studio::preview_switch::preview_switch;
+use super::super::studio::{HeaderRoom, StudioBar};
 use super::PreviewStage;
 use crate::locale::{language, text, Key};
 use crate::services::UiServices;
 use crate::theme::Palette;
+use crate::views::projector::menu::ProjectorButton;
 
 /// The switch of the stage's preview.
 pub(super) struct Power {
@@ -95,43 +97,71 @@ impl PreviewStage {
         }
     }
 
-    /// `header` with the switch, and that the preview is off.
-    pub(super) fn with_power(
-        &self,
+    /// The controls at the end of the header, less written the narrower
+    /// it is: that the preview is off, the canvases' switches, the studio
+    /// mode controls and the projectors.
+    pub(super) fn header_controls(&self) -> HeaderControls {
+        let studio = self.power.studio.clone();
+        let enabled = studio.as_ref().is_some_and(|studio| studio.is_enabled());
+        HeaderControls {
+            enabled,
+            // In studio mode it stands in the header of the Mobile Program,
+            // which it turns off too.
+            mobile: (self.mobile.is_some() && !enabled).then(|| self.power.mobile.clone()),
+            pc: self.power.focus.clone(),
+            studio,
+            bar: self.bar.clone(),
+            projector: self.projector.clone(),
+        }
+    }
+}
+
+/// The controls at the end of the stage's header.
+pub(super) struct HeaderControls {
+    studio: Option<Arc<StudioService>>,
+    enabled: bool,
+    pc: FocusHandle,
+    mobile: Option<FocusHandle>,
+    bar: Option<Entity<StudioBar>>,
+    projector: Option<Entity<ProjectorButton>>,
+}
+
+impl HeaderControls {
+    /// `header`, `width` design pixels wide, with the controls.
+    pub(super) fn on(
+        self,
         mut header: Div,
+        width: f32,
         palette: &Palette,
         window: &mut Window,
-        cx: &mut Context<'_, Self>,
+        cx: &mut App,
     ) -> Div {
-        let Some(studio) = &self.power.studio else {
-            return header;
-        };
-        if !self.power.is_on() {
-            header = header.child(header_meta(
-                text(Key::StudioPreviewOff, language(cx)),
-                palette,
-            ));
+        let room = HeaderRoom::of(width, self.enabled);
+        let labelled = room == HeaderRoom::Full;
+        if let Some(studio) = &self.studio {
+            if labelled && !studio.is_preview_on(StudioCanvas::Pc) {
+                header = header.child(header_meta(
+                    text(Key::StudioPreviewOff, language(cx)),
+                    palette,
+                ));
+            }
+            let mut switches = div().flex().flex_none().items_center();
+            let canvases = [
+                (StudioCanvas::Pc, Some(&self.pc)),
+                (StudioCanvas::Mobile, self.mobile.as_ref()),
+            ];
+            for (canvas, focus) in canvases {
+                if let Some(focus) = focus {
+                    switches = switches.child(preview_switch(
+                        studio, canvas, labelled, focus, palette, window, cx,
+                    ));
+                }
+            }
+            header = header.child(switches);
         }
-        let header = header.child(preview_switch(
-            studio,
-            StudioCanvas::Pc,
-            &self.power.focus,
-            palette,
-            window,
-            cx,
-        ));
-        // In studio mode it stands in the header of the Mobile Program,
-        // which it turns off too.
-        if self.mobile.is_none() || studio.is_enabled() {
-            return header;
+        if let Some(bar) = &self.bar {
+            bar.update(cx, |bar, _| bar.set_room(room));
         }
-        header.child(preview_switch(
-            studio,
-            StudioCanvas::Mobile,
-            &self.power.mobile,
-            palette,
-            window,
-            cx,
-        ))
+        header.children(self.bar).children(self.projector)
     }
 }

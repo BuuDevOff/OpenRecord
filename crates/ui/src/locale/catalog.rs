@@ -2601,7 +2601,6 @@ keys! {
     PanelNotDrawn = "production.panels.not_drawn",
     PanelProgram = "production.panels.program",
     PanelProgramPc = "production.panels.program_pc",
-    PanelPcProgram = "production.panels.pc_program",
     PanelLayoutLeft = "production.panels.layout_left",
     PanelLayoutRight = "production.panels.layout_right",
     PanelPreviewOnly = "production.panels.preview_only",
@@ -5759,8 +5758,6 @@ keys! {
     /// A stinger's cut point past its end.
     ServiceAStingerCutPointIsWithin = "service.a_stinger_cut_point_is_within",
 
-    /// In the corner of the Mobile Program well.
-    StudioMobileProgram = "production.studio.program.mobile_chip",
     /// The Mobile Program well, read by a screen reader.
     StudioProgramMobile = "production.studio.program.mobile_well",
     /// The switch of a canvas's previews.

@@ -1,10 +1,12 @@
 //! Studio mode controls of the Production tab (TASK.md 5.7a, 5.7c;
-//! ADR-0078): a row above the preview stage with the Studio mode switch
-//! and, while it is on, the canvases a Transition acts on (both by
-//! default, or PC 16:9 or Mobile 9:16 alone), the Preview and the Program
-//! of each canvas, Swap and Transition. A button says which transition
-//! the next Program change uses, in studio mode or not, and opens its
-//! settings under the row ([`TransitionPanel`], ADR-0291).
+//! ADR-0078, ADR-0416): the Studio mode button in the header of the
+//! Preview and, while it is on, a strip under the Preview and the Program
+//! with the canvases a Transition acts on (both by default, or PC 16:9 or
+//! Mobile 9:16 alone), the Preview and the Program of each canvas, Swap
+//! and Transition. A button says which transition the next Program change
+//! uses, in the header out of studio mode and beside Transition in it, and
+//! opens its settings over the canvases ([`TransitionPanel`], ADR-0291).
+//! They are drawn in `controls.rs`.
 //!
 //! [`StudioBar`] drives the one [`StudioService`] of the run, from
 //! [`UiServices::studio`], when it is over the scene service of
@@ -29,6 +31,7 @@
 //! The bar's commands lock the studio service briefly and never wait on a
 //! port, so they run on the UI thread.
 
+mod controls;
 pub(super) mod preview_switch;
 pub(super) mod program_view;
 #[cfg(test)]
@@ -38,28 +41,20 @@ mod transition_panel;
 #[cfg(test)]
 mod transition_panel_tests;
 
-use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{
-    div, prelude::*, App, Context, Div, Entity, FocusHandle, FontWeight, Render, Role,
-    SharedString, Stateful, Task, Toggled, Window,
-};
+use gpui::{prelude::*, App, Context, Entity, FocusHandle, Task};
 use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::studio::StudioService;
 use openrecord_domain::ids::SceneId;
 use openrecord_domain::studio::{CanvasTarget, StudioCanvas, StudioError};
 
+pub(super) use self::controls::HeaderRoom;
 use self::program_view::ProgramView;
 use self::transition_panel::TransitionPanel;
-use super::actions::{CANVAS, STUDIO_MODE, SWAP, TRANSITION};
-use super::hotkeys::{observe_shortcuts, shown_shortcut};
-use super::transport::reachable;
-use crate::components::{button, segmented, toggle, ButtonKind, OnChange, SWITCH_RADIUS};
+use super::hotkeys::observe_shortcuts;
 use crate::locale::{say, say_with, Key, Reason};
 use crate::services::UiServices;
-use crate::theme::{Appearance, Palette};
-use crate::tokens::{font_size, px, radius, spacing};
 
 /// The canvas choices, in the order of the control and of the Canvas
 /// shortcut's cycle.
@@ -121,7 +116,7 @@ impl StudioFocus {
     }
 }
 
-/// The studio mode row. See the module documentation.
+/// The studio mode controls. See the module documentation.
 pub(super) struct StudioBar {
     pub(super) service: Arc<StudioService>,
     scenes: Arc<SceneService>,
@@ -137,6 +132,8 @@ pub(super) struct StudioBar {
     pub(super) programs: Vec<Entity<ProgramView>>,
     /// The settings of the transitions.
     settings: Entity<TransitionPanel>,
+    /// How much the controls in the Preview's header write.
+    room: HeaderRoom,
     _watch: [Task<()>; 2],
 }
 
@@ -174,7 +171,7 @@ impl StudioBar {
             let service = Arc::clone(&service);
             cx.new(|cx| TransitionPanel::new(service, stingers, cx))
         };
-        // The row makes room for the settings, and its button says them.
+        // The button that opens the settings says them.
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
         let mut scene_changes = scenes.subscribe();
         let scenes_watch = cx.spawn(async move |this, cx| {
@@ -201,6 +198,7 @@ impl StudioBar {
             focus: StudioFocus::new(cx),
             programs,
             settings,
+            room: HeaderRoom::Full,
             _watch: [scenes_watch, studio_watch],
         };
         bar.show_program(cx);
@@ -232,6 +230,12 @@ impl StudioBar {
             .filter(|program| program.read(cx).is_on())
             .cloned()
             .collect()
+    }
+
+    /// Write as much as `room` allows in the Preview's header, which is
+    /// being drawn: it draws the controls right after.
+    pub(super) fn set_room(&mut self, room: HeaderRoom) {
+        self.room = room;
     }
 
     /// The scene collection changed: drop references to removed scenes,
@@ -360,173 +364,6 @@ impl StudioBar {
                 ("program", &self.scene_name(self.service.program(canvas))),
             ],
         )
-    }
-}
-
-impl Render for StudioBar {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let palette = cx.global::<Appearance>().settings.palette();
-        let enabled = self.service.is_enabled();
-        let mut row = div()
-            .flex()
-            .flex_none()
-            .flex_wrap()
-            .items_center()
-            .gap(px(spacing::S))
-            .pb(px(spacing::S))
-            .debug_selector(|| "studio-bar".to_owned())
-            .child(self.mode_switch(enabled, &palette, window, cx));
-        let settings = self.settings_shown(cx);
-        let trouble = self.settings_trouble(&palette, cx);
-        if !enabled {
-            // A scene picked goes on air with the transition too.
-            return row
-                .child(self.settings_button(&palette, window, cx))
-                .children(trouble)
-                .children(settings);
-        }
-        row = row.child(self.canvas_choice(&palette, window, cx));
-        for canvas in [StudioCanvas::Pc, StudioCanvas::Mobile] {
-            let line: SharedString = self.canvas_line(canvas).into();
-            row = row.child(
-                div()
-                    .id((
-                        "studio-canvas-line",
-                        usize::from(canvas == StudioCanvas::Mobile),
-                    ))
-                    .text_size(px(font_size::CAPTION))
-                    .text_color(palette.text_muted)
-                    .whitespace_nowrap()
-                    .role(Role::Status)
-                    .aria_label(line.clone())
-                    .child(line),
-            );
-        }
-        row = row
-            .child(self.command_button(Command::Swap, &palette, window, cx))
-            .child(self.settings_button(&palette, window, cx))
-            .child(self.command_button(Command::Transition, &palette, window, cx));
-        if let Some(error) = self.error.as_ref().map(ToString::to_string) {
-            row = row.child(
-                div()
-                    .id("studio-error")
-                    .text_size(px(font_size::CAPTION))
-                    .text_color(palette.error_text)
-                    .role(Role::Alert)
-                    .child(error),
-            );
-        }
-        // On a line of its own: it is as wide as the row.
-        row.children(trouble).children(settings)
-    }
-}
-
-/// A command button of the bar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Command {
-    Swap,
-    Transition,
-}
-
-impl StudioBar {
-    fn mode_switch(
-        &self,
-        enabled: bool,
-        palette: &Palette,
-        window: &Window,
-        cx: &mut Context<'_, Self>,
-    ) -> Div {
-        let switch = toggle("studio-mode", enabled, palette)
-            .role(Role::Switch)
-            .aria_label(say(Key::PanelStudioMode))
-            .aria_toggled(Toggled::from(enabled))
-            .aria_keyshortcuts(shown_shortcut(cx, STUDIO_MODE).aria)
-            .debug_selector(|| "studio-mode".to_owned());
-        let switch = reachable(switch, &self.focus.mode, SWITCH_RADIUS, palette, window)
-            .on_click(cx.listener(|bar, _, _, cx| bar.toggle_mode(cx)));
-        div()
-            .flex()
-            .items_center()
-            .gap(px(spacing::S))
-            .child(switch)
-            .child(
-                div()
-                    .text_size(px(font_size::LABEL))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(palette.text)
-                    .child(say(Key::PanelStudioMode)),
-            )
-    }
-
-    fn canvas_choice(
-        &self,
-        palette: &Palette,
-        window: &Window,
-        cx: &mut Context<'_, Self>,
-    ) -> Stateful<Div> {
-        let labels: Vec<SharedString> = TARGET_LABELS
-            .iter()
-            .map(|label| SharedString::new_static(say(*label)))
-            .collect();
-        let selected = TARGETS
-            .iter()
-            .position(|target| *target == self.target)
-            .unwrap_or_default();
-        let bar = cx.weak_entity();
-        let on_select: OnChange<usize> = Rc::new(move |index, _, cx| {
-            if let Some(target) = TARGETS.get(index).copied() {
-                // The bar goes away only with its view.
-                let _ = bar.update(cx, |bar, cx| bar.set_target(target, cx));
-            }
-        });
-        let ringed = self.focus.canvas.is_focused(window) && window.last_input_was_keyboard();
-        segmented(
-            "studio-canvas",
-            &labels,
-            selected,
-            &self.focus.canvas,
-            ringed,
-            palette,
-            &on_select,
-        )
-        .aria_label(say(Key::PanelStudioCanvases))
-        .aria_keyshortcuts(shown_shortcut(cx, CANVAS).aria)
-    }
-
-    fn command_button(
-        &self,
-        command: Command,
-        palette: &Palette,
-        window: &Window,
-        cx: &mut Context<'_, Self>,
-    ) -> Stateful<Div> {
-        let (id, label, kind, focus, shortcut) = match command {
-            Command::Swap => (
-                "studio-swap",
-                say(Key::PanelSwap),
-                ButtonKind::Secondary,
-                &self.focus.swap,
-                SWAP,
-            ),
-            Command::Transition => (
-                "studio-transition",
-                say(Key::PanelTransition),
-                ButtonKind::Primary,
-                &self.focus.transition,
-                TRANSITION,
-            ),
-        };
-        let element = button(id, label, kind, false, palette)
-            .role(Role::Button)
-            .aria_label(label)
-            .aria_keyshortcuts(shown_shortcut(cx, shortcut).aria)
-            .debug_selector(move || id.to_owned());
-        reachable(element, focus, radius::MD, palette, window).on_click(cx.listener(
-            move |bar, _, _, cx| match command {
-                Command::Swap => bar.swap(cx),
-                Command::Transition => bar.transition(cx),
-            },
-        ))
     }
 }
 

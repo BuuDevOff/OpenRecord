@@ -360,7 +360,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PanelNotDrawn, "1\u{a0}source n’est pas affichée"),
     (Key::PanelProgram, "Programme"),
     (Key::PanelProgramPc, "Programme, canevas PC"),
-    (Key::PanelPcProgram, "PC · Programme"),
     // The layout buttons and menu.
     (Key::PanelLayoutLeft, "Panneau des scènes et des sources"),
     (Key::PanelLayoutRight, "Panneau des chaînes"),

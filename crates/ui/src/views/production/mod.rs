@@ -242,7 +242,7 @@ pub struct ProductionView {
     scenes: Entity<ScenesRail>,
     /// The preview stage in the centre.
     stage: Entity<PreviewStage>,
-    /// The studio mode row above the stage (TASK.md 5.7a).
+    /// The studio mode controls of the stage (TASK.md 5.7a, ADR-0416).
     studio: Entity<StudioBar>,
     /// The strips of the audio mixer (ADR-0074).
     mixer: Entity<MixerPanel>,
@@ -397,6 +397,7 @@ impl ProductionView {
         let delay = cx.new(QuickDelay::new);
         let chat = cx.new(ChatPanel::new);
         let stats = cx.new(StatsPanel::new);
+        stage.update(cx, |stage, _| stage.set_studio_bar(studio.clone()));
         let stage_host = cx.new(|_| StageHost::new(stage.clone(), studio.clone()));
         let workspace = Workspace::new(stage_host, cx);
         // A change that has not been saved yet is saved as the view goes

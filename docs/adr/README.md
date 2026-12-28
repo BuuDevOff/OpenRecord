@@ -324,6 +324,7 @@ supersede an earlier one; we never edit history.
 | [0413](0413-end-live-asks-and-lets-a-delayed-stream-finish.md) | End Live asks first and lets a delayed stream finish | Proposed |
 | [0414](0414-performance-mode-for-the-delay-file.md) | Performance mode, a choice of how the delay's file uses the system cache | Proposed |
 | [0415](0415-the-virtual-camera-stays-listed-while-open-record-is-closed.md) | The virtual camera stays listed while Open Record is closed | Proposed |
+| [0416](0416-studio-mode-controls-in-the-preview.md) | Studio mode controls stand in the preview, not above it | Proposed |
 
 ## Writing a new ADR
 

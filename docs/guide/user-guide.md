@@ -64,8 +64,8 @@ sound, record and go live. It holds:
 - the **preview stage** in the middle: the PC canvas (labelled
   "PC · 16:9") and the Mobile canvas ("Mobile · 9:16") side by side,
   each with the scene laid out for it;
-- the **studio row** above the stage, with the **Studio mode** switch
-  and the transition used (see [studio mode](user/scenes-and-sources.md#studio-mode));
+- in the header of the stage, a switch for the preview of each canvas,
+  the **Studio mode** button and the transition used (see [studio mode](user/scenes-and-sources.md#studio-mode));
 - the **Audio mixer**, docked under the stage or on the right (**Dock
   below**, **Dock right**);
 - the **Channels** panel on the right, one row per destination;

@@ -51,7 +51,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::ServiceAStingerLastsBetween, "a stinger lasts between {min} and {max} milliseconds"),
     (Key::ServiceAStingerCutPointIsWithin, "a stinger's cut point is within its length"),
     // The previews.
-    (Key::StudioMobileProgram, "Mobile · Program"),
     (Key::StudioProgramMobile, "Program, Mobile canvas"),
     (Key::StudioPreviewSwitch, "{canvas} canvas preview"),
     (Key::StudioPreviewOff, "Preview off"),

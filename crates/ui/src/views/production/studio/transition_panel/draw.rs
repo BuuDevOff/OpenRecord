@@ -3,8 +3,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, App, Context, Div, Entity, FocusHandle, KeyDownEvent, Role, SharedString,
-    Stateful, Window,
+    div, prelude::*, App, BoxShadow, ClickEvent, Context, Div, Entity, FocusHandle, FontWeight,
+    KeyDownEvent, MouseDownEvent, Role, SharedString, Stateful, Window,
 };
 use openrecord_domain::studio::{StudioCanvas, TransitionKind, WipeDirection};
 
@@ -12,15 +12,22 @@ use super::super::super::transport::reachable;
 use super::super::transition_model::{
     direction_key, kind_key, range_text, summary, target_key, KINDS, RATES,
 };
-use super::super::{StudioBar, TARGETS};
+use super::super::{HeaderRoom, StudioBar, TARGETS};
 use super::{Number, Shown, TransitionPanel, KEY_CONTEXT};
-use crate::components::{button, field, segmented, ButtonKind, FieldMessage, OnChange};
+use crate::components::{
+    button, chevron, field, floating_room, ghost_button, icon, menu_fill, rim, segmented, tooltip,
+    ButtonKind, FieldMessage, IconName, OnChange,
+};
 use crate::locale::{self, fill, text, Key};
 use crate::theme::{Appearance, Palette};
-use crate::tokens::{font_size, px, radius, spacing};
+use crate::tokens::{font_size, icon_size, px, radius, spacing};
 
 /// Width of a number field.
 const NUMBER_WIDTH: f32 = 120.0;
+/// Width of the settings: the longest choice fits on one line.
+const PANEL_WIDTH: f32 = 380.0;
+/// Space kept between the settings and the window's edges.
+const WINDOW_MARGIN: f32 = 8.0;
 
 /// A choice of the panel, drawn as a segmented control.
 struct Choice<'a> {
@@ -286,7 +293,15 @@ impl Render for TransitionPanel {
         if kind == TransitionKind::Stinger {
             controls = controls.children(self.stinger_controls(&palette, window, cx));
         }
-        let lines = StudioCanvas::ALL.map(|canvas| caption(self.canvas_line(canvas, cx), &palette));
+        // One line per canvas, where they differ.
+        let [pc, mobile] = StudioCanvas::ALL.map(|canvas| self.service.transition_for(canvas));
+        let lines = (pc != mobile).then(|| {
+            div().flex().flex_wrap().gap(px(spacing::M)).children(
+                StudioCanvas::ALL.map(|canvas| caption(self.canvas_line(canvas, cx), &palette)),
+            )
+        });
+        let most = floating_room(window, WINDOW_MARGIN);
+        let shade = BoxShadow::new(px(0.0), px(8.0), palette.shared.drop).blur_radius(px(24.0));
         let mut root = div()
             .id("studio-settings")
             .key_context(KEY_CONTEXT)
@@ -294,12 +309,32 @@ impl Render for TransitionPanel {
             .role(Role::Group)
             .aria_label(text(Key::StudioSettings, language))
             .debug_selector(|| "studio-settings".to_owned())
-            .w_full()
+            .on_mouse_down_out(cx.listener(|panel, event: &MouseDownEvent, _, cx| {
+                panel.dismiss(event.position, cx);
+            }))
+            .occlude()
+            .w(px(PANEL_WIDTH))
+            .max_w(most.width)
+            .max_h(most.height)
+            .overflow_y_scroll()
+            .p(px(spacing::M))
+            .rounded(px(radius::MD))
+            .bg(menu_fill(&palette))
+            .border_1()
+            .border_color(palette.border)
+            .shadow(vec![rim(palette.specular), shade])
             .flex()
             .flex_col()
-            .gap(px(spacing::S))
+            .gap(px(spacing::M))
+            .child(
+                div()
+                    .text_size(px(font_size::LABEL))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(palette.text)
+                    .child(text(Key::StudioSettings, language)),
+            )
             .child(controls)
-            .child(div().flex().flex_wrap().gap(px(spacing::M)).children(lines));
+            .children(lines);
         if let Some((said, problem)) = self.said(language) {
             let (color, role) = if problem {
                 (palette.error_text, Role::Alert)
@@ -320,50 +355,78 @@ impl Render for TransitionPanel {
 }
 
 impl StudioBar {
-    /// The button that says which transition is used and opens its
-    /// settings.
+    /// The button that says which transition is used, as `room` allows,
+    /// and opens its settings; `boxed` among the commands.
     pub(in super::super) fn settings_button(
         &self,
+        room: HeaderRoom,
+        boxed: bool,
         palette: &Palette,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Stateful<Div> {
         let language = locale::language(cx);
         let [pc, mobile] = StudioCanvas::ALL.map(|canvas| self.service.transition_for(canvas));
-        let label: SharedString = if pc == mobile {
-            let transition = summary(pc, language);
-            fill(
-                Key::StudioSettingsOne,
-                language,
-                &[("transition", &transition)],
-            )
-            .into()
+        let short = summary(pc, language);
+        let name: SharedString = if pc == mobile {
+            fill(Key::StudioSettingsOne, language, &[("transition", &short)]).into()
         } else {
             text(Key::StudioSettingsEach, language).into()
+        };
+        let label = match room {
+            HeaderRoom::Short if pc == mobile => Some(short.into()),
+            HeaderRoom::Full | HeaderRoom::Short => Some(name.clone()),
+            HeaderRoom::Tight => None,
         };
         let panel = self.settings.read(cx);
         let open = panel.is_open();
         let focus = panel.focus.opener.clone();
-        let element = button(
-            "studio-settings-button",
-            label,
-            ButtonKind::Secondary,
-            false,
-            palette,
-        )
-        .role(Role::Button)
-        .aria_expanded(open)
-        .debug_selector(|| "studio-settings-button".to_owned());
-        reachable(element, &focus, radius::MD, palette, window).on_click(cx.listener(
-            |bar, _, window, cx| {
+        let id = "studio-settings-button";
+        // Among the commands it looks like them.
+        let (element, corner, color) = if boxed {
+            let empty = SharedString::default();
+            let element = button(id, empty, ButtonKind::Secondary, false, palette)
+                .px(px(spacing::M))
+                .gap(px(spacing::XS));
+            (element, radius::MD, palette.text)
+        } else {
+            let color = if open {
+                palette.accent_text
+            } else {
+                palette.text_muted
+            };
+            (ghost_button(id, open, false, palette), radius::SM, color)
+        };
+        let element = element
+            .role(Role::Button)
+            .aria_label(name.clone())
+            .aria_expanded(open)
+            .debug_selector(move || id.to_owned());
+        let element = match label {
+            Some(label) => element
+                .child(div().whitespace_nowrap().child(label))
+                .child(chevron(true, icon_size::SM, color)),
+            None => element.child(icon(IconName::Settings, icon_size::SM, color)),
+        };
+        let element = reachable(element, &focus, corner, palette, window).on_click(cx.listener(
+            |bar, event: &ClickEvent, _, cx| {
                 bar.settings
-                    .update(cx, |panel, cx| panel.toggle(window, cx));
+                    .update(cx, |panel, cx| panel.press_opener(event, cx));
             },
-        ))
+        ));
+        tooltip(
+            element,
+            "studio-settings-tip",
+            name,
+            &focus,
+            palette,
+            window,
+            cx,
+        )
     }
 
-    /// What keeps the transitions from being drawn as the row says, under
-    /// the row while the settings are closed.
+    /// What keeps the transitions from being drawn as their button says,
+    /// while the settings are closed.
     pub(in super::super) fn settings_trouble(
         &self,
         palette: &Palette,
@@ -382,7 +445,7 @@ impl StudioBar {
         )
     }
 
-    /// The settings under the row, while they are open.
+    /// The settings, while they are open.
     pub(in super::super) fn settings_shown(&self, cx: &App) -> Option<Entity<TransitionPanel>> {
         self.settings
             .read(cx)

@@ -23,10 +23,10 @@
 //! canvas, in studio mode or not, while a Mobile canvas is on in Settings.
 //!
 //! It stops as well while its canvas's previews are switched off
-//! ([`preview_switch`]): the view then stays, saying so. The Mobile view
-//! holds the Mobile canvas's switch, its one Tab stop; the PC canvas's is
-//! in the stage's header. The frames are read through the status line of
-//! the studio row by assistive technology, and the well is labelled.
+//! ([`preview_switch`]): the view then stays, saying so. The views stand in
+//! one panel ([`program_panel`], ADR-0416), whose header holds the Mobile
+//! canvas's switch; the PC canvas's is in the stage's header. The frames
+//! are read through the status lines of the studio strip by assistive technology, and the well is labelled.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -45,13 +45,14 @@ use openrecord_domain::canvas::CanvasSet;
 use openrecord_domain::studio::StudioCanvas;
 
 use super::super::layout::{header_meta, panel_header};
+use super::super::stage::{canvas_chip, fit_canvas_height, GAP as CANVAS_GAP};
 use super::preview_switch::preview_switch;
 use crate::components::glass_panel;
 use crate::exposure::Exposed;
 use crate::locale::{say, say_with, service_words, Key};
 use crate::preview_quality::PreviewQuality;
 use crate::theme::{Appearance, Palette};
-use crate::tokens::{design, font_size, px, radius, spacing, ui_scale};
+use crate::tokens::{design, font_size, px, radius, ui_scale};
 use crate::views::shell::Shell;
 
 /// Width over height of `canvas`.
@@ -160,11 +161,6 @@ impl ProgramView {
             canvases: Some(canvases),
             ..Self::new(preview, StudioCanvas::Mobile, studio, cx)
         }
-    }
-
-    /// The canvas whose Program it shows.
-    pub(in crate::views::production) const fn canvas(&self) -> StudioCanvas {
-        self.canvas
     }
 
     /// Whether studio mode is on, so the view is shown.
@@ -403,6 +399,74 @@ fn render_image(frame: &PreviewFrame) -> Option<Arc<RenderImage>> {
     Some(Arc::new(RenderImage::new([image::Frame::new(buffer)])))
 }
 
+/// The Program beside the Preview, in one panel laid out as the Preview
+/// is: the wells of `programs`, PC first, as large as fits, and in the
+/// header the switch of the Mobile canvas's previews.
+pub(in crate::views::production) fn program_panel(
+    programs: Vec<Entity<ProgramView>>,
+    palette: &Palette,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    let mut header = panel_header(say(Key::PanelProgram), palette);
+    if let Some(note) = programs.iter().find_map(|program| program.read(cx).note()) {
+        header = header.child(
+            header_meta(note, palette)
+                .flex_shrink(1.0)
+                .min_w(px(0.0))
+                .truncate(),
+        );
+    }
+    let mobile = programs.iter().map(|program| program.read(cx));
+    let mobile = mobile
+        .filter(|program| program.canvas == StudioCanvas::Mobile)
+        .map(|program| (Arc::clone(&program.studio), program.switch.clone()))
+        .next();
+    if let Some((studio, focus)) = mobile {
+        let canvas = StudioCanvas::Mobile;
+        header = header.child(preview_switch(
+            &studio, canvas, true, &focus, palette, window, cx,
+        ));
+    }
+    let wells: Vec<_> = programs
+        .into_iter()
+        .map(|program| (aspect_of(program.read(cx).canvas), program))
+        .collect();
+    glass_panel(palette)
+        .debug_selector(|| "program-panel".to_owned())
+        .flex_1()
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+        .child(header)
+        .child(
+            div()
+                .flex_1()
+                .min_h(px(0.0))
+                .child(container_query(move |size, _, _| {
+                    let aspects: Vec<f32> = wells.iter().map(|(aspect, _)| *aspect).collect();
+                    let height = fit_canvas_height(
+                        design(size.width),
+                        design(size.height),
+                        &aspects,
+                        CANVAS_GAP,
+                    );
+                    div()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(CANVAS_GAP))
+                        .children(wells.into_iter().map(|(aspect, program)| {
+                            div()
+                                .flex_none()
+                                .w(px((height * aspect).floor()))
+                                .h(px(height))
+                                .child(program)
+                        }))
+                })),
+        )
+}
+
 /// Why nothing or not everything is drawn, briefly.
 fn note(status: Option<&PreviewStatus>) -> Option<SharedString> {
     match status? {
@@ -437,71 +501,38 @@ impl Render for ProgramView {
         if self.canvases.is_some() {
             return self.stage_canvas(palette.text_muted, cx);
         }
-        // The Mobile view is narrow: its title is the canvas.
-        let title = match canvas {
-            StudioCanvas::Pc => Key::PanelProgram,
-            StudioCanvas::Mobile => Key::SelectionMobile,
-        };
-        let mut header = panel_header(say(title), &palette);
-        if let Some(note) = note(self.status.as_ref()) {
-            header = header.child(
-                header_meta(note, &palette)
-                    .flex_shrink(1.0)
-                    .min_w(px(0.0))
-                    .truncate(),
-            );
-        }
-        if canvas == StudioCanvas::Mobile {
-            header = header.child(preview_switch(
-                &self.studio,
-                canvas,
-                &self.switch,
-                &palette,
-                window,
-                cx,
-            ));
-        }
         let off = (!self.studio.is_preview_on(canvas)).then(|| say(Key::StudioPreviewOff));
         let well = Rc::clone(&self.well);
         let image = self.shown.as_ref().map(|shown| Arc::clone(&shown.image));
         let quality = PreviewQuality::drawn(cx);
-        let exposed = self.exposed.clone();
-        glass_panel(&palette)
-            .debug_selector(move || match canvas {
-                StudioCanvas::Pc => "program-view".to_owned(),
-                StudioCanvas::Mobile => "program-view-mobile".to_owned(),
-            })
-            .flex_1()
-            .min_w(px(0.0))
-            .min_h(px(0.0))
-            .child(header)
-            .child(
-                div().flex_1().min_h(px(0.0)).relative().child(
-                    container_query(move |size, window, _| {
-                        let aspect = aspect_of(canvas);
-                        let height = design(size.height)
-                            .min(design(size.width) / aspect)
-                            .floor()
-                            .max(0.0);
-                        let scale = quality.frame_scale(window.scale_factor()) * ui_scale();
-                        well.set(physical(
-                            (height * aspect).floor() - 2.0,
-                            height - 2.0,
-                            scale,
-                        ));
-                        program_well(canvas, height, image.clone(), off, &palette)
-                    })
-                    .absolute()
-                    .top_0()
-                    .left_0(),
-                )
-                // Last, over the well's room: whether it can be seen.
-                .children(exposed.as_ref().map(Exposed::probe)),
-            )
+        div()
+            .size_full()
+            .relative()
+            .child(container_query(move |size, window, _| {
+                let aspect = aspect_of(canvas);
+                let height = design(size.height)
+                    .min(design(size.width).ceil() / aspect)
+                    .floor()
+                    .max(0.0);
+                let scale = quality.frame_scale(window.scale_factor()) * ui_scale();
+                well.set(physical(
+                    (height * aspect).floor() - 2.0,
+                    height - 2.0,
+                    scale,
+                ));
+                program_well(canvas, height, image.clone(), off, &palette)
+            }))
+            // Last, over the well's room: whether it can be seen.
+            .children(self.exposed.as_ref().map(Exposed::probe))
     }
 }
 
 impl ProgramView {
+    /// Why nothing or not everything is drawn, briefly.
+    fn note(&self) -> Option<SharedString> {
+        note(self.status.as_ref())
+    }
+
     /// The view as the inside of the stage's Mobile canvas, which the
     /// stage draws around it: the picture, or that the preview is off.
     fn stage_canvas(&self, muted: Hsla, cx: &App) -> Div {
@@ -563,13 +594,9 @@ fn program_well(
     off: Option<&'static str>,
     palette: &Palette,
 ) -> Div {
-    let (id, name, chip) = match canvas {
-        StudioCanvas::Pc => ("program-well", Key::PanelProgramPc, Key::PanelPcProgram),
-        StudioCanvas::Mobile => (
-            "program-well-mobile",
-            Key::StudioProgramMobile,
-            Key::StudioMobileProgram,
-        ),
+    let (id, name) = match canvas {
+        StudioCanvas::Pc => ("program-well", Key::PanelProgramPc),
+        StudioCanvas::Mobile => ("program-well-mobile", Key::StudioProgramMobile),
     };
     let mut well = div()
         .id(id)
@@ -607,20 +634,8 @@ fn program_well(
                 .rounded(px(radius::MD - 1.0)),
         );
     }
-    let well = well.child(
-        div()
-            .absolute()
-            .top(px(spacing::S))
-            .left(px(spacing::S))
-            .px(px(spacing::S))
-            .rounded(px(radius::SM))
-            .bg(palette.panel_strong)
-            .border_1()
-            .border_color(palette.border)
-            .text_size(px(font_size::CAPTION))
-            .text_color(palette.text_muted)
-            .child(say(chip)),
-    );
+    let width = height * aspect_of(canvas);
+    let well = well.children(canvas_chip(canvas, width, palette));
     div()
         .size_full()
         .flex()

@@ -63,6 +63,11 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Changed
 
+- Studio mode and the transition are in the header of the preview, which takes
+  the room of the row they had above it. The transition's settings open over the
+  canvases, and in studio mode the commands are in one row under the Preview and
+  the Program. The Program shows both canvases in one panel, and the switches of
+  the previews say which canvas they are for.
 - A canvas that is captured several times opens one capture of a display.
 - Go Live and Record need a scene: without one, their buttons are off and say
   to add a scene first. Record used to record the display.

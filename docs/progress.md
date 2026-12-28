@@ -54,6 +54,21 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-28 — Studio mode moves into the preview
+
+- Task / milestone: `TASK.md` 5.7; a request of the owner, who disliked where the
+  Studio mode switch and the transition stood (ADR-0416).
+- The row above the preview is gone: both are in the preview's header. The
+  settings of the transition float over the canvases. In studio mode the
+  Program is one panel as wide as the Preview, and one row under both holds the
+  commands. The preview switches name their canvas.
+- `openrecord-ui`: 2044 tests pass on Windows. New ones: the arrow keys in the
+  settings leave the selected source in place, a press elsewhere closes them,
+  the two panels line up and hold their controls at 926 x 540 and 1886 x 1020.
+- Looked at on Linux in a virtual screen: studio mode off and on, settings open,
+  English and French, 1440 x 900 and 960 x 620. Not looked at on Windows, macOS
+  or a Linux desktop someone uses.
+
 ### 2026-12-28 — The camera stays, End Live asks, and the delay's file
 
 - Task / milestone: `TASK.md` 5.2a, 5.5, 6.2b, 7.9 and 17.3c; requests of the

@@ -72,6 +72,7 @@ use openrecord_application::services::scene::{GestureId, SceneService};
 use openrecord_domain::canvas::Size as CanvasSize;
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::scene::{PointF, SceneCollection};
+use openrecord_domain::studio::StudioCanvas;
 
 use self::gate::{ShowGate, POLL_PERIOD};
 use self::keys::{Cancel, OpenMenu, Redo, Undo, KEY_CONTEXT};
@@ -84,7 +85,8 @@ use super::sampling::Tick;
 use super::scenes::keys::{FitToCanvas, ResetTransform, ToggleLocked, ToggleVisible};
 use super::scenes::{ItemShortcut, ScenesRail};
 use super::studio::program_view::ProgramView;
-use crate::components::glass_panel;
+use super::studio::StudioBar;
+use crate::components::{glass_panel, GHOST_HEIGHT};
 use crate::exposure::Exposed;
 use crate::locale::{say, say_with, service_words, Key};
 use crate::preview_quality::PreviewQuality;
@@ -99,9 +101,13 @@ const PC_ASPECT: f32 = 16.0 / 9.0;
 /// Width over height of the Mobile canvas.
 const MOBILE_ASPECT: f32 = 9.0 / 16.0;
 /// Space between the two canvases.
-const GAP: f32 = spacing::L;
+pub(super) const GAP: f32 = spacing::L;
 /// Height of the label chip in a canvas corner.
 const CHIP_HEIGHT: f32 = 20.0;
+/// Least width of a canvas whose label also says its aspect ratio.
+const FULL_CHIP_WIDTH: f32 = 120.0;
+/// Least width of a canvas that has a label.
+const CHIP_WIDTH: f32 = 72.0;
 /// The program canvas the scenes are laid out on.
 const CANVAS: CanvasSize = PreviewConfig::DEFAULT.canvas;
 
@@ -149,6 +155,8 @@ pub struct PreviewStage {
     focus: FocusHandle,
     /// The projector menu of the header (ADR-0334), where there is one.
     projector: Option<Entity<ProjectorButton>>,
+    /// The studio mode controls of the header (ADR-0416).
+    bar: Option<Entity<StudioBar>>,
     /// Sizes the preview drew the sources at.
     sizes: Arc<HashMap<SourceId, CanvasSize>>,
     /// The active scene as it is now, laid out by the last render, for
@@ -284,6 +292,7 @@ impl PreviewStage {
             rail,
             focus: cx.focus_handle(),
             projector: ProjectorButton::new(cx),
+            bar: None,
             sizes: Arc::default(),
             layout: Rc::default(),
             drag: None,
@@ -295,6 +304,11 @@ impl PreviewStage {
             painted: Rc::default(),
             _watch: watch,
         }
+    }
+
+    /// Draw the studio mode controls `bar` in the header.
+    pub(super) fn set_studio_bar(&mut self, bar: Entity<StudioBar>) {
+        self.bar = Some(bar);
     }
 
     fn service(cx: &App) -> Arc<SceneService> {
@@ -910,8 +924,14 @@ impl Render for PreviewStage {
                     .truncate(),
             );
         }
-        header = header.children(self.projector.clone());
-        let header = self.with_power(header, &palette, window, cx);
+        let controls = self.header_controls();
+        // Its controls write less in a narrow stage.
+        let header = div().flex_none().h(px(GHOST_HEIGHT)).child(container_query(
+            move |size, window, cx| {
+                let header = header.w_full();
+                controls.on(header, design(size.width), &colors, window, cx)
+            },
+        ));
         let panel = glass_panel(&palette)
             .track_focus(&self.focus)
             .key_context(KEY_CONTEXT)
@@ -1102,7 +1122,7 @@ fn canvases(
         .gap(px(GAP))
         .child(
             canvas(
-                say(Key::PanelPcCanvas),
+                StudioCanvas::Pc,
                 PC_ASPECT,
                 height,
                 image.map(picture),
@@ -1113,7 +1133,7 @@ fn canvases(
             .child(Exposed::probe(exposed)),
         )
         .child(canvas(
-            say(Key::PanelMobileCanvas),
+            StudioCanvas::Mobile,
             MOBILE_ASPECT,
             height,
             mobile.map(IntoElement::into_any_element),
@@ -1153,12 +1173,43 @@ fn mobile_canvas(cx: &mut Context<'_, PreviewStage>) -> Option<Entity<ProgramVie
     Some(cx.new(|cx| ProgramView::prepared(preview, studio, canvases, cx)))
 }
 
+/// The label in the corner of a well of `canvas`, `width` wide: its name,
+/// with its aspect ratio where it fits; none in a well too narrow for it.
+pub(super) fn canvas_chip(canvas: StudioCanvas, width: f32, palette: &Palette) -> Option<Div> {
+    if width < CHIP_WIDTH {
+        return None;
+    }
+    let label = match (canvas, width >= FULL_CHIP_WIDTH) {
+        (StudioCanvas::Pc, true) => Key::PanelPcCanvas,
+        (StudioCanvas::Pc, false) => Key::SelectionPc,
+        (StudioCanvas::Mobile, true) => Key::PanelMobileCanvas,
+        (StudioCanvas::Mobile, false) => Key::SelectionMobile,
+    };
+    let chip = div()
+        .absolute()
+        .top(px(spacing::S))
+        .left(px(spacing::S))
+        .flex()
+        .items_center()
+        .h(px(CHIP_HEIGHT))
+        .px(px(spacing::S))
+        .rounded(px(radius::SM))
+        .bg(palette.panel_strong)
+        .border_1()
+        .border_color(palette.border)
+        .text_size(px(font_size::CAPTION))
+        .text_color(palette.text_muted)
+        .whitespace_nowrap()
+        .child(say(label));
+    Some(chip)
+}
+
 /// A canvas well `height` pixels tall, labelled in its corner, showing
 /// `inside` when there is something, with `overlay` on top. The well deepens
 /// towards ink along the diagonal; it is opaque unless the user turned
 /// opaque canvases off.
 fn canvas(
-    label: &'static str,
+    canvas: StudioCanvas,
     aspect: f32,
     height: f32,
     inside: Option<AnyElement>,
@@ -1191,23 +1242,9 @@ fn canvas(
         }
         .to_owned()
     });
-    let well = well.children(inside).child(
-        div()
-            .absolute()
-            .top(px(spacing::S))
-            .left(px(spacing::S))
-            .flex()
-            .items_center()
-            .h(px(CHIP_HEIGHT))
-            .px(px(spacing::S))
-            .rounded(px(radius::SM))
-            .bg(palette.panel_strong)
-            .border_1()
-            .border_color(palette.border)
-            .text_size(px(font_size::CAPTION))
-            .text_color(palette.text_muted)
-            .child(label),
-    );
+    let well = well
+        .children(inside)
+        .children(canvas_chip(canvas, height * aspect, palette));
     match overlay {
         Some(overlay) => well.child(overlay::element(overlay)),
         None => well,

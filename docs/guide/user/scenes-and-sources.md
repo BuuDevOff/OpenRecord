@@ -208,10 +208,11 @@ editor and the source inspector were tested without opening a window.
 
 Studio mode lets you prepare the next scene while another one is on air.
 
-1. Turn on **Studio mode** in the row above the preview (Ctrl+Shift+S).
+1. Press **Studio mode** in the header of the preview (Ctrl+Shift+S). In a
+   narrow window the button is an icon alone.
 2. The stage now shows the **Preview** (the scene you edit) and, beside
-   it, the **Program** (what is on air) of the PC canvas and of the
-   Mobile canvas.
+   it, the **Program** (what is on air), each with the PC canvas and the
+   Mobile canvas. The commands of studio mode are in a row under them.
 3. Pick a scene in the scene list: it becomes the Preview. Edits you
    make to the Preview stay off the Program until a transition.
 4. Press **Transition** (Ctrl+Shift+T) to send the Preview to the
@@ -231,9 +232,10 @@ are kept in `studio.json` and put back at the next start.
 
 ### Choosing the transition
 
-The **Transition: Fade, 300 ms** button of the studio row says how the
-Program changes, and opens the settings under the row. They also apply
-outside studio mode, when you pick a scene.
+The **Transition: Fade, 300 ms** button in the header of the preview says
+how the Program changes, and opens the settings over the canvases. In studio
+mode it stands beside **Transition**. A press elsewhere closes the settings.
+They also apply outside studio mode, when you pick a scene.
 
 | Setting | Values |
 |---------|--------|
@@ -250,7 +252,7 @@ choice or change a number by 50 ms (500 with Shift), Enter takes a typed
 number, and Escape puts it back or closes the settings.
 
 A stinger is read again at each start. If its folder is gone, the change
-is drawn as a cut and the studio row says why; the folder stays chosen.
+is drawn as a cut and a line under the preview says why; the folder stays chosen.
 Once the folder is back, choose another kind and then **Stinger** again
 to read it.
 
@@ -269,9 +271,9 @@ the display.
 ### Turning a preview off
 
 The preview stage draws both canvases: the scene you prepare, laid out
-for each. The first switch in its header turns off the PC canvas's
-previews, and the second the Mobile canvas's; in studio mode the second
-one stands in the header of the Mobile Program. A preview turned off draws
+for each. In its header, the eye **PC** turns off the PC canvas's
+previews, and the eye **Mobile** the Mobile canvas's; in studio mode the
+second one stands in the header of the Program. A preview turned off draws
 nothing and captures nothing. Recordings, streams and the virtual camera
 go on. The Mobile canvas draws nothing either while **Settings > Video**
 has no Mobile canvas on.

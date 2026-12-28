@@ -1,6 +1,6 @@
 //! The transition settings of studio mode (TASK.md 5.7b, ADR-0291): a
-//! button of the studio row says which transition the next Program change
-//! uses and opens a panel under the row, where each canvas's kind (cut,
+//! button (`controls.rs`) says which transition the next Program change
+//! uses and opens a panel over the canvases, where each canvas's kind (cut,
 //! fade, wipe or stinger), duration, wipe direction and stinger are
 //! chosen, for both canvases at once by default.
 //!
@@ -12,7 +12,8 @@
 //! played leaves the transition as it was. Choosing Stinger before any
 //! folder changes nothing yet: the panel asks for the folder; when the
 //! folder of the last run is not read, it reads it again. While the panel
-//! is closed, the row says that a stinger is drawn as a cut, and why.
+//! is closed, a line says that a stinger is drawn as a cut, and why.
+//! A press outside the panel closes it.
 //!
 //! The controls are Tab stops: the arrow keys move in a choice and step a
 //! number, Enter takes a typed number and so does leaving its field,
@@ -23,8 +24,8 @@ mod draw;
 use std::sync::Arc;
 
 use gpui::{
-    actions, prelude::*, Context, Entity, FocusHandle, Focusable, KeyBinding, SharedString,
-    Subscription, Window,
+    actions, prelude::*, ClickEvent, Context, Entity, FocusHandle, Focusable, KeyBinding, Pixels,
+    Point, SharedString, Subscription, Window,
 };
 use openrecord_application::services::studio::stingers::{StingerError, StudioStingers};
 use openrecord_application::services::studio::StudioService;
@@ -100,7 +101,7 @@ struct Remembered {
 
 /// The panel's Tab stops beside its fields.
 pub(super) struct PanelFocus {
-    /// The button of the row that opens the panel.
+    /// The button that opens the panel.
     pub(super) opener: FocusHandle,
     pub(super) target: FocusHandle,
     pub(super) kind: FocusHandle,
@@ -113,7 +114,8 @@ pub(super) struct PanelFocus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Shown {
     Closed,
-    /// Opened with the keyboard: the kinds take the focus once drawn.
+    /// Just opened: the kinds take the focus once drawn, so that Escape
+    /// closes the panel however it was opened.
     Opening,
     Open,
 }
@@ -123,6 +125,9 @@ pub(super) struct TransitionPanel {
     service: Arc<StudioService>,
     stingers: Option<Arc<StudioStingers>>,
     shown: Shown,
+    /// The press that closed the panel, so that the button it was on does
+    /// not open it again.
+    dismissed: Option<Point<Pixels>>,
     /// The canvases the settings are for.
     pub(super) target: CanvasTarget,
     remembered: [Remembered; 2],
@@ -187,6 +192,7 @@ impl TransitionPanel {
             service,
             stingers,
             shown: Shown::Closed,
+            dismissed: None,
             target: CanvasTarget::Both,
             remembered: [Remembered {
                 ms: Transition::DEFAULT.duration_ms(),
@@ -213,15 +219,37 @@ impl TransitionPanel {
 
     /// Open the panel, or close it. Opening keeps why a read that ended
     /// while it was closed failed.
-    pub(super) fn toggle(&mut self, window: &Window, cx: &mut Context<'_, Self>) {
+    pub(super) fn toggle(&mut self, cx: &mut Context<'_, Self>) {
         self.shown = if self.is_open() {
             self.start_over();
             Shown::Closed
-        } else if window.last_input_was_keyboard() {
-            Shown::Opening
         } else {
-            Shown::Open
+            Shown::Opening
         };
+        self.sync(cx);
+    }
+
+    /// The button was pressed: open the panel or close it, unless this
+    /// same press closed it already.
+    pub(super) fn press_opener(&mut self, event: &ClickEvent, cx: &mut Context<'_, Self>) {
+        let dismissed = self.dismissed.take();
+        if let ClickEvent::Mouse(click) = event {
+            if dismissed == Some(click.down.position) {
+                return;
+            }
+        }
+        self.toggle(cx);
+    }
+
+    /// A press outside the panel, at `position`: take the numbers typed,
+    /// as leaving their fields does, and close it.
+    fn dismiss(&mut self, position: Point<Pixels>, cx: &mut Context<'_, Self>) {
+        for number in Number::ALL {
+            self.leave(number, cx);
+        }
+        self.dismissed = Some(position);
+        self.shown = Shown::Closed;
+        self.start_over();
         self.sync(cx);
     }
 
@@ -719,7 +747,7 @@ impl TransitionPanel {
         Some(because(Key::StudioStingerNotReady, &reason, language).into())
     }
 
-    /// The problem the row says while the panel, which says it otherwise,
+    /// The problem said while the panel, which says it otherwise,
     /// is closed: a read that failed since, or a stinger drawn as a cut.
     pub(super) fn trouble(&self, language: Language) -> Option<SharedString> {
         if self.is_open() {
