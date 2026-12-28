@@ -19,12 +19,11 @@ permissions:
   contents: read
 
 jobs:
-  metal:
-    name: Compositor on Metal
-    runs-on: macos-latest
+  windows:
+    name: Windows desktop
+    runs-on: windows-latest
     env:
-      OPENRECORD_GPU_REQUIRED: "1"
-      CARGO_INCREMENTAL: "0"
+      OPENRECORD_THROWAWAY_DESKTOP: "1"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,17 +36,24 @@ jobs:
         with:
           toolchain: 1.100.1
 
-      - name: Device
-        run: cargo test --release --locked -p openrecord-gpu -- --nocapture --test-threads=1
+      - name: Build
+        run: cargo test --locked -p openrecord-platform --test exposure_live --no-run
 
-      - name: Parity with the CPU reference
+      - name: A window raised in Z order alone
+        run: >-
+          cargo test --locked -p openrecord-platform --test exposure_live --
+          --ignored --exact --nocapture a_window_raised_in_z_order_alone_is_noticed
+
+      - name: A display turned off
         if: ${{ !cancelled() }}
         run: >-
-          cargo test --release --locked --no-fail-fast -p openrecord-compositor
-          --test wgpu -- --nocapture --test-threads=1
+          cargo test --locked -p openrecord-platform --test exposure_live --
+          --ignored --exact --nocapture
+          a_display_turned_off_stops_the_drawing_until_it_is_on_again
 
-      - name: Timing
+      # Last: the session stays locked.
+      - name: A locked session
         if: ${{ !cancelled() }}
         run: >-
-          cargo test --release --locked -p openrecord-compositor --test wgpu --
-          --ignored --nocapture measure
+          cargo test --locked -p openrecord-platform --test exposure_live --
+          --ignored --exact --nocapture a_locked_session_stops_the_drawing

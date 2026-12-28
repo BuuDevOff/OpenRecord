@@ -293,6 +293,7 @@ supersede an earlier one; we never edit history.
 | [0379](0379-registrations-come-from-the-server.md) | The app's registrations come from its server | Proposed |
 | [0380](0380-an-alpha-needs-its-reports.md) | An alpha or a beta opens only while it may send its reports | Proposed |
 | [0381](0381-usage-totals-as-they-happen.md) | Usage totals are sent as things happen | Proposed |
+| [0393](0393-compose-on-vulkan-and-metal.md) | Scenes are composed on the graphics card on Linux and macOS | Proposed |
 
 ## Writing a new ADR
 

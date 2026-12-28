@@ -1,6 +1,6 @@
 [package]
 name = "openrecord-compositor"
-description = "CPU and Direct3D 11 compositors: fit conversion and layer scenes onto the canvas."
+description = "CPU, Direct3D 11, Vulkan and Metal compositors: fit conversion and layer scenes onto the canvas."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,7 +16,8 @@ openrecord-domain.workspace = true
 async-trait.workspace = true
 tracing.workspace = true
 # The shared Direct3D 11 device, texture pools and compositor passes
-# (ADR-0017) on Windows; device loss recovery (ADR-0106) everywhere.
+# (ADR-0017) on Windows, those of Vulkan and Metal elsewhere (ADR-0393);
+# device loss recovery (ADR-0106) everywhere.
 openrecord-gpu.workspace = true
 # Text sources (ADR-0139).
 resvg.workspace = true
