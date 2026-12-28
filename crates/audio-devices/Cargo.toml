@@ -1,6 +1,6 @@
 [package]
 name = "openrecord-audio-devices"
-description = "Audio device backends: WASAPI today; PipeWire and Core Audio later (ADR-0019)."
+description = "Audio device backends: WASAPI, and PulseAudio or PipeWire on Linux; Core Audio later (ADR-0019, ADR-0384)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -35,6 +35,17 @@ windows = { version = "0.101", features = [
 # Same version as `windows` uses, with its default `proc-macros` feature
 # for `#[implement]` (the device notification callback).
 windows-core = "0.101"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The PulseAudio native protocol in plain Rust (MIT), spoken by PulseAudio
+# and by PipeWire's pipewire-pulse: no system library is linked or loaded
+# (ADR-0384). Only its message types are used, not its client.
+pulseaudio = "0.3.2"
+# Safe system calls (Apache-2.0 OR MIT): waiting on several descriptors
+# and seeing a process exit.
+rustix = { version = "1.1", features = ["event", "process"] }
+# Thread scheduling, which rustix does not cover (MIT OR Apache-2.0).
+libc = "0.2"
 
 [lints]
 workspace = true

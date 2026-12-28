@@ -796,19 +796,19 @@ fn audio_engine(
 
 /// Start the audio engine with `routing`, or the default routing when it
 /// did not load, stamped on `clock` (ADR-0074): WASAPI on Windows, with
-/// its mixer thread in MMCSS "Pro Audio".
-#[cfg(windows)]
+/// its mixer thread in MMCSS "Pro Audio"; PipeWire or PulseAudio on Linux
+/// (ADR-0384), which also works when its server starts after the
+/// application.
+#[cfg(any(windows, target_os = "linux"))]
 fn start_audio(
     clock: &Arc<dyn MediaClock>,
     routing: Option<Arc<AudioRoutingService>>,
 ) -> sound::AppAudio {
-    use openrecord_audio_devices::wasapi::{MmcssThreads, WasapiBackend};
-    let realtime = Arc::new(MmcssThreads);
     sound::AppAudio::start_keeping(
         sound::EngineParts {
             config: openrecord_audio::AudioEngineConfig::default(),
-            devices: Arc::new(WasapiBackend::new(Arc::clone(clock), realtime.clone())),
-            realtime,
+            devices: openrecord_audio_devices::default_backend(Arc::clone(clock)),
+            realtime: openrecord_audio_devices::default_realtime(),
             clock: Arc::clone(clock),
         },
         routing,
@@ -818,8 +818,8 @@ fn start_audio(
     )
 }
 
-/// No audio device backend outside Windows yet.
-#[cfg(not(windows))]
+/// No audio device backend on the other systems yet.
+#[cfg(not(any(windows, target_os = "linux")))]
 fn start_audio(
     _clock: &Arc<dyn MediaClock>,
     _routing: Option<Arc<AudioRoutingService>>,
