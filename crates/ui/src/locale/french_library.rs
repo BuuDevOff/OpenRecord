@@ -194,6 +194,42 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::LibraryPeriodDay, "Dernières 24 heures"),
     (Key::LibraryPeriodWeek, "7 derniers jours"),
     (Key::LibraryPeriodMonth, "30 derniers jours"),
+    (
+        Key::LibraryShelf,
+        "Jeu",
+    ),
+    (
+        Key::LibraryShelfEvery,
+        "Tous les jeux",
+    ),
+    (
+        Key::LibraryShelfFavourites,
+        "Favoris",
+    ),
+    (
+        Key::LibraryShelfNoGame,
+        "Sans jeu",
+    ),
+    (
+        Key::LibraryMark,
+        "Mettre en favori",
+    ),
+    (
+        Key::LibraryUnmark,
+        "Retirer des favoris",
+    ),
+    (
+        Key::LibraryMarkHint,
+        "Un favori n’est jamais retiré pour faire de la place.",
+    ),
+    (
+        Key::LibraryFavouriteName,
+        "{name}, favori",
+    ),
+    (
+        Key::LibraryNotMarked,
+        "Impossible d’enregistrer les favoris pour {name}.",
+    ),
     (Key::LibraryCloseFile, "Fermer"),
     (Key::LibraryPlayLater, "Ce fichier est en cours d’enregistrement. Il pourra être lu une fois l’enregistrement terminé."),
     (Key::LibraryPlayer, "Lecteur vidéo"),

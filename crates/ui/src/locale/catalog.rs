@@ -3368,6 +3368,24 @@ keys! {
     LibraryPeriodDay = "library.period_day",
     LibraryPeriodWeek = "library.period_week",
     LibraryPeriodMonth = "library.period_month",
+    /// The control that chooses clips by game.
+    LibraryShelf = "library.shelf",
+    /// Clips of every game.
+    LibraryShelfEvery = "library.shelf.every",
+    /// The clips marked as favourites.
+    LibraryShelfFavourites = "library.shelf.favourites",
+    /// Clips whose name says no game.
+    LibraryShelfNoGame = "library.shelf.no_game",
+    /// The button that marks a clip as a favourite.
+    LibraryMark = "library.mark",
+    /// The button that takes the mark off.
+    LibraryUnmark = "library.unmark",
+    /// What the mark does.
+    LibraryMarkHint = "library.mark.hint",
+    /// A favourite's card, to a screen reader.
+    LibraryFavouriteName = "library.favourite.name",
+    /// The mark was not kept.
+    LibraryNotMarked = "library.not_marked",
     LibraryCloseFile = "library.close_file",
     LibraryPlayLater = "library.play_later",
     LibraryPlayer = "library.player",

@@ -170,6 +170,42 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::LibraryPeriodDay, "Last 24 hours"),
     (Key::LibraryPeriodWeek, "Last 7 days"),
     (Key::LibraryPeriodMonth, "Last 30 days"),
+    (
+        Key::LibraryShelf,
+        "Game",
+    ),
+    (
+        Key::LibraryShelfEvery,
+        "All games",
+    ),
+    (
+        Key::LibraryShelfFavourites,
+        "Favorites",
+    ),
+    (
+        Key::LibraryShelfNoGame,
+        "No game",
+    ),
+    (
+        Key::LibraryMark,
+        "Add to favorites",
+    ),
+    (
+        Key::LibraryUnmark,
+        "Remove from favorites",
+    ),
+    (
+        Key::LibraryMarkHint,
+        "A favorite is never removed to make room.",
+    ),
+    (
+        Key::LibraryFavouriteName,
+        "{name}, favorite",
+    ),
+    (
+        Key::LibraryNotMarked,
+        "The favorites could not be saved for {name}.",
+    ),
     (Key::LibraryCloseFile, "Close"),
     (Key::LibraryPlayLater, "This file is being recorded. It can be played once the recording ends."),
     (Key::LibraryPlayer, "Video player"),

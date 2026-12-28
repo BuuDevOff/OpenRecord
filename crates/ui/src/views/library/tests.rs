@@ -8,6 +8,7 @@ use std::time::{Duration, SystemTime};
 
 use gpui::{px, size, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
 use gpui::{TestAppContext, VisualTestContext};
+use openrecord_application::ports::clip_book::ClipBook;
 use openrecord_application::ports::clip_player::{
     ClipPhase, ClipPlayer, ClipSoundState, ClipState,
 };
@@ -15,6 +16,7 @@ use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::program::PreviewFrame;
 use openrecord_application::ports::recording_library::{LibraryEntry, LibraryKind, LibraryState};
 use openrecord_application::services::picture_fit::Fitted;
+use openrecord_application::stand_ins::InMemoryClipBook;
 
 use super::photo::Zoom;
 use super::LibraryTab;
@@ -173,6 +175,7 @@ struct Opened {
     /// What was asked of the player under the pointer.
     glances: Log,
     videos: Arc<FakeLister>,
+    book: Arc<InMemoryClipBook>,
 }
 
 fn video(name: &str) -> LibraryEntry {
@@ -219,6 +222,7 @@ fn open_sized(entries: Vec<LibraryEntry>, opens: ClipPhase, first: (u32, u32)) -
     let log = Log::default();
     let glances = Log::default();
     let videos = FakeLister::with(newest_first(entries));
+    let book = Arc::new(InMemoryClipBook::default());
     let shots = newest_first(vec![shot("Shot.png"), shot("Other.png")]);
     let media = MediaServices {
         library: Some(Arc::clone(&videos) as _),
@@ -243,6 +247,7 @@ fn open_sized(entries: Vec<LibraryEntry>, opens: ClipPhase, first: (u32, u32)) -
             inner: FakeFiles::over(&videos),
         }) as _),
         opener: Arc::new(FakeOpener::default()) as _,
+        book: Some(Arc::clone(&book) as _),
         ..MediaServices::none()
     };
     let mut app = TestAppContext::single();
@@ -266,6 +271,7 @@ fn open_sized(entries: Vec<LibraryEntry>, opens: ClipPhase, first: (u32, u32)) -
         log,
         glances,
         videos,
+        book,
     }
 }
 
@@ -730,4 +736,41 @@ fn a_new_reading_keeps_the_file_chosen_unless_it_is_gone() {
     frames(&mut opened.cx, 4);
     assert_eq!(chosen(&opened), None);
     assert_eq!(opened.asked(), ["close"]);
+}
+
+#[test]
+fn a_clip_is_marked_from_its_panel_and_forgotten_with_its_file() {
+    let names = [
+        "Replay 2026-12-22 14-03-05 Ori.mp4",
+        "Replay 2026-12-22 14-02-05.mp4",
+    ];
+    let mut opened = open_with(names.map(video).to_vec(), ClipPhase::Ready);
+    // Only the clips have favourites and games.
+    opened.show(LibraryKind::Recording);
+    assert!(!opened.is_drawn("library-shelf"));
+    opened.show(LibraryKind::Replay);
+    assert!(opened.is_drawn("library-shelf"));
+    assert!(!opened.is_drawn("library-star-0"));
+
+    opened.click("library-line-0");
+    opened.click("library-favourite-0");
+    assert!(opened.is_drawn("library-star-0"));
+    assert!(!opened.is_drawn("library-star-1"));
+    let clips = opened.book.clips();
+    assert_eq!(clips.len(), 1);
+    assert!(clips[0].favourite && clips[0].path.ends_with(names[0]));
+
+    opened.click("library-favourite-0");
+    assert!(!opened.is_drawn("library-star-0"));
+    assert_eq!(opened.book.clips().len(), 0);
+
+    opened.click("library-favourite-0");
+    opened.click("library-delete-0");
+    opened.click("library-confirm-delete");
+    assert_eq!(opened.names(), [names[1]]);
+    assert_eq!(
+        opened.book.clips().len(),
+        0,
+        "nothing marks what comes next"
+    );
 }

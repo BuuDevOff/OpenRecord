@@ -14,6 +14,7 @@ use openrecord_application::ports::remux::stems::{StemError, StemsExported};
 use openrecord_application::services::recording_library::{arrange, LibraryFilter, LibraryOrder};
 use openrecord_application::services::remux::stems::StemFailure;
 
+use super::clips::{Favourites, Shelf};
 use crate::locale::{fill, service_words, text, Key, Language};
 
 /// Why the list is empty while the library has no lister.
@@ -161,6 +162,11 @@ pub enum Outcome {
         /// The file's name.
         name: String,
     },
+    /// The mark of the clip `name` could not be kept.
+    NotMarked {
+        /// The clip's name.
+        name: String,
+    },
     /// The stems of the recording `name` were not exported.
     StemsNotExported {
         /// The recording's name.
@@ -214,6 +220,7 @@ impl Outcome {
             Self::StemsCancelled => text(Key::LibraryStemsCancelled, language).to_owned(),
             Self::FolderMissing => text(Key::LibraryFolderMissing, language).to_owned(),
             Self::Missing { name } => fill(Key::LibraryMissing, language, &[("name", name)]),
+            Self::NotMarked { name } => fill(Key::LibraryNotMarked, language, &[("name", name)]),
             Self::StemsNotExported { name, failure } => fill(
                 Key::LibraryStemsNotExported,
                 language,
@@ -238,6 +245,7 @@ pub enum Listing {
 
 /// One recording as the list shows it. Its texts are made once, when the
 /// list is read, so drawing it builds nothing.
+#[allow(clippy::struct_excessive_bools)] // Each is a fact of the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
     /// The file. For the screen and the ports, never the logs.
@@ -264,6 +272,8 @@ pub struct Row {
     pub exportable: bool,
     /// Whether it is being recorded.
     pub recording: bool,
+    /// Whether the user marked it as a favourite.
+    pub favourite: bool,
     /// Width and height of its picture, for a screenshot.
     pub pixels: Option<(u32, u32)>,
     /// How long it plays, when its samples were read.
@@ -322,6 +332,8 @@ pub struct Abilities {
     pub delete: Deletion,
     /// A stem exporter.
     pub stems: bool,
+    /// A place to keep the favourites.
+    pub favourites: bool,
 }
 
 /// The library's state.
@@ -342,6 +354,10 @@ pub struct LibraryModel {
     query: String,
     /// How long ago the files shown were made, at most.
     pub period: Period,
+    /// Which clips are shown: by game, or the favourites.
+    pub shelf: Shelf,
+    /// The files marked as favourites.
+    pub favourites: Favourites,
     /// The folder listed, for Open folder.
     pub folder: Option<PathBuf>,
     /// Its subfolders the last read could not look into: what they hold is
@@ -378,6 +394,8 @@ impl Default for LibraryModel {
             filter: LibraryFilter::default(),
             query: String::new(),
             period: Period::default(),
+            shelf: Shelf::default(),
+            favourites: Favourites::default(),
             folder: None,
             unread_folders: 0,
             abilities: Abilities::default(),
@@ -434,6 +452,7 @@ impl LibraryModel {
                         .retain(|entry| entry.made_here && entry.kind() == kind);
                 }
                 self.read_at = now;
+                self.keep_shelf();
                 self.say_rows();
                 self.folder = Some(library.folder);
                 self.unread_folders = library.unreadable_folders;
@@ -494,6 +513,25 @@ impl LibraryModel {
         self.drop_stale_question();
     }
 
+    /// Show the clips of `shelf`.
+    pub fn show_shelf(&mut self, chosen: Shelf) {
+        self.shelf = chosen;
+        self.say_rows();
+        self.drop_stale_question();
+    }
+
+    /// The favourites are now `favourites`.
+    pub fn show_favourites(&mut self, favourites: Favourites) {
+        self.favourites = favourites;
+        self.say_rows();
+        self.drop_stale_question();
+    }
+
+    /// The files the last read listed, those hidden included.
+    pub(super) fn entries(&self) -> &[LibraryEntry] {
+        &self.entries
+    }
+
     /// Show the files whose name holds the words of `query`.
     pub fn search(&mut self, query: &str) {
         if self.query != query {
@@ -515,6 +553,7 @@ impl LibraryModel {
         self.kind = Some(kind);
         self.listing = Listing::NotRead;
         self.filter = LibraryFilter::default();
+        self.shelf = Shelf::default();
         self.question = None;
         self.message = None;
         self.clear_rows();
@@ -551,9 +590,14 @@ impl LibraryModel {
         self.rows = arrange(&self.entries, self.order, self.filter)
             .into_iter()
             .filter(|entry| {
-                self.period.admits(entry.modified, self.read_at) && found(&entry.name, &self.query)
+                self.period.admits(entry.modified, self.read_at)
+                    && found(&entry.name, &self.query)
+                    && self.on_shelf(entry)
             })
-            .map(|entry| row(entry, self.read_at, self.language))
+            .map(|entry| Row {
+                favourite: self.favourites.has(&entry.path),
+                ..row(entry, self.read_at, self.language)
+            })
             .collect();
     }
 
@@ -795,6 +839,7 @@ pub fn row(entry: &LibraryEntry, now: SystemTime, language: Language) -> Row {
                 _ => false,
             },
         recording: entry.state == LibraryState::Recording,
+        favourite: false,
         pixels: entry.pixels,
         duration: entry.duration,
     }
@@ -965,6 +1010,7 @@ mod tests {
         convert: true,
         delete: Deletion::ToTrash,
         stems: true,
+        favourites: true,
     };
 
     #[test]

@@ -101,12 +101,14 @@ pub enum IconName {
     Shield,
     /// Updates: an arrow going down to a line.
     Download,
+    /// A favourite: a star.
+    Star,
 }
 
 #[cfg(test)]
 impl IconName {
     /// Every icon.
-    pub const ALL: [Self; 45] = [
+    pub const ALL: [Self; 46] = [
         Self::Eye,
         Self::EyeOff,
         Self::Lock,
@@ -152,6 +154,7 @@ impl IconName {
         Self::Terminal,
         Self::Shield,
         Self::Download,
+        Self::Star,
     ];
 
     /// File name of the drawing, without the folder.
@@ -202,6 +205,7 @@ impl IconName {
             Self::Terminal => "terminal.svg",
             Self::Shield => "shield.svg",
             Self::Download => "download.svg",
+            Self::Star => "star.svg",
         }
     }
 }

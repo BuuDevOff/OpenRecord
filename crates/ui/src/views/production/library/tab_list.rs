@@ -107,6 +107,7 @@ pub(super) struct TabList {
     order: FocusHandle,
     filter: FocusHandle,
     period: FocusHandle,
+    shelf: FocusHandle,
     /// Held while a picture is read from a file.
     reading: Arc<Mutex<()>>,
     release: Release,
@@ -212,6 +213,7 @@ impl LibraryView {
             order: stop(),
             filter: stop(),
             period: stop(),
+            shelf: stop(),
             thumbnails: Thumbnails::default(),
             reading,
             release,
@@ -230,7 +232,7 @@ impl LibraryView {
     }
 
     /// Other files are listed, or in another order.
-    fn rows_changed(&mut self, cx: &mut Context<'_, Self>) {
+    pub(super) fn rows_changed(&mut self, cx: &mut Context<'_, Self>) {
         self.stop_glance(cx);
         self.sync_stops(cx);
         self.keep_selection(cx);
@@ -506,6 +508,7 @@ impl LibraryView {
                         .child(div().flex_1().min_w(px(0.0)).child(tab.search.clone()))
                         .debug_selector(|| "library-search".to_owned()),
                 )
+                .children(self.shelf_control(&tab.shelf, language, palette, window, cx))
                 .child(order)
                 .children(filter)
                 .child(period)
@@ -524,18 +527,31 @@ impl LibraryView {
     /// A drop-down over `options`, `selected` chosen: another one chosen is
     /// handed to `pick`, then the grid drawn again.
     fn drop_down(
-        (id, name): (&'static str, Key),
+        names: (&'static str, Key),
         options: &[Key],
+        selected: usize,
+        focus: &FocusHandle,
+        look: (Language, &Palette, &Window),
+        cx: &mut Context<'_, Self>,
+        pick: impl Fn(&mut Self, usize) + 'static,
+    ) -> Div {
+        let options: Vec<SharedString> = options
+            .iter()
+            .map(|option| SharedString::new_static(text(*option, look.0)))
+            .collect();
+        Self::drop_down_of(names, &options, selected, focus, look, cx, pick)
+    }
+
+    /// [`Self::drop_down`] over options already said.
+    pub(super) fn drop_down_of(
+        (id, name): (&'static str, Key),
+        options: &[SharedString],
         selected: usize,
         focus: &FocusHandle,
         (language, palette, window): (Language, &Palette, &Window),
         cx: &mut Context<'_, Self>,
         pick: impl Fn(&mut Self, usize) + 'static,
     ) -> Div {
-        let options: Vec<SharedString> = options
-            .iter()
-            .map(|option| SharedString::new_static(text(*option, language)))
-            .collect();
         let this = cx.entity().downgrade();
         let on_select: OnChange<usize> = Rc::new(move |index, _, cx| {
             let _ = this.update(cx, |view, cx| {
@@ -547,7 +563,7 @@ impl LibraryView {
         div()
             .flex_none()
             .child(
-                select(id, &options, selected, focus, ringed, palette, &on_select)
+                select(id, options, selected, focus, ringed, palette, &on_select)
                     .aria_label(text(name, language)),
             )
             .debug_selector(move || id.to_owned())
@@ -691,7 +707,11 @@ impl LibraryView {
             div()
                 .id(("library-line", index))
                 .role(Role::ListBoxOption)
-                .aria_label(row.name.clone())
+                .aria_label(if row.favourite {
+                    fill(Key::LibraryFavouriteName, language, &[("name", &row.name)]).into()
+                } else {
+                    row.name.clone()
+                })
                 .aria_selected(chosen)
                 .aria_position_in_set(index + 1)
                 .aria_size_of_set(self.model.rows.len())
@@ -799,6 +819,17 @@ impl LibraryView {
                     .max_w(px(tab.cells.picture().0 - 12.0))
                     .truncate()
                     .debug_selector(move || format!("library-state-{index}"))
+            }))
+            .children(row.favourite.then(|| {
+                div()
+                    .absolute()
+                    .top(px(6.0))
+                    .right(px(6.0))
+                    .p(px(3.0))
+                    .rounded(px(radius::SM))
+                    .bg(with_alpha(BLACK, 0.72))
+                    .child(icon(IconName::Star, icon_size::SM, with_alpha(WHITE, 1.0)))
+                    .debug_selector(move || format!("library-star-{index}"))
             }))
             .children(
                 row.badge

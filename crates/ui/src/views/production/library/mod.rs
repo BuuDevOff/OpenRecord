@@ -38,6 +38,7 @@
 //! The Library tab ([`crate::views::library`]) lists with the same view,
 //! one kind of file at a time ([`tab_list`]).
 
+mod clips;
 mod follow;
 pub(in crate::views) mod glance;
 mod grid;
@@ -171,6 +172,7 @@ struct RowStops {
     show: FocusHandle,
     convert: FocusHandle,
     stems: FocusHandle,
+    favourite: FocusHandle,
     delete: FocusHandle,
 }
 
@@ -181,6 +183,7 @@ impl RowStops {
             show: stop(),
             convert: stop(),
             stems: stop(),
+            favourite: stop(),
             delete: stop(),
         }
     }
@@ -299,6 +302,7 @@ impl LibraryView {
             Some(_) => Deletion::ToTrash,
         };
         let stems = services.media.stems.is_some();
+        let book = services.media.book.clone();
         let read = self.model.begin_read();
         cx.notify();
         if std::mem::replace(&mut self.reading, true) {
@@ -306,7 +310,7 @@ impl LibraryView {
             return;
         }
         cx.spawn(async move |this, cx| {
-            let (answer, convert) = cx
+            let (answer, convert, favourites) = cx
                 .background_executor()
                 .spawn(async move {
                     let convert =
@@ -332,7 +336,8 @@ impl LibraryView {
                             }
                         },
                     };
-                    (answer, convert)
+                    let favourites = book.map(|book| clips::favourites_of(&*book));
+                    (answer, convert, favourites)
                 })
                 .await;
             this.update(cx, |view, cx| {
@@ -346,7 +351,9 @@ impl LibraryView {
                     convert,
                     delete,
                     stems,
+                    favourites: favourites.is_some(),
                 };
+                view.model.favourites = favourites.unwrap_or_default();
                 if view
                     .model
                     .apply_read(read, answer, abilities, SystemTime::now())
@@ -598,6 +605,7 @@ impl LibraryView {
         // The row goes: the focus waits on Refresh.
         self.stops.refresh.focus(window, cx);
         let release = self.release_for_deletion(&path, cx);
+        let book = cx.global::<UiServices>().media.book.clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let message = cx
@@ -608,7 +616,10 @@ impl LibraryView {
                         release();
                     }
                     match files.delete(&path) {
-                        Ok(()) => Outcome::Deleted { name },
+                        Ok(()) => {
+                            clips::forget(book, &path);
+                            Outcome::Deleted { name }
+                        }
                         Err(reason) => Outcome::NotDeleted { name, reason },
                     }
                 })
@@ -890,6 +901,30 @@ impl LibraryView {
         let stems = row
             .exportable
             .then(|| self.stems_button(index, row, language, palette, window, cx));
+        let favourite = self.model.can_be_favourite(row.recording).then(|| {
+            let (path, marked) = (row.path.clone(), row.favourite);
+            Self::action(
+                Action {
+                    id: ElementId::NamedInteger("library-favourite".into(), index as u64),
+                    label: if marked {
+                        Key::LibraryUnmark
+                    } else {
+                        Key::LibraryMark
+                    },
+                    name: None,
+                    allowed: Allowed::Yes,
+                    focus: &stops.favourite,
+                    tip: ElementId::NamedInteger("library-favourite-tip".into(), index as u64),
+                    description: Some(Key::LibraryMarkHint),
+                    language,
+                },
+                palette,
+                window,
+                cx,
+                move |_, _, cx| Self::set_favourite(path.clone(), !marked, cx),
+            )
+            .debug_selector(|| format!("library-favourite-{index}"))
+        });
         let progress = self
             .progress_of(row, language)
             .map(|text| Self::progress_line(index, text, palette));
@@ -918,6 +953,7 @@ impl LibraryView {
             .flex_wrap()
             .items_center()
             .gap(px(spacing::XS))
+            .children(favourite)
             .child(show)
             .children(convert)
             .children(stems)
