@@ -17,7 +17,6 @@ use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::recorder::{RecorderStatus, RecordingContainer};
 use openrecord_application::services::recorder_space::STOPPED_FULL;
 use openrecord_application::services::recording::RecordingOutput;
-use openrecord_application::services::scene::SceneService;
 use openrecord_media_core::{MediaClock, SystemMediaClock};
 use openrecord_recovery::{journal_path_for, read_journal};
 
@@ -140,7 +139,7 @@ fn records_to_a_full_volume(name: &str, windows: Arc<SystemProgram>, clock: Arc<
         &preferences,
         &recordings,
         &Arc::default(),
-        Arc::new(SceneService::in_memory()),
+        crate::tests::a_scene(),
         crate::notices::stop_notices(&Arc::default()),
     );
     let recorder = control.recorder;

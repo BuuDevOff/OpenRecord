@@ -289,14 +289,13 @@ fn main() {
         meters,
     } = record_control(
         |valve| {
-            let launcher = recording::launcher(
+            recording::launcher(
                 Arc::clone(&media_clock),
                 Arc::clone(&audio),
                 &program,
                 valve,
                 canvases.as_deref(),
-            );
-            with_later_scene(launcher, &services, &program.outputs)
+            )
         },
         &services.preferences,
         &recordings,
@@ -497,22 +496,6 @@ fn followed_program(services: &UiServices) -> Option<FollowedProgram> {
         }));
     }
     Some(followed)
-}
-
-/// `launcher`, whose recordings of the display say when `services` got a
-/// first scene after they started; not one that joins
-/// the picture `outputs` streams already.
-fn with_later_scene(
-    launcher: Arc<dyn RecordingLauncher>,
-    services: &UiServices,
-    outputs: &Arc<ProgramOutputs>,
-) -> Arc<dyn RecordingLauncher> {
-    let outputs = Arc::clone(outputs);
-    Arc::new(recording::SceneLater::new(
-        launcher,
-        recording::a_scene_is_on_air(services),
-        Arc::new(move || outputs.is_streaming()),
-    ))
 }
 
 /// The Record control (ADR-0027) over what `launcher` makes, writing into

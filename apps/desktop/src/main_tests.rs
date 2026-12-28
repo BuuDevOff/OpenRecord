@@ -362,6 +362,13 @@ impl RecordingLauncher for PathOnly {
     }
 }
 
+/// Scenes with one on air: Record needs one (ADR-0411).
+pub(crate) fn a_scene() -> Arc<SceneService> {
+    let scenes = SceneService::in_memory();
+    scenes.add_scene(None).unwrap();
+    Arc::new(scenes)
+}
+
 /// The recordings folder `dir`, with the preferences it reads.
 fn recordings_in(dir: &Path) -> (Arc<dyn PreferencesStore>, Arc<RecordingsFolderService>) {
     let preferences: Arc<dyn PreferencesStore> =
@@ -388,7 +395,7 @@ fn the_record_control_hands_its_free_space_to_the_transport_bar() {
         &preferences,
         &recordings,
         &Arc::new(recovery::OutputsInUse::default()),
-        Arc::new(SceneService::in_memory()),
+        a_scene(),
         notices::stop_notices(&Arc::default()),
     );
     let meters = meters.expect("the space watch gives the output meters");
@@ -533,7 +540,7 @@ fn the_record_control_hands_the_chosen_tracks_to_the_launcher() {
         &preferences,
         &recordings,
         &outputs,
-        Arc::new(SceneService::in_memory()),
+        a_scene(),
         notices::stop_notices(&Arc::default()),
     );
     let path = control.recorder.start().expect("the recording starts");
@@ -811,8 +818,8 @@ fn the_log_of_the_app_holds_no_secret_whatever_is_asked_for() {
 #[path = "recording_end_tests.rs"]
 mod recording_end;
 
-#[path = "scene_later_tests.rs"]
-mod scene_later;
+#[path = "record_scene_tests.rs"]
+mod record_scene;
 
 #[path = "set_aside_tests.rs"]
 mod set_aside;

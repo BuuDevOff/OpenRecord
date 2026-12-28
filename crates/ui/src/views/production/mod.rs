@@ -26,6 +26,7 @@ mod delay_control;
 #[cfg(debug_assertions)]
 mod demo;
 mod drawers;
+mod end_live;
 mod held_shortcut;
 pub(super) mod hotkeys;
 mod indicators;
@@ -99,7 +100,7 @@ use self::indicators::{IndicatorState, Sampling};
 use self::inspector::SourceInspector;
 use self::library::LibraryView;
 use self::light::PointerLight;
-use self::live::LiveState;
+use self::live::{LiveDelay, LiveState};
 use self::mixer::MixerPanel;
 use self::panels::Panels;
 use self::readout::ResourceReadout;
@@ -303,6 +304,8 @@ pub struct ProductionView {
     transport: TransportFocus,
     /// The menu of the clips' length, while it is open.
     replay_menu: Option<replay_menu::ReplayMenu>,
+    /// The question a press on End Live asks, while it is open.
+    end_live: Option<end_live::EndLive>,
     /// The pointer light on the glass panels, when it is on.
     light: PointerLight,
     /// Whether the window-dependent observers are installed.
@@ -376,14 +379,19 @@ impl ProductionView {
         let asks = cx.subscribe(&scenes, |view: &mut Self, _, asked: &GoesOnInRail, cx| {
             view.go_on_in_rail(*asked, cx);
         });
-        // Go Live waits for a scene (ADR-0411), which the rail follows.
+        // Go Live and Record wait for a scene (ADR-0411), which the rail
+        // follows.
         let first_scene = cx.observe(&scenes, |view: &mut Self, _, cx| {
-            if view.live.set_scene(has_scene(cx)) {
+            let scene = has_scene(cx);
+            let (live, record) = (view.live.set_scene(scene), view.record.set_scene(scene));
+            if live || record {
                 view.request_redraw(cx);
             }
         });
         let mut live = LiveState::default();
         live.set_scene(has_scene(cx));
+        let mut record = RecordState::default();
+        record.set_scene(has_scene(cx));
         let library = cx.new(LibraryView::new);
         let delay = cx.new(QuickDelay::new);
         let chat = cx.new(ChatPanel::new);
@@ -435,7 +443,7 @@ impl ProductionView {
             camera_setup_opening: false,
             closed_setup_field: None,
             devices: None,
-            record: RecordState::default(),
+            record,
             live,
             capture: CaptureState::default(),
             delay,
@@ -445,6 +453,7 @@ impl ProductionView {
             hint: None,
             transport: TransportFocus::new(cx),
             replay_menu: None,
+            end_live: None,
             light: PointerLight::default(),
             window_wired: false,
             subscriptions: vec![appearance, language, exposure, picks, asks, first_scene],
@@ -618,6 +627,7 @@ impl ProductionView {
     /// the view's shortcuts. An open menu of the layouts or of the clips'
     /// length takes the focus before it is first drawn, so it is left alone.
     fn claim_focus(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.drop_stale_end_live(window, cx);
         if let Some(focus) = self
             .camera_setup
             .as_mut()
@@ -642,6 +652,7 @@ impl ProductionView {
         }
         if self.workspace.menu.is_none()
             && self.replay_menu.is_none()
+            && self.end_live.is_none()
             && !self.focus.contains_focused(window, cx)
             && !self
                 .outside_stops
@@ -667,6 +678,7 @@ impl ProductionView {
         let stream = Arc::clone(&services.stream_status);
         let camera = services.camera();
         let clips = services.media.clips.clone();
+        let instant = services.instant_delay.clone();
         cx.spawn_in(window, async move |this, cx| {
             // The first sample after a (re)start only primes the monitor.
             let mut priming = true;
@@ -692,7 +704,8 @@ impl ProductionView {
                 let live = Arc::clone(&live);
                 let stream = Arc::clone(&stream);
                 let camera = camera.clone();
-                let (snapshot, record, status, statuses, health, no_picture) = cx
+                let instant = instant.clone();
+                let (snapshot, record, status, statuses, health, no_picture, delay) = cx
                     .background_executor()
                     .spawn(async move {
                         (
@@ -702,6 +715,7 @@ impl ProductionView {
                             stream.statuses(),
                             live.health(),
                             camera.problem(),
+                            LiveDelay::read(instant.as_deref()),
                         )
                     })
                     .await;
@@ -715,6 +729,7 @@ impl ProductionView {
                     if current {
                         view.live.apply_health(health);
                     }
+                    let delay = current && view.live.apply_delay(delay);
                     let destinations = current && view.show_destinations(statuses);
                     let on_air = view.live.count_on_air(cx.background_executor().now());
                     let indicators = view.apply_outputs(&snapshot, priming);
@@ -723,7 +738,15 @@ impl ProductionView {
                     let clips = clips
                         .as_ref()
                         .is_some_and(|clips| view.capture.apply_clips(clips.state()));
-                    if clips || record || stream || destinations || on_air || indicators || camera {
+                    if clips
+                        || record
+                        || stream
+                        || delay
+                        || destinations
+                        || on_air
+                        || indicators
+                        || camera
+                    {
                         view.request_redraw(cx);
                     }
                 });
@@ -963,7 +986,7 @@ impl ProductionView {
         }
     }
 
-    /// Escape closes the menu of the clips' length or of the layouts, else
+    /// Escape closes the question of End Live, the menu of the clips' length or of the layouts, else
     /// leaves preview only, else closes the open drawer.
     fn on_close_drawer(
         &mut self,
@@ -971,7 +994,8 @@ impl ProductionView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        if self.close_replay_menu(window, cx)
+        if self.close_end_live(window, cx)
+            || self.close_replay_menu(window, cx)
             || self.close_layout_menu(window, cx)
             || self.leave_preview_only(cx)
         {

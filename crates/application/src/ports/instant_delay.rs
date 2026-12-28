@@ -203,6 +203,13 @@ pub trait InstantDelayControl: Send + Sync {
         false
     }
 
+    /// Time left before the whole stream ends on its own, once it was asked
+    /// to play out what its viewers did not see ([`DelayedStop::Finish`]);
+    /// `None` otherwise, one channel finishing alone included.
+    fn finishing(&self) -> Option<Duration> {
+        None
+    }
+
     /// What each destination of the running stream plays, in the
     /// stream's order; empty while no stream runs or when this Instant
     /// Delay does not tell.

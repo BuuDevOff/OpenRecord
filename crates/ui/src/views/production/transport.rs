@@ -10,7 +10,8 @@
 //! service or while they save) say why in a tooltip, on hover after the
 //! delay and at once on keyboard focus, as well as in the status line;
 //! an icon-only control that can be used shows its name there instead.
-//! Go Live starts and ends the stream (ADR-0072); Replay and Screenshot
+//! Go Live starts the stream (ADR-0072) and asks before it ends it
+//! (ADR-0413, see [`super::end_live`]); Replay and Screenshot
 //! save their file and the status line names it (see [`super::capture`]).
 //! The Library toggle, in windows wide enough for it, opens the
 //! recordings library in the right rail (see [`super::library`]).
@@ -45,7 +46,7 @@ use super::live::OnAir;
 use super::stream_status::LiveSummary;
 use super::surfaces::Drawer;
 use super::workspace::LayoutBar;
-use super::{camera_setup, indicators, replay_menu, ProductionView};
+use super::{camera_setup, end_live, indicators, replay_menu, ProductionView};
 use crate::components::{
     button, content_color, focus_ring, ghost_button, glass_panel, icon, icon_only_button,
     status_dot, tooltip, ButtonKind, IconName, StatusTone,
@@ -117,6 +118,8 @@ pub(super) fn is_compact(width: Pixels) -> bool {
 /// The focus handles of the bar's controls, each a Tab stop.
 pub(super) struct TransportFocus {
     pub(super) go_live: FocusHandle,
+    /// Cancel and the confirmation of the question End Live asks.
+    pub(super) end_live: [FocusHandle; 2],
     /// The stream summary's Retry, while a channel failed.
     pub(super) retry: FocusHandle,
     pub(super) record: FocusHandle,
@@ -142,6 +145,7 @@ impl TransportFocus {
         let stop = || cx.focus_handle().tab_stop(true);
         Self {
             go_live: stop(),
+            end_live: [stop(), stop()],
             retry: stop(),
             record: stop(),
             pause: stop(),
@@ -199,7 +203,7 @@ pub(super) fn render(
     let go_live_button = output_button(
         &GO_LIVE,
         Pressed {
-            label: go_live.label,
+            label: go_live.label.clone(),
             availability: &go_live.availability,
             action: go_live.action.map(Press::Live),
         },
@@ -207,7 +211,8 @@ pub(super) fn render(
         palette,
         window,
         cx,
-    );
+    )
+    .children(end_live::render(view, palette, window, cx));
     let [replay_button, screenshot_button] = capture_buttons(&outputs, focus, palette, window, cx);
     let replay_button = replay_menu::opens_menu(replay_button, cx)
         .children(replay_menu::render(view, palette, window, cx));
@@ -479,10 +484,10 @@ enum Press {
 }
 
 /// What an output control shows now and what a press does.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Pressed<'a> {
     /// Its label now: Go Live reads "End Live" while live.
-    label: &'static str,
+    label: SharedString,
     /// Why it is disabled, if it is.
     availability: &'a Availability,
     /// What a press does; `None` while it is disabled.
@@ -493,7 +498,7 @@ impl<'a> Pressed<'a> {
     /// Replay or Screenshot: it saves while `availability` allows it.
     fn capture(label: &'static str, capture: Capture, availability: &'a Availability) -> Self {
         Self {
-            label,
+            label: label.into(),
             availability,
             action: availability
                 .reason
@@ -508,12 +513,12 @@ impl<'a> Pressed<'a> {
 /// nothing else on screen names (WCAG 2.2, 2.5.3 and 1.1.1).
 fn tooltip_text(
     output: &Output,
-    label: &'static str,
+    label: SharedString,
     availability: &Availability,
 ) -> Option<SharedString> {
     match &availability.reason {
         Some(reason) => Some(reason.clone()),
-        None if output.icon_only => Some(SharedString::new_static(label)),
+        None if output.icon_only => Some(label),
         None => None,
     }
 }
@@ -540,22 +545,31 @@ fn output_button(
             _ => output.glyph,
         };
         labelled(
-            button(output.id, pressed.label, output.kind, disabled, palette),
+            button(
+                output.id,
+                pressed.label.clone(),
+                output.kind,
+                disabled,
+                palette,
+            ),
             glyph,
             output.kind,
             palette,
         )
     }
     .role(Role::Button)
-    .aria_label(pressed.label);
+    .aria_label(pressed.label.clone());
     #[cfg(test)]
     let element = element.debug_selector(|| output.id.to_owned());
     let element = reachable(element, focus, radius::MD, palette, window);
     let element = match pressed.action {
-        Some(Press::Live(action)) => element.on_click(cx.listener(move |view, _, _, cx| {
+        Some(Press::Live(action)) => element.on_click(cx.listener(move |view, _, window, cx| {
             // The stream's sentence takes the status line back.
             view.capture.clear();
-            view.run_live(action, cx);
+            match action {
+                LiveAction::Start => view.run_live(action, cx),
+                LiveAction::Stop | LiveAction::Finish => view.ask_end_live(window, cx),
+            }
         })),
         Some(Press::Capture(capture)) => {
             element.on_click(cx.listener(move |view, _, _, cx| view.run_capture(capture, cx)))
@@ -957,14 +971,17 @@ mod tests {
         let ready = Availability::ready();
         for output in [&REPLAY, &SCREENSHOT] {
             assert_eq!(
-                tooltip_text(output, say(output.label), &ready).as_deref(),
+                tooltip_text(output, say(output.label).into(), &ready).as_deref(),
                 Some(say(output.label)),
                 "{}",
                 output.id
             );
         }
         // Go Live shows its label: no tooltip while it can be used.
-        assert_eq!(tooltip_text(&GO_LIVE, say(GO_LIVE.label), &ready), None);
+        assert_eq!(
+            tooltip_text(&GO_LIVE, say(GO_LIVE.label).into(), &ready),
+            None
+        );
     }
 
     #[test]
@@ -982,7 +999,7 @@ mod tests {
         let blocked = Availability::blocked(say(REPLAY_UNWIRED));
         for output in [&GO_LIVE, &REPLAY, &SCREENSHOT] {
             assert_eq!(
-                tooltip_text(output, say(output.label), &blocked).as_deref(),
+                tooltip_text(output, say(output.label).into(), &blocked).as_deref(),
                 Some(say(REPLAY_UNWIRED)),
                 "{}",
                 output.id

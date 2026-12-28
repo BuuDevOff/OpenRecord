@@ -521,6 +521,7 @@ pub struct Opened {
 pub fn open(media: MediaServices, recorder: Option<Arc<dyn Recorder>>) -> Opened {
     let mut app = TestAppContext::single();
     let base = UiServices::in_memory();
+    base.scenes.service.add_scene(None).unwrap();
     app.set_global(UiServices {
         media,
         recordings_folder: Arc::new(FakeFolder),

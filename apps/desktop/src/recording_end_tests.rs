@@ -110,7 +110,7 @@ impl Rig {
             &preferences,
             &recordings,
             &Arc::new(recovery::OutputsInUse::default()),
-            Arc::new(SceneService::in_memory()),
+            a_scene(),
             notices::stop_notices(&inbox),
         );
         let watch = recording::follow_conditions_awake(

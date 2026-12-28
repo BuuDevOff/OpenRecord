@@ -56,6 +56,8 @@ pub(super) struct RecordState {
     shown_note: Option<SharedString>,
     /// The language the control and the note are said in.
     language: Language,
+    /// Whether there is a scene to record (ADR-0411).
+    scene: bool,
 }
 
 impl Default for RecordState {
@@ -71,6 +73,7 @@ impl Default for RecordState {
             shown_follow_up: None,
             shown_note: None,
             language: Language::English,
+            scene: true,
         }
     }
 }
@@ -109,6 +112,16 @@ impl RecordState {
             _ => None,
         };
         self.reshow();
+    }
+
+    /// Whether there is a `scene` to record. Returns whether that changed.
+    pub fn set_scene(&mut self, scene: bool) -> bool {
+        let changed = self.scene != scene;
+        if changed {
+            self.scene = scene;
+            self.reshow();
+        }
+        changed
     }
 
     /// What the status area offers after the recorder's sentence.
@@ -160,7 +173,12 @@ impl RecordState {
     /// state above.
     fn reshow(&mut self) {
         let language = self.language;
-        self.shown = RecordControl::from_status_in(self.status.as_ref(), self.pending, language);
+        let shown = RecordControl::from_status_in(self.status.as_ref(), self.pending, language);
+        self.shown = if self.scene {
+            shown
+        } else {
+            shown.without_a_scene()
+        };
         self.shown_follow_up =
             RecordFollowUp::from_status(self.status.as_ref(), self.pending, self.folder_problem);
         self.shown_note = self

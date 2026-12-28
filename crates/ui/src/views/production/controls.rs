@@ -147,16 +147,18 @@ impl Availability {
 pub enum LiveAction {
     /// Go live on the channels that are on.
     Start,
-    /// End the stream.
+    /// End the stream now; what a delayed stream holds is dropped.
     Stop,
+    /// Play out what a delayed stream holds, then end it (ADR-0413).
+    Finish,
 }
 
 /// The Go Live control, derived from the stream's status (ADR-0072).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GoLiveControl {
-    /// Button label: "Go Live", "End Live" while live, or what is in
-    /// progress.
-    pub label: &'static str,
+    /// Button label: "Go Live", "End Live" while live, the time left while
+    /// a delayed stream plays out, or what is in progress.
+    pub label: SharedString,
     /// The language the control speaks.
     pub language: Language,
     /// What a press does; `None` when the control is disabled.
@@ -166,6 +168,9 @@ pub struct GoLiveControl {
     /// Why the last start or stop failed, until the next one: the status
     /// line shows it while nothing is hovered.
     pub problem: Option<SharedString>,
+    /// Whether the stream plays out what it holds before it ends: a press
+    /// asks whether to cut it.
+    pub finishing: bool,
 }
 
 impl GoLiveControl {
@@ -193,18 +198,19 @@ impl GoLiveControl {
         let heard =
             |words: &str| SharedString::from(Reason::from(words.to_owned()).said_in(language));
         let control = |label, action: Option<LiveAction>, availability| Self {
-            label: said(label),
+            label: said(label).into(),
             language,
             action,
             availability,
             problem: None,
+            finishing: false,
         };
         let blocked = |key| Availability::blocked(said(key));
         match (status, pending) {
             (_, Some(LiveAction::Start)) | (Some(LiveStatus::Starting), _) => {
                 control(Key::GoLiveStartingLabel, None, blocked(Key::GoLiveStarting))
             }
-            (_, Some(LiveAction::Stop)) | (Some(LiveStatus::Stopping), _) => {
+            (_, Some(LiveAction::Stop | LiveAction::Finish)) | (Some(LiveStatus::Stopping), _) => {
                 control(Key::GoLiveEndingLabel, None, blocked(Key::GoLiveStopping))
             }
             (Some(LiveStatus::Live { .. }), None) => control(
@@ -248,6 +254,22 @@ impl GoLiveControl {
         self
     }
 
+    /// The control while the stream plays out what it holds, `left` before
+    /// it ends (ADR-0413): it counts down, and a press asks whether to cut.
+    #[must_use]
+    pub fn ending_in(mut self, left: Option<Duration>) -> Self {
+        if let Some(left) = left.filter(|_| self.action == Some(LiveAction::Stop)) {
+            self.label = fill(
+                Key::GoLiveEndsIn,
+                self.language,
+                &[("left", &elapsed(whole_seconds(left)))],
+            )
+            .into();
+            self.finishing = true;
+        }
+        self
+    }
+
     /// Whether the control is disabled.
     #[cfg(test)]
     pub fn is_blocked(&self) -> bool {
@@ -258,6 +280,7 @@ impl GoLiveControl {
     pub fn hint(&self) -> SharedString {
         match (&self.availability.reason, self.action) {
             (Some(reason), _) => reason.clone(),
+            (None, Some(_)) if self.finishing => text(Key::GoLiveCutHint, self.language).into(),
             (None, Some(LiveAction::Stop)) => text(Key::GoLiveStop, self.language).into(),
             (None, _) => text(Key::GoLiveStart, self.language).into(),
         }
@@ -354,6 +377,17 @@ pub struct RecordControl {
 }
 
 impl RecordControl {
+    /// The control while there is no scene to record (ADR-0411): it does
+    /// not start, and says to add one. A recording that runs still stops.
+    #[must_use]
+    pub fn without_a_scene(mut self) -> Self {
+        if self.action == Some(RecordAction::Start) {
+            self.action = None;
+            self.reason = Some(text(Key::GoLiveNoScene, self.language).into());
+        }
+        self
+    }
+
     /// The control for `status` (`None` until the first status arrives)
     /// while `pending` is in flight.
     pub fn from_status(status: Option<&RecorderStatus>, pending: Option<RecordAction>) -> Self {
@@ -707,6 +741,14 @@ fn file_name(path: &Path) -> String {
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
 }
 
+/// `left` rounded up to whole seconds, so a countdown ends on 0:00.
+pub fn whole_seconds(left: Duration) -> Duration {
+    Duration::from_secs(
+        left.as_secs()
+            .saturating_add(u64::from(left.subsec_nanos() > 0)),
+    )
+}
+
 /// `recorded` as `m:ss`, or `h:mm:ss` from the first hour.
 pub fn elapsed(recorded: Duration) -> String {
     let seconds = recorded.as_secs();
@@ -1057,7 +1099,7 @@ mod tests {
         let live = LiveStatus::Live { destinations: 2 };
         let end = control(Some(&live), None, 2);
         assert_eq!(
-            (end.label, end.action),
+            (end.label.as_ref(), end.action),
             ("End Live", Some(LiveAction::Stop))
         );
         assert_eq!(end.hint(), en(Key::GoLiveStop));
@@ -1355,6 +1397,26 @@ mod tests {
             None,
         );
         assert_eq!(saving.idle.as_deref(), Some("Saving Clip.mp4…"));
+    }
+
+    #[test]
+    fn a_stream_that_plays_out_counts_down_and_can_still_be_cut() {
+        let live = LiveStatus::Live { destinations: 1 };
+        let control = |pending| {
+            GoLiveControl::from_status(Some(&live), pending, 1)
+                .ending_in(Some(Duration::from_millis(41_200)))
+        };
+        let ending = control(None);
+        assert_eq!(ending.label, "Ends in 0:42");
+        assert_eq!(ending.action, Some(LiveAction::Stop));
+        assert!(ending.finishing);
+        assert_eq!(
+            ending.hint(),
+            "End the stream now instead of letting it finish."
+        );
+        // Being cut: nothing counts down any more.
+        let cut = control(Some(LiveAction::Stop));
+        assert_eq!((cut.label.as_ref(), cut.finishing), ("Ending…", false));
     }
 
     #[test]

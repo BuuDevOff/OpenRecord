@@ -193,7 +193,8 @@ impl RecorderService {
     }
 
     /// Name the files after the scene `scene` says is on air at each
-    /// start (`{scene}`); without it, `{scene}` is empty.
+    /// start (`{scene}`), and record nothing while it says there is none
+    /// (ADR-0411); without it, `{scene}` is empty.
     #[must_use]
     pub fn with_scene(mut self, scene: Arc<dyn SceneOnAir>) -> Self {
         self.scene = Some(scene);
@@ -474,11 +475,18 @@ impl Recorder for RecorderService {
         if let Err(reason) = self.setup() {
             return Err(RecorderError::Unavailable(reason));
         }
+        let no_scene = self
+            .scene
+            .as_ref()
+            .is_some_and(|scene| scene.scene_on_air().is_none());
         {
             let mut state = self.lock();
             let State::Idle { last, .. } = &mut *state else {
                 return Err(RecorderError::Busy);
             };
+            if no_scene {
+                return Err(RecorderError::NoScene);
+            }
             let last = last.take();
             *state = State::Starting { last };
         }

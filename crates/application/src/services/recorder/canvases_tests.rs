@@ -376,12 +376,13 @@ fn a_pattern_that_names_the_canvas_and_scene_fills_both() {
 }
 
 #[test]
-fn one_canvas_keeps_the_pattern_as_it_is_and_no_scene_is_empty() {
-    let (launcher, _) = Launcher::new(false);
+fn one_canvas_keeps_the_pattern_as_it_is_and_no_scene_is_refused() {
+    let (launcher, log) = Launcher::new(false);
     let mut folder = Folder::of(RecordedCanvases::Pc);
     folder.pattern = "{canvas} {scene} take";
     let recorder = service(launcher, folder).with_scene(Arc::new(OnAir(None)));
-    assert_eq!(recorder.start().unwrap(), named("PC take.mp4"));
+    assert_eq!(recorder.start(), Err(RecorderError::NoScene));
+    assert!(log.lock().unwrap().launched.is_empty(), "no file is made");
     // The default pattern does not gain the canvas for one canvas.
     let (launcher, _) = Launcher::new(false);
     let recorder = service(launcher, Folder::of(RecordedCanvases::Pc));

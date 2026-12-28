@@ -694,9 +694,10 @@ checked.
   same positions; the first file goes with its last reader.
 - **Going down.** At once or little by little, as the menu's switch says;
   what a skip jumps over is saved when the other switch is on.
-- **Stopping.** End Live stops at once; the menu's two other stops play
-  out what waits, with a countdown, or save it, for the stream or for one
-  channel.
+- **Stopping.** End Live asks first, then plays out what waits with a
+  countdown on its button; pressed again and confirmed, it cuts the stream
+  at once (ADR-0413). The menu's stops play out what waits, or save it, for
+  the stream or for one channel.
 - **Clips.** `Delayed <date> <time>` in the recordings folder, written on
   a thread of its own from a cursor that keeps the span in the store.
 

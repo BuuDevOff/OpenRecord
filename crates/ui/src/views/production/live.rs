@@ -7,7 +7,7 @@
 //! background executor like every call of the port. Start, stop and
 //! retry block (opening the encoder, connecting, draining the
 //! destinations, reading a key) and run there too; the control is
-//! disabled until they return. Stopping asks nothing.
+//! disabled until they return. Stopping asks first (see [`super::end_live`]).
 //!
 //! The control, and the summary beside it, are worked out when the
 //! status, the statuses or the action in flight change, for both "some
@@ -40,12 +40,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{Context, SharedString};
+use openrecord_application::ports::instant_delay::{DelayedStop, InstantDelayControl};
 use openrecord_application::ports::live::upload::UploadWarning;
 use openrecord_application::ports::live::{GoLive, LiveError, LiveHealth, LiveStatus};
 use openrecord_application::ports::streaming::DestinationStatus;
 use openrecord_domain::ids::DestinationId;
 
-use super::controls::{elapsed, GoLiveControl, LiveAction};
+use super::controls::{elapsed, whole_seconds, GoLiveControl, LiveAction};
 use super::stream_health::{with_health, HealthWatch};
 use super::stream_status::{summary, CongestionWatch, LiveSummary};
 use super::ProductionView;
@@ -65,6 +66,9 @@ pub(super) struct LiveState {
     pub actions: u64,
     /// Whether there is a scene to stream (ADR-0411).
     scene: bool,
+    /// How far behind the viewers are, and when a stream that plays out
+    /// what it holds ends (ADR-0413).
+    delay: LiveDelay,
     /// The control with some channel on.
     shown_on: GoLiveControl,
     /// The control with every channel off.
@@ -97,6 +101,7 @@ impl Default for LiveState {
             pending: None,
             actions: 0,
             scene: true,
+            delay: LiveDelay::default(),
             shown_on: GoLiveControl::from_status(None, None, 1),
             shown_off: GoLiveControl::from_status(None, None, 0),
             summary: None,
@@ -108,6 +113,31 @@ impl Default for LiveState {
             last: (Vec::new(), Vec::new()),
             language: Language::English,
             upload_warned: false,
+        }
+    }
+}
+
+/// What Instant Delay does to the end of the stream, in whole seconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) struct LiveDelay {
+    /// How far behind the viewers are, when they are.
+    pub behind: Option<Duration>,
+    /// Time left before the stream ends, once it plays out what it holds.
+    pub finishing: Option<Duration>,
+}
+
+impl LiveDelay {
+    /// Read `control`. What an emergency protection holds back is never
+    /// shown, so nothing waits then.
+    pub fn read(control: Option<&dyn InstantDelayControl>) -> Self {
+        let Some(control) = control else {
+            return Self::default();
+        };
+        let behind = Some(control.readout().current)
+            .filter(|current| *current >= Duration::from_secs(1) && !control.holds_back());
+        Self {
+            behind: behind.map(whole_seconds),
+            finishing: control.finishing().map(whole_seconds),
         }
     }
 }
@@ -368,7 +398,7 @@ impl LiveState {
         matches!(
             self.status,
             Some(LiveStatus::Live { .. } | LiveStatus::Stopping)
-        ) || self.pending == Some(LiveAction::Stop)
+        ) || matches!(self.pending, Some(LiveAction::Stop | LiveAction::Finish))
     }
 
     /// The failed channels the summary's Retry connects again, when it is
@@ -392,6 +422,7 @@ impl LiveState {
         let (status, pending) = (self.status.as_ref(), self.pending);
         let shown = |channels| {
             let control = GoLiveControl::from_status_in(status, pending, channels, self.language);
+            let control = control.ending_in(self.delay.finishing);
             if self.scene {
                 control
             } else {
@@ -400,6 +431,22 @@ impl LiveState {
         };
         let (on, off) = (shown(1), shown(0));
         (self.shown_on, self.shown_off) = (on, off);
+    }
+
+    /// Keep what Instant Delay does to the stream's end. Returns whether
+    /// that changed.
+    pub fn apply_delay(&mut self, delay: LiveDelay) -> bool {
+        let changed = self.delay != delay;
+        if changed {
+            self.delay = delay;
+            self.reshow();
+        }
+        changed
+    }
+
+    /// What Instant Delay does to the stream's end.
+    pub fn delay(&self) -> LiveDelay {
+        self.delay
     }
 
     /// Whether there is a `scene` to stream. Returns whether that changed.
@@ -428,14 +475,15 @@ impl ProductionView {
         let services = cx.global::<UiServices>();
         let live = Arc::clone(&services.live);
         let stream = Arc::clone(&services.stream_status);
+        let instant = services.instant_delay.clone();
         cx.spawn(async move |this, cx| {
-            let (status, statuses) = cx
+            let (status, statuses, delay) = cx
                 .background_executor()
                 .spawn(async move {
                     if ask {
                         if let Some(warning) = live.upload_check().warning() {
                             let text = upload_warning_text(warning, language);
-                            return (Err(text), stream.statuses());
+                            return (Err(text), stream.statuses(), LiveDelay::default());
                         }
                     }
                     // A failed start or stop leaves its sentence in the
@@ -443,11 +491,16 @@ impl ProductionView {
                     let result = match action {
                         LiveAction::Start => live.start().map(|_| ()),
                         LiveAction::Stop => live.stop(),
+                        LiveAction::Finish => live.stop_delayed(DelayedStop::Finish, None),
                     };
                     if let Err(error) = result {
                         tracing::info!(%error, "go live: the start or stop did not complete");
                     }
-                    (Ok(live.status()), stream.statuses())
+                    (
+                        Ok(live.status()),
+                        stream.statuses(),
+                        LiveDelay::read(instant.as_deref()),
+                    )
                 })
                 .await;
             this.update(cx, |view, cx| {
@@ -455,6 +508,7 @@ impl ProductionView {
                     Ok(status) => view.live.finish(status),
                     Err(warning) => view.live.warn_upload(warning),
                 }
+                view.live.apply_delay(delay);
                 view.show_destinations(statuses);
                 view.live.count_on_air(cx.background_executor().now());
                 view.request_redraw(cx);

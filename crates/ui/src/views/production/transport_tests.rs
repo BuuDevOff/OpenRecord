@@ -11,6 +11,9 @@ use gpui::{
     px, size, Entity, FocusHandle, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext,
     VisualTestContext, Window,
 };
+use openrecord_application::ports::instant_delay::{
+    DelayCommand, DelayCommandError, DelayReadout, DelayedStop, InstantDelayControl,
+};
 use openrecord_application::ports::live::{GoLive, LiveError, LiveStatus};
 use openrecord_application::ports::recorder::{
     RecordedFile, Recorder, RecorderError, RecorderStatus,
@@ -137,10 +140,12 @@ fn open(recorder: &Arc<FakeRecorder>) -> Opened {
 
 fn open_at(recorder: &Arc<FakeRecorder>, width: f32, height: f32) -> Opened {
     let mut app = TestAppContext::single();
-    app.set_global(UiServices {
+    let services = UiServices {
         recorder: Arc::clone(recorder) as Arc<dyn Recorder>,
         ..UiServices::in_memory()
-    });
+    };
+    services.scenes.service.add_scene(None).unwrap();
+    app.set_global(services);
     app.set_global(Appearance {
         settings: ThemeSettings::default(),
     });
@@ -480,11 +485,13 @@ fn enter_on_the_camera_control_opens_the_setup_dialog_and_escape_gives_the_keys_
     let recorder = FakeRecorder::with(FakeRecorder::ready());
     let setup = Arc::new(CountingSetup::default());
     let mut app = TestAppContext::single();
-    app.set_global(UiServices {
+    let services = UiServices {
         recorder: Arc::clone(&recorder) as Arc<dyn Recorder>,
         camera_setup: Arc::clone(&setup) as Arc<dyn VirtualCameraSetup>,
         ..UiServices::in_memory()
-    });
+    };
+    services.scenes.service.add_scene(None).unwrap();
+    app.set_global(services);
     app.set_global(Appearance {
         settings: ThemeSettings::default(),
     });
@@ -635,6 +642,10 @@ struct FakeLive {
     /// The channels the stream was not started for.
     outside: Mutex<Vec<DestinationId>>,
     stream: Arc<FakeStream>,
+    /// How far behind Instant Delay keeps the viewers.
+    behind: Duration,
+    /// The time left once the stream was asked to play out what it holds.
+    finishing: Mutex<Option<Duration>>,
 }
 
 impl FakeLive {
@@ -643,7 +654,14 @@ impl FakeLive {
     }
 
     fn with(status: LiveStatus) -> Arc<Self> {
+        Self::behind(status, Duration::ZERO)
+    }
+
+    /// With Instant Delay keeping the viewers `behind`.
+    fn behind(status: LiveStatus, behind: Duration) -> Arc<Self> {
         Arc::new(Self {
+            behind,
+            finishing: Mutex::default(),
             status: Mutex::new(status),
             starts: AtomicUsize::new(0),
             stops: AtomicUsize::new(0),
@@ -675,7 +693,34 @@ impl FakeLive {
     }
 }
 
+impl InstantDelayControl for FakeLive {
+    fn readout(&self) -> DelayReadout {
+        DelayReadout {
+            current: self.behind,
+            ..DelayReadout::OFF
+        }
+    }
+
+    fn command(&self, _: DelayCommand, _: bool) -> Result<(), DelayCommandError> {
+        Ok(())
+    }
+
+    fn finishing(&self) -> Option<Duration> {
+        *self.finishing.lock().expect("the countdown")
+    }
+}
+
 impl GoLive for FakeLive {
+    fn stop_delayed(
+        &self,
+        stop: DelayedStop,
+        destination: Option<DestinationId>,
+    ) -> Result<(), LiveError> {
+        assert_eq!((stop, destination), (DelayedStop::Finish, None));
+        *self.finishing.lock().expect("the countdown") = Some(self.behind);
+        Ok(())
+    }
+
     fn status(&self) -> LiveStatus {
         self.status.lock().expect("the status lock").clone()
     }
@@ -783,6 +828,8 @@ fn open_channels(
         live: Arc::clone(live) as Arc<dyn GoLive>,
         stream_status: Arc::clone(&live.stream) as Arc<dyn StreamStatusPort>,
         recorder: Arc::clone(recorder) as Arc<dyn Recorder>,
+        instant_delay: (!live.behind.is_zero())
+            .then(|| Arc::clone(live) as Arc<dyn InstantDelayControl>),
         ..UiServices::in_memory()
     };
     services.scenes.service.add_scene(None).unwrap();
@@ -820,9 +867,9 @@ fn open_channels(
     (Opened { cx, view }, ids)
 }
 
-fn go_live_label(view: &Entity<ProductionView>, cx: &mut VisualTestContext) -> &'static str {
+fn go_live_label(view: &Entity<ProductionView>, cx: &mut VisualTestContext) -> gpui::SharedString {
     view.read_with(cx, |view, _| {
-        view.live.shown(view.channels.enabled_count()).label
+        view.live.shown(view.channels.enabled_count()).label.clone()
     })
 }
 
@@ -837,12 +884,80 @@ fn go_live_starts_the_stream_then_ends_it() {
     assert_eq!(live.starts.load(Ordering::SeqCst), 1);
     assert_eq!(go_live_label(&view, &mut cx), "End Live");
 
-    let button = cx.debug_bounds("go-live").expect("End Live is drawn");
-    cx.simulate_click(button.center(), Modifiers::none());
-    frames(&mut cx, 2);
+    // The press asks; Escape, a press elsewhere and Cancel end nothing.
+    press_on(&mut cx, "go-live");
+    assert!(cx.debug_bounds("end-live").is_some());
+    cx.simulate_keystrokes("escape");
+    frames(&mut cx, 3);
+    assert_eq!(cx.debug_bounds("end-live"), None);
+    for closes in ["preview", "end-live-keep"] {
+        press_on(&mut cx, "go-live");
+        if closes == "preview" {
+            cx.simulate_click(gpui::point(px(720.0), px(300.0)), Modifiers::none());
+            frames(&mut cx, 3);
+        } else {
+            press_on(&mut cx, closes);
+        }
+        assert_eq!(cx.debug_bounds("end-live"), None, "{closes}");
+    }
+    assert_eq!(live.stops.load(Ordering::SeqCst), 0);
+    assert_eq!(go_live_label(&view, &mut cx), "End Live");
+
+    press_on(&mut cx, "go-live");
+    press_on(&mut cx, "end-live-confirm");
     assert_eq!(live.stops.load(Ordering::SeqCst), 1);
     assert_eq!(go_live_label(&view, &mut cx), "Go Live");
     assert_eq!(live.starts.load(Ordering::SeqCst), 1);
+}
+
+/// Click what `selector` names, and draw what follows.
+fn press_on(cx: &mut VisualTestContext, selector: &'static str) {
+    let at = cx.debug_bounds(selector).expect(selector).center();
+    cx.simulate_click(at, Modifiers::none());
+    frames(cx, 3);
+}
+
+#[test]
+fn a_delayed_stream_plays_out_with_a_countdown_unless_it_is_cut() {
+    let minute = Duration::from_secs(60);
+    let live = FakeLive::behind(LiveStatus::Live { destinations: 1 }, minute);
+    let Opened { mut cx, view } = open_live(&live, true);
+    cx.simulate_accessibility_activation();
+    sample(&mut cx);
+    press_on(&mut cx, "go-live");
+    let tree = drawn(&mut cx);
+    assert!(tree.contains("Viewers are 1:00 behind."), "{tree}");
+    press_on(&mut cx, "end-live-confirm");
+    // It plays on, and the button counts down.
+    assert_eq!(live.stops.load(Ordering::SeqCst), 0);
+    assert_eq!(go_live_label(&view, &mut cx), "Ends in 1:00");
+    *live.finishing.lock().unwrap() = Some(Duration::from_secs(42));
+    sample(&mut cx);
+    assert_eq!(go_live_label(&view, &mut cx), "Ends in 0:42");
+
+    // A press asks whether to cut; letting it finish changes nothing.
+    press_on(&mut cx, "go-live");
+    let tree = drawn(&mut cx);
+    assert!(tree.contains("Viewers still have 0:42 to see."), "{tree}");
+    press_on(&mut cx, "end-live-keep");
+    assert_eq!(live.stops.load(Ordering::SeqCst), 0);
+    press_on(&mut cx, "go-live");
+    press_on(&mut cx, "end-live-confirm");
+    assert_eq!(live.stops.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn the_question_goes_when_the_stream_ends_by_itself() {
+    let live = FakeLive::with(LiveStatus::Live { destinations: 1 });
+    let Opened { mut cx, view } = open_live(&live, true);
+    sample(&mut cx);
+    press_on(&mut cx, "go-live");
+    assert!(cx.debug_bounds("end-live").is_some());
+    live.set(LiveStatus::Ready { problem: None });
+    sample(&mut cx);
+    assert_eq!(cx.debug_bounds("end-live"), None);
+    assert_eq!(go_live_label(&view, &mut cx), "Go Live");
+    assert_eq!(live.stops.load(Ordering::SeqCst), 0);
 }
 
 #[test]
@@ -1516,9 +1631,8 @@ fn the_time_on_air_counts_from_go_live_through_a_reconnection() {
     assert!(tree.contains(&format!("\"On air for {back}\"")), "{tree}");
 
     // The stream ends: the time goes, and the next stream starts again.
-    let button = cx.debug_bounds("go-live").expect("End Live is drawn");
-    cx.simulate_click(button.center(), Modifiers::none());
-    frames(&mut cx, 2);
+    press_on(&mut cx, "go-live");
+    press_on(&mut cx, "end-live-confirm");
     assert_eq!(shown_on_air(&view, &mut cx), None);
     assert_eq!(cx.debug_bounds("live-time"), None);
     live.stream.set(id, LinkStatus::Stopped, None);

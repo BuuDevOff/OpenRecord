@@ -59,10 +59,12 @@ impl Recorder for ReadyRecorder {
 /// recorder, with a screen reader attached.
 fn open() -> (VisualTestContext, gpui::Entity<ProductionView>) {
     let mut app = TestAppContext::single();
-    app.set_global(UiServices {
+    let services = UiServices {
         recorder: Arc::new(ReadyRecorder),
         ..UiServices::in_memory()
-    });
+    };
+    services.scenes.service.add_scene(None).unwrap();
+    app.set_global(services);
     app.set_global(Appearance {
         settings: ThemeSettings::default(),
     });

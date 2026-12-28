@@ -100,6 +100,9 @@ pub enum RecorderError {
     /// A start or stop is already in progress, or a recording runs.
     #[error("a recording is already starting, running or stopping")]
     Busy,
+    /// There is no scene to record (ADR-0411).
+    #[error("Add a scene first.")]
+    NoScene,
     /// Stop was asked while nothing was recording.
     #[error("nothing is being recorded")]
     NotRecording,

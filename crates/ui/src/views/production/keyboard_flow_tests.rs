@@ -241,9 +241,9 @@ fn record_label(view: &Entity<ProductionView>, cx: &VisualTestContext) -> String
     view.read_with(cx, |view, _| view.record.shown.label.to_string())
 }
 
-fn go_live_label(view: &Entity<ProductionView>, cx: &VisualTestContext) -> &'static str {
+fn go_live_label(view: &Entity<ProductionView>, cx: &VisualTestContext) -> gpui::SharedString {
     view.read_with(cx, |view, _| {
-        view.live.shown(view.channels.enabled_count()).label
+        view.live.shown(view.channels.enabled_count()).label.clone()
     })
 }
 
@@ -302,6 +302,10 @@ fn record_pause_and_go_live_start_and_stop_from_the_keyboard_alone() {
         press(&mut cx, "enter");
         assert_eq!(fake.live_starts.load(Ordering::SeqCst), 1, "{case}");
         assert_eq!(go_live_label(&view, &cx), "End Live", "{case}");
+        // Enter asks first, on Cancel; Tab reaches End Live.
+        press(&mut cx, "enter");
+        assert_eq!(fake.live_stops.load(Ordering::SeqCst), 0, "{case}");
+        press(&mut cx, "tab");
         press(&mut cx, "enter");
         assert_eq!(fake.live_stops.load(Ordering::SeqCst), 1, "{case}");
         assert_eq!(go_live_label(&view, &cx), "Go Live", "{case}");

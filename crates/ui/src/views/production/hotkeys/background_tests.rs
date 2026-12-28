@@ -152,7 +152,7 @@ fn open_with(
     let recorder = Arc::new(CountingRecorder::default());
     let replay = FakeReplay::answering(Ok(file("Replay 1.mp4")));
     let mut app = TestAppContext::single();
-    app.set_global(UiServices {
+    let services = UiServices {
         global_hotkeys: Arc::clone(&hotkeys) as Arc<dyn GlobalHotkeys>,
         preferences: Arc::clone(&preferences) as Arc<dyn PreferencesStore>,
         recorder: Arc::clone(&recorder) as Arc<dyn Recorder>,
@@ -161,7 +161,9 @@ fn open_with(
             ..MediaServices::default()
         },
         ..UiServices::in_memory()
-    });
+    };
+    services.scenes.service.add_scene(None).unwrap();
+    app.set_global(services);
     app.set_global(Appearance {
         settings: ThemeSettings::default(),
     });

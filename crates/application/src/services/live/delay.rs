@@ -1168,6 +1168,16 @@ impl InstantDelayControl for InstantDelay {
         matches!(&*lock(&self.phase), Phase::Live(stream) if stream.holding && stream.live.is_empty())
     }
 
+    fn finishing(&self) -> Option<Duration> {
+        let Phase::Live(stream) = &*lock(&self.phase) else {
+            return None;
+        };
+        let running = stream.running.as_ref().filter(|_| stream.finishing)?;
+        let readout = *lock(&running.shared.readout);
+        // The lanes take the command at their next step.
+        Some(readout.countdown.unwrap_or(readout.current))
+    }
+
     fn lowering(&self) -> LoweringChoice {
         lock(&self.lowering).unwrap_or_else(|| {
             let policy = self.policy();

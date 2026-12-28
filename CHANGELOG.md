@@ -60,8 +60,11 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 ### Changed
 
 - A canvas that is captured several times opens one capture of a display.
-- Go Live needs a scene: without one, its button is off and says to add a
-  scene first.
+- Go Live and Record need a scene: without one, their buttons are off and say
+  to add a scene first. Record used to record the display.
+- End Live asks before it ends the stream. With Instant Delay, the stream then
+  ends once viewers have seen what waits, the button counting down. Pressing it
+  again offers to cut at once.
 - A scene without a source is black, in a recording and in a stream, instead of
   showing the primary display.
 - The virtual camera shows the Open Record logo while there is no picture yet,

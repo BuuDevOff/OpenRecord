@@ -573,8 +573,10 @@ fn finishing_a_delayed_stream_plays_out_what_waits_then_ends_on_its_own() {
         rig.delay.readout().state.output == OutputState::Delayed
     });
     let captured = rig.launcher.capture.next_index();
+    assert_eq!(rig.delay.finishing(), None, "nothing was asked to end");
     assert_eq!(rig.live.stop_delayed(DelayedStop::Finish, None), Ok(()));
     wait_until("the countdown", || rig.delay.readout().countdown.is_some());
+    assert!(rig.delay.finishing().is_some(), "End Live counts down");
     assert!(
         matches!(rig.live.status(), LiveStatus::Live { .. }),
         "the stream goes on while it plays out"
@@ -647,6 +649,7 @@ fn one_channel_finishes_alone_while_the_others_stream_on() {
         rig.live.stop_delayed(DelayedStop::Finish, Some(public)),
         Ok(())
     );
+    assert_eq!(rig.delay.finishing(), None, "the stream itself goes on");
     let status_of = |destination| {
         // The interface polls the status.
         let _ = rig.live.status();

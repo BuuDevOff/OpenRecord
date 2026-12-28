@@ -2733,6 +2733,20 @@ keys! {
     GoLiveChecking = "production.go_live.checking",
     GoLiveNoChannel = "production.go_live.no_channel",
     GoLiveNoScene = "production.go_live.no_scene",
+    /// The question End Live asks (ADR-0413).
+    GoLiveAskTitle = "production.go_live.ask.title",
+    GoLiveAskPlain = "production.go_live.ask.plain",
+    /// `{left}` is how far behind the viewers are.
+    GoLiveAskDelayed = "production.go_live.ask.delayed",
+    /// The question while the stream plays out what it holds.
+    GoLiveCutTitle = "production.go_live.cut.title",
+    /// `{left}` is what the viewers did not see yet.
+    GoLiveCutBody = "production.go_live.cut.body",
+    GoLiveCutNow = "production.go_live.cut.now",
+    GoLiveCutKeep = "production.go_live.cut.keep",
+    /// The button while the stream plays out: `{left}` before it ends.
+    GoLiveEndsIn = "production.go_live.ends_in",
+    GoLiveCutHint = "production.go_live.cut.hint",
     GoLiveStart = "production.go_live.start",
     GoLiveStop = "production.go_live.stop",
     GoLiveStarting = "production.go_live.starting",

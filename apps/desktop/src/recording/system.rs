@@ -136,7 +136,6 @@ use super::plan::{
     failed_stage, plan, program_plan, start_failure, VideoPath, CAPTURE_UNSUPPORTED, FRAME_RATE,
     NO_CANVAS, NO_DISPLAY,
 };
-use super::scene_later::SCENE_NOT_RECORDED;
 use crate::preview_media::devices;
 use crate::scene_inputs::SceneInputs;
 use crate::sound::{AppAudio, NoSound};
@@ -150,6 +149,10 @@ pub use output_settings::ProgramEncoder;
 pub use processing::SystemCards;
 pub use stream_encode::stream_launchers;
 pub use system_encoder::listed_backend;
+
+/// Why a stream does not join a program that shows the display (ADR-0411).
+const SCENE_NOT_RECORDED: &str =
+    "This recording shows the display, not the scene: stop and record again.";
 
 /// Under Record when the active scene draws nothing.
 pub const SCENE_EMPTY: &str = "The scene shows nothing: the recording is black.";

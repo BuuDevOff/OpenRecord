@@ -8,8 +8,8 @@
   ADR-0273 (the Program of each canvas), ADR-0276 (canvases beside the
   program), ADR-0364 (joining a running pipeline).
 - **Code:** `apps/desktop/src/recording/system.rs`,
-  `apps/desktop/src/recording/scene_later.rs`,
-  `crates/application/src/services/live.rs`.
+  `crates/application/src/services/live.rs`,
+  `crates/application/src/services/recorder.rs`.
 
 ## Context
 
@@ -27,10 +27,11 @@ a source.
 - Go Live does not start without a scene on air, whoever asks for it and
   through a relay too. Its button says to add a scene first.
 - The program refuses to open for a stream without a scene, and a stream does
-  not join a recording of the display: that recording started without a scene
-  and shows the display to its end.
-- Record without any scene still records the primary display. When a scene is
-  added meanwhile, Record says that the recording does not show it.
+  not join a program that shows the display.
+- Record does not start without a scene either, and its button says the same
+  (owner's answer, 2026-12-28). Clips are not concerned: kept ready before
+  there is a scene, they show the display, and a recording or a stream that
+  starts after opens a program of its own on the scene.
 - A canvas beside the program starts with an empty scene, in black, and is
   still refused without a scene.
 
@@ -39,9 +40,9 @@ scene without a source.
 
 ## Consequences
 
-- The display is never streamed unless a source shows it. The one exception
-  is a computer that can compose no scene at all: there the program shows the
-  display, as Settings and the Record hint say.
+- The display is never streamed or recorded unless a source shows it. The one
+  exception is a computer that can compose no scene at all: there the program
+  shows the display, as Settings and the Record hint say.
 - A stream that runs goes on in black when its last scene is removed.
 - Someone who records an empty scene by mistake gets a black file instead of
   their display; the note under Record says so while it runs.
