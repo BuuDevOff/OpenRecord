@@ -515,8 +515,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::UpdateInstallName,
-        "Télécharger et vérifier le programme d’installation\u{a0}; Open Record se ferme \
-         puis se rouvre",
+        if cfg!(target_os = "macos") {
+            "Télécharger et vérifier l’image disque, puis l’ouvrir"
+        } else {
+            "Télécharger et vérifier le programme d’installation\u{a0}; Open Record se ferme \
+         puis se rouvre"
+        },
     ),
     (
         Key::UpdatePageName,

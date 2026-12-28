@@ -392,12 +392,12 @@ fn refusals_are_said_in_words() {
     );
 
     let mut reader = FakeReader::new(3);
-    reader.refusal = Some("Windows has no decoder for this video's format (HEVC).");
+    reader.refusal = Some("This system has no decoder for this video's format (HEVC).");
     let mut rig = Rig::new(clip(), Some(reader));
     rig.poll_until("the refusal", |rig| rig.problem().is_some());
     assert_eq!(
         rig.problem().as_deref(),
-        Some("Windows has no decoder for this video's format (HEVC).")
+        Some("This system has no decoder for this video's format (HEVC).")
     );
     assert_eq!(rig.frame().map(|frame| shade_of(&frame)), None);
 

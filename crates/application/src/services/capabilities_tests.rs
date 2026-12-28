@@ -272,11 +272,18 @@ fn a_platform_without_probes_guesses_nothing() {
         FallbackPlan {
             capture: CapturePath::NotProbed,
             render: RenderPath::NotProbed,
-            encoder: EncoderPath::Software,
+            encoder: EncoderPath::NotProbed,
             surfaces: SurfacePath::Translucent,
         }
     );
     assert!(report.notices.is_empty(), "{:?}", report.notices);
+
+    // NVENC's driver is all it needs there.
+    let fixed = FixedCapabilities {
+        nvenc: NvencPresence::Present { api: (13, 0) },
+        ..fixed
+    };
+    assert_eq!(report_of(&fixed).plan.encoder, EncoderPath::Nvenc);
 }
 
 #[test]

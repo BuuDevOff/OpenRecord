@@ -414,7 +414,7 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ClipLimitHelp,
-        "After a warning, the oldest clips go to the Recycle Bin, where they use the disk until you empty it. Favorites stay and do not count.",
+        concat!("After a warning, the oldest clips go to the ", openrecord_application::recycle_bin_name!(), ", where they use the disk until you empty it. Favorites stay and do not count."),
     ),
     (
         Key::ClipLimitField,

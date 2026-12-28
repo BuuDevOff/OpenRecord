@@ -29,7 +29,7 @@ pub enum SoundProblem {
 /// What a decoder says of a sound it does not know: on Windows, then on
 /// the other systems.
 const FORMAT: [&str; 2] = [
-    "Windows has no decoder for the sound of this file.",
+    "This system has no decoder for the sound of this file.",
     "This computer has no decoder for the sound of this file.",
 ];
 
@@ -52,7 +52,7 @@ impl SoundProblem {
     pub fn of_reason(reason: &str) -> Self {
         /// What a decoder says of a container the system does not know.
         const UNKNOWN_KIND: [&str; 2] = [
-            "Windows cannot read this kind of file.",
+            "This system cannot read this kind of file.",
             "This computer cannot read this kind of file.",
         ];
         if UNKNOWN_KIND.contains(&reason) || FORMAT.contains(&reason) {
@@ -98,7 +98,7 @@ mod tests {
             assert_eq!(SoundProblem::of_reason(problem.reason()), problem);
         }
         for reason in [
-            "Windows cannot read this kind of file.",
+            "This system cannot read this kind of file.",
             "This computer cannot read this kind of file.",
             FORMAT[0],
             FORMAT[1],

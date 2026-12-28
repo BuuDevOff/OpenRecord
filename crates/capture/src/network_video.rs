@@ -19,7 +19,7 @@ use windows::Win32::Media::MediaFoundation::{
 use crate::video_file::open_address;
 
 /// Shown for an address whose answer is no video Windows knows.
-const NOT_READ: &str = "Windows cannot read what this address sends.";
+const NOT_READ: &str = "This system cannot read what this address sends.";
 
 /// Shown for an address that does not answer, or answers no.
 const NOT_OPENED: &str = "The address could not be opened.";

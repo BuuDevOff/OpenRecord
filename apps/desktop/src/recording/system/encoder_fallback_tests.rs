@@ -41,7 +41,7 @@ use crate::recording::graphics::{
 };
 
 const NOTE: &str = "The AMD graphics card's encoder did not open: \
-                    Microsoft's software encoder is used instead.";
+                    the software H.264 encoder is used instead.";
 
 /// What a backend named `id` of `kind` offers in `codecs`.
 fn described(id: &str, kind: BackendKind, codecs: &[VideoCodec]) -> BackendDescriptor {

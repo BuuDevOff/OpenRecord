@@ -16,6 +16,51 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
+/// The name the system gives the place deleted files go to, in English.
+#[cfg(windows)]
+#[macro_export]
+macro_rules! recycle_bin_name {
+    () => {
+        "Recycle Bin"
+    };
+}
+
+/// The name the system gives the place deleted files go to, in English.
+#[cfg(not(windows))]
+#[macro_export]
+macro_rules! recycle_bin_name {
+    () => {
+        "Trash"
+    };
+}
+
+/// What [`RecycleError::NoRecycleBin`] says.
+const NO_BIN: &str = concat!(
+    "This drive has no ",
+    recycle_bin_name!(),
+    ", so Open Record will not delete the file. Delete it yourself if you want it gone."
+);
+
+/// What [`RecycleError::RecycleBinOff`] says.
+const BIN_OFF: &str = concat!("The ", recycle_bin_name!(), " of this drive removes files at once, so Open Record will not delete the file. Delete it yourself if you want it gone.");
+
+/// What [`RecycleError::TooLargeForRecycleBin`] says.
+const BIN_TOO_SMALL: &str = concat!("The file is larger than the ", recycle_bin_name!(), " of this drive can hold, so Open Record will not delete it. Delete it yourself if you want it gone.");
+
+/// What [`RecycleError::NotRecyclable`] says.
+const NOT_FOR_THE_BIN: &str = concat!(
+    "This file cannot go to the ",
+    recycle_bin_name!(),
+    ", so Open Record will not delete it. Delete it yourself if you want it gone."
+);
+
+/// What [`RecycleError::DeletedForGood`] says.
+const GONE_FOR_GOOD: &str = concat!(
+    "The system removed the file for good instead of moving it to the ",
+    recycle_bin_name!(),
+    "."
+);
+
 /// Why files did not go to the recycle bin. The sentences are for the
 /// user's screen and name no file.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -36,35 +81,23 @@ pub enum RecycleError {
     /// The file's drive has no Recycle Bin (a removable drive, a network
     /// share, a drive the system cannot name): the files stay, nothing
     /// is removed for good.
-    #[error(
-        "This drive has no Recycle Bin, so Open Record will not delete the file. \
-         Delete it in File Explorer if you want it gone."
-    )]
+    #[error("{}", NO_BIN)]
     NoRecycleBin,
     /// The Recycle Bin of the file's drive is set to remove files at once
     /// (by the user or by a policy): the files stay.
-    #[error(
-        "The Recycle Bin of this drive removes files at once, so Open Record will not \
-         delete the file. Delete it in File Explorer if you want it gone."
-    )]
+    #[error("{}", BIN_OFF)]
     RecycleBinOff,
     /// The files are larger than the Recycle Bin of their drive may hold:
     /// the system would remove them for good, so they stay.
-    #[error(
-        "The file is larger than the Recycle Bin of this drive can hold, so Open Record \
-         will not delete it. Delete it in File Explorer if you want it gone."
-    )]
+    #[error("{}", BIN_TOO_SMALL)]
     TooLargeForRecycleBin,
     /// The system's flags for a delete did not ask for the recycle bin,
     /// and Open Record stopped it: the files stay.
-    #[error(
-        "This file cannot go to the Recycle Bin, so Open Record will not delete it. \
-         Delete it in File Explorer if you want it gone."
-    )]
+    #[error("{}", NOT_FOR_THE_BIN)]
     NotRecyclable,
     /// The system removed a file for good although it was asked to
     /// recycle it. Never reported as a move to the recycle bin.
-    #[error("The system removed the file for good instead of moving it to the Recycle Bin.")]
+    #[error("{}", GONE_FOR_GOOD)]
     DeletedForGood,
     /// The system refused: the file is open in another program, or this
     /// user may not remove it.
@@ -100,7 +133,7 @@ mod tests {
         assert_eq!(
             RecycleError::NoRecycleBin.to_string(),
             "This drive has no Recycle Bin, so Open Record will not delete the file. \
-             Delete it in File Explorer if you want it gone."
+             Delete it yourself if you want it gone."
         );
         for kept in [
             RecycleError::NoRecycleBin,
@@ -110,7 +143,7 @@ mod tests {
         ] {
             let sentence = kept.to_string();
             assert!(sentence.contains("will not delete"), "{sentence}");
-            assert!(sentence.ends_with("Delete it in File Explorer if you want it gone."));
+            assert!(sentence.ends_with("Delete it yourself if you want it gone."));
             assert!(!sentence.contains("  "), "{sentence}");
         }
         let gone = RecycleError::DeletedForGood.to_string();

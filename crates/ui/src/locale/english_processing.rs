@@ -13,7 +13,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::ProcessingApplies, "Used by the next recording or stream."),
     (Key::ProcessingAutomatic, "Automatic"),
     (Key::ProcessingCard, "Graphics card for recording and streaming"),
-    (Key::ProcessingCardHelp, "Composes and encodes the scene. Microsoft's software encoder takes over if the card has none that opens."),
+    (Key::ProcessingCardHelp, "Composes and encodes the scene. The software encoder takes over if the card has none that opens."),
     (Key::ProcessingCardNumbered, "{name} (no. {number})"),
     (Key::ProcessingCardGone, "The chosen card, not there"),
     (Key::ProcessingCardGoneHelp, "The graphics card you chose is not in this computer now. The automatic choice is used until it is back."),

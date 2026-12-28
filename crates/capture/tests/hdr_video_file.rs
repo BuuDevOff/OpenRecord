@@ -71,7 +71,7 @@ fn check(name: &str, format: &str, peak_nits: f64) {
         Err(why) => {
             assert_eq!(
                 why,
-                format!("Windows has no decoder for this video's format ({format}).")
+                format!("This system has no decoder for this video's format ({format}).")
             );
             println!("skipped: {why}");
             return;

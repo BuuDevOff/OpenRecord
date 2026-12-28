@@ -52,7 +52,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::EncoderWhyMicrosoft,
-        "Videos are encoded in H.264 on the processor, by Microsoft's encoder.",
+        "Videos are encoded in H.264 on the processor.",
     ),
     (
         Key::EncoderWhyAv1,
@@ -88,11 +88,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::EncoderWhyNoMicrosoft,
-        "Microsoft's H.264 encoder is not installed on this Windows.",
+        "This system has no software H.264 encoder.",
     ),
     (
         Key::EncoderWhyMicrosoftNotOpened,
-        "Microsoft's H.264 encoder is not used: it did not open.",
+        "The software H.264 encoder is not used: it did not open.",
     ),
     (Key::EncoderWhyChosenCardMissing, "The graphics card chosen in Settings > Advanced is not there: the automatic choice is used."),
     (Key::EncoderWhyChosenCardNotNvidia, "NVENC is not used: the graphics card chosen in Settings > Advanced is not an NVIDIA one."),

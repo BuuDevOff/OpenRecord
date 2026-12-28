@@ -140,6 +140,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SystemEncoderWindows,
         "Encodeur H.264 de Windows, sur la carte graphique si possible",
     ),
+    (Key::SystemEncoderOnOutput, "Indiqué sur la page Sortie"),
     (Key::SystemLabelSurfaces, "Surfaces des fenêtres"),
     (
         Key::SystemSurfacesGlass,

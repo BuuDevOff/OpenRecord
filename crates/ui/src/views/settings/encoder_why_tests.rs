@@ -62,7 +62,7 @@ fn each_encoder_and_each_reason_is_a_sentence_in_every_language() {
     assert_eq!(
         sentences(&fallen_back(), Language::English),
         [
-            "Videos are encoded in H.264 on the processor, by Microsoft's encoder.",
+            "Videos are encoded in H.264 on the processor.",
             "NVENC is not used: no NVIDIA graphics card was found.",
             "The encoder of the AMD graphics card is not used: it did not open.",
         ]

@@ -176,22 +176,27 @@ pub(super) fn fact_lines(facts: &CapabilityFacts, language: Language) -> Vec<Lin
             adapter_value(adapter, language),
         ));
     }
-    lines.push(Line::new(
-        DIRECT3D11,
-        direct3d_value(facts.direct3d11, language),
-    ));
-    lines.push(Line::new(
-        GRAPHICS_CAPTURE,
-        availability(facts.screen_capture.windows_graphics_capture, language),
-    ));
-    lines.push(Line::new(
-        DESKTOP_DUPLICATION,
-        availability(facts.screen_capture.desktop_duplication, language),
-    ));
-    lines.push(Line::new(
-        say(Key::SystemLabelNvenc),
-        nvenc_value(facts.nvenc, language),
-    ));
+    // What only Windows has is not listed elsewhere.
+    if facts.direct3d11.is_some() {
+        lines.push(Line::new(
+            DIRECT3D11,
+            direct3d_value(facts.direct3d11, language),
+        ));
+        lines.push(Line::new(
+            GRAPHICS_CAPTURE,
+            availability(facts.screen_capture.windows_graphics_capture, language),
+        ));
+        lines.push(Line::new(
+            DESKTOP_DUPLICATION,
+            availability(facts.screen_capture.desktop_duplication, language),
+        ));
+    }
+    if facts.nvenc != NvencPresence::Unknown {
+        lines.push(Line::new(
+            say(Key::SystemLabelNvenc),
+            nvenc_value(facts.nvenc, language),
+        ));
+    }
     lines.push(Line::new(
         say(Key::SystemLabelTransparency),
         availability(facts.transparency, language),
@@ -222,17 +227,22 @@ pub(super) fn plan_lines(plan: FallbackPlan, language: Language) -> Vec<Line> {
         EncoderPath::Nvenc => NVENC,
         EncoderPath::Windows => say(Key::SystemEncoderWindows),
         EncoderPath::Software => say(Key::SystemEncoderSoftware),
+        EncoderPath::NotProbed => say(Key::SystemEncoderOnOutput),
     };
     let surfaces = match plan.surfaces {
         SurfacePath::Translucent => say(Key::SystemSurfacesGlass),
         SurfacePath::Opaque => say(Key::SystemSurfacesOpaque),
     };
-    vec![
-        Line::new(say(Key::SystemLabelCapture), capture),
-        Line::new(say(Key::SystemLabelDrawing), render),
-        Line::new(say(Key::SystemLabelEncoder), encoder),
-        Line::new(say(Key::SystemLabelSurfaces), surfaces),
-    ]
+    let mut lines = Vec::new();
+    if plan.capture != CapturePath::NotProbed {
+        lines.push(Line::new(say(Key::SystemLabelCapture), capture));
+    }
+    if plan.render != RenderPath::NotProbed {
+        lines.push(Line::new(say(Key::SystemLabelDrawing), render));
+    }
+    lines.push(Line::new(say(Key::SystemLabelEncoder), encoder));
+    lines.push(Line::new(say(Key::SystemLabelSurfaces), surfaces));
+    lines
 }
 
 /// What a notice tells the user, in `language`.

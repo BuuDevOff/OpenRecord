@@ -53,7 +53,7 @@ impl AudioFileDecoder for Decoder {
             Some("song.mp3") => Ok(Box::new(Silence)),
             Some("torn.mp3") => Ok(Box::new(Torn)),
             Some("silent.mp4") => Err(SoundProblem::NoSound.reason().to_owned()),
-            _ => Err("Windows cannot read this kind of file.".to_owned()),
+            _ => Err("This system cannot read this kind of file.".to_owned()),
         }
     }
 }

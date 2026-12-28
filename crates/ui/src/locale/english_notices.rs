@@ -223,7 +223,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::SystemNoticeClipsNearBody,
-        "The next clips move the oldest to the Recycle Bin. Favorites stay. The limit is in Settings.",
+        concat!("The next clips move the oldest to the ", openrecord_application::recycle_bin_name!(), ". Favorites stay. The limit is in Settings."),
     ),
     (
         Key::SystemNoticeClipsRemoved,
@@ -231,7 +231,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::SystemNoticeClipsRemovedBody,
-        "Clips took more than their limit. The oldest are in the Recycle Bin.",
+        concat!("Clips took more than their limit. The oldest are in the ", openrecord_application::recycle_bin_name!(), "."),
     ),
     (
         Key::SystemNoticeClipsNotRemoved,
@@ -239,7 +239,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::SystemNoticeClipsNotRemovedBody,
-        "None could be moved to the Recycle Bin. Delete some in the Library, or change the limit.",
+        concat!("None could be moved to the ", openrecord_application::recycle_bin_name!(), ". Delete some in the Library, or change the limit."),
     ),
     // The window names the channel (ADR-0348).
     (

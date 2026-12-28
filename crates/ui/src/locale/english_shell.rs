@@ -128,6 +128,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SystemEncoderWindows,
         "Windows H.264 encoder, on the graphics card when it can",
     ),
+    (Key::SystemEncoderOnOutput, "Named on the Output page"),
     (Key::SystemLabelSurfaces, "Window surfaces"),
     (Key::SystemSurfacesGlass, "Glass, as set in Appearance"),
     (

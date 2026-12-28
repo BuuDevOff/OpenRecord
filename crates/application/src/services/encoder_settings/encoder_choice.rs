@@ -90,7 +90,7 @@ impl EncoderInUse {
             Self::HardwareH264(BackendKind::HardwareIntel) => "the Intel graphics card's encoder",
             Self::HardwareH264(BackendKind::HardwareNvidia) => "the NVIDIA graphics card's encoder",
             Self::HardwareH264(_) => "the graphics card's encoder",
-            Self::MicrosoftH264 => "Microsoft's software encoder",
+            Self::MicrosoftH264 => "the software H.264 encoder",
             Self::SoftwareAv1 => "the software AV1 encoder",
         }
     }
@@ -173,7 +173,7 @@ mod tests {
             second.fallback_note().as_deref(),
             Some(
                 "The AMD graphics card's encoder did not open: \
-                 Microsoft's software encoder is used instead."
+                 the software H.264 encoder is used instead."
             )
         );
 
@@ -186,7 +186,7 @@ mod tests {
         assert_eq!(
             last.fallback_note().as_deref(),
             Some(
-                "Microsoft's software encoder did not open: \
+                "The software H.264 encoder did not open: \
                  the software AV1 encoder is used instead."
             )
         );

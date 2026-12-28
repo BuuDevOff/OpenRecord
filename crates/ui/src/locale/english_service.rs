@@ -343,7 +343,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceTheVendorsEncoderGaveWayToMicrosofts,
-        "The {vendor} graphics card's encoder did not open: Microsoft's software encoder is used instead.",
+        "The {vendor} graphics card's encoder did not open: the software H.264 encoder is used instead.",
     ),
     (
         Key::ServiceTheVendorsEncoderGaveWayToAv1,
@@ -352,7 +352,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::ServiceTheChosenCardIsNotThere, "The graphics card chosen in Settings is not there: the automatic choice is used instead."),
     (
         Key::ServiceTheCardsEncoderGaveWayToMicrosofts,
-        "The graphics card's encoder did not open: Microsoft's software encoder is used instead.",
+        "The graphics card's encoder did not open: the software H.264 encoder is used instead.",
     ),
     (
         Key::ServiceTheCardsEncoderGaveWayToAv1,
@@ -360,7 +360,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceMicrosoftsEncoderGaveWayToAv1,
-        "Microsoft's software encoder did not open: the software AV1 encoder is used instead.",
+        "The software H.264 encoder did not open: the software AV1 encoder is used instead.",
     ),
     (
         Key::ServiceRecordingOnTheStreamEncoderThe,
@@ -875,27 +875,23 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::ServiceTheFileWasKept, "The file was kept."),
     (
         Key::ServiceThisDriveHasNoRecycleBin,
-        "This drive has no Recycle Bin, so Open Record will not delete the file. Delete it in \
-         File Explorer if you want it gone.",
+        concat!("This drive has no ", openrecord_application::recycle_bin_name!(), ", so Open Record will not delete the file. Delete it yourself if you want it gone."),
     ),
     (
         Key::ServiceTheRecycleBinOfThisDrive,
-        "The Recycle Bin of this drive removes files at once, so Open Record will not delete \
-         the file. Delete it in File Explorer if you want it gone.",
+        concat!("The ", openrecord_application::recycle_bin_name!(), " of this drive removes files at once, so Open Record will not delete the file. Delete it yourself if you want it gone."),
     ),
     (
         Key::ServiceTheFileIsLargerThanThe,
-        "The file is larger than the Recycle Bin of this drive can hold, so Open Record will \
-         not delete it. Delete it in File Explorer if you want it gone.",
+        concat!("The file is larger than the ", openrecord_application::recycle_bin_name!(), " of this drive can hold, so Open Record will not delete it. Delete it yourself if you want it gone."),
     ),
     (
         Key::ServiceThisFileCannotGoToThe,
-        "This file cannot go to the Recycle Bin, so Open Record will not delete it. Delete it \
-         in File Explorer if you want it gone.",
+        concat!("This file cannot go to the ", openrecord_application::recycle_bin_name!(), ", so Open Record will not delete it. Delete it yourself if you want it gone."),
     ),
     (
         Key::ServiceTheSystemRemovedTheFileFor,
-        "The system removed the file for good instead of moving it to the Recycle Bin.",
+        concat!("The system removed the file for good instead of moving it to the ", openrecord_application::recycle_bin_name!(), "."),
     ),
     (
         Key::ServiceTheSystemDidNotMoveThe,
@@ -1409,7 +1405,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceThisVersionOfWindowsDoesNot,
-        "This version of Windows does not allow this window to be captured.",
+        "This system does not allow this window to be captured.",
     ),
     (Key::ServiceTheWindowWasClosed, "The window was closed."),
     (
@@ -1527,7 +1523,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceWindowsCannotReadThisKindOf,
-        "Windows cannot read this kind of file.",
+        "This system cannot read this kind of file.",
     ),
     (
         Key::ServiceThisComputerCannotReadThisKindOf,
@@ -1539,7 +1535,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceWindowsHasNoDecoderForThis,
-        "Windows has no decoder for this video's format ({name}).",
+        "This system has no decoder for this video's format ({name}).",
     ),
     (
         Key::ServiceThisComputerHasNoDecoderForThis,
@@ -1547,7 +1543,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceWindowsHasNoDecoderForThisVideo,
-        "Windows has no decoder for this video's format.",
+        "This system has no decoder for this video's format.",
     ),
     (
         Key::ServiceThisComputerHasNoDecoderForThisVideo,
@@ -2017,7 +2013,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceWindowsCannotReadWhatThis,
-        "Windows cannot read what this address sends.",
+        "This system cannot read what this address sends.",
     ),
     (
         Key::ServiceThisComputerCannotReadWhatThisAddress,

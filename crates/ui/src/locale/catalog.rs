@@ -63,6 +63,10 @@ keys! {
     KeyNameForwardDelete = "keys.forward_delete",
     KeyNameUp = "keys.up",
     KeyNameDown = "keys.down",
+    /// The left arrow key.
+    KeyNameLeft = "keys.left",
+    /// The right arrow key.
+    KeyNameRight = "keys.right",
     KeyNameMenu = "keys.menu",
     // The Hotkeys page and the shortcuts it lists (ADR-0294).
     HotkeysProduction = "settings.hotkeys.production",
@@ -5267,6 +5271,8 @@ keys! {
     SystemEncoderSoftware = "settings.system.encoder_software",
     /// The encoder: the H.264 one Windows lists first.
     SystemEncoderWindows = "settings.system.encoder_windows",
+    /// The encoder, where this page did not look for one.
+    SystemEncoderOnOutput = "settings.system.encoder_on_output",
     /// The path of the window surfaces.
     SystemLabelSurfaces = "settings.system.label.surfaces",
     /// Glass surfaces, as set in Appearance.

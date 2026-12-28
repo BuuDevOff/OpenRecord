@@ -234,7 +234,7 @@ pub(crate) fn refusal(code: HRESULT, kind: &'static str) -> String {
     } else if is_win32(code, &[ERROR_SHARING_VIOLATION]) {
         format!("The {kind} file is in use by another program.")
     } else if code == MF_E_UNSUPPORTED_BYTESTREAM_TYPE || code == MF_E_UNSUPPORTED_FORMAT {
-        "Windows cannot read this kind of file.".to_owned()
+        "This system cannot read this kind of file.".to_owned()
     } else {
         warn!(%code, kind, "Media Foundation could not open a file");
         format!("The {kind} file could not be opened.")
@@ -263,8 +263,8 @@ fn no_decoder(native: Option<&IMFMediaType>) -> String {
     // SAFETY: a GUID attribute of a media type the reader returned.
     let subtype = native.and_then(|native| unsafe { native.GetGUID(&MF_MT_SUBTYPE) }.ok());
     match subtype.and_then(format_name) {
-        Some(name) => format!("Windows has no decoder for this video's format ({name})."),
-        None => "Windows has no decoder for this video's format.".to_owned(),
+        Some(name) => format!("This system has no decoder for this video's format ({name})."),
+        None => "This system has no decoder for this video's format.".to_owned(),
     }
 }
 
@@ -920,11 +920,11 @@ mod tests {
         assert_eq!(open_refusal(missing), "The video file is missing.");
         assert_eq!(
             open_refusal(MF_E_UNSUPPORTED_BYTESTREAM_TYPE),
-            "Windows cannot read this kind of file."
+            "This system cannot read this kind of file."
         );
         assert_eq!(
             no_decoder(None),
-            "Windows has no decoder for this video's format."
+            "This system has no decoder for this video's format."
         );
         assert_eq!(format_name(MFVideoFormat_HEVC), Some("HEVC"));
         assert_eq!(format_name(MFVideoFormat_NV12), None);

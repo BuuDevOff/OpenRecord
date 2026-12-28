@@ -80,7 +80,7 @@ impl VideoFileReader for FakeReader {
             .and_then(|stem| stem.split_once('x'))
             .and_then(|(shade, count)| Some((shade.parse().ok()?, count.parse().ok()?)));
         let Some((shade, pictures)) = parsed else {
-            return Err("Windows cannot read this kind of file.".to_owned());
+            return Err("This system cannot read this kind of file.".to_owned());
         };
         Ok(Box::new(FakeStream {
             shade,
@@ -390,14 +390,14 @@ fn a_list_of_files_that_cannot_be_played_says_why() {
     rig.poll_until("the problem", |rig| rig.problem().is_some());
     assert_eq!(
         rig.problem().as_deref(),
-        Some("None of the playlist's videos can be played. Windows cannot read this kind of file.")
+        Some("None of the playlist's videos can be played. This system cannot read this kind of file.")
     );
     assert_eq!(rig.shade(), None);
     let mut one = Rig::new(playlist(&["a.avi"]), Some(FakeReader::default()));
     one.poll_until("the problem", |rig| rig.problem().is_some());
     assert_eq!(
         one.problem().as_deref(),
-        Some("Windows cannot read this kind of file.")
+        Some("This system cannot read this kind of file.")
     );
 }
 

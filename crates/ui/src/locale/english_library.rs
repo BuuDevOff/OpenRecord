@@ -83,13 +83,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::LibraryDelete, "Delete"),
     (
         Key::LibraryDeleteHint,
-        "Asks before moving the file to the Recycle Bin.",
+        concat!("Asks before moving the file to the ", openrecord_application::recycle_bin_name!(), "."),
     ),
     (Key::LibraryDeleteName, "Delete {name}"),
     (
         Key::LibraryDeleteQuestion,
-        "Move {name} to the Recycle Bin? You can restore it from there. Its converted copies and \
-         exported stems stay.",
+        concat!("Move {name} to the ", openrecord_application::recycle_bin_name!(), "? You can restore it from there. Its converted copies and exported stems stay."),
     ),
     (Key::LibraryKeep, "Keep"),
     (Key::LibraryRecordings, "Recordings"),
@@ -129,7 +128,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::LibraryNotConverted,
         "Could not convert {name}: {reason}",
     ),
-    (Key::LibraryDeleted, "Moved {name} to the Recycle Bin."),
+    (Key::LibraryDeleted, concat!("Moved {name} to the ", openrecord_application::recycle_bin_name!(), ".")),
     (Key::LibraryNotDeleted, "Could not delete {name}: {reason}"),
     (
         Key::LibraryStemsExportedOne,

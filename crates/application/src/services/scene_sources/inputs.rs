@@ -1107,7 +1107,7 @@ const WINDOW: CaptureKind = CaptureKind {
 /// Why an open window is not captured: the system makes no capture of it,
 /// though it does of others.
 pub(crate) const WINDOW_REFUSED: &str = if cfg!(windows) {
-    "This version of Windows does not allow this window to be captured."
+    "This system does not allow this window to be captured."
 } else {
     WINDOW.failed
 };

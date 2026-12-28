@@ -212,7 +212,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceTheVendorsEncoderGaveWayToMicrosofts,
-        "L’encodeur de la carte graphique {vendor} ne s’est pas ouvert\u{a0}: l’encodeur logiciel de Microsoft le remplace.",
+        "L’encodeur de la carte graphique {vendor} ne s’est pas ouvert\u{a0}: l’encodeur H.264 logiciel le remplace.",
     ),
     (
         Key::ServiceTheVendorsEncoderGaveWayToAv1,
@@ -221,7 +221,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::ServiceTheChosenCardIsNotThere, "La carte graphique choisie dans les paramètres est absente\u{a0}: le choix automatique la remplace."),
     (
         Key::ServiceTheCardsEncoderGaveWayToMicrosofts,
-        "L’encodeur de la carte graphique ne s’est pas ouvert\u{a0}: l’encodeur logiciel de Microsoft le remplace.",
+        "L’encodeur de la carte graphique ne s’est pas ouvert\u{a0}: l’encodeur H.264 logiciel le remplace.",
     ),
     (
         Key::ServiceTheCardsEncoderGaveWayToAv1,
@@ -229,7 +229,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceMicrosoftsEncoderGaveWayToAv1,
-        "L’encodeur logiciel de Microsoft ne s’est pas ouvert\u{a0}: l’encodeur AV1 logiciel le remplace.",
+        "L’encodeur H.264 logiciel ne s’est pas ouvert\u{a0}: l’encodeur AV1 logiciel le remplace.",
     ),
     (
         Key::ServiceRecordingOnTheStreamEncoderThe,
@@ -756,24 +756,24 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::ServiceThisDriveHasNoRecycleBin,
         "Ce disque n’a pas de Corbeille\u{a0}: Open Record ne supprimera pas le fichier. \
-         Supprimez-le dans l’Explorateur de fichiers si vous n’en voulez plus.",
+         Supprimez-le vous-même si vous n’en voulez plus.",
     ),
     (
         Key::ServiceTheRecycleBinOfThisDrive,
         "La Corbeille de ce disque supprime les fichiers aussitôt\u{a0}: Open Record ne \
-         supprimera pas le fichier. Supprimez-le dans l’Explorateur de fichiers si vous n’en \
+         supprimera pas le fichier. Supprimez-le vous-même si vous n’en \
          voulez plus.",
     ),
     (
         Key::ServiceTheFileIsLargerThanThe,
         "Le fichier est trop volumineux pour la Corbeille de ce disque\u{a0}: Open Record ne \
-         le supprimera pas. Supprimez-le dans l’Explorateur de fichiers si vous n’en voulez \
+         le supprimera pas. Supprimez-le vous-même si vous n’en voulez \
          plus.",
     ),
     (
         Key::ServiceThisFileCannotGoToThe,
         "Ce fichier ne peut pas aller à la Corbeille\u{a0}: Open Record ne le supprimera pas. \
-         Supprimez-le dans l’Explorateur de fichiers si vous n’en voulez plus.",
+         Supprimez-le vous-même si vous n’en voulez plus.",
     ),
     (
         Key::ServiceTheSystemRemovedTheFileFor,
@@ -1319,7 +1319,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceThisVersionOfWindowsDoesNot,
-        "Cette version de Windows n’autorise pas la capture de cette fenêtre.",
+        "Ce système n’autorise pas la capture de cette fenêtre.",
     ),
     (Key::ServiceTheWindowWasClosed, "La fenêtre a été fermée."),
     (
@@ -1439,7 +1439,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceWindowsCannotReadThisKindOf,
-        "Windows ne peut pas lire ce type de fichier.",
+        "Ce système ne peut pas lire ce type de fichier.",
     ),
     (
         Key::ServiceThisComputerCannotReadThisKindOf,
@@ -1451,7 +1451,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceWindowsHasNoDecoderForThis,
-        "Windows n’a pas de décodeur pour le format de cette vidéo ({name}).",
+        "Ce système n’a pas de décodeur pour le format de cette vidéo ({name}).",
     ),
     (
         Key::ServiceThisComputerHasNoDecoderForThis,
@@ -1459,7 +1459,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceWindowsHasNoDecoderForThisVideo,
-        "Windows n’a pas de décodeur pour le format de cette vidéo.",
+        "Ce système n’a pas de décodeur pour le format de cette vidéo.",
     ),
     (
         Key::ServiceThisComputerHasNoDecoderForThisVideo,
@@ -1955,7 +1955,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceWindowsCannotReadWhatThis,
-        "Windows ne sait pas lire ce que cette adresse envoie.",
+        "Ce système ne sait pas lire ce que cette adresse envoie.",
     ),
     (
         Key::ServiceThisComputerCannotReadWhatThisAddress,

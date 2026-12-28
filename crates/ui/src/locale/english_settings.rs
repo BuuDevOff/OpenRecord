@@ -454,7 +454,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::UpdateCheckFailed, "The check failed: {reason}"),
     (
         Key::UpdateInstallName,
-        "Download and check the installer; Open Record closes and opens again",
+        if cfg!(target_os = "macos") {
+            "Download and check the disk image, then open it"
+        } else {
+            "Download and check the installer; Open Record closes and opens again"
+        },
     ),
     (
         Key::UpdatePageName,

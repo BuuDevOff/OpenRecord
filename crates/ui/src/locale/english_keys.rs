@@ -19,5 +19,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::KeyNameForwardDelete, "Forward Delete"),
     (Key::KeyNameUp, "Up"),
     (Key::KeyNameDown, "Down"),
+    (Key::KeyNameLeft, "Left"),
+    (Key::KeyNameRight, "Right"),
     (Key::KeyNameMenu, "Menu"),
 ];

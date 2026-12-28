@@ -272,7 +272,7 @@ fn open_or_skip(path: &Path) -> Option<Box<dyn VideoFileStream>> {
         Ok(stream) => Some(stream),
         Err(refusal) => {
             assert_eq!(
-                refusal, "Windows has no decoder for this video's format (AV1).",
+                refusal, "This system has no decoder for this video's format (AV1).",
                 "the only refusal accepted for a valid AV1 file"
             );
             println!("SKIPPED: this system has no AV1 decoder: {refusal}");
@@ -490,7 +490,7 @@ fn what_cannot_be_played_is_refused_in_words() {
     let said = refusal(&noise);
     assert!(
         [
-            "Windows cannot read this kind of file.",
+            "This system cannot read this kind of file.",
             "The video file could not be opened.",
         ]
         .contains(&said.as_str()),

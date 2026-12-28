@@ -193,7 +193,7 @@ fn the_report_is_said_in_french() {
 }
 
 #[test]
-fn a_system_without_probes_says_what_was_not_checked() {
+fn a_system_without_probes_lists_only_what_it_knows() {
     let report = report(FixedCapabilities::unknown());
     let facts = fact_lines(&report.facts, EN);
     assert_eq!(value(&facts, "Operating system"), "Could not be read");
@@ -201,21 +201,20 @@ fn a_system_without_probes_says_what_was_not_checked() {
         value(&facts, "Graphics adapter"),
         "Not listed on this system"
     );
-    assert_eq!(value(&facts, "Direct3D 11"), "Not used on this system");
+    // What was not looked for is not listed.
+    let named: Vec<_> = facts.iter().map(|line| line.label).collect();
     assert_eq!(
-        value(&facts, "NVIDIA encoder"),
-        "Not checked on this system"
-    );
-    assert_eq!(
-        value(&facts, "Desktop Duplication"),
-        "Not checked on this system"
+        named,
+        [
+            "Operating system",
+            "Graphics adapter",
+            "Window transparency"
+        ]
     );
     let plan = plan_lines(report.plan, EN);
-    assert_eq!(
-        value(&plan, "Display capture"),
-        "Not checked on this system"
-    );
-    assert_eq!(value(&plan, "Drawing"), "Not checked on this system");
+    let named: Vec<_> = plan.iter().map(|line| line.label).collect();
+    assert_eq!(named, ["Video encoder", "Window surfaces"]);
+    assert_eq!(value(&plan, "Video encoder"), "Named on the Output page");
 }
 
 #[test]

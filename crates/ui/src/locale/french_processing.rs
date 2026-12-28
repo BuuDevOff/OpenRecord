@@ -13,7 +13,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::ProcessingApplies, "Utilisé au prochain enregistrement ou direct."),
     (Key::ProcessingAutomatic, "Automatique"),
     (Key::ProcessingCard, "Carte graphique pour l’enregistrement et le direct"),
-    (Key::ProcessingCardHelp, "Compose et encode la scène. L’encodeur logiciel de Microsoft prend le relais si la carte n’en a aucun qui s’ouvre."),
+    (Key::ProcessingCardHelp, "Compose et encode la scène. L’encodeur logiciel prend le relais si la carte n’en a aucun qui s’ouvre."),
     (Key::ProcessingCardNumbered, "{name} (n°\u{a0}{number})"),
     (Key::ProcessingCardGone, "La carte choisie, absente"),
     (Key::ProcessingCardGoneHelp, "La carte graphique choisie n’est pas dans cet ordinateur actuellement. Le choix automatique sert jusqu’à son retour."),

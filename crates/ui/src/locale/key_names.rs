@@ -31,6 +31,8 @@ pub(crate) fn shortcut_label_in(keys: &str, language: Language) -> String {
                 "delete" => Key::KeyNameDel,
                 "up" => Key::KeyNameUp,
                 "down" => Key::KeyNameDown,
+                "left" => Key::KeyNameLeft,
+                "right" => Key::KeyNameRight,
                 "menu" => Key::KeyNameMenu,
                 other => return other.to_uppercase(),
             };
@@ -50,6 +52,7 @@ mod tests {
         assert_eq!(french("ctrl-shift-z"), "Ctrl+Maj+Z");
         assert_eq!(french("escape"), "Échap");
         assert_eq!(french("shift-f10"), "Maj+F10");
+        assert_eq!(french("ctrl-left"), "Ctrl+Gauche");
         assert_eq!(
             shortcut_label_in("ctrl-shift-z", Language::English),
             "Ctrl+Shift+Z"
