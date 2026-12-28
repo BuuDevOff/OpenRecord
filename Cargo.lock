@@ -351,6 +351,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.4",
  "serde",
+ "serde_repr",
  "zbus 6.9.0",
 ]
 
@@ -4613,10 +4614,13 @@ dependencies = [
 name = "openrecord-capture"
 version = "0.8.3-alpha.3"
 dependencies = [
+ "ashpd 0.14.3",
  "async-trait",
  "crossbeam-channel",
  "futures",
  "image",
+ "libc",
+ "libloading",
  "openrecord-application",
  "openrecord-compositor",
  "openrecord-domain",
@@ -4626,6 +4630,7 @@ dependencies = [
  "tracing",
  "windows 0.101.0",
  "windows-core 0.101.0",
+ "x11rb",
 ]
 
 [[package]]

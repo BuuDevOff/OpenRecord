@@ -73,7 +73,7 @@ pub(crate) struct Area {
 }
 
 /// Fixed-point coefficients, 16 fractional bits.
-struct Coefficients {
+pub(super) struct Coefficients {
     luma: i32,
     luma_offset: i32,
     red_cr: i32,
@@ -84,7 +84,7 @@ struct Coefficients {
 
 impl Coefficients {
     #[allow(clippy::cast_possible_truncation)]
-    fn new(matrix: YuvMatrix, full_range: bool) -> Self {
+    pub(super) fn new(matrix: YuvMatrix, full_range: bool) -> Self {
         let (kr, kb) = matrix.weights();
         let kg = 1.0 - kr - kb;
         let (luma_scale, chroma_scale, luma_offset) = if full_range {
@@ -104,7 +104,7 @@ impl Coefficients {
     }
 
     /// What the Cb Cr pair of each pixel adds to its blue, green and red.
-    fn tint(&self, first: usize, chroma: &[u8], tint: &mut Tint) {
+    pub(super) fn tint(&self, first: usize, chroma: &[u8], tint: &mut Tint) {
         let pixels = tint.blue.iter_mut().zip(&mut tint.green);
         for (column, ((blue, green), red)) in pixels.zip(&mut tint.red).enumerate() {
             let at = ((first & 1) + column) & !1;
@@ -117,7 +117,7 @@ impl Coefficients {
     }
 
     /// A row of BGRA `pixels` from its luma and what its colour adds.
-    fn row(&self, pixels: &mut [u8], luma: &[u8], tint: &Tint) {
+    pub(super) fn row(&self, pixels: &mut [u8], luma: &[u8], tint: &Tint) {
         #[cfg(target_arch = "x86_64")]
         if std::arch::is_x86_feature_detected!("avx2") {
             // SAFETY: this processor has AVX2, which is all it asks.
@@ -155,10 +155,21 @@ impl Coefficients {
 
 /// What the colour of each pixel of a row adds to its channels, the same
 /// for two rows.
-struct Tint {
+pub(super) struct Tint {
     blue: Vec<i32>,
     green: Vec<i32>,
     red: Vec<i32>,
+}
+
+impl Tint {
+    /// Room for the pixels of a row of `width`.
+    pub(super) fn of_width(width: usize) -> Self {
+        Self {
+            blue: vec![0; width],
+            green: vec![0; width],
+            red: vec![0; width],
+        }
+    }
 }
 
 /// Convert `area` of `picture` to opaque BGRA rows, `area.width * 4`
@@ -174,11 +185,7 @@ pub(crate) fn nv12_to_bgra(
     let width = area.width as usize;
     let mut pixels = opaque(width * area.height as usize * 4);
     let out = Arc::get_mut(&mut pixels)?;
-    let mut tint = Tint {
-        blue: vec![0; width],
-        green: vec![0; width],
-        red: vec![0; width],
-    };
+    let mut tint = Tint::of_width(width);
     let mut tinted = None;
     let first = area.x as usize;
     let rows = out.chunks_exact_mut((width * 4).max(1));
