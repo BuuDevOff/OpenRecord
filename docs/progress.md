@@ -114,6 +114,10 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 - Found on the way: a search result opened too high when its page was shown
   for the first time, and the preview could lose the reason why a source is
   not drawn, told while it starts (a test of `main` failed on it). Both fixed.
+- macOS, the display turned off, woken, then the session locked, on GitHub's
+  virtual Mac: the three views were told `DisplayOff`, `Visible` and
+  `SessionLocked` (`TASK.md` 13.2e). The preview and its capture stopped each
+  time, and came back on their own when the display woke.
 - Found and fixed that way: several copies started at once hung on macOS; a
   sound device was asked for before the first page was answered; the preview
   slowed down after one long drawing; Command and Super were refused in

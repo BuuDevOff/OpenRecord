@@ -546,7 +546,7 @@ _V1 is Windows first (owner decision, 2026-12-22). These items keep their number
 - [ ] 11.2c The glass, reduce transparency and high contrast on Linux (X11 and Wayland) and macOS.
 - [ ] 13.1d Linux GPU (for example DRM fdinfo) and macOS GPU figures. Written: DRM and NVIDIA's library on Linux, the graphics card's load on macOS. Left: compared with another tool on real cards.
 - [ ] 13.1b The resource monitor run on a Linux and a macOS desktop; its `/proc` and Mach readings are tested on CI only.
-- [ ] 13.2e Display off and locked session told apart on Linux and macOS. Written (2026-12-28; ADR-0409): on Linux the lock and the screen saver were followed over a test D-Bus; the X11 display power and macOS were only compiled. Left: a real Linux desktop and a Mac.
+- [ ] 13.2e Display off and locked session told apart on Linux and macOS. Written (2026-12-28; ADR-0409): on a virtual Mac both were told and stopped the preview; on Linux the lock and the screen saver were followed over a test D-Bus, and the X11 display power was only compiled. Left: a real Linux desktop.
 - [ ] 14.6b Flatpak or distribution packages; permissions and dependencies validated on real systems.
 - [ ] 17.3c Linux and macOS I/O chosen by benchmark (io_uring or a thread with `O_DIRECT`; `F_NOCACHE` on macOS); no new dependency without a licence check and owner approval.
 
