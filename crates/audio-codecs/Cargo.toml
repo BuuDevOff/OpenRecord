@@ -1,6 +1,6 @@
 [package]
 name = "openrecord-audio-codecs"
-description = "Audio codec adapters: Media Foundation AAC (ADR-0022), Opus (ADR-0310), FLAC and PCM."
+description = "Audio codec adapters: Media Foundation AAC (ADR-0022), AAC-LC in Rust, Opus (ADR-0310), FLAC and PCM."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
