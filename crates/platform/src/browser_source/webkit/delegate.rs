@@ -16,9 +16,7 @@ use objc2::{
 };
 use objc2_foundation::{
     ns_string, NSData, NSDictionary, NSError, NSHTTPURLResponse, NSObject, NSObjectProtocol,
-    NSString, NSURLAuthenticationChallenge, NSURLAuthenticationMethodServerTrust, NSURLCredential,
-    NSURLErrorCancelled, NSURLErrorDomain, NSURLErrorFileDoesNotExist, NSURLRequest,
-    NSURLSessionAuthChallengeDisposition,
+    NSString, NSURLErrorCancelled, NSURLErrorDomain, NSURLErrorFileDoesNotExist, NSURLRequest,
 };
 use objc2_web_kit::{
     WKFrameInfo, WKMediaCaptureType, WKNavigation, WKNavigationAction, WKNavigationActionPolicy,
@@ -80,7 +78,9 @@ define_class!(
     unsafe impl NSObjectProtocol for Delegate {}
 
     // SAFETY: the methods have the types the protocol says, and each
-    // decision is given exactly once.
+    // decision is given exactly once. Without the one about names and
+    // passwords, WebKit checks certificates as everywhere on this Mac and
+    // refuses the rest: nobody is asked for anything.
     unsafe impl WKNavigationDelegate for Delegate {
         #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
         fn decide_action(
@@ -131,26 +131,6 @@ define_class!(
             if !was_stopped(error) {
                 self.not_loaded();
             }
-        }
-
-        #[unsafe(method(webView:didReceiveAuthenticationChallenge:completionHandler:))]
-        fn challenged(
-            &self,
-            _view: &WKWebView,
-            challenge: &NSURLAuthenticationChallenge,
-            answer: &DynBlock<dyn Fn(NSURLSessionAuthChallengeDisposition, *mut NSURLCredential)>,
-        ) {
-            let method = challenge.protectionSpace().authenticationMethod();
-            // SAFETY: a constant of the system.
-            let certificate = &*method == unsafe { NSURLAuthenticationMethodServerTrust };
-            // The certificate of a site is checked as everywhere on this
-            // Mac; nobody is asked for a name, a password or a key.
-            let answered = if certificate {
-                NSURLSessionAuthChallengeDisposition::PerformDefaultHandling
-            } else {
-                NSURLSessionAuthChallengeDisposition::RejectProtectionSpace
-            };
-            answer.call((answered, std::ptr::null_mut()));
         }
 
         #[unsafe(method(webViewWebContentProcessDidTerminate:))]

@@ -159,13 +159,9 @@ features = [
     "NSRunLoop",
     "NSString",
     "NSURL",
-    "NSURLAuthenticationChallenge",
-    "NSURLCredential",
     "NSURLError",
-    "NSURLProtectionSpace",
     "NSURLRequest",
     "NSURLResponse",
-    "NSURLSession",
     "NSValue",
     "objc2-core-foundation",
 ]
