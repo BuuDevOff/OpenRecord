@@ -227,21 +227,14 @@ opens is in the [hardware test plan](testing/hardware-test-plan.md).
   renderer only: judge them by eye in the app.
 - [ ] HEVC under motion:
   `cargo test --release -p openrecord-tests --test gpu_recording_live -- --ignored --nocapture --test-threads=1 gpu_nvenc_hevc_motion`
-- [ ] **AV1 on a GeForce RTX 40 or later**, which the development machine
-  is not (ADR-0360). Keep what it prints:
-  `cargo test -p openrecord-nvenc --test nvenc_live av1 -- --nocapture`
-  Then, in the app, one recording with AV1 chosen in Settings > Recording,
-  played back.
 - [ ] The Recycle Bin, with a file made for it on the system drive, on a
   USB drive and on a network share; only the first goes to the bin:
   `$env:OPENRECORD_RECYCLE_CHECK='<file>'; cargo test -p openrecord-platform --lib live_recycle_of_a_file_named_by_hand -- --ignored --nocapture`
-- [ ] **An Intel encoder** (or say in the release notes that none was tried).
-  AMD's was, on 2026-12-28. Keep what it prints:
-  `$env:OPENRECORD_TEST_CARD='intel'; cargo test -p openrecord-desktop -- --ignored --nocapture a_graphics_card_encodes_the_program`
-  Then one recording in the app on a computer with an AMD or Intel card
-  and no NVIDIA one.
 - [ ] **On Windows 10 22H2** (or take it out of the release notes): one
   start, one recording, one Go Live.
+
+An Intel card and an RTX 40 are in the
+[checklist for hardware nobody here has](testing/hardware-checklist.md).
 
 ## 5. Measurements, on an idle computer
 
@@ -282,8 +275,7 @@ Release and law:
   With the secrets `WINDOWS_CERTIFICATE` and
   `WINDOWS_CERTIFICATE_PASSWORD` in the repository, the release signs by
   itself.
-- [ ] Protect `main` once nobody pushes straight to it any more:
-  `bash tools/github/protect-main.sh` shows the rules, `--apply` sets them.
+- [x] (Done on 2026-12-28.) `main` is protected: `tools/github/protect-main.sh`.
 - [ ] Updates are checked by SHA-256 but not signed, and the elevated
   camera setup trusts a folder the user can write to: accept both for the
   alpha, or ask for a fix first.

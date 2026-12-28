@@ -54,6 +54,25 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-28 — The owner's answers, and hardware checks kept apart
+
+- Task / milestone: 1.7, 1.7b, 2.1 (first item), 2.1e, 2.1e.2, 2.1e.2b, 6.2
+  (first item), 7.1c, 7.1c.2, 7.2b and their parents, 17.1a and its phase.
+- What changed: the owner decided that checks waiting for an Intel card or a
+  GeForce RTX 40 are not tasks. They moved to
+  `docs/testing/hardware-checklist.md`. AV1 through NVENC (7.1c.3) lost its
+  box and is not ticked, since it never ran. The others closed on the runs of
+  AMD's encoder that day. **Part of the rise of the percentage comes from this
+  change of counting, not from new work.**
+- `main` is protected, read back from GitHub: `ci (every job)` and
+  `cargo-deny` required, no force push, no deletion, administrators not bound
+  by the checks.
+- Instant Delay: the owner confirmed four answers of ADR-0089 as built.
+- Branches: every branch on GitHub is merged or gone. `keys-from-server` was
+  already in `main` as `73c2ef25`. The Mac trial is a workflow of its own,
+  `mac-trial`, started by hand.
+- Limitations: Intel and RTX 40 encoders have never run. No code changed.
+
 ### 2026-12-28 — Studio mode moves into the preview
 
 - Task / milestone: `TASK.md` 5.7; a request of the owner, who disliked where the

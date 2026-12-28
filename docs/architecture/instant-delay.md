@@ -1250,15 +1250,15 @@ encoders and a real lane over hours stay to measure.
 ## 18. The open questions of ADR-0089, as built
 
 What the code does today for each question, and where it was decided. The
-rows marked "to confirm" were never put to the owner on their own.
+owner confirmed questions 1, 4, 5 and 7 as built on 2026-12-28.
 
 | # | Question | As built | Decided in |
 |---|---|---|---|
-| 1 | New sequence headers in the middle of a connection | Never sent: another encoder session behind the delay plays the fallback (§ 8.2) until the stream stops. No platform was tried. | to confirm; ADR-0224, ADR-0282 |
+| 1 | New sequence headers in the middle of a connection | Never sent: another encoder session behind the delay plays the fallback (§ 8.2) until the stream stops. No platform was tried. | the owner, 2026-12-28; ADR-0224, ADR-0282 |
 | 2 | The slate's sequence headers | The slate is encoded with the live encoder's settings and plays only when its codec records equal the connection's. True of rav1e and AAC; not checked with NVENC. | ADR-0224, ADR-0300 |
 | 3 | Unbuffered or cached I/O | Unbuffered on Windows, from the benchmark; cached on Linux and macOS, not measured. | ADR-0242 |
-| 4 | Encryption of the ring file | None. The file is readable by its owner, deleted at stop, and removed at the next start after a crash. | to confirm; ADR-0223 leaves it open |
-| 5 | Purging the lane's queue at activation | Not purged: the producers are cut off before the boundary is read, so everything queued was captured before the command. | to confirm; ADR-0300 |
+| 4 | Encryption of the ring file | None. The file is readable by its owner, deleted at stop, and removed at the next start after a crash. | the owner, 2026-12-28; ADR-0223 left it open |
+| 5 | Purging the lane's queue at activation | Not purged: the producers are cut off before the boundary is read, so everything queued was captured before the command. | the owner, 2026-12-28; ADR-0300 |
 | 6 | Share of each group dropped by a gradual decrease | 10 %, from 1 to 50 % in the code; no setting in the interface, and no viewer test. | ADR-0230 |
-| 7 | Sound of a Replay Loop | The sound it was broadcast with; the slate is silent. | to confirm; ADR-0230 |
+| 7 | Sound of a Replay Loop | The sound it was broadcast with; the slate is silent. | the owner, 2026-12-28; ADR-0230 |
 | 8 | Which destinations are public | Every platform of the catalog; a self-hosted server is exempt. | ADR-0235 |

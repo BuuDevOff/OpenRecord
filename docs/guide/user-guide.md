@@ -43,7 +43,7 @@ To build it yourself, see the [README](../../README.md#build).
 | Your graphics card | Encoder |
 |---|---|
 | NVIDIA, driver 570 or later | NVENC |
-| AMD, Intel or another | The H.264 encoder its driver gives to Windows (not tried yet) |
+| AMD, Intel or another | The H.264 encoder its driver gives to Windows (tried on one AMD chip, never on Intel) |
 | None of these | Windows' software H.264, then software AV1 at a reduced size |
 
 [More about encoders](user/recording-and-library.md#which-encoder)

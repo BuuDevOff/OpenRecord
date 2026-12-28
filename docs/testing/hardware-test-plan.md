@@ -174,8 +174,9 @@ OPENRECORD_TEST_CARD=amd cargo test -p openrecord-desktop -- --ignored --nocaptu
 OPENRECORD_TEST_CARD=amd cargo test -p openrecord-desktop -- --ignored --nocapture a_graphics_card_encodes_hevc
 ```
 
-Then one recording in the app on an AMD and one on an Intel GPU, with
-Settings > Output naming the card's encoder.
+Then one recording in the app on an AMD GPU, with Settings > Output naming
+the card's encoder. What waits for an Intel card or an RTX 40 is in
+[the hardware checklist](hardware-checklist.md).
 
 **A hardware Direct3D 11 adapter** of any vendor:
 

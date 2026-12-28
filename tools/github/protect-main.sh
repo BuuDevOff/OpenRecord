@@ -7,11 +7,11 @@
 #   bash tools/github/protect-main.sh --apply  # set it
 #   bash tools/github/protect-main.sh --remove # take it away again
 #
-# Read this first: a required check must have passed on a commit before it
-# reaches main, so a direct `git push` to main is refused from then on,
-# and every change goes through a pull request. Set it once no one pushes
-# straight to main any more. No review is asked, since the project has one
-# maintainer and nobody can approve their own pull request.
+# Applied on 2026-12-28. Pull requests from others need the two checks. An
+# administrator still pushes straight to main ("enforce_admins": false),
+# which is how the owner works; force pushes and deletion are refused to
+# everyone. No review is asked, since the project has one maintainer and
+# nobody can approve their own pull request.
 set -euo pipefail
 
 repository=${GH_REPO:-BuuDevOff/OpenRecord}
@@ -25,14 +25,10 @@ read -r -d '' rules <<'JSON' || true
     "strict": false,
     "contexts": [
       "ci (every job)",
-      "cargo check / fmt / clippy (ubuntu-latest)",
-      "cargo check / fmt / clippy (windows-latest)",
-      "cargo check / fmt / clippy (macos-latest)",
-      "cargo-deny (licenses, advisories, sources)",
-      "cargo-audit (RustSec advisories)"
+      "cargo-deny (licenses, advisories, sources)"
     ]
   },
-  "enforce_admins": true,
+  "enforce_admins": false,
   "required_pull_request_reviews": null,
   "restrictions": null,
   "allow_force_pushes": false,
