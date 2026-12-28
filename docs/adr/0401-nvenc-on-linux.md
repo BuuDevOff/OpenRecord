@@ -83,3 +83,12 @@ in CPU memory there (ADR-0393).
   | H.264, Windows (ADR-0090) | 8766 | 1004 | 6836 |
   | HEVC, WSL2 | 2693 | 1027 | 2693 |
   | HEVC, Windows (ADR-0090) | 2697 | 1027 | 2696 |
+
+  The app's own probe chose NVENC there and its Record launcher made a
+  256×144 file of a scene, which ffmpeg decoded. Vulkan listed no NVIDIA
+  card in that container, so the scene was composed on the processor:
+  composing on the same card, and finding a chosen card by its name, were
+  not tried. The memory the context takes was not measured.
+- The capability report plans its encoder from Direct3D 11 facts, which
+  Linux has none of: its plan does not name NVENC there, even where the
+  launchers use it.
