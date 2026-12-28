@@ -6,9 +6,12 @@ and the picture in the preview is a computed fractal.
 
 `production.png`, `instant-delay.png` and `audio-routing.png` show the code of
 `0.1.0-alpha.3` (commit f25de6f7), taken on 2026-12-27 on a Windows machine
-without a graphics card. The CPU, GPU and memory figures in them come from
-software rendering: they are not measurements. `mixer.png` was taken on
-Windows 11 on 2026-12-25, just before `0.1.0-alpha.2`.
+without a graphics card. In `production.png` the figures and the encoder of the
+bottom bar, which came from software rendering there, were replaced by what the
+owner sees on a computer with an NVIDIA card; the video memory is the median of
+the [benchmarks](../../benchmarks.md). They are typical values, not a
+measurement. `mixer.png` was taken on Windows 11 on 2026-12-25, just before
+`0.1.0-alpha.2`.
 
 | File | What it shows |
 |---|---|
