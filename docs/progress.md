@@ -54,6 +54,36 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-28 — The camera stays, End Live asks, and the delay's file
+
+- Task / milestone: `TASK.md` 5.2a, 5.5, 6.2b, 7.9 and 17.3c; requests of the
+  owner of the same day.
+- The owner's own reports: their voice was heard in the day's streams to
+  YouTube, Twitch and Kick, and their webcam seen in the recording of
+  2026-12-24.
+- **Virtual camera (ADR-0415).** A small program with the calls Open Record now
+  makes ran on the owner's PC, with their agreement and without administrator
+  rights: a camera of the system's lifetime was listed after its program ended,
+  gave 19 pictures of 1920 x 1080, was not doubled when created again, and left
+  the list when removed. The app's own path is tested over a fake Media
+  Foundation. Not tried: the app doing it, a restart of Windows, an uninstall.
+- **End Live (ADR-0413)** asks first and lets a delayed stream finish; pressed
+  again and confirmed, it cuts. **Go Live and Record need a scene** (ADR-0411).
+  Interface tests; not tried on a real platform.
+- **The app on Linux**, in a container with a virtual X11 screen, 16:9 and
+  9:16 canvases on. Without a scene, Record was off and said to add one, and no
+  file was made. A scene without a source gave 10.1 s of black, 609 pictures,
+  where the display used to be recorded. Then a scene with a display was
+  recorded on both canvases at once: with NVENC on an RTX 3090 Ti, 616 pictures
+  of 1920 x 1080 and 619 of 1080 x 1920 in 10.5 s, none dropped; with software
+  AV1, 260 of 640 x 360 (65 dropped) and 277 of 360 x 640 in 10.8 s, while the
+  computer was also compiling. FFmpeg decoded the four files without an error.
+  Not tried: the same on macOS, and an empty scene in a stream.
+- **Performance mode (ADR-0414)** covers the file of Instant Delay and of clips
+  on the disk, not the recordings. The delay ring's direct writes were measured
+  on GitHub's Linux and macOS machines
+  (`docs/benchmarks/delay-ring-io.md`).
+
 ### 2026-12-28 — An hour of sound without drift
 
 - Task / milestone: `TASK.md` 6.11b.
