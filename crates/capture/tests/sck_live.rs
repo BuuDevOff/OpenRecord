@@ -268,7 +268,10 @@ fn a_display_is_captured_live() {
         "first stamp {} ms after opening",
         (stamps[0] - before) / 1_000_000
     );
-    assert!(*stamps.last().unwrap() <= now && *stamps.last().unwrap() > before);
+    // macOS stamps a picture with the moment the display shows it, a refresh
+    // or two after handing it over: 14 to 27 ms were seen.
+    let last = *stamps.last().unwrap();
+    assert!(last > before && last <= now + 50_000_000, "{last} at {now}");
 
     let events: Vec<_> = opened.events.try_iter().collect();
     assert_eq!(events, [CaptureEvent::Started, CaptureEvent::Stopped]);
