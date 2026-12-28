@@ -407,7 +407,10 @@ impl PictureDecoder for Decoder {
         self.order.before(packet.from);
         // Settings change where decoding can start alone; a session that
         // was lost is made again there too.
-        if self.sets != before || (self.session.is_none() && packet.key) {
+        // So it is after a seek to a picture that is not a real start: a
+        // session predicts from those it decoded before the seek.
+        let elsewhere = self.first.is_none() && !start;
+        if self.sets != before || (packet.key && (self.session.is_none() || elsewhere)) {
             self.renew()?;
         }
         if data.is_empty() {

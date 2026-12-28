@@ -96,3 +96,28 @@ fn the_sound_of_a_stream_is_decoded() {
         );
     }
 }
+
+/// Its threads never lose a picture.
+#[test]
+fn pictures_are_decoded_again_and_again() {
+    let times = std::env::var("STRESS").map_or(20, |times| times.parse().unwrap());
+    let packets = &support::av1().0;
+    let mut wrong = Vec::new();
+    for time in 0..times {
+        let mut decoder = StreamVideoDecoding.open(&av1()).unwrap();
+        let mut frames = Vec::new();
+        for (number, packet) in packets.iter().enumerate() {
+            if let Err(error) = decoder.feed(packet).and_then(|()| decoder.drain(&mut frames)) {
+                wrong.push(format!("{time}: packet {number}: {error}"));
+            }
+        }
+        if let Err(error) = decoder.flush(&mut frames) {
+            wrong.push(format!("{time}: the end: {error}"));
+        }
+        if frames.len() != PICTURES as usize {
+            wrong.push(format!("{time}: {} pictures", frames.len()));
+        }
+    }
+    println!("{} of {times} wrong", wrong.len());
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

@@ -23,6 +23,8 @@ use rav1d::{
     dav1d_get_picture, dav1d_open, dav1d_picture_unref, dav1d_send_data,
 };
 
+use tracing::debug;
+
 use super::super::media::{Colour, Packet};
 use super::{Fault, Picture, PictureDecoder, Planes, Surface};
 
@@ -106,7 +108,11 @@ impl Av1 {
             let sent = unsafe { dav1d_send_data(self.context, Some((&mut data).into())) };
             let took = self.collect();
             if sent.0 == 0 {
-                continue;
+                result = took.map(|_| ());
+                if result.is_ok() {
+                    continue;
+                }
+                break;
             }
             if sent.0 != AGAIN {
                 result = Err("a packet that cannot be decoded");
@@ -136,7 +142,10 @@ impl Av1 {
                     self.ready.push_back(picture_of(Held(picture)));
                 }
                 AGAIN => return Ok(any),
-                _ => return Err("a picture that cannot be decoded"),
+                code => {
+                    debug!(code, "rav1d did not give a picture");
+                    return Err("a picture that cannot be decoded");
+                }
             }
         }
     }
