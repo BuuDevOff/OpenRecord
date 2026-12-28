@@ -184,7 +184,7 @@ pub enum NvencPresence {
     },
     /// No NVIDIA driver library, or it lacks an entry point or fails.
     Absent,
-    /// Not probed: not a Windows build, or no probe wired.
+    /// Not probed: no NVENC for this system, or no probe wired.
     #[default]
     Unknown,
 }

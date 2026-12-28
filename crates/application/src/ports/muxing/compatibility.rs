@@ -115,10 +115,11 @@ impl Codec {
                 Some("NVENC (Windows, GeForce RTX 40 and later), rav1e (software, every platform)")
             }
             Self::Video(VideoCodec::H264 | VideoCodec::Hevc) => {
-                Some("NVENC (Windows, NVIDIA), Media Foundation (Windows)")
+                Some("NVENC (Windows, Linux, NVIDIA), Media Foundation (Windows), VA-API (Linux), VideoToolbox (macOS)")
             }
-            Self::Video(VideoCodec::Vp8 | VideoCodec::Vp9) | Self::Audio(AudioCodec::Aac) => {
-                Some("Media Foundation (Windows)")
+            Self::Video(VideoCodec::Vp8 | VideoCodec::Vp9) => Some("Media Foundation (Windows)"),
+            Self::Audio(AudioCodec::Aac) => {
+                Some("Media Foundation (Windows), AudioToolbox (macOS), Open Record (Linux, mono and stereo)")
             }
             Self::Audio(AudioCodec::Flac | AudioCodec::Pcm) => {
                 Some("Open Record (software, every platform)")
