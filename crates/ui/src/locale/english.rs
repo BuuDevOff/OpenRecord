@@ -4,6 +4,21 @@
 
 use super::Key;
 
+/// The name the system gives the user's folder of videos, in English. In
+/// French every system calls it "Vidéos".
+#[cfg(not(target_os = "macos"))]
+macro_rules! videos_folder {
+    () => {
+        "Videos"
+    };
+}
+#[cfg(target_os = "macos")]
+macro_rules! videos_folder {
+    () => {
+        "Movies"
+    };
+}
+
 /// The tables of the language, one per area.
 pub(super) const TABLES: &[&[(Key, &str)]] = &[
     TABLE,
@@ -144,7 +159,7 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::FolderResetDescription,
-        "Record into Open Record in your Videos folder again.",
+        concat!("Record into Open Record in your ", videos_folder!(), " folder again."),
     ),
     (Key::FolderOpen, "Open folder"),
     (Key::FolderOpenDescription, "Open the recordings folder."),
@@ -157,7 +172,7 @@ const TABLE: &[(Key, &str)] = &[
     (Key::FolderOriginChosen, "Chosen by you."),
     (
         Key::FolderOriginDefault,
-        "The default: Open Record in your Videos folder.",
+        concat!("The default: Open Record in your ", videos_folder!(), " folder."),
     ),
     (
         Key::FolderOriginNoVideos,

@@ -705,7 +705,7 @@ mod tests {
             view.path,
             PathBuf::from("Videos/Open Record").display().to_string()
         );
-        assert!(view.origin.contains("Videos folder"));
+        assert!(view.origin.contains("Open Record in your"));
         assert!(view.is_enabled(FolderAction::Choose));
         assert!(!view.is_enabled(FolderAction::Reset));
         assert!(view.is_enabled(FolderAction::Open));
