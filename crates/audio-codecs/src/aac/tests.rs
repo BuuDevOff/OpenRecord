@@ -37,8 +37,8 @@ fn ffmpeg_available() -> bool {
     let found = Command::new("ffmpeg").arg("-version").output().is_ok();
     if !found {
         assert!(
-            std::env::var_os("OPENRECORD_REQUIRE_FFMPEG").is_none(),
-            "OPENRECORD_REQUIRE_FFMPEG is set but ffmpeg is not on PATH"
+            std::env::var("OPENRECORD_REQUIRE_FFMPEG").as_deref() != Ok("1"),
+            "OPENRECORD_REQUIRE_FFMPEG=1 but ffmpeg is not on PATH"
         );
         println!("SKIPPED: ffmpeg is not on PATH");
     }
