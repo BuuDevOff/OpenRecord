@@ -72,7 +72,9 @@ impl LitPath {
     /// "Microphone → Master → Track 1".
     pub(super) fn words(&self, language: Language) -> String {
         let [starts, asked, ends] = &self.way;
-        if let ([], [alone], []) = (&starts[..], &asked[..], &ends[..]) {
+        // A link always joins two boxes, even with nothing past them.
+        let unjoined = self.links.is_empty();
+        if let ([], [alone], [], true) = (&starts[..], &asked[..], &ends[..], unjoined) {
             return fill(Key::PatchUnconnected, language, &[("name", alone)]);
         }
         let stages = [starts, asked, ends].into_iter();

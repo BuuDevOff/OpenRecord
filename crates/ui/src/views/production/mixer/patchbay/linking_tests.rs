@@ -127,6 +127,19 @@ fn the_pointer_lights_the_way_of_a_sound_once() {
 }
 
 #[gpui::test]
+fn a_link_with_nothing_past_its_two_boxes_is_said_by_them() {
+    let mut rig = open(document());
+    rig.click(SOURCE_OUTPUT);
+    rig.click(AUX);
+    let middle = rig.view.read_with(&rig.cx, |view, _| {
+        let made = view.document.connections.last().expect("the link").id;
+        view.scene.link(made).expect("drawn").curve.at(0.5)
+    });
+    hover(&mut rig, middle);
+    assert_eq!(words(&rig), "Desktop Audio \u{2192} Aux");
+}
+
+#[gpui::test]
 fn the_buttons_tidy_and_find_without_touching_the_graph_under_them() {
     let mut rig = open(document());
     let press = |rig: &mut Rig, tool| {

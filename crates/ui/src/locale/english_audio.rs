@@ -8,6 +8,7 @@ use super::Key;
 /// language (ADR-0158).
 #[cfg(test)]
 pub(super) const FRAGMENTS: &[Key] = &[
+    Key::ListenWhere,
     Key::MatrixConnected,
     Key::MatrixConnectedMuted,
     Key::MatrixNotConnected,
@@ -188,7 +189,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::ListenTo, "Listen to {name}"),
     (Key::ListenToStop, "Stop listening to {name}"),
     (Key::ListenOff, "Listening is off"),
-    (Key::ListenHeard, "You hear {names} on {device}"),
+    (Key::ListenWho, "You hear {names}"),
+    (Key::ListenWhere, "on {device}"),
+    (Key::ListenGoneShort, "Not connected"),
     (Key::ListenMuted, "{names}: muted, so you hear nothing"),
     (Key::ListenGone, "{device} is not connected: you hear nothing"),
     (Key::ListenMore, "{names} and {count} more"),

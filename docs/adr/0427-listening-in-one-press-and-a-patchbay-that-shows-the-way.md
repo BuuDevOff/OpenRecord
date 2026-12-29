@@ -31,8 +31,10 @@ back to the output.
 
 **One line says who is heard and where**, in the mixer's header, in plain
 words, with **Stop listening** beside it. It is there while the strips are
-folded and on the patchbay too. Stopping is one undo step. Device outputs, such
-as a virtual cable, are not listening and go on.
+folded and on the patchbay too. In a narrow mixer the names are
+cut before the device is. Stopping is one undo step. Device outputs, such
+as a virtual cable, are not part of it and keep
+playing.
 
 **A device is chosen where it is used.** The strip names its device and opens
 the list of the others, mute and remove. One that is unplugged is said on the
@@ -42,7 +44,8 @@ the engine if all its sources run, which reads no list.
 
 **Settings > Audio says a thing once.** The Devices card is gone. A source's
 row holds its buffer, and a line only when something is wrong or it is listened
-to; what is about the listening device is under **Listening**.
+to; what is about the listening device is under **Listening**. The stream mix and what each
+channel sends instead share a card.
 
 **The patchbay lights the way of a sound.** The box or link under the pointer,
 or the selection, keeps its colours with everything that feeds it and
@@ -74,7 +77,8 @@ box to box when one is selected, and Shift with them pans.
 ## Consequences
 
 - The boxes are 48 units high instead of 64 and automatic layout packs them
-  closer. Saved positions are kept; **Tidy up** gives the new spacing.
+  closer, sources on the left and tracks on the right, with no link behind a box
+  it does not join. Saved positions are kept; **Tidy up** gives the new spacing.
 - A graph whose view was never moved opens whole.
 - The way is worked out when the pointer reaches another box, not per frame;
   nothing is drawn while nothing changes.

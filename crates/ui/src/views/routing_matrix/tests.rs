@@ -320,7 +320,8 @@ fn a_large_matrix_scrolls_inside_its_bounds_with_its_headers_held_in_place() {
 
     // Ctrl+End (Cmd+End on macOS): the last crosspoint comes into view, whole.
     focus(&mut rig);
-    let column_top = bounds(&mut rig, "matrix-column-15".to_owned()).map(|b| b.top());
+    let column_top = bounds(&mut rig, "matrix-column-0".to_owned()).map(|b| b.top());
+    assert!(column_top.is_some());
     let row_left = bounds(&mut rig, "matrix-row-0".to_owned()).map(|b| b.left());
     press(&mut rig.cx, "secondary-end");
     assert_eq!(

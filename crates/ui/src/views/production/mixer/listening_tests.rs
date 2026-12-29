@@ -11,6 +11,7 @@ use openrecord_application::ports::audio_inputs::{AudioInputOffers, InputOffer, 
 use openrecord_domain::audio_routing::InputId;
 
 use super::*;
+use crate::locale::{choose, Language, LanguageChoice};
 
 /// The state of the listening line.
 fn said(rig: &Rig) -> String {
@@ -198,6 +199,79 @@ fn a_source_the_listening_device_plays_says_it_is_heard_already() {
     frames(&mut rig.cx, 2);
     assert!(choices(&rig).is_some());
     assert_eq!(rig.routing.document(), before);
+}
+
+/// Dock the mixer in the rail, `height` high.
+fn dock_right(rig: &mut Rig, height: u16) {
+    use openrecord_application::ports::workspace::{MixerDock, WorkspaceLayout};
+    rig.view.update(&mut rig.cx, |view, cx| {
+        let layout = WorkspaceLayout {
+            mixer: height,
+            mixer_dock: MixerDock::Right,
+            ..Default::default()
+        };
+        view.apply_layout(layout, cx);
+    });
+    frames(&mut rig.cx, 40);
+}
+
+#[test]
+fn the_device_heard_on_stays_whole_when_names_are_cut_in_french_and_in_the_rail() {
+    let mut document = with_microphone();
+    document.inputs[1].name = "A microphone whose name fills most of this line alone".into();
+    let (mut rig, _) = studio(document);
+    click(&mut rig, "mixer-monitor-1");
+    rig.cx
+        .update(|_, cx| choose(LanguageChoice::Fixed(Language::French), cx));
+    frames(&mut rig.cx, 4);
+    assert!(said(&rig).starts_with("Vous entendez A microphone"));
+    let mut at = |width: f32| {
+        rig.cx.simulate_resize(size(px(width), px(900.0)));
+        frames(&mut rig.cx, 30);
+        let place = rig.cx.debug_bounds("mixer-listen-where").expect("where");
+        // The narrowest mixer keeps the button that stops it.
+        let stop = rig.cx.debug_bounds("mixer-listen-stop").expect("stop");
+        assert!(place.right() <= stop.left(), "at {width}");
+        assert!(stop.size.width > px(40.0), "at {width}");
+        place.size.width
+    };
+    // In a sentence, then one above the other.
+    let whole = at(3000.0);
+    assert!(whole > px(60.0));
+    assert_eq!(at(1900.0), whole);
+    for width in [1700.0, 1440.0, 1100.0] {
+        assert!(at(width) > px(60.0), "at {width}");
+    }
+    at(1000.0);
+    rig.cx.simulate_resize(size(px(1440.0), px(900.0)));
+    dock_right(&mut rig, 300);
+    let line = rig.cx.debug_bounds("mixer-listen").expect("the line");
+    let now = rig.cx.debug_bounds("mixer-listen-where").expect("where");
+    assert!(now.left() >= line.left() && now.right() <= line.right());
+    assert!(now.bottom() <= line.bottom(), "{now:?} in {line:?}");
+    rig.cx
+        .update(|_, cx| choose(LanguageChoice::Fixed(Language::English), cx));
+}
+
+#[test]
+fn every_device_is_reached_from_the_line_in_the_rail_with_the_keyboard() {
+    let (mut rig, _) = studio(with_microphone());
+    dock_right(&mut rig, 300);
+    for button in ["mixer-listen", "mixer-add"] {
+        click(&mut rig, button);
+        frames(&mut rig.cx, 3);
+        press(&mut rig.cx, "end");
+        press(&mut rig.cx, "enter");
+        frames(&mut rig.cx, 3);
+        let open = |rig: &Rig| {
+            rig.view
+                .read_with(&rig.cx, |view, _| view.devices.is_some())
+        };
+        assert!(open(&rig), "{button}");
+        press(&mut rig.cx, "escape");
+        frames(&mut rig.cx, 3);
+        assert!(!open(&rig), "{button}");
+    }
 }
 
 #[test]

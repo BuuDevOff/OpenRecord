@@ -91,9 +91,8 @@ Press the line itself to choose where you listen (by default the
 **Default playback device**). Nothing plays there while you listen to
 nothing. A source that would feed back, such as Desktop Audio captured from
 the very device you listen on, is not played, and its button says why. A
-device output, such as a virtual cable, is not part of this: it goes on
-when you stop listening. Not heard by hand for this
-guide.
+device output, such as a virtual cable, is not part of this: it keeps
+playing when you stop listening. Not heard by hand for this guide.
 
 ## Effects
 
@@ -134,8 +133,9 @@ that brighten with the sound.
 - **With the keyboard.** Enter selects the first box, the arrows go from box
   to box, Enter starts a link, the arrows choose its target, Enter confirms
   and Escape gives up. Shift and the arrows move the view.
-- **The buttons at the top** add a box, find one by name, tidy up, show
-  everything and zoom. Ctrl+Z undoes any of it but the zoom.
+- **The buttons at the top** add a box, find one by name, tidy up (sources
+  on the left, tracks on the right), show everything and zoom. Ctrl+Z undoes
+  any of it but the zoom.
 
 The right click menu groups, arranges and aligns boxes, mutes or removes
 links, and puts a link's gain back to 0 dB. A small map shows when part of
@@ -180,7 +180,7 @@ Besides the routing, Settings > Audio sets:
 - **Default track**: the track a player selects first.
 - **Stream mix**: what streams carry (the Master mix by default), unless
   a channel has a mix of its own.
-- **Channels and VOD**: what each channel sends (the stream mix, a bus, a
+- **Channels and VOD**, on the same card: what each channel sends (the stream mix, a bus, a
   track, or **Its own mix** with a switch and a level per source), and the
   **VOD track** sent beside the live sound to Twitch.
 - **Sources**: the inputs, their device, their delay, the buffer size their

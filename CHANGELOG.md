@@ -80,7 +80,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   are. The arrows walk from box to box when one is selected; Shift with them moves
   the view.
 - Settings > Audio has no Devices card any more: each source shows its own device,
-  buffer and delay, and what you listen on is under **Listening**.
+  buffer and delay, what you listen on is under **Listening**, and the stream mix
+  and the channels share a card.
 - Recordings go in the `Record` folder of your recordings folder, clips in
   `Replay` and pictures in `Screenshot`. Files made before stay where they are
   and are still listed (ADR-0421).

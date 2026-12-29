@@ -49,6 +49,7 @@ pub(super) use self::panel::{MixerEvent, MixerPanel};
 use super::actions::MIXER;
 use super::hotkeys::shown_shortcut;
 use super::layout::panel_header;
+use super::workspace::model::arrange;
 use super::{ProductionEvent, ProductionView};
 use crate::components::{
     chevron, ghost_button, glass_panel, icon_button, pointer_tooltip, tab_stop, IconName,
@@ -56,7 +57,7 @@ use crate::components::{
 };
 use crate::locale::{self, text, Key};
 use crate::theme::Palette;
-use crate::tokens::{icon_size, px, radius, spacing};
+use crate::tokens::{design, icon_size, px, radius, spacing};
 use crate::views::settings::{AudioDevicesDialog, CloseDevices};
 
 /// Render the mixer dock.
@@ -97,13 +98,17 @@ pub(super) fn render(
     // The rail is too narrow for who is heard beside the rest: it has a
     // line of its own, or its headphones alone where the mixer is low.
     let own_line = beside && !collapsed && layout.mixer >= ROOM_FOR_LINE;
+    let docked = view.panels.docked(layout, view.right_rail_used());
+    let width = arrange(&docked, window_room(window), 0.0).stage_width;
     let room = match (beside, own_line) {
-        (false, _) => Room::Wide,
-        (true, true) => Room::Rail,
+        (false, _) => room_in(width),
+        (true, true) => Room::Short,
         (true, false) => Room::Icon,
     };
     view.listen_bar.update(cx, |bar, cx| bar.set_room(room, cx));
     let bar = view.listen_bar.clone();
+    let tabbed = DockTabs::patchbay_offered(cx);
+    let tight = !beside && width < TIGHT;
     let title = panel_header(said(Key::MixerTitle), palette);
     let header = if beside {
         title
@@ -114,11 +119,12 @@ pub(super) fn render(
             .flex_none()
             .items_center()
             .gap(px(spacing::S))
-            .child(div().flex_none().child(title))
+            // The tabs say what the panel is as well.
+            .children((!(tight && tabbed)).then(|| div().flex_none().child(title)))
     };
-    // With the tabs, the rail has no room for this one: the menus of who is
-    // heard and of adding a source both end with it.
-    let crowded = beside && DockTabs::patchbay_offered(cx);
+    // Without room for this one, the menus of who is heard and of adding a
+    // source both end with it.
+    let crowded = tight || (beside && tabbed);
     let devices = (!crowded).then(|| devices_button(palette, window, cx));
     let header = header
         .child(dock::tabs(view, palette, window, cx))
@@ -143,6 +149,25 @@ pub(super) fn render(
             .overflow_hidden()
             .child(dock::content(view, read, cx))
     }
+}
+
+/// Under this width the mixer says who is heard in the fewest words.
+const WORDY: f32 = 1120.0;
+/// Under this width its header keeps only what nothing else says.
+const TIGHT: f32 = 800.0;
+
+/// The room of the listening line in a mixer `width` wide, in design pixels.
+fn room_in(width: f32) -> Room {
+    if width < WORDY {
+        Room::Short
+    } else {
+        Room::Wide
+    }
+}
+
+/// The width of the window inside its margins, in design pixels.
+fn window_room(window: &Window) -> f32 {
+    design(window.viewport_size().width) - 2.0 * spacing::L
 }
 
 /// From this height on, a mixer in the rail has a line for who is heard.
@@ -207,6 +232,8 @@ pub(super) fn render_alone(
     cx: &mut Context<'_, ProductionView>,
 ) -> Div {
     let read = window.is_a11y_active();
+    let room = room_in(window_room(window));
+    view.listen_bar.update(cx, |bar, cx| bar.set_room(room, cx));
     glass_panel(palette)
         .overflow_hidden()
         .child(

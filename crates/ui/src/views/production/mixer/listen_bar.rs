@@ -21,14 +21,16 @@ use super::draw::{keep_focus, reachable};
 use super::panel::{MixerEvent, MixerPanel};
 use super::pick::{note_bounds, ButtonBounds, Did, Line, PickMenu};
 use super::rows::StripRow;
-use crate::components::{chevron, ghost_button, icon, pointer_tooltip, IconName};
+use crate::components::{chevron, ghost_button, icon, pointer_tooltip, IconName, GHOST_HEIGHT};
 use crate::locale::{self, fill, text, Key, Language};
 use crate::theme::{Appearance, Palette};
-use crate::tokens::{icon_size, px, spacing};
+use crate::tokens::{font_size, icon_size, line_height, px, spacing};
 use crate::views::settings::audio_choices::{missing, offer_name, InputEdit};
 
 /// Names said before the others are counted.
 const NAMES: usize = 2;
+/// The widest a device's name is said beside who is heard.
+const PLACE: f32 = 240.0;
 
 /// Who the user hears, in words.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -37,8 +39,13 @@ pub(super) struct Listening {
     pub(super) on: bool,
     /// Whether nothing can be heard: the device is not there.
     pub(super) trouble: bool,
-    /// The sentence shown.
+    /// The whole sentence, for the tooltip and the menu.
     pub(super) said: SharedString,
+    /// The sentence in two parts, who and where: the first is cut before
+    /// the second when room is short.
+    parts: [SharedString; 2],
+    /// The same in the fewest words, one above the other.
+    short: [SharedString; 2],
 }
 
 /// `names`, the first ones said and the others counted.
@@ -72,29 +79,47 @@ pub(super) fn listening(
     }
     let silent = listed(&|row| row.listened);
     if heard.is_empty() && silent.is_empty() {
+        let said = SharedString::from(text(Key::ListenOff, language));
         return Listening {
-            said: text(Key::ListenOff, language).into(),
+            parts: [said.clone(), SharedString::default()],
+            short: [said.clone(), SharedString::default()],
+            said,
             ..Listening::default()
         };
     }
     let (device, gone) = listening_devices(document, watch, language);
-    let said = if gone {
-        fill(Key::ListenGone, language, &[("device", &device)])
+    let whole = |said: String| {
+        let said = SharedString::from(said);
+        (said.clone(), [said, SharedString::default()])
+    };
+    let (said, parts, short) = if gone {
+        let (said, parts) = whole(fill(Key::ListenGone, language, &[("device", &device)]));
+        (
+            said,
+            parts,
+            [device, text(Key::ListenGoneShort, language).into()],
+        )
     } else if heard.is_empty() {
         let names = names_said(&silent, language);
-        fill(Key::ListenMuted, language, &[("names", &names)])
+        let (said, parts) = whole(fill(Key::ListenMuted, language, &[("names", &names)]));
+        (
+            said,
+            parts,
+            [names, text(Key::SimpleMuted, language).into()],
+        )
     } else {
         let names = names_said(&heard, language);
-        fill(
-            Key::ListenHeard,
-            language,
-            &[("names", &names), ("device", &device)],
-        )
+        let who = fill(Key::ListenWho, language, &[("names", &names)]);
+        let place = fill(Key::ListenWhere, language, &[("device", &device)]);
+        let said = format!("{who} {place}").into();
+        (said, [who.into(), place.into()], [names, device])
     };
     Listening {
         on: true,
         trouble: gone,
-        said: said.into(),
+        said,
+        parts,
+        short: short.map(SharedString::from),
     }
 }
 
@@ -127,8 +152,9 @@ pub(super) enum Room {
     /// Every word.
     #[default]
     Wide,
-    /// A line of its own in the rail: shorter buttons.
-    Rail,
+    /// Who and where one above the other, and shorter buttons: a mixer
+    /// that is narrow, or in the rail.
+    Short,
     /// Headphones alone, whose menu says who is heard and stops it.
     Icon,
 }
@@ -339,6 +365,53 @@ impl ListenBar {
         ))
     }
 
+    /// The words of the line, for the room there is.
+    fn words(&self, palette: &Palette) -> Option<Div> {
+        let shown = &self.shown;
+        let place = |words: &SharedString| {
+            div()
+                .debug_selector(|| "mixer-listen-where".to_owned())
+                .min_w(px(0.0))
+                .truncate()
+                .child(words.clone())
+        };
+        match self.room {
+            Room::Icon => None,
+            Room::Wide => {
+                let [who, device] = &shown.parts;
+                let who = div().min_w(px(0.0)).truncate().child(who.clone());
+                let line = div().flex().min_w(px(0.0)).gap(px(spacing::XS));
+                Some(if device.is_empty() {
+                    line.child(who)
+                } else {
+                    // Who is heard is cut before the device.
+                    line.child(who)
+                        .child(place(device).flex_none().max_w(px(PLACE)))
+                })
+            }
+            Room::Short => {
+                let [who, device] = &shown.short;
+                let color = if shown.trouble {
+                    palette.error_text
+                } else {
+                    palette.text_muted
+                };
+                let lines = div()
+                    .flex()
+                    .flex_col()
+                    .min_w(px(0.0))
+                    .text_size(px(font_size::CAPTION))
+                    .line_height(px(line_height::CAPTION))
+                    .child(div().truncate().child(who.clone()));
+                Some(if device.is_empty() {
+                    lines
+                } else {
+                    lines.child(place(device).text_color(color))
+                })
+            }
+        }
+    }
+
     /// Who is heard, a button that opens where.
     fn state(
         &self,
@@ -366,6 +439,8 @@ impl ListenBar {
             .flex_shrink(1.0)
             .min_w(px(0.0))
             .justify_start()
+            // Two lines of words, one above the other.
+            .when(self.room == Room::Short, |button| button.h_auto().min_h(px(GHOST_HEIGHT)))
             .when(shown.on, |button| button.text_color(palette.text))
             .on_click(cx.listener(|bar, _: &ClickEvent, _, cx| bar.toggle(Menu::Devices, cx)))
             .on_key_down(cx.listener(|bar, event: &KeyDownEvent, _, cx| {
@@ -376,10 +451,9 @@ impl ListenBar {
             }))
             .child(note_bounds(&self.state_button))
             .child(icon(name, icon_size::MD, color))
-            .when(self.room != Room::Icon, |button| {
-                button
-                    .child(div().min_w(px(0.0)).truncate().child(shown.said.clone()))
-                    .child(chevron(true, icon_size::SM, palette.text_muted))
+            .children(self.words(palette))
+            .when(self.room == Room::Wide, |button| {
+                button.child(chevron(true, icon_size::SM, palette.text_muted))
             });
         let button = reachable(
             keep_focus(button),

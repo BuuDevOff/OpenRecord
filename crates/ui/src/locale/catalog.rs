@@ -3120,7 +3120,9 @@ keys! {
     /// The line that says who is heard, when nobody is.
     ListenOff = "audio.listen.off",
     /// Who is heard and where: `{names}` on `{device}`.
-    ListenHeard = "audio.listen.heard",
+    ListenWho = "audio.listen.who",
+    ListenWhere = "audio.listen.where",
+    ListenGoneShort = "audio.listen.gone_short",
     /// What is listened to is muted on its strip.
     ListenMuted = "audio.listen.muted",
     /// The listening device is unplugged.
