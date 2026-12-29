@@ -52,6 +52,9 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   frame. The recording, the stream and the virtual camera still get every frame.
 - Fades, filters, previews and NVENC give graphics memory back once they no
   longer need it.
+- Less processor time and memory while audio tracks are silent, the microphone is
+  mono, or panels and windows are covered or not in focus.
+- Background shortcuts act at once instead of at the next look of a timer.
 - Pictures of a video file reuse their memory. Converting one of 1080p takes 3.2 ms
   instead of 4.5 ms (Ryzen 7 7800X3D, one short run).
 - Recordings go in the `Record` folder of your recordings folder, clips in
