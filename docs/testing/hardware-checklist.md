@@ -29,5 +29,7 @@ These cards encode AV1 (ADR-0360).
 - [ ] The encoder alone:
   `cargo test -p openrecord-nvenc --test nvenc_live av1 -- --nocapture`
 - [ ] One recording in the app with AV1 chosen in Settings > Recording,
-  played back.
+  played back. Recorded once (2026-12-29, a performance report of
+  0.9.0-alpha.4): 295 s at 1080p60 on an RTX 4090, 18,189 pictures, none skipped
+  by the encoder. Left: someone plays such a file.
 - [ ] One stream in AV1 to a server that takes it.

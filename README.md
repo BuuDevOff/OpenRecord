@@ -99,7 +99,7 @@ it has been checked.
 | ORPlugin | Available for video, text and audio sources | Automated tests |
 | Virtual camera | Available | Windows Camera app, Discord |
 | Recovery of interrupted recordings | Available | Automated tests |
-| AV1 on GeForce RTX 40 and later | Available | Never run on such a card |
+| AV1 on GeForce RTX 40 and later | Available | One recording of 5 minutes on an RTX 4090; its playback was not checked |
 | Arranging sources separately on the Mobile canvas | In development | |
 | Plugins for audio effects and destinations | In development | |
 | Public plugin registry | In development | |

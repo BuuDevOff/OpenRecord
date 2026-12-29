@@ -120,6 +120,22 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
   missing from an input; the report keeps the rate a recording began with when
   a stream joins it, and told a bit rate that its own total contradicts.
 
+### 2026-12-29 — First AV1 recording on an RTX 40, told by a report
+
+- **Reports read:** two new sessions of 0.9.0-alpha.4. An RTX 4090 with an
+  i9-14900KF recorded a screen in AV1 with NVENC at 1080p60 for 295 s: 18,189
+  pictures, encode time 3 ms (p50) and 10 ms (p99), 0.49 % of the processor, 451
+  MiB of private memory, 210 MiB of video memory. The owner's RTX 3090 Ti
+  recorded 45 s in H.264: 3 pictures repeated of 2,712.
+- **Not known:** whether the AV1 file plays. The box of the hardware checklist
+  stays open.
+- **Found:** 1,217 pictures repeated of 18,189 on that RTX 4090, the fault
+  ADR-0418 repairs and alpha 4 has. The rate and bit rate are missing from its
+  report because a recording on a pipeline of its own tells them at its end only.
+- **Found:** on the HD 630, scenes with a video file cost about 950 to 1,500 page
+  faults a picture, against 5 to 50 for a screen recorded on an NVIDIA card: each
+  picture of the file is converted into new memory. To repair with 13.3.
+
 ### 2026-12-28 — Pictures composed a little late are kept (ADR-0418)
 
 - **Reports read:** 21 performance sessions of 0.8.3-alpha.3 and
