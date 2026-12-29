@@ -7,6 +7,12 @@
 //! half a frame apart sum to exactly 1, so with every gain at 1 the
 //! output is the input delayed by one frame (the latency).
 //!
+//! Channels whose samples have been the same bits since the last `prepare`
+//! or `reset`, as a mono microphone's two are, are analysed once: the
+//! others take the first one's output and, from the first frame where a
+//! sample differs, its state. A frame of zeros only is not transformed.
+//! Both give the samples of the full work, bit for bit.
+//!
 //! Per frequency bin and channel:
 //!
 //! 1. the power, averaged with its two neighbours (weights ¼ ½ ¼), is
@@ -139,6 +145,12 @@ pub struct Denoise {
     /// Power of every bin of the frame being analysed.
     spectrum: Vec<f64>,
     channels: Vec<ChannelState>,
+    /// Whether every channel has had the same input as the first since the
+    /// last `prepare` or `reset`: only the first one's state is then kept
+    /// up, but for the input.
+    alike: bool,
+    /// Whether a sample taken since the last frame differs between them.
+    differs: bool,
     /// Samples taken since the last frame.
     fill: usize,
     /// Whether the older half of the frame holds input, not the zeros
@@ -167,6 +179,8 @@ impl Denoise {
             im: Vec::new(),
             spectrum: Vec::new(),
             channels: Vec::new(),
+            alike: true,
+            differs: false,
             fill: 0,
             primed: false,
             power_coeff: 0.0,
@@ -216,14 +230,37 @@ impl Denoise {
             state.gain.fill(1.0);
             state.learned = false;
         }
+        self.alike = true;
+        self.differs = false;
         self.fill = 0;
         self.primed = false;
         self.floor_gain.snap();
     }
 
+    /// The channels are analysed apart from now on, each from the state
+    /// they shared. Real time: copies between buffers of one size.
+    fn part(&mut self) {
+        if !std::mem::replace(&mut self.alike, false) {
+            return;
+        }
+        let Some((first, others)) = self.channels.split_first_mut() else {
+            return;
+        };
+        for other in others {
+            other.output.copy_from_slice(&first.output);
+            other.power.copy_from_slice(&first.power);
+            other.floor.copy_from_slice(&first.floor);
+            other.gain.copy_from_slice(&first.gain);
+            other.learned = first.learned;
+        }
+    }
+
     /// Analyse the last frame of every channel and add its resynthesis
     /// to the output.
     fn run_frame(&mut self, channels: usize) {
+        if std::mem::take(&mut self.differs) {
+            self.part();
+        }
         let Some(fft) = &self.fft else {
             return;
         };
@@ -231,7 +268,16 @@ impl Denoise {
         let hop = self.hop;
         let bins = frame / 2 + 1;
         let floor_gain = self.floor_gain.advance(hop as u32);
-        for state in self.channels.iter_mut().take(channels) {
+        let analysed = if self.alike { 1 } else { channels };
+        for state in self.channels.iter_mut().take(analysed) {
+            if state.input.iter().all(|&x| x == 0.0) {
+                // Its transform is zeros and it is digital silence, below:
+                // nothing to learn, and nothing to add to the output.
+                state.output.copy_within(hop.., 0);
+                state.output[frame - hop..].fill(0.0);
+                state.input.copy_within(hop.., 0);
+                continue;
+            }
             // Energy of each sixteenth of the frame: the first eight
             // are the older half, the last eight the newer.
             let segment = (frame / SEGMENTS).max(1);
@@ -312,6 +358,9 @@ impl Denoise {
             }
             state.input.copy_within(hop.., 0);
         }
+        for state in self.channels.iter_mut().take(channels).skip(analysed) {
+            state.input.copy_within(hop.., 0);
+        }
         self.primed = true;
     }
 }
@@ -362,12 +411,21 @@ impl Effect for Denoise {
             return;
         }
         let channels = self.channels.len().min(block.channels());
+        if channels < self.channels.len() {
+            // The channels left out do not go on with the first.
+            self.part();
+        }
         let start = self.frame - self.hop;
         for n in 0..block.frames() {
+            let first = if channels > 0 { block.get(0, n) } else { 0.0 };
             for c in 0..channels {
-                let state = &mut self.channels[c];
-                state.input[start + self.fill] = f64::from(block.get(c, n));
-                block.set(c, n, state.output[self.fill] as f32);
+                let sample = block.get(c, n);
+                self.differs |= sample.to_bits() != first.to_bits();
+                self.channels[c].input[start + self.fill] = f64::from(sample);
+                // The output of this hop comes from the last frame, which
+                // the channels shared while they were alike.
+                let from = if self.alike { 0 } else { c };
+                block.set(c, n, self.channels[from].output[self.fill] as f32);
             }
             self.fill += 1;
             if self.fill == self.hop {
@@ -394,6 +452,93 @@ mod tests {
             assert_eq!(denoise.frame_len(), frame);
             assert_eq!(denoise.latency(), frame);
         }
+    }
+
+    /// Noise that comes and goes, with stretches of zeros, some off the
+    /// frame grid.
+    fn sound(seed: u32, frames: usize) -> Vec<f32> {
+        let mut state = seed;
+        (0..frames)
+            .map(|n| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                let noise = (f64::from(state >> 8) / f64::from(1_u32 << 24) - 0.5) as f32;
+                match n % 9_000 {
+                    0..1_100 => 0.0,
+                    6_000..7_500 => -0.0,
+                    4_000..5_000 => noise,
+                    _ => noise * 0.01,
+                }
+            })
+            .collect()
+    }
+
+    /// The bits `denoise` gives for planar `channels`, 480 frames at once,
+    /// its parameters changed and its state reset on the way.
+    fn run(denoise: &mut Denoise, channels: &[Vec<f32>]) -> Vec<Vec<u32>> {
+        denoise.prepare(ProcessSpec {
+            sample_rate: 48_000,
+            channels: channels.len(),
+            max_frames: 480,
+        });
+        let mut out = vec![Vec::new(); channels.len()];
+        for block in 0..channels[0].len() / 480 {
+            let mut data: Vec<f32> = channels
+                .iter()
+                .flat_map(|channel| channel[block * 480..][..480].to_vec())
+                .collect();
+            if block == 30 {
+                denoise.set_params(DenoiseParams {
+                    reduction_db: 35.0,
+                    sensitivity_db: 9.0,
+                });
+            }
+            if block == 70 {
+                denoise.reset();
+            }
+            denoise.process(&mut AudioBlockMut::new(&mut data, channels.len()).unwrap());
+            for (out, data) in out.iter_mut().zip(data.chunks(480)) {
+                out.extend(data.iter().map(|sample| sample.to_bits()));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn channels_analysed_once_give_the_bits_of_channels_analysed_apart() {
+        let left = sound(0x2545_F491, 60_000);
+        // The same all along; another from the start; the same until one
+        // sample in the middle of a hop, before and after the reset; the
+        // same but for the sign of a zero.
+        let mut late = left.clone();
+        late[20_133..].copy_from_slice(&sound(7, 60_000)[20_133..]);
+        let mut twice = late.clone();
+        twice[33_600..].copy_from_slice(&left[33_600..]);
+        twice[41_007] += 0.25;
+        let mut sign = left.clone();
+        sign[9_050] = -0.0;
+        assert_eq!(left[9_050].to_bits(), 0);
+        for right in [left.clone(), sound(99, 60_000), late, twice, sign] {
+            let new = || Denoise::new(DenoiseParams::default());
+            let both = run(&mut new(), &[left.clone(), right.clone()]);
+            assert_eq!(both[0], run(&mut new(), std::slice::from_ref(&left))[0]);
+            assert_eq!(both[1], run(&mut new(), &[right])[0]);
+        }
+    }
+
+    #[test]
+    fn channels_part_when_a_sample_differs_and_join_again_at_a_reset() {
+        let mut denoise = Denoise::new(DenoiseParams::default());
+        let left = sound(3, 480 * 60);
+        run(&mut denoise, &[left.clone(), left.clone()]);
+        assert!(denoise.alike);
+        let mut right = left.clone();
+        right[10_000] += 0.1;
+        run(&mut denoise, &[left, right]);
+        assert!(!denoise.alike);
+        denoise.reset();
+        assert!(denoise.alike);
     }
 
     #[test]

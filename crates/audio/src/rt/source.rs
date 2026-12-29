@@ -183,7 +183,8 @@ pub struct SourceRuntime {
     pending: MarkQueue,
     map: ChannelMap,
     resampler: Resampler,
-    /// Planar mix-layout input of the resampler.
+    /// Planar input of the resampler: the mix layout, or one channel for a
+    /// mono device, whose two mix channels are the same samples.
     staging: Vec<Vec<f32>>,
     /// Interleaved device samples popped from the ring.
     scratch: Vec<f32>,
@@ -244,9 +245,10 @@ impl SourceRuntime {
                 format.sample_rate, format.channels
             ));
         }
+        let width = if in_channels == 1 { 1 } else { MIX_CHANNELS };
         let resampler = Resampler::new(
             format.sample_rate,
-            MIX_CHANNELS,
+            width,
             config.resampler,
             config.always_resample || config.drift_correction,
         )?;
@@ -280,7 +282,7 @@ impl SourceRuntime {
             pending: MarkQueue::new(mark_capacity),
             map: ChannelMap::new(in_channels, format.channel_mask, MIX_CHANNELS),
             resampler,
-            staging: vec![vec![0.0; max_input]; MIX_CHANNELS],
+            staging: vec![vec![0.0; max_input]; width],
             scratch: vec![0.0; max_input * in_channels],
             output: vec![vec![0.0; BLOCK_FRAMES]; MIX_CHANNELS],
             state: State::Waiting,
@@ -402,6 +404,13 @@ impl SourceRuntime {
             self.unanchor(Resume::Counted);
             self.silence(false);
             return Rendered::Silence;
+        }
+        if self.staging.len() == 1 {
+            if let Some((first, others)) = self.output.split_first_mut() {
+                for other in others {
+                    other.copy_from_slice(first);
+                }
+            }
         }
         self.apply_gain();
         Rendered::Audio
@@ -806,6 +815,93 @@ mod tests {
         );
         assert_eq!(rig.runtime.render(block + 480), Rendered::Audio);
         assert_eq!(rig.runtime.output()[0][0], 1580.0);
+    }
+
+    /// Blocks of a device with `channels` channels that all carry `sound`,
+    /// as bits; with `drift_correction`, resampled while the read rate is
+    /// steered.
+    fn source_bits(
+        rate: u32,
+        channels: u16,
+        drift_correction: bool,
+        sound: &[f32],
+    ) -> Vec<[Vec<u32>; 2]> {
+        let (mut runtime, mut sink) = SourceRuntime::new(
+            SourceKey(1),
+            StreamMode::Capture,
+            &format(rate, channels),
+            &AudioEngineConfig {
+                drift_correction,
+                ..AudioEngineConfig::default()
+            },
+            0.7,
+            Arc::default(),
+            Arc::default(),
+        )
+        .unwrap();
+        let packet = rate / 100;
+        let mut blocks = Vec::new();
+        for (index, samples) in (0_u32..).zip(sound.chunks_exact(packet as usize)) {
+            let interleaved: Vec<f32> = samples
+                .iter()
+                .flat_map(|sample| vec![*sample; usize::from(channels)])
+                .collect();
+            sink.on_packet(InputPacket {
+                samples: &interleaved,
+                channels,
+                frames: packet,
+                device_position: u64::from(index * packet),
+                // A device 200 ppm fast, so the controller steers.
+                capture_time_ns: 1_000_000_000 + i64::from(index) * 9_998_000,
+                flags: PacketFlags::NONE,
+            });
+            let block = ns_to_samples_floor(1_000_000_000) + i64::from(index) * 480 - 4_800;
+            if index >= 10 {
+                runtime.set_gain(if index % 7 == 0 { 0.5 } else { 0.9 });
+                assert_eq!(runtime.render(block), Rendered::Audio, "block {index}");
+            }
+            let bits = |channel: usize| {
+                let output: &Vec<f32> = &runtime.output()[channel];
+                output.iter().map(|sample| sample.to_bits()).collect()
+            };
+            blocks.push([bits(0), bits(1)]);
+        }
+        blocks
+    }
+
+    #[test]
+    fn a_mono_device_gives_the_bits_of_a_stereo_one_with_twice_its_sound() {
+        for (rate, drift_correction) in [
+            (48_000, true),
+            (48_000, false),
+            (44_100, true),
+            (16_000, true),
+        ] {
+            let mut state = 0x1234_5678_u32;
+            let sound: Vec<f32> = (0..rate * 2)
+                .map(|index| {
+                    state ^= state << 13;
+                    state ^= state >> 17;
+                    state ^= state << 5;
+                    #[allow(clippy::cast_precision_loss)]
+                    let noise = (state >> 8) as f32 / (1_u32 << 24) as f32 - 0.5;
+                    // A stretch of zeros of both signs in the middle.
+                    match index {
+                        20_000..24_000 => -0.0,
+                        24_000..28_000 => 0.0,
+                        _ => noise,
+                    }
+                })
+                .collect();
+            let mono = source_bits(rate, 1, drift_correction, &sound);
+            assert_eq!(
+                mono,
+                source_bits(rate, 2, drift_correction, &sound),
+                "{rate} Hz"
+            );
+            assert!(mono.iter().all(|[left, right]| left == right));
+            assert!(mono[50][0].iter().any(|bits| *bits != 0));
+        }
     }
 
     #[test]
