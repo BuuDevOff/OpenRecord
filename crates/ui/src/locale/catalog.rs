@@ -4986,12 +4986,12 @@ keys! {
     DelayQuickRefused = "production.delay.refused",
     /// The last delay shortcut with no delay used yet.
     DelayQuickNoDelay = "production.delay.no_delay",
-    /// Channels at 0 beside delayed ones, in the quick control's menu;
+    /// Channels at 0 beside delayed ones, in the panel of the quick control;
     /// `{count}`.
     DelayQuickLiveChannels = "production.delay.live_channels",
     /// Emergency protection holds everything back.
     DelayQuickHeldBack = "production.delay.held_back",
-    /// Public channels below the minimum, in the quick control's menu;
+    /// Public channels below the minimum, in the panel of the quick control;
     /// `{count}` (ADR-0282).
     DelayQuickBelowMinimum = "production.delay.below_minimum",
     /// Channels suspended rather than sent anything early; `{count}`.

@@ -371,6 +371,60 @@ fn the_field_sends_on_enter_and_puts_back_what_it_did_not_send() {
     assert_eq!(rig.delay.asked().len(), 1);
 }
 
+/// A press beside the slider is not its release: what was typed waits for
+/// Enter, or goes.
+#[test]
+fn a_press_on_a_tick_sends_nothing() {
+    let mut rig = open_over(Fake::new(1, false, false).at(30));
+    rig.type_over("45");
+    let slider = rig.bounds("delay-slider");
+    rig.click(point(slider.center().x, slider.bottom() + px(8.0)));
+    assert!(rig.is_open());
+    assert_eq!(rig.delay.asked(), []);
+}
+
+/// While all the channels stream delayed, the line says where the delay is.
+#[test]
+fn the_panel_says_where_the_delay_of_a_running_stream_is() {
+    let said = |language, output, current: u64, holding| {
+        let delay = Fake::new(2, false, false).at(60);
+        {
+            let mut readout = delay.readout.lock().unwrap();
+            readout.state.output = output;
+            readout.state.protection = ProtectionState::Active;
+            readout.current = Duration::from_secs(current);
+            *delay.holding.lock().unwrap() = holding;
+            for one in &mut delay.delays.lock().unwrap().channels {
+                one.in_stream = true;
+                one.output = output;
+                one.current = Duration::from_secs(current);
+            }
+        }
+        rig(delay, 1440.0, 800.0, language).said()
+    };
+    let mut all = Vec::new();
+    for language in Language::ALL {
+        for (output, current, holding) in [
+            (OutputState::Delayed, 60, false),
+            (OutputState::IncreasingDelay, 12, false),
+            (OutputState::Delayed, 60, true),
+        ] {
+            all.push(said(language, output, current, holding));
+        }
+    }
+    assert_eq!(
+        all,
+        [
+            "Protected, 1 min. Current delay 1 min, target 1 min.",
+            "Building. Current delay 12 s, target 1 min.",
+            "Emergency: held back. Current delay 1 min, target 1 min.",
+            "Protégé, 1\u{a0}min. Délai actuel 1\u{a0}min, cible 1\u{a0}min.",
+            "Mise en place. Délai actuel 12\u{a0}s, cible 1\u{a0}min.",
+            "Urgence\u{a0}: tout est retenu. Délai actuel 1\u{a0}min, cible 1\u{a0}min.",
+        ]
+    );
+}
+
 #[test]
 fn the_arrows_choose_a_delay_and_enter_sends_it_once() {
     let mut rig = open_over(Fake::new(1, false, false));

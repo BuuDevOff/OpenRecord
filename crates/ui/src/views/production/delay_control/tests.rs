@@ -549,7 +549,7 @@ fn a_click_opens_the_panel_and_one_on_a_common_delay_applies_it() {
     let last = gpui::point(row.right() - px(20.0), row.center().y);
     cx.simulate_click(last, gpui::Modifiers::none());
     frames(&mut cx, 2);
-    assert_eq!(delay.sent().len(), 1);
+    assert_eq!(delay.sent(), [(DelayCommand::Target(seconds(300)), false)]);
     assert!(control(&view, &mut cx).read_with(&cx, |control, _| control.is_open()));
 }
 

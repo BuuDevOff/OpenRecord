@@ -351,6 +351,21 @@ impl QuickDelay {
             look.palette,
             &on_change,
         );
+        // A press on the ticks is no press on the slider.
+        let held = div()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|control, _: &MouseDownEvent, _, _| control.panel.sliding = true),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|control, _: &MouseUpEvent, _, cx| control.release(cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|control, _: &MouseUpEvent, _, cx| control.release(cx)),
+            )
+            .child(slider);
         let mut ticks = div()
             .relative()
             .h(px(line_height::CAPTION))
@@ -378,19 +393,7 @@ impl QuickDelay {
             .flex()
             .flex_col()
             .capture_key_down(Self::choosing(false, cx))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|control, _: &MouseDownEvent, _, _| control.panel.sliding = true),
-            )
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|control, _: &MouseUpEvent, _, cx| control.release(cx)),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|control, _: &MouseUpEvent, _, cx| control.release(cx)),
-            )
-            .child(slider)
+            .child(held)
             .child(ticks)
             .children(ringed.then(|| in_view(&self.panel.scroll)))
     }
