@@ -226,7 +226,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::ListenMore, "{names} et {count} de plus"),
     (Key::ListenDevices, "{device} et {count} de plus"),
     (Key::ListenStop, "Couper l’écoute"),
-    (Key::ListenStopShort, "Couper"),
+    (Key::ListenStopShort, "Arrêter"),
     (Key::ListenStopName, "Couper toute l’écoute"),
     (Key::ListenMenu, "Écouter sur"),
     (Key::ListenMenuName, "{state}. Choisir où vous écoutez"),
