@@ -8,12 +8,57 @@
 //! full range. The arithmetic is integer, 16 fractional bits, rounded to
 //! the nearest value and clamped.
 
+use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::sync::Arc;
 
-/// `bytes` bytes of white, opaque BGRA, to be written over in the memory
-/// the picture then keeps: a picture made apart would be copied there.
+/// Pictures of the reading thread whose memory is used again: the one shown,
+/// the one waiting and the one being written. New memory for each picture
+/// had the system clear 8 MB for every picture of a 1080p file.
+const KEPT: usize = 3;
+
+thread_local! {
+    static PICTURES: RefCell<VecDeque<Arc<[u8]>>> = const { RefCell::new(VecDeque::new()) };
+}
+
+/// `bytes` bytes of opaque BGRA to be written over, in the memory the
+/// picture then keeps. They are white, or an earlier picture that
+/// [`keep`] was given and that nobody shows any more.
 pub(crate) fn opaque(bytes: usize) -> Arc<[u8]> {
-    std::iter::repeat_n(u8::MAX, bytes).collect()
+    PICTURES
+        .with_borrow_mut(|pictures| {
+            let free = pictures
+                .iter_mut()
+                .position(|picture| picture.len() == bytes && Arc::get_mut(picture).is_some())?;
+            pictures.remove(free)
+        })
+        .unwrap_or_else(|| std::iter::repeat_n(u8::MAX, bytes).collect())
+}
+
+/// `picture`, whose memory is used again on this thread once nobody shows
+/// it.
+pub(crate) fn keep(picture: Arc<[u8]>) -> Arc<[u8]> {
+    PICTURES.with_borrow_mut(|pictures| {
+        if pictures.len() >= KEPT {
+            pictures.pop_front();
+        }
+        pictures.push_back(Arc::clone(&picture));
+    });
+    picture
+}
+
+/// Lets go of the pictures of this thread, once its file is closed.
+#[derive(Debug)]
+pub(crate) struct LetGo;
+
+impl Drop for LetGo {
+    fn drop(&mut self) {
+        let _ = PICTURES.try_with(|pictures| {
+            if let Ok(mut pictures) = pictures.try_borrow_mut() {
+                pictures.clear();
+            }
+        });
+    }
 }
 
 /// Which coefficients turn Y'CbCr into R'G'B'.
@@ -202,12 +247,33 @@ pub(crate) fn nv12_to_bgra(
         }
         coefficients.row(pixels, luma, &tint);
     }
-    Some(pixels)
+    Some(keep(pixels))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_is_written_over_only_once_nobody_shows_it() {
+        let _end = LetGo;
+        let shown = keep(opaque(8));
+        let at = shown.as_ptr();
+        let next = keep(opaque(8));
+        assert_ne!(next.as_ptr(), at);
+        drop(shown);
+        assert_eq!(opaque(8).as_ptr(), at, "its memory is used again");
+        assert_eq!(opaque(4)[..], [u8::MAX; 4], "another size is new");
+    }
+
+    #[test]
+    fn a_closed_file_keeps_no_picture() {
+        let end = LetGo;
+        let picture = keep(opaque(8));
+        assert_eq!(Arc::strong_count(&picture), 2);
+        drop(end);
+        assert_eq!(Arc::strong_count(&picture), 1);
+    }
 
     /// One pixel's BGRA from one Y'CbCr triple.
     fn one(y: u8, cb: u8, cr: u8, matrix: YuvMatrix, full_range: bool) -> [u8; 4] {
@@ -255,16 +321,22 @@ mod tests {
             width: 1920,
             height: 1080,
         };
-        let begun = std::time::Instant::now();
-        for _ in 0..200 {
-            std::hint::black_box(nv12_to_bgra(
-                std::hint::black_box(&picture),
-                area,
-                YuvMatrix::Bt709,
-                false,
-            ));
+        for (memory, kept) in [("new", false), ("kept", true)] {
+            let _end = LetGo;
+            let begun = std::time::Instant::now();
+            for _ in 0..200 {
+                std::hint::black_box(nv12_to_bgra(
+                    std::hint::black_box(&picture),
+                    area,
+                    YuvMatrix::Bt709,
+                    false,
+                ));
+                if !kept {
+                    drop(LetGo);
+                }
+            }
+            println!("{memory} memory: {:?} a picture", begun.elapsed() / 200);
         }
-        println!("{:?} a picture", begun.elapsed() / 200);
     }
 
     #[test]

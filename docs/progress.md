@@ -134,7 +134,10 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
   report because a recording on a pipeline of its own tells them at its end only.
 - **Found:** on the HD 630, scenes with a video file cost about 950 to 1,500 page
   faults a picture, against 5 to 50 for a screen recorded on an NVIDIA card: each
-  picture of the file is converted into new memory. To repair with 13.3.
+  picture of the file is converted into new memory. Repaired: that memory
+  is used again while the file is open. The timing test of `yuv.rs`, twice on the
+  7800X3D with the computer in use: 4.54 and 4.55 ms a 1080p picture with new
+  memory, 3.16 and 3.22 ms with kept memory. Not measured on the HD 630.
 
 ### 2026-12-28 — Pictures composed a little late are kept (ADR-0418)
 

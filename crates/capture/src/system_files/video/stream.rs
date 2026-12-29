@@ -10,6 +10,7 @@ use tracing::{debug, warn};
 
 use super::super::media::{Colour, Container, Trouble};
 use super::super::refusals;
+use super::yuv::LetGo;
 use super::{colour, Painter, Picture, PictureDecoder};
 
 /// Shown when pictures stop.
@@ -59,6 +60,8 @@ pub(crate) struct Stream<P> {
     /// A picture read ahead of its turn.
     ahead: Option<Picture>,
     seek_to: Option<i64>,
+    /// The memory of its pictures, used again while it is open.
+    _pictures: LetGo,
 }
 
 /// The sentence for a container that does not open.
@@ -222,6 +225,7 @@ impl<P: Pictures> Stream<P> {
             base: 0,
             ahead: Some(first),
             seek_to: None,
+            _pictures: LetGo,
         }
     }
 

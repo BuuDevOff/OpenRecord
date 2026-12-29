@@ -117,7 +117,7 @@ fn opaque(
     for row in Arc::get_mut(&mut pixels)?.chunks_exact_mut(row.max(1)) {
         fill(row.as_chunks_mut::<4>().0)?;
     }
-    Some(pixels)
+    Some(super::yuv::keep(pixels))
 }
 
 fn from_nv12(

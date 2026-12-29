@@ -70,7 +70,7 @@ pub(crate) mod yuv;
 
 use self::edits::Shifts;
 use self::on_the_card::Card;
-use self::yuv::{nv12_to_bgra, opaque, Area, Nv12, YuvMatrix};
+use self::yuv::{keep, nv12_to_bgra, opaque, Area, LetGo, Nv12, YuvMatrix};
 
 /// Media Foundation's time unit, in nanoseconds.
 const UNIT_NS: u64 = 100;
@@ -207,6 +207,8 @@ struct MfVideoStream {
     given: Option<u64>,
     /// The graphics card that decodes, and the room its pictures fit.
     card: Option<(Card, (u32, u32))>,
+    /// The memory of its pictures, used again while it is open.
+    _pictures: LetGo,
     // Dropped after the reader, which needs Media Foundation running.
     _runtime: MfRuntime,
 }
@@ -366,6 +368,7 @@ pub(crate) fn open_address(
         ahead: None,
         given: None,
         card: None,
+        _pictures: LetGo,
         _runtime: runtime,
     }))
 }
@@ -388,6 +391,7 @@ impl MfVideoStream {
             ahead: None,
             given: None,
             card: card.map(|card| (card, (0, 0))),
+            _pictures: LetGo,
             _runtime: runtime,
         })
     }
@@ -866,7 +870,7 @@ pub(crate) fn convert(bytes: &[u8], geometry: &Geometry) -> Option<Arc<[u8]>> {
                     *pixel = (u32::from_le_bytes(*from) | 0xFF00_0000).to_le_bytes();
                 }
             }
-            Some(pixels)
+            Some(keep(pixels))
         }
     }
 }
