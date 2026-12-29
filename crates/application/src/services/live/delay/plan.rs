@@ -15,15 +15,18 @@
 //! - **The relay.** It forwards to every enabled channel, so it is public
 //!   and plays the longest delay any destination could ask
 //!   ([`DelayPlanPreferences::longest`]).
+//! - **One channel at a time.** The first delay set on one channel gives
+//!   every channel its own ([`with_own_delay`], ADR-0420), so that none
+//!   plays less than before.
 //!
 //! Pure: no clock, no I/O.
 
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::stream::delay::StreamDelay;
 
-use crate::ports::preferences::{DelayPlanPreferences, DelayPreferences};
+use crate::ports::preferences::{DelayPlanPreferences, DelayPreferences, DestinationDelaySetting};
 use crate::services::delay_multistream::{
-    DelayMode, DelayPlan, DestinationDelay, Exposure, ResolvedPlan,
+    DelayMode, DelayPlan, DestinationDelay, Exposure, ResolvedDelay, ResolvedPlan,
 };
 
 /// One destination a stream starts.
@@ -75,6 +78,92 @@ pub fn resolve(
             .collect(),
     }
     .resolve()
+}
+
+/// One channel the user has, whether Go Live starts it or not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Channel {
+    /// The channel, as a stream starts it.
+    pub streamed: StreamedDestination,
+    /// It is on: Go Live starts it.
+    pub enabled: bool,
+}
+
+/// What each of `channels` plays in the next stream, in their order: one
+/// that is off as if it were turned on beside those that are.
+#[must_use]
+pub fn next_stream(
+    settings: &DelayPreferences,
+    plan: &DelayPlanPreferences,
+    channels: &[Channel],
+) -> Vec<ResolvedDelay> {
+    channels
+        .iter()
+        .filter_map(|channel| {
+            let started: Vec<StreamedDestination> = channels
+                .iter()
+                .filter(|other| other.enabled || other.streamed == channel.streamed)
+                .map(|other| other.streamed)
+                .collect();
+            resolve(settings, plan, &started)
+                .of(channel.streamed.destination)
+                .copied()
+        })
+        .collect()
+}
+
+/// `plan` with `delay` as the delay of `destination`, each of `channels`
+/// having its own (ADR-0420). When they shared one, each starts from the
+/// delay it is asked now; one raised only to stay in step with the others
+/// keeps the delay it plays. What is kept beside a delay stays. `None` when
+/// a plan cannot keep that many channels.
+#[must_use]
+pub fn with_own_delay(
+    settings: &DelayPreferences,
+    plan: &DelayPlanPreferences,
+    channels: &[Channel],
+    destination: DestinationId,
+    delay: StreamDelay,
+) -> Option<DelayPlanPreferences> {
+    let mut next = plan.clone();
+    if !plan.per_destination {
+        next.per_destination = true;
+        next.destinations.retain(|setting| {
+            channels
+                .iter()
+                .any(|channel| channel.streamed.destination == setting.destination)
+        });
+        let now = next_stream(settings, plan, channels);
+        for played in &now {
+            keep(&mut next, played.destination, played.asked)?;
+        }
+        let then = next_stream(settings, &next, channels);
+        for (now, then) in now.iter().zip(then) {
+            if then.target < now.target {
+                keep(&mut next, now.destination, now.target)?;
+            }
+        }
+    }
+    keep(&mut next, destination, delay)?;
+    Some(next)
+}
+
+/// Keep `delay` as the delay of `destination` in `plan`; `None` when it is
+/// full. No delay is what a channel without a setting has.
+fn keep(
+    plan: &mut DelayPlanPreferences,
+    destination: DestinationId,
+    delay: StreamDelay,
+) -> Option<()> {
+    let kept = plan.setting(destination).copied();
+    if kept.is_none() && delay.is_off() {
+        return Some(());
+    }
+    plan.set(DestinationDelaySetting {
+        delay,
+        ..kept.unwrap_or(DestinationDelaySetting::unset(destination))
+    })
+    .then_some(())
 }
 
 /// Whether Competitive Protection covers `destination` under `plan`: as
@@ -216,6 +305,86 @@ mod tests {
         let resolved = resolve(&target(0), &plan, &destinations);
         assert_eq!(resolved.of(id(1)).unwrap().target, StreamDelay::OFF);
         assert_eq!(resolved.of(id(2)).unwrap().target, delay(120));
+    }
+
+    fn on(streamed: StreamedDestination) -> Channel {
+        Channel {
+            streamed,
+            enabled: true,
+        }
+    }
+
+    #[test]
+    fn separate_delays_start_from_what_each_channel_is_asked_now() {
+        // What was kept from an earlier time is not what is asked now.
+        let mut plan = DelayPlanPreferences::DEFAULT;
+        plan.set(DestinationDelaySetting {
+            delay: delay(5),
+            protected: Some(false),
+            ..DestinationDelaySetting::unset(id(2))
+        });
+        plan.set(DestinationDelaySetting::unset(id(9)));
+        let channels = [
+            on(streamed(1, Exposure::Public)),
+            on(streamed(2, Exposure::Public)),
+            Channel {
+                streamed: streamed(3, Exposure::Exempt),
+                enabled: false,
+            },
+        ];
+        let next = with_own_delay(&target(90), &plan, &channels, id(1), delay(300)).unwrap();
+        assert!(next.per_destination);
+        let own = |raw| next.asked(id(raw), StreamDelay::OFF);
+        assert_eq!([own(1), own(2), own(3)], [delay(300), delay(90), delay(90)]);
+        assert_eq!(
+            next.protected(id(2)),
+            Some(false),
+            "what else is kept stays"
+        );
+        assert_eq!(next.setting(id(9)), None, "a channel that is gone");
+        // The next one changes nothing but its own.
+        let again = with_own_delay(&target(90), &next, &channels, id(2), delay(0)).unwrap();
+        assert_eq!(again.asked(id(1), StreamDelay::OFF), delay(300));
+        assert_eq!(again.asked(id(2), StreamDelay::OFF), StreamDelay::OFF);
+        assert_eq!(again.asked(id(3), StreamDelay::OFF), delay(90));
+    }
+
+    #[test]
+    fn a_channel_raised_to_stay_in_step_keeps_the_delay_it_plays() {
+        let mut plan = DelayPlanPreferences {
+            minimum: delay(120),
+            ..DelayPlanPreferences::DEFAULT
+        };
+        plan.set(DestinationDelaySetting {
+            below_minimum_allowed: true,
+            ..DestinationDelaySetting::unset(id(3))
+        });
+        let channels = [1, 2, 3].map(|raw| {
+            let exposure = if raw == 2 {
+                Exposure::Exempt
+            } else {
+                Exposure::Public
+            };
+            on(streamed(raw, exposure))
+        });
+        let before = next_stream(&target(10), &plan, &channels);
+        assert!(before.iter().all(|played| played.target == delay(120)));
+        let next = with_own_delay(&target(10), &plan, &channels, id(4), delay(0)).unwrap();
+        let after = next_stream(&target(10), &next, &channels);
+        assert!(after.iter().all(|played| played.target == delay(120)));
+        // The one the minimum raises keeps what it is asked.
+        assert_eq!(after[0].asked, delay(10));
+    }
+
+    #[test]
+    fn more_channels_than_a_plan_keeps_are_refused_not_left_without_a_delay() {
+        let channels: Vec<Channel> = (1..=65)
+            .map(|raw| on(streamed(raw, Exposure::Public)))
+            .collect();
+        let plan = DelayPlanPreferences::DEFAULT;
+        let own = |seconds| with_own_delay(&target(seconds), &plan, &channels, id(1), delay(30));
+        assert_eq!(own(60), None);
+        assert!(own(0).is_some(), "no delay needs no setting");
     }
 
     #[test]
