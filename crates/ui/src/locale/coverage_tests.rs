@@ -102,6 +102,11 @@ fn nothing_is_left_in_english() {
 /// file they are in and the reason.
 const ALLOWED: &[(&str, &str, &str)] = &[
     (
+        "views/production/mixer/patchbay/lit.rs",
+        " \\u{2192} ",
+        "an arrow between names",
+    ),
+    (
         "views/settings/destinations/edited_on_air.rs",
         "go live: a channel's title",
         "a line of the log, read by developers",

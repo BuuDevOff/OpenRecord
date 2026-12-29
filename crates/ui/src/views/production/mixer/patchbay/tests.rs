@@ -450,7 +450,7 @@ fn a_link_is_drawn_between_ports_and_a_loop_is_refused() {
     let track = NodeRef::Track(draft.tracks[0].id);
     let links = draft.connections.len();
     // Desktop Audio's output port to the Aux bus's input port.
-    rig.drag(MouseButton::Left, point(176.0, 40.0), point(320.0, 240.0));
+    rig.drag(MouseButton::Left, point(176.0, 24.0), point(320.0, 224.0));
     let draft = rig.routing.draft();
     assert_eq!(draft.connections.len(), links + 1);
     assert!(draft
@@ -463,7 +463,7 @@ fn a_link_is_drawn_between_ports_and_a_loop_is_refused() {
         None
     );
     // Track 1 back into the Master that feeds it: refused, with why.
-    rig.drag(MouseButton::Left, point(816.0, 40.0), point(320.0, 40.0));
+    rig.drag(MouseButton::Left, point(816.0, 24.0), point(320.0, 24.0));
     assert_eq!(rig.routing.draft().connections.len(), links + 1);
     let notice = rig
         .view
@@ -492,7 +492,7 @@ fn a_clicked_link_is_selected_muted_and_deleted() {
         .unwrap()
         .id;
     // Between Master (ends at x 496) and Track 1 (starts at x 640).
-    rig.click(point(568.0, 40.0));
+    rig.click(point(568.0, 24.0));
     assert!(rig
         .view
         .read_with(&rig.cx, |v, _| v.selection().has_link(link)));
@@ -562,7 +562,10 @@ fn l_lays_the_graph_out_in_one_step() {
 
 #[gpui::test]
 fn a_click_in_the_minimap_moves_the_view() {
-    let mut rig = open(document());
+    let mut document = document();
+    // The map shows only when part of the graph is out of view.
+    document.editor.viewport.zoom = 2.0;
+    let mut rig = open(document);
     let before = rig.camera().viewport.center;
     let corner = point(
         VIEW.width - MINIMAP_MARGIN - MINIMAP.width * 0.1,
@@ -644,7 +647,7 @@ fn links_light_up_from_the_engine_meters() {
     rig.ticks(2);
     assert_eq!(rig.stats().active, 2);
     // Muting the link puts it out whatever the level.
-    rig.click(point(568.0, 40.0));
+    rig.click(point(568.0, 24.0));
     rig.key("m");
     assert_eq!(rig.stats().active, 1);
     // Under the floor is silence.
@@ -925,7 +928,7 @@ fn the_selected_links_gain_steps_in_decibels() {
         .unwrap()
         .id;
     let db = |rig: &Rig| 20.0 * rig.routing.draft().connection(link).unwrap().gain.log10();
-    rig.click(point(568.0, 40.0));
+    rig.click(point(568.0, 24.0));
     assert_eq!(rig.stats().gains, 0, "nothing written at 0 dB");
     for _ in 0..6 {
         rig.key("[");
@@ -952,7 +955,7 @@ fn a_held_gain_key_is_one_undo_step() {
         .unwrap()
         .id;
     let db = |rig: &Rig| 20.0 * rig.routing.draft().connection(link).unwrap().gain.log10();
-    rig.click(point(568.0, 40.0));
+    rig.click(point(568.0, 24.0));
     // Pressed and repeated four times: five decibels, one step.
     rig.hold("]", 4);
     assert!((db(&rig) - 5.0).abs() < 1e-3, "{}", db(&rig));
@@ -1023,7 +1026,7 @@ fn duplicating_no_box_leaves_the_clipboard_alone() {
     assert!(!rig.routing.can_undo());
     // A link alone is, between Master and Track 1: it alone is duplicated.
     let links = rig.routing.draft().connections.len();
-    rig.click(point(568.0, 40.0));
+    rig.click(point(568.0, 24.0));
     rig.key("secondary-d");
     assert_eq!(rig.routing.draft().buses.len(), buses);
     assert_eq!(rig.routing.draft().connections.len(), links + 1);

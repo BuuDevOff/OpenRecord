@@ -17,7 +17,7 @@ use super::tests::{document, frames, open, Rig};
 use crate::locale::{text, Key, Language};
 
 /// Between Master (ends at x 496) and Track 1 (starts at x 640).
-const ON_LINK: Point = Point { x: 568.0, y: 40.0 };
+const ON_LINK: Point = Point { x: 568.0, y: 24.0 };
 
 fn tap(rig: &Rig, link: ConnectionId) -> TapPoint {
     rig.routing.draft().connection(link).expect("the link").tap
@@ -106,7 +106,9 @@ fn ctrl_d_and_the_link_menu_duplicate_a_link_alone() {
     assert_eq!(selected(&rig), [copy.id]);
     assert_eq!(notice(&rig), None);
     assert_eq!(hint(&rig), Some(Key::PatchCopyPreEffects));
-    assert!(rig.cx.debug_bounds("patchbay-hint").is_some());
+    let said = rig.view.read_with(&rig.cx, |v, _| v.words());
+    let copied = crate::locale::text(Key::PatchCopyPreEffects, crate::locale::Language::English);
+    assert_eq!(said, copied, "written under the graph");
 
     // Each is a curve of its own, which a click finds.
     let middles = rig.view.read_with(&rig.cx, |v, _| {
@@ -124,7 +126,7 @@ fn ctrl_d_and_the_link_menu_duplicate_a_link_alone() {
     assert!(entries(&rig).contains(&(
         "Make pre-effects".to_owned(),
         None,
-        Some("Another link between these nodes already reads there".to_owned())
+        Some("Another link between these boxes already reads there".to_owned())
     )));
     // A third link takes the last point.
     choose(&mut rig, "Duplicate");

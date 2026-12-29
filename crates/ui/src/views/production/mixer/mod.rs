@@ -1,7 +1,7 @@
 //! Mixer dock under the preview or at the foot of the right rail
 //! (TASK.md 11.4, ADR-0041) and its strips (TASK.md 6.5, ADR-0074,
-//! ADR-0110 for an input's trim and ADR-0154 for its monitoring). It
-//! folds to its header bar.
+//! ADR-0110 for an input's trim and ADR-0427 for listening to a source and
+//! for the devices). It folds to its header bar, which says who is heard.
 //!
 //! The dock is drawn by Production, with the pointer light of its other
 //! panels; the strips are their own view ([`MixerPanel`]), drawn from its
@@ -9,6 +9,7 @@
 //! dock's header shows the routing as a patchbay instead (TASK.md 6.1y,
 //! ADR-0151, [`dock`]).
 
+mod devices;
 mod dock;
 #[cfg(test)]
 mod dock_tests;
@@ -20,11 +21,13 @@ mod fader;
 mod label;
 #[cfg(test)]
 mod label_tests;
+mod listen_bar;
 mod meter;
 mod monitor;
 mod pan;
 mod panel;
 mod patchbay;
+mod pick;
 mod preset_files;
 mod routes;
 mod rows;
@@ -34,21 +37,26 @@ mod strip_layout_tests;
 mod tests;
 mod trim;
 
-use gpui::{div, prelude::*, px, Context, Div, Role, Stateful, Window};
+use gpui::{div, prelude::*, Context, Div, Role, Stateful, Window};
 use openrecord_application::ports::panel_windows::PanelKind;
 use openrecord_application::ports::workspace::MixerDock;
 
 pub(super) use self::dock::DockTabs;
 pub(super) use self::draw::bind_keys;
-pub(super) use self::panel::MixerPanel;
+pub(super) use self::listen_bar::ListenBar;
+use self::listen_bar::Room;
+pub(super) use self::panel::{MixerEvent, MixerPanel};
 use super::actions::MIXER;
 use super::hotkeys::shown_shortcut;
 use super::layout::panel_header;
 use super::{ProductionEvent, ProductionView};
-use crate::components::{ghost_button, glass_panel, tab_stop};
+use crate::components::{
+    chevron, ghost_button, glass_panel, icon_button, pointer_tooltip, tab_stop, IconName,
+    GHOST_HEIGHT,
+};
 use crate::locale::{self, text, Key};
 use crate::theme::Palette;
-use crate::tokens::radius;
+use crate::tokens::{icon_size, px, radius, spacing};
 use crate::views::settings::{AudioDevicesDialog, CloseDevices};
 
 /// Render the mixer dock.
@@ -62,54 +70,68 @@ pub(super) fn render(
     let collapsed = layout.collapsed.mixer;
     let language = locale::language(cx);
     let said = |key| text(key, language);
-    let (dock_label, dock_name) = match layout.mixer_dock {
-        MixerDock::Bottom => (said(Key::MixerDockRight), said(Key::MixerDockRightName)),
-        MixerDock::Right => (said(Key::MixerDockBelow), said(Key::MixerDockBelowName)),
+    let beside = layout.mixer_dock == MixerDock::Right;
+    let (dock_icon, dock_name) = if beside {
+        (IconName::Layout, said(Key::MixerDockBelowName))
+    } else {
+        (IconName::SidebarRight, said(Key::MixerDockRightName))
     };
-    let dock = ghost_button("mixer-dock", false, false, palette)
-        .role(Role::Button)
+    let dock = icon_button("mixer-dock", dock_icon, false, palette)
         .aria_label(dock_name)
-        .on_click(cx.listener(|view, _, _, cx| view.toggle_mixer_dock(cx)))
-        .child(dock_label);
+        .on_click(cx.listener(|view, _, _, cx| view.toggle_mixer_dock(cx)));
+    let dock = header_button(dock, "mixer-dock", dock_name, palette, window, cx);
+    let fold_name = said(if collapsed {
+        Key::MixerShowName
+    } else {
+        Key::MixerHideName
+    });
     let fold = ghost_button("mixer-toggle", false, false, palette)
-        .role(Role::Button)
-        .aria_label(said(if collapsed {
-            Key::MixerShowName
-        } else {
-            Key::MixerHideName
-        }))
+        .w(px(GHOST_HEIGHT))
+        .px(px(0.0))
+        .aria_label(fold_name)
         .aria_expanded(!collapsed)
         .aria_keyshortcuts(shown_shortcut(cx, MIXER).aria)
         .on_click(cx.listener(|view, _, _, cx| view.toggle_mixer(cx)))
-        .child(said(if collapsed {
-            Key::MixerShow
-        } else {
-            Key::MixerHide
-        }));
-    let header = panel_header(said(Key::MixerTitle), palette)
+        .child(chevron(!collapsed, icon_size::MD, palette.text_muted));
+    let fold = header_button(fold, "mixer-toggle", fold_name, palette, window, cx);
+    // The rail is too narrow for who is heard beside the rest: it has a
+    // line of its own, or its headphones alone where the mixer is low.
+    let own_line = beside && !collapsed && layout.mixer >= ROOM_FOR_LINE;
+    let room = match (beside, own_line) {
+        (false, _) => Room::Wide,
+        (true, true) => Room::Rail,
+        (true, false) => Room::Icon,
+    };
+    view.listen_bar.update(cx, |bar, cx| bar.set_room(room, cx));
+    let bar = view.listen_bar.clone();
+    let title = panel_header(said(Key::MixerTitle), palette);
+    let header = if beside {
+        title
+    } else {
+        // The title gives its room to who is heard.
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(spacing::S))
+            .child(div().flex_none().child(title))
+    };
+    // With the tabs, the rail has no room for this one: the menus of who is
+    // heard and of adding a source both end with it.
+    let crowded = beside && DockTabs::patchbay_offered(cx);
+    let devices = (!crowded).then(|| devices_button(palette, window, cx));
+    let header = header
         .child(dock::tabs(view, palette, window, cx))
-        .child(devices_button(palette, window, cx))
-        .child(tab_stop(
-            dock,
-            "mixer-dock",
-            radius::SM,
-            palette,
-            window,
-            cx,
-        ))
+        .children((!own_line).then(|| bar.clone()))
+        .children(devices)
+        .child(dock)
         .children(view.panels.button(PanelKind::Mixer, cx))
-        .child(tab_stop(
-            fold,
-            "mixer-toggle",
-            radius::SM,
-            palette,
-            window,
-            cx,
-        ));
+        .child(fold);
     let panel = glass_panel(palette)
         .children(view.light.overlay(palette))
         .flex_none()
-        .child(header);
+        .child(header)
+        .children(own_line.then(|| div().flex().flex_none().child(bar)));
     if collapsed {
         panel
     } else {
@@ -121,6 +143,23 @@ pub(super) fn render(
             .overflow_hidden()
             .child(dock::content(view, read, cx))
     }
+}
+
+/// From this height on, a mixer in the rail has a line for who is heard.
+const ROOM_FOR_LINE: u16 = 220;
+
+/// A button of the header that is an icon: a Tab stop whose tooltip says
+/// what it does.
+fn header_button(
+    button: Stateful<Div>,
+    key: &'static str,
+    name: &'static str,
+    palette: &Palette,
+    window: &mut Window,
+    cx: &mut Context<'_, ProductionView>,
+) -> Stateful<Div> {
+    let button = tab_stop(button, key, radius::SM, palette, window, cx);
+    pointer_tooltip(button, (key, 0_usize), name, palette, window, cx)
 }
 
 /// The button that opens the audio devices: what comes in, what is heard
@@ -174,7 +213,10 @@ pub(super) fn render_alone(
             div()
                 .flex()
                 .flex_none()
-                .child(div().flex_1().child(dock::tabs(view, palette, window, cx)))
+                .items_center()
+                .gap(px(spacing::S))
+                .child(dock::tabs(view, palette, window, cx))
+                .child(view.listen_bar.clone())
                 .child(devices_button(palette, window, cx)),
         )
         .child(dock::content(view, read, cx))

@@ -41,7 +41,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::CategoryAudio, "Audio"),
     (
         Key::CategoryAudioSummary,
-        "Devices, tracks, routing and monitoring.",
+        "Devices, listening, tracks and routing.",
     ),
     (Key::CategoryVirtualCamera, "Virtual camera"),
     (

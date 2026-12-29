@@ -18,13 +18,21 @@
 //!   input port; on a link, select it; on the background, a selection
 //!   rectangle (Shift or Ctrl to add to the selection);
 //! - middle button, or Alt with the left one on the background: pan;
+//! - a click on an output port, or Enter on the selected box, starts a
+//!   link; a click on a box, or the arrows and Enter, chooses where it
+//!   goes, or takes away the link that is there; Escape gives it up
+//!   ([`linking`]);
+//! - the pointer over a box or a link lights the way of its sound
+//!   ([`lit`]); buttons over the graph add, find, tidy, fit and zoom
+//!   ([`tools`]);
 //! - keys: Delete, Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D, Ctrl+Z,
 //!   Ctrl+Y (or Ctrl+Shift+Z), Ctrl+G (group), M (mute the selected
 //!   links), P (they read their source after its fader, before it or
 //!   before its effects), `[` and `]` (their gain down or up by 1 dB, from
 //!   silence to +24 dB), 0 (their gain back to 0 dB), F (fit to view),
-//!   period (focus on the selection), L (automatic layout), plus and minus (zoom), arrows (pan), N
-//!   (minimap);
+//!   period (focus on the selection), L (automatic layout), plus and minus (zoom), arrows (walk
+//!   from the selected box to the next; pan with Shift or without one),
+//!   N (minimap, which shows when part of the graph is out of view);
 //! - groups: Ctrl+Shift+G ungroups the selection's groups, C collapses
 //!   or expands them, F2 renames the selected group, and a double click
 //!   on a group's title band or on a collapsed group collapses or
@@ -50,6 +58,10 @@ mod arrange;
 #[cfg(test)]
 mod arrange_tests;
 mod jobs;
+mod linking;
+#[cfg(test)]
+mod linking_tests;
+mod lit;
 mod menu;
 #[cfg(test)]
 mod menu_tests;
@@ -62,6 +74,7 @@ mod taps;
 mod taps_tests;
 #[cfg(test)]
 mod tests;
+mod tools;
 
 use std::cell::Cell;
 use std::collections::{BTreeSet, VecDeque};
@@ -71,8 +84,8 @@ use std::time::Duration;
 
 use gpui::{
     div, prelude::*, px, Bounds, Context, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Render, ScrollDelta, ScrollEvent, ScrollHandle, Task,
-    Window,
+    MouseMoveEvent, MouseUpEvent, Pixels, Render, Role, ScrollDelta, ScrollEvent, ScrollHandle,
+    Task, Window,
 };
 use openrecord_application::ports::audio_meters::{AudioMeterLevels, MeterLevels};
 use openrecord_application::services::audio_routing::{AudioRoutingService, EditGesture};
@@ -90,15 +103,21 @@ use openrecord_domain::audio_routing::{
 use self::jobs::{Job, Notice, Reply, Request};
 use self::prompt::Prompt;
 use super::panel::METER_PERIOD;
-use crate::locale::{service_words, Key};
+use crate::components::focus_ring;
+use crate::locale::Key;
 use crate::theme::Appearance;
+use crate::tokens::radius;
 
 /// How near the pointer must be to a link or a port, in screen pixels.
 const HIT_SLOP: f32 = 5.0;
 /// The view's size before its first layout.
 const UNMEASURED: Size = Size::new(800.0, 600.0);
 /// Screen pixels around the graph when fitting it to the view.
-const FIT_MARGIN: f32 = 48.0;
+const FIT_MARGIN: f32 = 16.0;
+/// The most fitting zooms in: a few boxes are not blown up.
+const FIT_ZOOM: f32 = 1.25;
+/// Screen pixels the line at the bottom of the graph takes.
+const STATUS_HEIGHT: f32 = 32.0;
 /// Screen pixels one arrow key pans by.
 const ARROW_PAN: f32 = 64.0;
 /// Screen pixels of trackpad scroll that zoom by one step with Ctrl.
@@ -147,6 +166,7 @@ pub(crate) struct PaintStats {
 }
 
 /// The patchbay view.
+#[allow(clippy::struct_excessive_bools)] // Each changes apart from the others.
 pub(crate) struct PatchbayView {
     routing: Arc<AudioRoutingService>,
     /// The routing's draft as last read.
@@ -183,6 +203,15 @@ pub(crate) struct PatchbayView {
     metering: Option<Task<()>>,
     /// The level drawn per node, in dBFS.
     levels: meters::LinkLevels,
+    /// What the pointer is on.
+    hover: Option<lit::Subject>,
+    /// The way of the sound shown apart.
+    lit: lit::Lit,
+    /// The link that waits for its target.
+    linking: Option<linking::Linking>,
+    tools: tools::ToolStops,
+    /// The graph was never moved: show it whole once the view has a size.
+    unseen: bool,
     notice: Option<String>,
     /// What is said of the last edit that went through, when it needs
     /// saying: the copies of links just added.
@@ -238,6 +267,11 @@ impl PatchbayView {
             readings: Vec::new(),
             metering: None,
             levels: meters::LinkLevels::default(),
+            hover: None,
+            lit: lit::Lit::default(),
+            linking: None,
+            tools: tools::stops(cx),
+            unseen: false,
             notice: None,
             hint: None,
             minimap: true,
@@ -248,7 +282,7 @@ impl PatchbayView {
             menu_scroll: ScrollHandle::new(),
             menu_focus: cx.focus_handle(),
             pending_focus: None,
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true),
             stats: Rc::new(Cell::new(PaintStats::default())),
             builds: 0,
         };
@@ -332,6 +366,7 @@ impl PatchbayView {
                 self.loaded = true;
                 self.viewport = stored;
                 self.saved_viewport = stored;
+                self.unseen = stored == Viewport::default();
             } else if stored != self.saved_viewport {
                 // An undo or a redo of a change of the whole editor layout
                 // brought back the viewport it had then: keep this one.
@@ -346,6 +381,7 @@ impl PatchbayView {
             }
             self.rebuild();
             self.retain_menu();
+            self.retain_linking();
             if let Some((nodes, links)) = added {
                 if nodes.is_empty() {
                     self.hint = taps::said_of_copies(&self.document, &links);
@@ -743,9 +779,42 @@ impl PatchbayView {
     }
 
     fn fit(&mut self, cx: &mut Context<'_, Self>) {
-        let mut camera = self.camera();
-        camera.fit(self.scene.bounds(), FIT_MARGIN);
+        let camera = self.fitted();
         self.set_viewport(camera, cx);
+    }
+
+    /// The camera on the whole graph, over the line at the bottom: beside
+    /// the buttons, or under them when it is too wide for that.
+    fn fitted(&self) -> Camera {
+        let all = self.scene.bounds();
+        let beside = self.fitted_between(0.0, STATUS_HEIGHT);
+        let left = all.map_or(0.0, |all| beside.to_screen(all.min).x);
+        if left >= tools::TOOLS_WIDTH {
+            beside
+        } else {
+            self.fitted_between(tools::TOOLS_HEIGHT, STATUS_HEIGHT)
+        }
+    }
+
+    /// The camera on the whole graph, `top` and `bottom` screen pixels
+    /// left free.
+    fn fitted_between(&self, top: f32, bottom: f32) -> Camera {
+        let mut camera = self.camera();
+        let room = Size::new(
+            camera.view.width,
+            (camera.view.height - top - bottom).max(1.0),
+        );
+        let mut inner = Camera::new(camera.viewport, room);
+        inner.fit(self.scene.bounds(), FIT_MARGIN);
+        camera.viewport = inner.viewport;
+        camera.viewport.zoom = camera.viewport.zoom.min(FIT_ZOOM);
+        camera.viewport.center.y -= (top - bottom) * 0.5 / camera.viewport.zoom;
+        camera
+    }
+
+    /// Place every box in columns, as one undo step.
+    fn tidy(&mut self, cx: &mut Context<'_, Self>) {
+        self.request_edit(|draft| Ok(edit::layout_command(draft)), false, cx);
     }
 
     fn focus_selection(&mut self, cx: &mut Context<'_, Self>) {
@@ -791,6 +860,7 @@ impl PatchbayView {
         let focus = self.focus.clone();
         window.defer(cx, move |window, cx| window.focus(&focus, cx));
         self.gain_gesture = None;
+        self.notice = None;
         if !self.loaded {
             return;
         }
@@ -804,6 +874,11 @@ impl PatchbayView {
             return;
         }
         if self.minimap_click(self.local(event.position), cx) {
+            return;
+        }
+        if self.linking.is_some() {
+            self.link_at(at, cx);
+            cx.notify();
             return;
         }
         let modifiers = event.modifiers;
@@ -877,10 +952,11 @@ impl PatchbayView {
 
     /// The minimap's panel in the view, when it is shown.
     fn minimap_panel(&self) -> Option<Rect> {
-        if !self.minimap {
+        let camera = self.camera();
+        let all = self.scene.bounds()?;
+        if !self.minimap || camera.visible().contains_rect(&all) {
             return None;
         }
-        let camera = self.camera();
         let origin = point(
             camera.view.width - paint::MINIMAP.width - paint::MINIMAP_MARGIN,
             camera.view.height - paint::MINIMAP.height - paint::MINIMAP_MARGIN,
@@ -919,6 +995,7 @@ impl PatchbayView {
             return;
         }
         let Some(gesture) = self.gesture.take() else {
+            self.point_at(event, cx);
             return;
         };
         let at = self.canvas_at(event.position);
@@ -936,20 +1013,12 @@ impl PatchbayView {
                 return;
             }
             Gesture::Link { from, .. } => {
-                let target = match self.scene.hit(at, self.camera().canvas_length(HIT_SLOP)) {
-                    Some(
-                        Hit::Port {
-                            item: Item::Node(to),
-                            ..
-                        }
-                        | Hit::Node(Item::Node(to)),
-                    ) => Some(
-                        edit::check_connect(&self.document, from, to)
-                            .map(|()| to)
-                            .map_err(|e| e.to_string()),
-                    ),
-                    _ => None,
-                };
+                let over = self.node_at(at).filter(|to| *to != from);
+                let target = over.map(|to| {
+                    edit::check_connect(&self.document, from, to)
+                        .map(|()| to)
+                        .map_err(|e| e.to_string())
+                });
                 Gesture::Link { from, at, target }
             }
             Gesture::Rubber { start, add, .. } => Gesture::Rubber {
@@ -1008,6 +1077,10 @@ impl PatchbayView {
                     cx.notify();
                 }
             },
+            // A click on the port: the target is chosen next.
+            Some(Gesture::Link { from, at, .. }) if self.on_output(from, at) => {
+                self.start_linking(from, Some(at), cx);
+            }
             Some(Gesture::Rubber { start, end, add }) => {
                 self.selection
                     .select_rect(&self.scene, Rect::from_corners(start, end), add);
@@ -1084,20 +1157,26 @@ impl PatchbayView {
             (false, "0") => self.step_link_gain(None, cx),
             (false, "f") => self.fit(cx),
             (false, ".") => self.focus_selection(cx),
-            (false, "l") => self.request_edit(|draft| Ok(edit::layout_command(draft)), false, cx),
+            (false, "l") => self.tidy(cx),
             (false, "n") => {
                 self.minimap = !self.minimap;
                 cx.notify();
             }
             (false, "+" | "=") => self.zoom_by(ZOOM_STEP, centre, cx),
             (false, "-") => self.zoom_by(1.0 / ZOOM_STEP, centre, cx),
+            (false, "enter") => self.enter(cx),
+            (false, key @ ("left" | "right" | "up" | "down"))
+                if !modifiers.shift && self.walk(key, cx) => {}
             (false, "left") => self.pan_by(point(ARROW_PAN, 0.0), cx),
             (false, "right") => self.pan_by(point(-ARROW_PAN, 0.0), cx),
             (false, "up") => self.pan_by(point(0.0, ARROW_PAN), cx),
             (false, "down") => self.pan_by(point(0.0, -ARROW_PAN), cx),
             (false, "escape") => {
                 self.cancel_gesture();
-                self.selection.clear();
+                // First the link being made, then the selection.
+                if self.linking.take().is_none() {
+                    self.selection.clear();
+                }
                 cx.notify();
             }
             _ => return,
@@ -1105,7 +1184,26 @@ impl PatchbayView {
         cx.stop_propagation();
     }
 
-    fn frame(&self, cx: &Context<'_, Self>) -> paint::Frame {
+    /// The link being made, to its target or to the pointer.
+    fn linking_preview(&self) -> Option<paint::Preview> {
+        let linking = self.linking.as_ref()?;
+        let node = |node| self.scene.node(self.scene.owner(node)?);
+        let from = node(linking.from)?.output_port();
+        let (to, fate) = match linking.verdict() {
+            Some((to, verdict)) => (
+                node(to)?.input_port().or(linking.at)?,
+                match verdict {
+                    linking::Verdict::Connect => paint::Fate::Joins,
+                    linking::Verdict::Disconnect(_) => paint::Fate::Cuts,
+                    linking::Verdict::Refused(_) => paint::Fate::Refused,
+                },
+            ),
+            None => (linking.at?, paint::Fate::Joins),
+        };
+        Some(paint::Preview::Link { from, to, fate })
+    }
+
+    fn frame(&self, lit: Option<Rc<lit::LitPath>>, cx: &Context<'_, Self>) -> paint::Frame {
         let preview = match &self.gesture {
             Some(Gesture::Link { from, at, target }) => self
                 .scene
@@ -1122,12 +1220,16 @@ impl PatchbayView {
                             .unwrap_or(*at),
                         _ => *at,
                     },
-                    refused: matches!(target, Some(Err(_))),
+                    fate: if matches!(target, Some(Err(_))) {
+                        paint::Fate::Refused
+                    } else {
+                        paint::Fate::Joins
+                    },
                 }),
             Some(Gesture::Rubber { start, end, .. }) => {
                 Some(paint::Preview::Rubber(Rect::from_corners(*start, *end)))
             }
-            _ => None,
+            _ => self.linking_preview(),
         };
         paint::Frame {
             scene: Rc::clone(&self.scene),
@@ -1135,7 +1237,10 @@ impl PatchbayView {
             selection: self.selection.clone(),
             preview,
             levels: self.levels.shown().clone(),
-            minimap: self.minimap,
+            lit,
+            target: self.linking.as_ref().and_then(|linking| linking.target),
+            grid: matches!(self.gesture, Some(Gesture::Drag { .. })),
+            minimap: self.minimap_panel(),
             palette: cx.global::<Appearance>().settings.palette(),
             stats: Rc::clone(&self.stats),
             language: crate::locale::language(cx),
@@ -1148,36 +1253,55 @@ impl Render for PatchbayView {
         if let Some(focus) = self.pending_focus.take() {
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
         }
-        let frame = self.frame(cx);
+        if self.unseen && self.bounds.get().is_some() {
+            self.unseen = false;
+            self.viewport = self.fitted().viewport;
+        }
+        let lit = self.lit();
+        let frame = self.frame(lit, cx);
         let palette = frame.palette;
+        let language = frame.language;
         let bounds = Rc::clone(&self.bounds);
-        let zoom = format!("{:.0}%", self.viewport.zoom * 100.0);
+        let unseen = self.unseen.then(|| cx.entity().downgrade());
+        let ringed = window.last_input_was_keyboard() && self.focus.is_focused(window);
         let mut root = div()
             .id("patchbay")
             .debug_selector(|| "patchbay".to_owned())
             .track_focus(&self.focus)
             .key_context("Patchbay")
+            .role(Role::Group)
+            .aria_label(Self::name(language))
             .relative()
             .size_full()
             .overflow_hidden()
-            .bg(palette.canvas_deep)
+            .rounded(px(radius::MD))
+            .bg(palette.well)
             .child(
                 gpui::canvas(
-                    move |laid_out, _, _| bounds.set(Some(laid_out)),
+                    move |laid_out, window, _| {
+                        bounds.set(Some(laid_out));
+                        if let Some(view) = unseen {
+                            // Its size is known now: fit the graph to it.
+                            window.on_next_frame(move |_, cx| {
+                                view.update(cx, |_, cx| cx.notify()).ok();
+                            });
+                        }
+                    },
                     move |laid_out, (), window, cx| paint::paint(laid_out, &frame, window, cx),
                 )
                 .absolute()
                 .size_full(),
             )
-            .child(
-                div()
-                    .absolute()
-                    .left(px(12.0))
-                    .top(px(8.0))
-                    .text_xs()
-                    .text_color(palette.text_muted)
-                    .child(zoom),
-            )
+            .child(self.status(language, &palette))
+            .child(self.tools(language, &palette, window, cx))
+            .when(ringed, |root| {
+                root.child(focus_ring(radius::MD, 0.0, &palette))
+            })
+            .on_hover(cx.listener(|view, inside: &bool, _, cx| {
+                if !*inside {
+                    view.set_hover(None, cx);
+                }
+            }))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::right_down))
@@ -1193,28 +1317,6 @@ impl Render for PatchbayView {
         }
         if let Some(menu) = self.render_menu(&palette, window, cx) {
             root = root.child(menu);
-        }
-        if let Some(notice) = &self.notice {
-            root = root.child(
-                div()
-                    .absolute()
-                    .left(px(12.0))
-                    .bottom(px(8.0))
-                    .text_xs()
-                    .text_color(palette.error_text)
-                    .child(service_words(notice)),
-            );
-        } else if let Some(hint) = self.hint {
-            root = root.child(
-                div()
-                    .debug_selector(|| "patchbay-hint".to_owned())
-                    .absolute()
-                    .left(px(12.0))
-                    .bottom(px(8.0))
-                    .text_xs()
-                    .text_color(palette.text_muted)
-                    .child(crate::locale::text(hint, crate::locale::language(cx))),
-            );
         }
         root
     }

@@ -7,7 +7,7 @@
 use gpui::{div, prelude::*, Context, Div, Entity};
 use openrecord_domain::audio_routing::{InputKind, NetworkSource, NetworkSourceError};
 
-use super::audio_inputs::InputEdit;
+use super::audio_choices::InputEdit;
 use super::page::note;
 use super::SettingsView;
 use crate::components::{field, FieldMessage, FieldState, TextInput};

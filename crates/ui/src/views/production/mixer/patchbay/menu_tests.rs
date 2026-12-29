@@ -535,7 +535,7 @@ fn the_link_menu_resets_the_gain_mutes_and_removes() {
         .unwrap()
         .id;
     // Between Master (ends at x 496) and Track 1 (starts at x 640).
-    let on_link = point(568.0, 40.0);
+    let on_link = point(568.0, 24.0);
     right_click_on(&mut rig, on_link);
     assert_eq!(target(&rig), Some(MenuTarget::Link(link)));
     assert!(entries(&rig).contains(&(
@@ -596,7 +596,7 @@ fn the_background_menu_adds_pastes_and_fits() {
     // Add a node: the creation menu opens for that spot.
     let known: Vec<NodeRef> = rig.routing.draft().nodes().collect();
     let before = known.len();
-    choose(&mut rig, "Add a node…");
+    choose(&mut rig, "Add a box…");
     assert!(rig.prompt_open());
     rig.key("enter");
     let after = rig.routing.draft();
@@ -858,7 +858,7 @@ fn the_menus_speak_french_when_asked_to() {
     );
     assert_eq!(
         background,
-        ["Ajouter un nœud…", "Coller", "Ajuster à la vue"]
+        ["Ajouter un bloc…", "Coller", "Ajuster à la vue"]
     );
     let reason = lines(
         &document,

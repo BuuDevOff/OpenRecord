@@ -41,6 +41,8 @@ pub enum IconName {
     Mic,
     /// A muted microphone.
     MicOff,
+    /// A source the user listens to.
+    Headphones,
     /// An output, or desktop audio.
     Speaker,
     /// A muted output.
@@ -49,6 +51,10 @@ pub enum IconName {
     Settings,
     /// Add an item.
     Plus,
+    /// Zoom out: a line.
+    Minus,
+    /// Place boxes in columns: two boxes joined to a third.
+    Tidy,
     /// Close or remove.
     Close,
     /// Done, or a chosen option.
@@ -108,7 +114,7 @@ pub enum IconName {
 #[cfg(test)]
 impl IconName {
     /// Every icon.
-    pub const ALL: [Self; 46] = [
+    pub const ALL: [Self; 49] = [
         Self::Eye,
         Self::EyeOff,
         Self::Lock,
@@ -124,10 +130,13 @@ impl IconName {
         Self::Screenshot,
         Self::Mic,
         Self::MicOff,
+        Self::Headphones,
         Self::Speaker,
         Self::SpeakerOff,
         Self::Settings,
         Self::Plus,
+        Self::Minus,
+        Self::Tidy,
         Self::Close,
         Self::Check,
         Self::Warning,
@@ -175,10 +184,13 @@ impl IconName {
             Self::Screenshot => "screenshot.svg",
             Self::Mic => "mic.svg",
             Self::MicOff => "mic-off.svg",
+            Self::Headphones => "headphones.svg",
             Self::Speaker => "speaker.svg",
             Self::SpeakerOff => "speaker-off.svg",
             Self::Settings => "settings.svg",
             Self::Plus => "plus.svg",
+            Self::Minus => "minus.svg",
+            Self::Tidy => "tidy.svg",
             Self::Close => "close.svg",
             Self::Check => "check.svg",
             Self::Warning => "warning.svg",

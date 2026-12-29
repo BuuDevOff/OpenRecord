@@ -9,7 +9,7 @@
 //! fader drag or one held key make one undo step ([`EditGesture`]). An
 //! input's trim (ADR-0110) is sent the same way, through its own queue,
 //! since the service takes it apart from the strip, and so is its
-//! monitoring mode (ADR-0154, [`super::monitor`]). The
+//! listening (ADR-0427, [`super::monitor`]). The
 //! effects editor of one strip at a time sends its changes the same way
 //! ([`super::editor`]).
 //!
@@ -30,7 +30,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{Context, FocusHandle, SharedString, Task, Window};
+use gpui::{Context, EventEmitter, FocusHandle, SharedString, Task, Window};
 use openrecord_application::ports::audio_meters::{AudioMeterLevels, MeterLevels};
 use openrecord_application::ports::audio_routing::EffectPresetFiles;
 use openrecord_application::services::audio_routing::{
@@ -38,10 +38,12 @@ use openrecord_application::services::audio_routing::{
 };
 use openrecord_domain::audio_routing::{NodeRef, RoutingDocument, Strip};
 
+use super::devices::{DeviceWatch, StripMenu};
 use super::effects::{EffectQueue, EffectsEditor};
 use super::fader;
 use super::label::LabelState;
-use super::monitor::{self, MonitorMenu};
+use super::listen_bar::Listening;
+use super::monitor;
 use super::pan;
 use super::routes;
 use super::rows::{self, StripRow};
@@ -53,7 +55,19 @@ use crate::views::routing_matrix::{pending_sentence, unsaved_sentence};
 /// Time between two meter reads: 30 per second.
 pub const METER_PERIOD: Duration = Duration::from_micros(33_333);
 
+/// What the strips tell the rest of the mixer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::views::production) enum MixerEvent {
+    /// Who the user hears, or where, changed.
+    Listening,
+    /// The user asked for every audio device.
+    AllDevices,
+}
+
+impl EventEmitter<MixerEvent> for MixerPanel {}
+
 /// The mixer's strips.
+#[allow(clippy::struct_excessive_bools)] // Each changes apart from the others.
 pub struct MixerPanel {
     pub(super) routing: Option<Arc<AudioRoutingService>>,
     /// Effect preset files the user exports and imports.
@@ -89,10 +103,14 @@ pub struct MixerPanel {
     pub(super) effects: Option<EffectsEditor>,
     /// The effect edits on their way to the routing.
     pub(super) effect_edits: EffectQueue,
-    /// The monitoring menu of an input's strip, when open (ADR-0154).
-    pub(super) monitor_menu: Option<MonitorMenu>,
-    /// The focus of the monitoring menu while it is open.
-    pub(super) monitor_focus: FocusHandle,
+    /// The menu of a strip's device or listening, when open (ADR-0427).
+    pub(super) strip_menu: Option<StripMenu>,
+    /// What is known of the devices.
+    pub(super) devices: DeviceWatch,
+    /// Who the user hears, as the header says it.
+    pub(super) listening: Listening,
+    /// Listening to everything is being stopped.
+    pub(super) stopping: bool,
     /// The strips' names and colours: their menu, the rename field and
     /// the changes on their way (ADR-0182).
     pub(super) label: LabelState,
@@ -142,8 +160,10 @@ impl MixerPanel {
             document: None,
             effects: None,
             effect_edits: EffectQueue::default(),
-            monitor_menu: None,
-            monitor_focus: cx.focus_handle(),
+            strip_menu: None,
+            devices: DeviceWatch::new(cx),
+            listening: Listening::default(),
+            stopping: false,
             label: LabelState::new(cx),
             pending_focus: None,
             said_in: locale::language(cx),
@@ -248,6 +268,12 @@ impl MixerPanel {
         routes::show(&mut self.strips, document, heard, locale::language(cx));
         self.sync_effects(document, cx);
         self.document = Some(document.clone());
+        self.show_listening(cx);
+        self.show_devices(cx);
+        let open = self.strip_menu.as_ref().map(StripMenu::node);
+        if open.is_some_and(|node| self.index_of(node).is_none()) {
+            self.strip_menu = None;
+        }
         cx.notify();
     }
 
@@ -255,6 +281,7 @@ impl MixerPanel {
     /// to show.
     pub fn set_metering(&mut self, on: bool, cx: &mut Context<'_, Self>) {
         let on = on && self.routing.is_some();
+        self.watch_devices(on, cx);
         if on == self.metering.is_some() {
             return;
         }
@@ -387,7 +414,9 @@ impl MixerPanel {
 
     /// Whether any strip or the effects editor has an edit on its way.
     fn editing(&self) -> bool {
-        self.sends_busy()
+        self.stopping
+            || self.devices.edits > 0
+            || self.sends_busy()
             || self.effect_edits.busy()
             || self.label.busy()
             || self

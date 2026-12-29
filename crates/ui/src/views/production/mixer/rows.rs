@@ -17,10 +17,12 @@ use openrecord_domain::audio_routing::{
     BusKind, ChannelLayout, MonitorMode, NodeRef, Rgb, RoutingDocument, Strip,
 };
 
+use super::devices::DeviceLine;
 use super::fader;
 use super::meter::{MeterView, StripMeter};
-use super::monitor;
+use super::monitor::ListenEdit;
 use super::pan;
+use super::pick::ButtonBounds;
 use super::routes::RouteBadge;
 use crate::locale::{self, fill, Key, Language};
 
@@ -50,9 +52,10 @@ pub(super) struct StripFocus {
     pub(super) trim: FocusHandle,
     /// The pan control, drawn on stereo strips only.
     pub(super) pan: FocusHandle,
-    /// The button that opens the monitoring menu, drawn on input strips
-    /// only.
+    /// The switch that listens to an input, drawn on input strips only.
     pub(super) monitor: FocusHandle,
+    /// The device, drawn on strips that have one.
+    pub(super) device: FocusHandle,
 }
 
 impl StripFocus {
@@ -68,6 +71,7 @@ impl StripFocus {
             trim: stop(),
             pan: stop(),
             monitor: stop(),
+            device: stop(),
         }
     }
 }
@@ -102,19 +106,14 @@ pub(super) struct StripTexts {
     pub(super) trim: SharedString,
     /// What a screen reader says of the trim control.
     pub(super) trim_name: SharedString,
-    /// What a screen reader says of the monitoring button, its mode
-    /// included; empty on a strip without one.
-    pub(super) monitor: SharedString,
+    /// What the listening switch does while the input is not listened to.
+    pub(super) listen: SharedString,
+    /// What it does while the input is listened to.
+    pub(super) unlisten: SharedString,
 }
 
 impl StripTexts {
-    fn new(
-        name: &str,
-        strip: Strip,
-        trim: Option<f32>,
-        monitor: Option<MonitorMode>,
-        language: Language,
-    ) -> Self {
+    fn new(name: &str, strip: Strip, trim: Option<f32>, language: Language) -> Self {
         let named = |key: Key| SharedString::from(fill(key, language, &[("name", name)]));
         Self {
             language,
@@ -130,9 +129,8 @@ impl StripTexts {
             pan_name: named(Key::StripPanName),
             trim: trim.map_or_else(SharedString::default, fader::label),
             trim_name: named(Key::StripTrimName),
-            monitor: monitor.map_or_else(SharedString::default, |mode| {
-                monitor::spoken(name, mode, language)
-            }),
+            listen: named(Key::ListenTo),
+            unlisten: named(Key::ListenToStop),
         }
     }
 }
@@ -195,12 +193,19 @@ pub(super) struct StripRow {
     /// How an input is monitored as shown, the same way; `None` on a
     /// strip that is not an input.
     pub(super) monitor: Option<MonitorMode>,
-    /// The monitoring edits on their way to the routing.
-    pub(super) monitor_edits: EditQueue<MonitorMode>,
-    /// Where the monitoring button was laid out in the last frame: a
-    /// press on it is left to its own click, not taken as a press out of
-    /// its menu.
-    pub(super) monitor_button: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Whether an input is listened to as shown: by its mode, or because
+    /// the monitoring bus hears it another way (ADR-0427).
+    pub(super) listened: bool,
+    /// The changes of the listening on their way to the routing.
+    pub(super) monitor_edits: EditQueue<ListenEdit>,
+    /// Where the listening switch was laid out in the last frame, for its
+    /// menu.
+    pub(super) monitor_button: ButtonBounds,
+    /// The device of a source, an output or the listening, as shown
+    /// ([`super::devices`]); set by the panel once the strips are rebuilt.
+    pub(super) device: Option<DeviceLine>,
+    /// Where the device was laid out in the last frame, for its menu.
+    pub(super) device_button: ButtonBounds,
     /// The gesture the fader's last edits belong to: a drag, or a key
     /// held down.
     pub(super) gesture: Option<EditGesture>,
@@ -211,7 +216,7 @@ pub(super) struct StripRow {
     pub(super) pan_travel: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Where the trim control was laid out in the last frame, for a press.
     pub(super) trim_travel: Rc<Cell<Option<Bounds<Pixels>>>>,
-    /// Its Aux sends and whether the monitor hears it, at a glance
+    /// Whether the monitor hears it, at a glance
     /// ([`super::routes`]); set by the panel once the strips are rebuilt.
     pub(super) routes: RouteBadge,
     /// Its sends to Aux buses (ADR-0184).
@@ -231,15 +236,11 @@ impl StripRow {
         self.strip = strip;
     }
 
-    /// Show `mode` on an input's strip, and rebuild what a screen reader
-    /// says of it. A strip that is not an input keeps none.
+    /// Show `mode` on an input's strip. A strip that is not an input
+    /// keeps none.
     pub(super) fn show_monitor(&mut self, mode: MonitorMode) {
-        let Some(shown) = self.monitor.as_mut() else {
-            return;
-        };
-        if *shown != mode {
+        if let Some(shown) = self.monitor.as_mut() {
             *shown = mode;
-            self.texts.monitor = monitor::spoken(&self.name, mode, self.texts.language);
         }
     }
 
@@ -349,8 +350,7 @@ pub(super) fn rebuild(
             match kept {
                 Some(mut row) => {
                     if row.name != name || row.texts.language != language {
-                        row.texts =
-                            StripTexts::new(&name, row.strip, row.trim, row.monitor, language);
+                        row.texts = StripTexts::new(&name, row.strip, row.trim, language);
                         row.name = name;
                     }
                     if !row.edits.busy() {
@@ -378,7 +378,7 @@ pub(super) fn rebuild(
                     sends: sends::rebuild(document, spec.node, &name, Vec::new(), cx),
                     node: spec.node,
                     target: spec.target,
-                    texts: StripTexts::new(&name, spec.strip, spec.trim, spec.monitor, language),
+                    texts: StripTexts::new(&name, spec.strip, spec.trim, language),
                     name,
                     role: spec.role,
                     color: spec.color.map(swatch),
@@ -391,8 +391,11 @@ pub(super) fn rebuild(
                     edits: EditQueue::default(),
                     trim_edits: EditQueue::default(),
                     monitor: spec.monitor,
+                    listened: false,
                     monitor_edits: EditQueue::default(),
-                    monitor_button: Rc::new(Cell::new(None)),
+                    monitor_button: ButtonBounds::default(),
+                    device: None,
+                    device_button: ButtonBounds::default(),
                     gesture: None,
                     travel: Rc::new(Cell::new(None)),
                     pan_travel: Rc::new(Cell::new(None)),

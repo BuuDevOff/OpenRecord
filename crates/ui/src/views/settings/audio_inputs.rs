@@ -22,20 +22,17 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{div, prelude::*, AnyElement, Context, Div, FontWeight, Role, SharedString};
-use openrecord_application::ports::audio_inputs::{InputOffer, InputOffers};
+use openrecord_application::ports::audio_inputs::InputOffers;
 use openrecord_application::ports::plugin_sounds::PluginSoundSource;
-use openrecord_application::services::audio_routing::{
-    same_capture, AudioRoutingError, AudioRoutingService, EditOutcome,
-};
 use openrecord_domain::audio_routing::limits::MAX_SYNC_OFFSET_MS;
-use openrecord_domain::audio_routing::{
-    BusId, DeviceRef, Input, InputId, InputKind, MonitorMode, RoutingDocument,
-};
+use openrecord_domain::audio_routing::{Input, InputKind, MonitorMode, RoutingDocument};
 
+use super::audio_choices::{
+    apply_input_edit, capture_options, kind_words, missing, offer_name, InputEdit,
+};
 use super::audio_network::NetworkForm;
 use super::audio_plugins;
 use super::audio_settings::{edit_problem, AudioProblem};
-use super::monitor_device::{devices_after, MonitorEdit};
 use super::page::{error_note, note};
 use super::status_pages::routing_service;
 use super::SettingsView;
@@ -96,180 +93,15 @@ impl InputsSection {
     }
 }
 
-/// One change of the audio devices.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum InputEdit {
-    /// Add an input of this name that captures this.
-    Add(String, InputKind),
-    /// Make an input capture this instead.
-    Capture(InputId, InputKind),
-    /// Hear an input on the monitor, or not.
-    Monitor(InputId, MonitorMode),
-    /// Remove an input.
-    Remove(InputId),
-    /// Mix an input this many milliseconds later than it was captured.
-    Delay(InputId, u32),
-    /// Change the devices the monitor is heard on.
-    Listen(MonitorEdit),
-    /// Add an output of this name that plays the mix on this device.
-    AddOutput(String, DeviceRef),
-    /// Play an output on this device (`None`: nowhere).
-    PlayOn(BusId, Option<DeviceRef>),
-    /// Remove an output.
-    RemoveOutput(BusId),
-}
-
 impl InputEdit {
     /// The panel it is made in.
-    fn part(&self) -> Part {
+    pub(super) fn part(&self) -> Part {
         match self {
-            Self::Listen(_) => Part::Listening,
+            Self::Listen(_) | Self::StopListening => Part::Listening,
             Self::AddOutput(..) | Self::PlayOn(..) | Self::RemoveOutput(_) => Part::Outputs,
             _ => Part::Sources,
         }
     }
-}
-
-/// Make `edit` to `routing`. Blocking: the routing may write the disk.
-fn apply_input_edit(
-    routing: &AudioRoutingService,
-    edit: InputEdit,
-) -> Result<EditOutcome, AudioRoutingError> {
-    match edit {
-        InputEdit::Add(name, kind) => routing.add_input(&name, kind),
-        InputEdit::Capture(input, kind) => routing.set_input_capture(input, kind),
-        InputEdit::Monitor(input, mode) => routing.set_input_monitoring(input, mode),
-        InputEdit::Remove(input) => routing.remove_input(input),
-        InputEdit::Delay(input, ms) => routing.set_input_sync_offset(input, ms, None),
-        InputEdit::Listen(edit) => {
-            let (first, also) = devices_after(&routing.document().routes.monitoring, edit);
-            routing.set_monitoring_devices(first.as_ref(), &also)
-        }
-        InputEdit::AddOutput(name, device) => routing.add_device_output(&name, &device),
-        InputEdit::PlayOn(bus, device) => routing.set_device_output(bus, device.as_ref()),
-        InputEdit::RemoveOutput(bus) => routing.remove_device_output(bus),
-    }
-}
-
-/// The remembered name of a device, or a stand-in.
-fn device_name(device: &DeviceRef, language: Language) -> String {
-    device
-        .name_hint
-        .clone()
-        .unwrap_or_else(|| text(Key::AudioSourceUnnamed, language).to_owned())
-}
-
-/// What an input of `kind` captures, in words.
-pub(super) fn kind_words(kind: &InputKind, language: Language) -> String {
-    match kind {
-        InputKind::DefaultCapture => text(Key::AudioSourceDefaultMic, language).to_owned(),
-        InputKind::DefaultLoopback => text(Key::AudioSourceDefaultPlayback, language).to_owned(),
-        InputKind::Capture(device) => device_name(device, language),
-        InputKind::Loopback(device) => fill(
-            Key::AudioSourcePlayedBy,
-            language,
-            &[("device", &device_name(device, language))],
-        ),
-        InputKind::Application { executable } => fill(
-            Key::AudioSourceApplication,
-            language,
-            &[("name", executable)],
-        ),
-        InputKind::Network(source) => fill(
-            Key::AudioSourceNetwork,
-            language,
-            &[("address", source.address())],
-        ),
-        InputKind::MediaFile { .. } | InputKind::SceneSource(_) => {
-            text(Key::AudioSourceFile, language).to_owned()
-        }
-        // A plugin's sound, or one this build does not know.
-        _ => audio_plugins::words(kind, None, language)
-            .unwrap_or_else(|| text(Key::AudioSourceSilent, language).to_owned()),
-    }
-}
-
-/// The name a new input of `offer` gets.
-fn offer_name(offer: &InputOffer, language: Language) -> String {
-    offer.name.clone().unwrap_or_else(|| {
-        let key = if offer.kind.is_capture() {
-            Key::AudioSourceMicrophone
-        } else {
-            Key::AudioSourceDesktop
-        };
-        text(key, language).to_owned()
-    })
-}
-
-/// The offers of `offers` that `document` has no input for.
-pub(super) fn missing<'a>(
-    offers: &'a [InputOffer],
-    document: &'a RoutingDocument,
-) -> impl Iterator<Item = &'a InputOffer> {
-    offers.iter().filter(|offer| {
-        !document
-            .inputs
-            .iter()
-            .any(|input| same_capture(&input.kind, &offer.kind))
-    })
-}
-
-/// What an input of `kind` can capture instead, of what `offers` lists:
-/// another microphone for a microphone, another playback device for one,
-/// another application for one; none for what has no device.
-pub(super) fn alternatives<'a>(kind: &InputKind, offers: &'a InputOffers) -> Vec<&'a InputOffer> {
-    match kind {
-        InputKind::DefaultCapture | InputKind::Capture(_) => {
-            let devices = offers.devices.iter();
-            devices.filter(|offer| offer.kind.is_capture()).collect()
-        }
-        InputKind::DefaultLoopback | InputKind::Loopback(_) => {
-            let devices = offers.devices.iter();
-            devices.filter(|offer| !offer.kind.is_capture()).collect()
-        }
-        InputKind::Application { .. } => offers.applications.iter().collect(),
-        _ => Vec::new(),
-    }
-}
-
-/// The options of the device of `input`: what it can capture that no
-/// other input does, with what it captures now, there or not; and the
-/// place of that one. `None` for an input without a device.
-pub(super) fn capture_options(
-    input: &Input,
-    document: &RoutingDocument,
-    offers: &InputOffers,
-    language: Language,
-) -> Option<(Vec<(String, InputKind)>, usize)> {
-    if !matches!(
-        input.kind,
-        InputKind::DefaultCapture
-            | InputKind::Capture(_)
-            | InputKind::DefaultLoopback
-            | InputKind::Loopback(_)
-            | InputKind::Application { .. }
-    ) {
-        return None;
-    }
-    let elsewhere = |kind: &InputKind| {
-        let mut others = document.inputs.iter().filter(|other| other.id != input.id);
-        others.any(|other| same_capture(&other.kind, kind))
-    };
-    let mut options: Vec<(String, InputKind)> = alternatives(&input.kind, offers)
-        .into_iter()
-        .filter(|offer| !elsewhere(&offer.kind))
-        .map(|offer| (kind_words(&offer.kind, language), offer.kind.clone()))
-        .collect();
-    let now = options
-        .iter()
-        .position(|(_, kind)| same_capture(kind, &input.kind));
-    let place = now.unwrap_or_else(|| {
-        let name = kind_words(&input.kind, language);
-        let label = fill(Key::MonitorDeviceMissing, language, &[("name", &name)]);
-        options.push((label, input.kind.clone()));
-        options.len() - 1
-    });
-    Some((options, place))
 }
 
 /// The delay one press of `-` or `+` gives, from `ms`.
@@ -382,6 +214,7 @@ impl SettingsView {
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> Div {
+        self.poll_audio_devices(cx);
         let language = locale::language(cx);
         let panel = settings_panel(palette)
             .child(section_title(
@@ -417,6 +250,7 @@ impl SettingsView {
             .child(div().flex().child(network))
             .children(self.network_rows(palette, cx))
             .children(self.edit_problem_line(Part::Sources, palette, cx))
+            .children(self.buffer_problem(palette, language))
             .child(rows)
     }
 
@@ -545,6 +379,12 @@ impl SettingsView {
             .gap(px(spacing::S))
             .child(delay)
             .child(remove);
+        let controls = div()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::S))
+            .child(controls)
+            .children(self.device_details(input, palette, cx));
         device_row(
             input.name.clone(),
             caption,

@@ -10,8 +10,8 @@ use gpui::{div, prelude::*, Context, Div};
 use openrecord_domain::audio_routing::limits::MAX_DEVICE_OUTPUTS;
 use openrecord_domain::audio_routing::{BusKind, DeviceRef, RoutingDocument};
 
-use super::audio_inputs::{device_row, InputEdit, Part};
-use super::monitor_device::options;
+use super::audio_choices::{options, InputEdit};
+use super::audio_inputs::{device_row, Part};
 use super::page::note;
 use super::SettingsView;
 use crate::locale::{self, fill, text, Key};

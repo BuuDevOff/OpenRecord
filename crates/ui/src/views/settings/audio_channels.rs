@@ -12,7 +12,7 @@
 //! from the destinations port, read on the background executor each time
 //! the page is opened.
 
-use crate::views::settings::page::{section_title, settings_panel};
+use crate::views::settings::page::section_title;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -333,9 +333,11 @@ impl SettingsView {
         .detach();
     }
 
-    /// The Channels and VOD panel.
-    pub(super) fn channels_panel(
+    /// What each channel sends and the VOD track, added to the panel of
+    /// the stream mix.
+    pub(super) fn channels(
         &mut self,
+        panel: Div,
         document: &RoutingDocument,
         locked: bool,
         palette: &Palette,
@@ -343,7 +345,8 @@ impl SettingsView {
     ) -> Div {
         self.read_audio_channels(cx);
         let language = locale::language(cx);
-        let mut panel = settings_panel(palette)
+        let mut panel = panel
+            .child(div().h(px(1.0)).flex_none().bg(palette.border))
             .child(section_title(
                 text(Key::AudioChannelsTitle, language),
                 None,

@@ -26,10 +26,13 @@ link, script or embedded image, and at most 1 KiB (checked by the
 | `screenshot.svg` | take a screenshot |
 | `mic.svg` | a microphone |
 | `mic-off.svg` | a muted microphone |
+| `headphones.svg` | a source the user listens to |
 | `speaker.svg` | an output or desktop audio |
 | `speaker-off.svg` | a muted output |
 | `settings.svg` | settings |
 | `plus.svg` | add an item |
+| `minus.svg` | zoom out |
+| `tidy.svg` | place the boxes of the patchbay in columns |
 | `close.svg` | close or remove |
 | `check.svg` | done, or a chosen option |
 | `warning.svg` | a warning |
