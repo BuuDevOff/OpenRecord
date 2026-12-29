@@ -1,7 +1,7 @@
 //! Video files decoded for video file sources (ADR-0193).
 //!
-//! The scene inputs open a file through [`VideoFileReader::open`] on a
-//! helper thread of their own and read it there, picture after picture,
+//! The scene inputs open a file through
+//! [`VideoFileReader::open_for_scene`] on a helper thread of their own and read it there, picture after picture,
 //! as far ahead as their bounded queue lets them. The stream never leaves
 //! that thread, so an adapter may keep thread-bound objects in it (Media
 //! Foundation's source reader, a COM apartment).
@@ -69,6 +69,17 @@ pub trait VideoFileReader: Send + Sync {
     /// As [`open`](Self::open).
     fn open_for(&self, path: &Path, room: (u32, u32)) -> Result<Box<dyn VideoFileStream>, String> {
         let _ = room;
+        self.open(path)
+    }
+
+    /// Open the video at `path` for a scene: whole pictures, the same as
+    /// those of [`open`](Self::open), decoded by the graphics card where it
+    /// gives them (ADR-0432). The default is `open`.
+    ///
+    /// # Errors
+    ///
+    /// As [`open`](Self::open).
+    fn open_for_scene(&self, path: &Path) -> Result<Box<dyn VideoFileStream>, String> {
         self.open(path)
     }
 }
