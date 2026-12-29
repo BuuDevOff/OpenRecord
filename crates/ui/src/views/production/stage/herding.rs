@@ -13,6 +13,7 @@ use gpui::{App, Context};
 use openrecord_application::services::scene::GestureId;
 use openrecord_domain::ids::{SceneId, SceneItemId};
 use openrecord_domain::scene::PointF;
+use openrecord_domain::studio::StudioCanvas;
 
 use super::super::arrange::{self, Action, Herd, Placed};
 use super::{PreviewStage, CANVAS};
@@ -42,7 +43,7 @@ impl PreviewStage {
         if action != Action::Move {
             return None;
         }
-        let selected = self.rail.read(cx).selected();
+        let selected = self.rail.read(cx).selected_on(StudioCanvas::Pc);
         let herd = Herd::new(&self.layout, selected, at, CANVAS)?;
         Some(if safe_areas {
             herd.with_safe_areas(CANVAS)
@@ -94,7 +95,7 @@ impl PreviewStage {
         let Some(scene) = service.active() else {
             return false;
         };
-        let selected = self.rail.read(cx).selected().to_vec();
+        let selected = self.rail.read(cx).selected_on(StudioCanvas::Pc).to_vec();
         if selected.len() < 2 {
             return false;
         }

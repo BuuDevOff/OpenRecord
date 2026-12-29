@@ -1,11 +1,13 @@
 //! What the rail asks right after a source is added.
 
 use openrecord_domain::source::{SourceKind, SourceKindTag};
+use openrecord_domain::studio::CanvasTarget;
 
 use super::building_tests::Rig;
 use super::menus::MenuKind;
 use super::model::kind_label;
 use super::RenameTarget;
+use crate::views::production::selection::ItemOn;
 
 #[test]
 fn a_source_with_nothing_chosen_opens_its_menu_or_its_field_once_added() {
@@ -13,7 +15,7 @@ fn a_source_with_nothing_chosen_opens_its_menu_or_its_field_once_added() {
     let scene = rig.service.add_scene(Some("Game")).unwrap();
     rig.frames(2);
     for tag in SourceKindTag::ALL {
-        rig.run(MenuKind::AddSource, kind_label(tag));
+        rig.run(MenuKind::AddSource(CanvasTarget::Both), kind_label(tag));
         let snapshot = rig.service.snapshot();
         let item = snapshot.scene(scene).unwrap().items.last();
         let item = item.expect("the source was added").id;
@@ -25,14 +27,18 @@ fn a_source_with_nothing_chosen_opens_its_menu_or_its_field_once_added() {
         });
         match tag {
             SourceKindTag::Text | SourceKindTag::Network => {
-                assert_eq!(field, Some(RenameTarget::Text(scene, item)), "{tag:?}");
+                assert_eq!(
+                    field,
+                    Some(RenameTarget::Text(scene, ItemOn::pc(item))),
+                    "{tag:?}"
+                );
                 assert_eq!(menu, None, "{tag:?}");
             }
             SourceKindTag::Color | SourceKindTag::ChatWidget | SourceKindTag::AlertWidget => {
                 assert_eq!((menu, field), (None, None), "{tag:?}");
             }
             _ => {
-                assert_eq!(menu, Some(MenuKind::Item(item)), "{tag:?}");
+                assert_eq!(menu, Some(MenuKind::Item(ItemOn::pc(item))), "{tag:?}");
                 assert_eq!(field, None, "{tag:?}");
             }
         }
@@ -53,7 +59,10 @@ fn a_text_is_typed_as_soon_as_it_is_added() {
     let mut rig = Rig::open();
     rig.service.add_scene(Some("Game")).unwrap();
     rig.frames(2);
-    rig.run(MenuKind::AddSource, kind_label(SourceKindTag::Text));
+    rig.run(
+        MenuKind::AddSource(CanvasTarget::Both),
+        kind_label(SourceKindTag::Text),
+    );
     rig.cx.simulate_input("Back soon");
     rig.cx.simulate_keystrokes("enter");
     rig.frames(2);

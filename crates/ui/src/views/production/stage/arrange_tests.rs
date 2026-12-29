@@ -22,6 +22,7 @@ use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::scene::{ItemContent, Scene, SceneCollection, SceneItem, Transform, Vec2};
 use openrecord_domain::source::{Source, SourceKind};
+use openrecord_domain::studio::StudioCanvas;
 
 use super::super::scenes::keys::{MENU_KEYS, REDO_KEYS, UNDO_KEYS};
 use super::super::scenes::ScenesRail;
@@ -29,6 +30,7 @@ use super::super::ProductionView;
 use super::PreviewStage;
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
+use crate::views::production::selection::ItemOn;
 
 /// One display frame at 60 Hz.
 const FRAME: Duration = Duration::from_micros(16_667);
@@ -59,7 +61,7 @@ impl Opened {
         rail.update(&mut self.cx, |rail, cx| {
             rail.clear_from_canvas(cx);
             for item in items {
-                rail.toggle_from_canvas(*item, cx);
+                rail.toggle_from_canvas(ItemOn::pc(*item), cx);
             }
         });
         frames(&mut self.cx, 2);
@@ -309,7 +311,9 @@ impl Opened {
 
     fn selected(&mut self) -> Vec<SceneItemId> {
         let rail = self.rail();
-        rail.read_with(&self.cx, |rail, _| rail.selected().to_vec())
+        rail.read_with(&self.cx, |rail, _| {
+            rail.selected_on(StudioCanvas::Pc).to_vec()
+        })
     }
 }
 

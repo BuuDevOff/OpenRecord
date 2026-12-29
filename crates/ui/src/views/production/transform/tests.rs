@@ -29,6 +29,7 @@ use crate::locale::{self, Language, LanguageChoice};
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 use crate::views::production::scenes::keys::{REDO_KEYS, UNDO_KEYS};
+use crate::views::production::selection::ItemOn;
 use crate::views::production::ProductionView;
 
 /// One display frame at 60 Hz.
@@ -168,7 +169,7 @@ impl Rig {
         rail.update(&mut self.cx, |rail, cx| {
             rail.clear_from_canvas(cx);
             for item in items {
-                rail.toggle_from_canvas(*item, cx);
+                rail.toggle_from_canvas(ItemOn::pc(*item), cx);
             }
         });
         let focus = self.view.read_with(&self.cx, |view, _| view.focus.clone());
@@ -570,7 +571,9 @@ fn a_number_typed_goes_to_its_item_when_another_is_pressed() {
         .read_with(&rig.cx, |view, _| (view.scenes.clone(), view.focus.clone()));
     rig.cx.update(|window, cx| {
         window.focus(&focus, cx);
-        rail.update(cx, |rail, cx| rail.select_from_canvas(SECOND, cx));
+        rail.update(cx, |rail, cx| {
+            rail.select_from_canvas(ItemOn::pc(SECOND), cx);
+        });
     });
     frames(&mut rig.cx, 2);
     assert_eq!(rig.position(FIRST), (300.0, 100.0));

@@ -20,7 +20,7 @@ use openrecord_application::ports::video_devices::{
     VideoDeviceError, VideoDeviceId, VideoDeviceInfo, VideoDeviceMode,
 };
 use openrecord_application::services::video_devices::{mode_choices, resolve_mode, ModeChoice};
-use openrecord_domain::ids::{SceneItemId, SourceId};
+use openrecord_domain::ids::SourceId;
 use openrecord_domain::scene::ItemContent;
 use openrecord_domain::source::{CaptureTarget, SourceKind, VideoModeChoice};
 
@@ -29,6 +29,7 @@ use super::source_settings::{target_lines, Targets, IN_USE, MOST_LISTED};
 use super::ScenesRail;
 use crate::locale::{current, fill, say, service_words, text, Key};
 use crate::services::UiServices;
+use crate::views::production::selection::ItemOn;
 
 /// What the device list says while listing, when it is empty, and when
 /// the chosen device is not in it.
@@ -206,11 +207,11 @@ fn format_lines(
 }
 
 impl ScenesRail {
-    /// The video device source `item` of the active scene shows, with
+    /// The video device source `item` shows, with
     /// the key of its device when one is chosen; `None` when `item` does
     /// not show a video device source.
-    pub(super) fn video_device_of(&self, item: SceneItemId) -> Option<(SourceId, Option<String>)> {
-        let ItemContent::Source(source) = self.active_scene()?.item(item)?.content else {
+    pub(super) fn video_device_of(&self, item: ItemOn) -> Option<(SourceId, Option<String>)> {
+        let ItemContent::Source(source) = self.item_on(item)?.content else {
             return None;
         };
         match &self.snapshot.source(source)?.kind {

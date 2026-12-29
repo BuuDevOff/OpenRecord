@@ -1,4 +1,4 @@
-//! The pure view model of the scenes rail: rows, captions, selection,
+//! The pure view model of the scenes rail: rows, captions,
 //! keyboard steps, drop targets and the rules that enable commands.
 //!
 //! A scene lists its items back to front (draw order); the Sources panel
@@ -17,9 +17,11 @@ use openrecord_domain::scene::{
 use openrecord_domain::source::{
     AlertWidget, AudioFile, BrowserSource, ChatWidget, Slides, SourceKind, SourceKindTag, VideoFile,
 };
+use openrecord_domain::studio::StudioCanvas;
 
 use crate::locale::{current, fill, text, Key, Language};
 use crate::services::ScenePersistence;
+use crate::views::production::selection::{ItemOn, Selection};
 
 /// Shown for an item whose source or scene is missing. A valid collection
 /// has none; this only guards the display.
@@ -147,6 +149,10 @@ impl Visibility {
 pub struct SourceRow {
     /// The item.
     pub item: SceneItemId,
+    /// The canvas whose list it is in.
+    pub canvas: StudioCanvas,
+    /// Whether the other canvas shows it too, or all its members.
+    pub on_both: bool,
     /// The group holding it, `None` at the root.
     pub group: Option<SceneItemId>,
     /// What it shows.
@@ -161,6 +167,13 @@ pub struct SourceRow {
     pub locked: bool,
     /// Whether it is selected.
     pub selected: bool,
+}
+
+impl SourceRow {
+    /// The item and its canvas.
+    pub fn on(&self) -> ItemOn {
+        ItemOn::new(self.canvas, self.item)
+    }
 }
 
 /// The row the question about removing `items` goes under: the last row
@@ -178,62 +191,51 @@ pub fn removal_question_after(rows: &[SourceRow], items: &[SceneItemId]) -> Opti
         .map(|row| row.item)
 }
 
-/// The rows of the source tree of `scene`, front-most first, each group
-/// followed by its members (front-most first) unless it is `collapsed`.
+/// The rows of what `canvas` shows in `scene`, front-most first, each
+/// group followed by its members (front-most first) unless it is
+/// `collapsed`.
 pub fn source_rows(
     collection: &SceneCollection,
     scene: &Scene,
-    collapsed: &HashSet<SceneItemId>,
+    canvas: StudioCanvas,
+    collapsed: &HashSet<ItemOn>,
     selection: &Selection,
 ) -> Vec<SourceRow> {
-    let mut rows = Vec::with_capacity(scene.item_count());
-    for item in scene.items.iter().rev() {
-        let expanded = !collapsed.contains(&item.id);
-        rows.push(row(collection, item, None, true, expanded, selection));
+    let items = scene.items_on(canvas);
+    let row = |item: &SceneItem, group, parent_shown, expanded| {
+        let kind = match &item.content {
+            ItemContent::Source(id) => collection
+                .source(*id)
+                .map_or(RowKind::Scene, |source| RowKind::Source(source.kind.tag())),
+            ItemContent::Scene(_) => RowKind::Scene,
+            ItemContent::Group(members) => RowKind::Group {
+                members: members.len(),
+                expanded,
+            },
+        };
+        SourceRow {
+            item: item.id,
+            canvas,
+            on_both: scene.is_shown_on(canvas.other(), item),
+            group,
+            kind,
+            name: item_name(collection, item),
+            caption: item_caption(collection, item),
+            visibility: Visibility::of(item.visible, parent_shown),
+            locked: item.locked,
+            selected: selection.contains(ItemOn::new(canvas, item.id)),
+        }
+    };
+    let mut rows = Vec::with_capacity(items.len());
+    for item in items.iter().rev() {
+        let expanded = !collapsed.contains(&ItemOn::new(canvas, item.id));
+        rows.push(row(item, None, true, expanded));
         if item.is_group() && expanded {
-            for member in item.members().iter().rev() {
-                rows.push(row(
-                    collection,
-                    member,
-                    Some(item.id),
-                    item.visible,
-                    false,
-                    selection,
-                ));
-            }
+            let members = item.members().iter().rev();
+            rows.extend(members.map(|member| row(member, Some(item.id), item.visible, false)));
         }
     }
     rows
-}
-
-fn row(
-    collection: &SceneCollection,
-    item: &SceneItem,
-    group: Option<SceneItemId>,
-    parent_shown: bool,
-    expanded: bool,
-    selection: &Selection,
-) -> SourceRow {
-    let kind = match &item.content {
-        ItemContent::Source(id) => collection
-            .source(*id)
-            .map_or(RowKind::Scene, |source| RowKind::Source(source.kind.tag())),
-        ItemContent::Scene(_) => RowKind::Scene,
-        ItemContent::Group(members) => RowKind::Group {
-            members: members.len(),
-            expanded,
-        },
-    };
-    SourceRow {
-        item: item.id,
-        group,
-        kind,
-        name: item_name(collection, item),
-        caption: item_caption(collection, item),
-        visibility: Visibility::of(item.visible, parent_shown),
-        locked: item.locked,
-        selected: selection.contains(item.id),
-    }
 }
 
 /// The name an item shows: its own, else the name of its source or scene.
@@ -350,96 +352,6 @@ fn file_name(path: &str) -> &str {
         .unwrap_or(path)
 }
 
-/// The items selected in the Sources panel, and the row the keyboard is
-/// on. UI state only: never saved, never in the history.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct Selection {
-    items: Vec<SceneItemId>,
-    /// The row the keyboard is on.
-    cursor: Option<SceneItemId>,
-    /// Where Shift extends the selection from.
-    anchor: Option<SceneItemId>,
-}
-
-impl Selection {
-    /// The selected items, in the order they were selected.
-    pub fn items(&self) -> &[SceneItemId] {
-        &self.items
-    }
-
-    /// The row the keyboard is on.
-    pub fn cursor(&self) -> Option<SceneItemId> {
-        self.cursor
-    }
-
-    /// Whether `id` is selected.
-    pub fn contains(&self, id: SceneItemId) -> bool {
-        self.items.contains(&id)
-    }
-
-    /// Select `id` alone.
-    pub fn select_only(&mut self, id: SceneItemId) {
-        self.items = vec![id];
-        self.cursor = Some(id);
-        self.anchor = Some(id);
-    }
-
-    /// Add `id` to the selection, or take it out (Ctrl or Cmd click).
-    pub fn toggle(&mut self, id: SceneItemId) {
-        if let Some(index) = self.items.iter().position(|item| *item == id) {
-            self.items.remove(index);
-        } else {
-            self.items.push(id);
-        }
-        self.cursor = Some(id);
-        self.anchor = Some(id);
-    }
-
-    /// Select every row from the anchor (the last row picked without
-    /// Shift) to `id` in `order`, the rows as shown, and move the cursor
-    /// to `id` (Shift click, Shift+Up and Shift+Down). Without an anchor,
-    /// selects `id` alone.
-    pub fn extend_to(&mut self, id: SceneItemId, order: &[SceneItemId]) {
-        let from = self
-            .anchor
-            .and_then(|anchor| order.iter().position(|row| *row == anchor));
-        let to = order.iter().position(|row| *row == id);
-        let (Some(from), Some(to)) = (from, to) else {
-            self.select_only(id);
-            return;
-        };
-        let (low, high) = if from <= to { (from, to) } else { (to, from) };
-        self.items = order[low..=high].to_vec();
-        self.cursor = Some(id);
-    }
-
-    /// Select nothing.
-    pub fn clear(&mut self) {
-        self.items.clear();
-        self.cursor = None;
-        self.anchor = None;
-    }
-
-    /// Forget items that `scene` no longer holds (after an undo, say).
-    /// Returns whether anything changed.
-    pub fn prune(&mut self, scene: Option<&Scene>) -> bool {
-        let before = self.clone();
-        match scene {
-            Some(scene) => {
-                self.items.retain(|id| scene.item(*id).is_some());
-                if self.cursor.is_some_and(|id| scene.item(id).is_none()) {
-                    self.cursor = self.items.last().copied();
-                }
-                if self.anchor.is_some_and(|id| scene.item(id).is_none()) {
-                    self.anchor = self.cursor;
-                }
-            }
-            None => self.clear(),
-        }
-        *self != before
-    }
-}
-
 /// The row a list key moves to in `order` (rows as shown) from `current`:
 /// Up and Down step, Home and End jump. `None` for other keys and for an
 /// empty list. With no current row, Down and Home pick the first row and
@@ -539,7 +451,7 @@ pub fn item_step(scene: &Scene, item: SceneItemId, toward_front: bool) -> Option
     let at = scene.locate(item)?;
     let len = match at.group {
         Some(group) => scene.item(group)?.members().len(),
-        None => scene.items.len(),
+        None => scene.items_on(scene.canvas_of(item)?).len(),
     };
     let index = if toward_front {
         (at.index + 1 < len).then_some(at.index + 1)?

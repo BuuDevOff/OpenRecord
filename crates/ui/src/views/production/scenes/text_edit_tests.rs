@@ -22,6 +22,7 @@ use super::source_settings::item_text;
 use super::{demo, Pane, RenameTarget, ScenesRail};
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
+use crate::views::production::selection::ItemOn;
 use crate::views::production::ProductionView;
 
 /// One display frame at 60 Hz.
@@ -79,7 +80,7 @@ fn press(cx: &mut VisualTestContext, key: &'static str) {
 
 fn edit_text(o: &mut Opened) {
     o.rail.update_in(&mut o.cx, |rail, window, cx| {
-        rail.run_command(Command::EditText(LOWER_THIRD), window, cx);
+        rail.run_command(Command::EditText(ItemOn::pc(LOWER_THIRD)), window, cx);
     });
     frames(&mut o.cx, 2);
 }
@@ -90,7 +91,10 @@ fn field(o: &mut Opened) -> Option<(String, bool)> {
     let focused = o.cx.update(|window, cx| window.focused(cx));
     o.rail.read_with(&o.cx, |rail, cx| {
         let rename = rail.rename.as_ref()?;
-        assert_eq!(rename.target, RenameTarget::Text(MAIN_CAMERA, LOWER_THIRD));
+        assert_eq!(
+            rename.target,
+            RenameTarget::Text(MAIN_CAMERA, ItemOn::pc(LOWER_THIRD))
+        );
         let input = rename.input.read(cx);
         let handle = gpui::Focusable::focus_handle(input, cx);
         Some((input.text().to_owned(), focused.as_ref() == Some(&handle)))

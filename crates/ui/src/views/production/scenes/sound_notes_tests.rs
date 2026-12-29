@@ -27,6 +27,7 @@ use super::{demo, ScenesRail};
 use crate::locale::{choose, text, Key, Language, LanguageChoice};
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
+use crate::views::production::selection::ItemOn;
 use crate::views::production::ProductionView;
 
 /// "Main camera", the active sample scene.
@@ -141,9 +142,9 @@ impl Rig {
         self.cx.executor().advance_clock(STATUS_INTERVAL);
         self.cx.run_until_parked();
         let item = self.item;
-        let lines = self
-            .rail
-            .read_with(&self.cx, |rail, _| rail.menu_lines(MenuKind::Item(item)));
+        let lines = self.rail.read_with(&self.cx, |rail, _| {
+            rail.menu_lines(MenuKind::Item(ItemOn::pc(item)))
+        });
         lines
             .into_iter()
             .filter_map(|line| match line {

@@ -32,8 +32,10 @@ pub use self::snap::{Guide, SNAP_REACH};
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::scene::{
-    Affine2, ItemContent, PointF, RectF, Scene, SceneCollection, SceneItem, Transform,
+    Affine2, ItemContent, PointF, RectF, Scene, SceneCollection, SceneItem, Transform, Vec2,
 };
+use openrecord_domain::source::{SourceKind, WidgetRect};
+use openrecord_domain::studio::StudioCanvas;
 
 /// What an item is, for arranging.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,7 +184,7 @@ pub fn pick(path: &[SceneItemId], selected: &[SceneItemId]) -> Option<SceneItemI
 }
 
 /// The map from the parent of `item`, the scene or the group holding it,
-/// to the canvas; `None` when `item` is not in `scene`.
+/// to the canvas; `None` when `item` is not in either list of `scene`.
 #[must_use]
 pub fn parent_of(scene: &Scene, item: SceneItemId) -> Option<Affine2> {
     fn find(items: &[SceneItem], item: SceneItemId, parent: Affine2) -> Option<Affine2> {
@@ -200,11 +202,15 @@ pub fn parent_of(scene: &Scene, item: SceneItemId) -> Option<Affine2> {
             }
         })
     }
-    find(&scene.items, item, Affine2::IDENTITY)
+    let canvas = scene.canvas_of(item)?;
+    find(scene.items_on(canvas), item, Affine2::IDENTITY)
 }
 
-/// The scene `scene` of `collection` laid out on a canvas of `canvas`
-/// pixels. `size_of` gives the size a source was drawn at; a source it
+/// What `scene` of `collection` shows on a canvas of `canvas` pixels, laid
+/// out on it: the shape chooses the list, as when it is drawn (ADR-0419).
+/// A chat widget with a place of its own on a tall canvas has the size it
+/// gives there, and stands there while the canvas follows the PC one.
+/// `size_of` gives the size a source was drawn at; a source it
 /// does not know is sized from its settings if it has a size of its own,
 /// and left out otherwise. Hidden items, and items a transform flattens,
 /// are left out too. Nested scenes count as one item: their own items are
@@ -219,21 +225,35 @@ pub fn layout(
     let Some(scene) = collection.scene(scene) else {
         return Layout::default();
     };
+    let shown = StudioCanvas::of_shape(canvas);
     let mut walker = Walker {
         collection,
         canvas,
+        placed_by_widgets: shown == StudioCanvas::Mobile && !scene.has_own_mobile_items(),
         size_of,
         items: Vec::new(),
     };
-    walker.items(&scene.items, Affine2::IDENTITY, &mut Vec::new());
+    walker.items(scene.items_on(shown), Affine2::IDENTITY, &mut Vec::new());
     Layout {
         items: walker.items,
+    }
+}
+
+/// The transform that puts a chat widget at `place`, as the Mobile canvas's
+/// own list gets it.
+#[allow(clippy::cast_precision_loss)] // within the canvas
+fn settled(place: WidgetRect) -> Transform {
+    Transform {
+        position: Vec2::new(place.x as f32, place.y as f32),
+        ..Transform::IDENTITY
     }
 }
 
 struct Walker<'a> {
     collection: &'a SceneCollection,
     canvas: Size,
+    /// Whether a chat widget's own place wins over its item's transform.
+    placed_by_widgets: bool,
     size_of: &'a dyn Fn(SourceId) -> Option<Size>,
     items: Vec<Placed>,
 }
@@ -244,6 +264,20 @@ impl Walker<'_> {
             path.push(item.id);
             match &item.content {
                 ItemContent::Source(source) => {
+                    if let Some(place) = self.own_place(*source) {
+                        let transform = if self.placed_by_widgets {
+                            settled(place)
+                        } else {
+                            item.transform
+                        };
+                        let item = SceneItem {
+                            transform,
+                            ..item.clone()
+                        };
+                        self.boxed(&item, parent, path, place.size);
+                        path.pop();
+                        continue;
+                    }
                     let size = (self.size_of)(*source).or_else(|| {
                         self.collection
                             .source(*source)
@@ -257,6 +291,14 @@ impl Walker<'_> {
                 ItemContent::Group(members) => self.group(item, members, parent, path),
             }
             path.pop();
+        }
+    }
+
+    /// The place of its own a chat widget has on this canvas.
+    fn own_place(&self, source: SourceId) -> Option<WidgetRect> {
+        match &self.collection.source(source)?.kind {
+            SourceKind::ChatWidget(widget) => widget.place_on(self.canvas),
+            _ => None,
         }
     }
 

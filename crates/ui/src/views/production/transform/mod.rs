@@ -41,6 +41,7 @@ use openrecord_domain::ids::{SceneId, SceneItemId};
 use openrecord_domain::scene::{
     Alignment, Bounds, BoundsFit, ItemContent, RectF, ScaleFilter, SceneError, Transform,
 };
+use openrecord_domain::studio::StudioCanvas;
 
 use self::draw::scale::{scaled, Scaled};
 use self::model::{item_name, parse, several_title, Field, One, Target};
@@ -349,7 +350,7 @@ impl TransformEditor {
     fn read_target(&self, cx: &App) -> Option<Shown> {
         let scene = self.service.active()?;
         let snapshot = self.service.snapshot();
-        let selected = self.rail.read(cx).selected().to_vec();
+        let selected = self.rail.read(cx).selected_on(StudioCanvas::Pc).to_vec();
         let drawn = cx.global::<UiServices>().preview.drawn();
         let sizes = drawn.map(|drawn| drawn.sizes);
         let layout = arrange::layout(&snapshot, scene, CANVAS, &|source| {

@@ -289,7 +289,6 @@ impl ScenesRail {
             self.rename = None;
             self.removal = None;
             self.selection.clear();
-            self.selection_scene = None;
             self.collapsed.clear();
         }
         self.refresh_collections(cx);

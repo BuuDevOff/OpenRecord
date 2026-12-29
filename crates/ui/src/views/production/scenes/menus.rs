@@ -13,8 +13,11 @@ use gpui::{
 use openrecord_application::services::scene::EditLabel;
 use openrecord_domain::alert::AlertKindTag;
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
-use openrecord_domain::scene::{ItemContent, ScaleFilter, Scene, SceneCollection, SceneItem};
+use openrecord_domain::scene::{
+    find, walk, ItemContent, ScaleFilter, Scene, SceneCollection, SceneItem,
+};
 use openrecord_domain::source::{SourceKindTag, VideoModeChoice};
+use openrecord_domain::studio::{CanvasTarget, StudioCanvas};
 
 use super::browser_settings::PageField;
 use super::keys;
@@ -34,6 +37,7 @@ use crate::locale::{say, say_with, Key};
 use crate::theme::Palette;
 use crate::tokens::px;
 use crate::views::production::hotkeys::{part_keys, part_keys_of, NamedKeys, DUPLICATE};
+use crate::views::production::selection::ItemOn;
 
 /// Room kept between a menu and the window's edges.
 const WINDOW_MARGIN: f32 = 8.0;
@@ -50,10 +54,10 @@ const OFFSET: f32 = 4.0;
 pub(super) enum MenuKind {
     /// The context menu of a scene.
     Scene(SceneId),
-    /// The context menu of an item of the active scene.
-    Item(SceneItemId),
-    /// What can be added to the active scene.
-    AddSource,
+    /// The context menu of an item of a canvas.
+    Item(ItemOn),
+    /// What can be added to both canvases or to one of them.
+    AddSource(CanvasTarget),
     /// More scene actions: import, export, undo, redo.
     SceneMore,
     /// The scene collections (ADR-0129).
@@ -96,23 +100,30 @@ pub(super) enum Command {
     Export,
     Undo,
     Redo,
-    AddSource(SourceKindTag),
-    NestScene(SceneId),
-    RenameItem(SceneItemId),
-    DuplicateItem(SceneItemId),
+    AddSource(CanvasTarget, SourceKindTag),
+    NestScene(CanvasTarget, SceneId),
+    /// Show on this canvas too an item of the other one.
+    PutHere(StudioCanvas, SceneItemId),
+    /// Show an item, with the selection it is in, on the other canvas too.
+    PutOnOther(ItemOn),
+    /// Take what an item shows, with the selection it is in, off the other
+    /// canvas.
+    KeepHereOnly(ItemOn),
+    RenameItem(ItemOn),
+    DuplicateItem(ItemOn),
     /// Remember an item, with the selection it is in, for a paste.
-    CopyItems(SceneItemId),
-    /// Place the items copied in this scene.
-    PasteItems(SceneId),
+    CopyItems(ItemOn),
+    /// Place the items copied on this canvas of a scene.
+    PasteItems(SceneId, StudioCanvas),
     /// Remember the filters of an item for a paste.
-    CopyFilters(SceneItemId),
+    CopyFilters(ItemOn),
     /// Give an item, with the selection it is in, the filters copied.
-    PasteFilters(SceneItemId),
-    SetVisible(SceneItemId, bool),
-    SetLocked(SceneItemId, bool),
+    PasteFilters(ItemOn),
+    SetVisible(ItemOn, bool),
+    SetLocked(ItemOn, bool),
     Group,
-    Ungroup(SceneItemId),
-    MoveItem(SceneItemId, bool),
+    Ungroup(ItemOn),
+    MoveItem(ItemOn, bool),
     RemoveItems,
     /// Capture display, window or device number `usize` of the list
     /// shown.
@@ -132,7 +143,7 @@ pub(super) enum Command {
     /// Change a setting of a text source (ADR-0139).
     Text(SourceId, TextEdit),
     /// Edit the text of the text source the item shows.
-    EditText(SceneItemId),
+    EditText(ItemOn),
     /// Ask for a slideshow's images, or its folder when `true`
     /// (ADR-0165).
     ChooseSlides(SourceId, bool),
@@ -163,7 +174,7 @@ pub(super) enum Command {
     ClearAlerts(SourceId),
     /// Edit a setting of the browser source the item shows, in a field on
     /// its row (ADR-0313).
-    EditPageField(SceneItemId, PageField),
+    EditPageField(ItemOn, PageField),
     /// Ask for the local page of a browser source.
     ChoosePageFile(SourceId),
     /// Take at most this many pictures of a browser source's page a second.
@@ -172,10 +183,10 @@ pub(super) enum Command {
     ReloadPage(SourceId),
     /// Turn every browser source on or off.
     TurnBrowserSources(bool),
-    Arrange(SceneItemId, Arrangement),
+    Arrange(ItemOn, Arrangement),
     /// Sample an item's source with this filter at another size
     /// (ADR-0293).
-    ScaleFilter(SceneItemId, ScaleFilter),
+    ScaleFilter(ItemOn, ScaleFilter),
     /// Open the collection listed at `usize`.
     SwitchCollection(usize),
     NewCollection,
@@ -215,6 +226,9 @@ impl Command {
 pub(super) enum Arrangement {
     /// As large as fits, keeping its aspect ratio, centred.
     Fit,
+    /// Over the whole canvas, keeping its aspect ratio, centred: what
+    /// passes the edges is not seen.
+    Fill,
     /// Exactly the canvas's size.
     Stretch,
     /// Its box centred, its size kept.
@@ -268,6 +282,33 @@ pub(super) fn entry_unless(
     })
 }
 
+/// The name of `canvas`.
+pub(super) fn canvas_name(canvas: StudioCanvas) -> &'static str {
+    say(match canvas {
+        StudioCanvas::Pc => Key::SelectionPc,
+        StudioCanvas::Mobile => Key::SelectionMobile,
+    })
+}
+
+/// `name`, and the canvas it is on.
+pub(super) fn on_canvas(name: &str, canvas: StudioCanvas) -> String {
+    say_with(
+        Key::RailNameOn,
+        &[("name", name), ("canvas", canvas_name(canvas))],
+    )
+}
+
+/// What the button that adds to `target` says to a screen reader, and the
+/// title of its menu.
+pub(super) fn add_label(target: CanvasTarget) -> String {
+    match target {
+        CanvasTarget::Both => say(Key::RailAddOnBoth).to_owned(),
+        CanvasTarget::One(canvas) => {
+            say_with(Key::RailAddOnOne, &[("canvas", canvas_name(canvas))])
+        }
+    }
+}
+
 /// `line` with `hint` shown where keys go, if it is an entry.
 pub(super) fn hinted(line: MenuLine, hint: Option<&'static str>) -> MenuLine {
     match line {
@@ -314,19 +355,22 @@ pub(super) fn scene_menu(collection: &SceneCollection, scene: SceneId) -> Vec<Me
     ]
 }
 
-/// The context menu of `item` in `scene`, with `selection` selected: its
-/// source's settings first, with `lists` for a display or window source.
+/// The context menu of `item` of `scene`, with `selection` selected on its
+/// canvas: its source's settings first, with `lists` for a display or
+/// window source. With a list for each canvas, `on_both` tells whether the
+/// other one shows it too.
 pub(super) fn item_menu(
     collection: &SceneCollection,
     scene: &Scene,
-    item: SceneItemId,
+    item: ItemOn,
+    on_both: Option<bool>,
     selection: &[SceneItemId],
     lists: &CaptureLists,
 ) -> Vec<MenuLine> {
-    let Some(found) = scene.item(item) else {
+    let Some(found) = find(scene.items_on(item.canvas), item.id) else {
         return Vec::new();
     };
-    let mut lines = settings_lines(collection, found, lists);
+    let mut lines = settings_lines(collection, item.canvas, found, lists);
     lines.extend([
         entry(
             say(Key::RailRename),
@@ -361,8 +405,8 @@ pub(super) fn item_menu(
     lines.extend(transform_section(item, found));
     lines.extend(scale_filter_entry(item, found));
     lines.push(MenuLine::Separator);
-    if let Some(group) = group_to_ungroup(scene, &[item]) {
-        lines.push(entry(say(Key::RailUngroup), &[], Command::Ungroup(group)));
+    if group_to_ungroup(scene, &[item.id]).is_some() {
+        lines.push(entry(say(Key::RailUngroup), &[], Command::Ungroup(item)));
     } else {
         let blocked = if can_group(scene, selection) {
             None
@@ -384,7 +428,7 @@ pub(super) fn item_menu(
             say(Key::RailMoveUp),
             keys::MOVE_UP_KEYS,
             Command::MoveItem(item, true),
-            item_step(scene, item, true)
+            item_step(scene, item.id, true)
                 .is_none()
                 .then(|| say(Key::RailAlreadyInFront).to_owned()),
         ),
@@ -392,83 +436,108 @@ pub(super) fn item_menu(
             say(Key::RailMoveDown),
             keys::MOVE_DOWN_KEYS,
             Command::MoveItem(item, false),
-            item_step(scene, item, false)
+            item_step(scene, item.id, false)
                 .is_none()
                 .then(|| say(Key::RailAlreadyAtTheBack).to_owned()),
         ),
         MenuLine::Separator,
-        entry(
-            if selection.len() > 1 {
-                say_with(
-                    Key::RailRemoveItems,
-                    &[("count", &selection.len().to_string())],
-                )
-            } else {
-                say(Key::RailRemoveAsk).to_owned()
-            },
-            keys::REMOVE_KEYS,
-            Command::RemoveItems,
-        ),
     ]);
+    lines.extend(canvas_lines(item, on_both, selection));
     lines
+}
+
+/// The last lines of the menu of `item`: put on the other canvas or kept
+/// on this one alone, when each has a list, and removed.
+fn canvas_lines(item: ItemOn, on_both: Option<bool>, selection: &[SceneItemId]) -> Vec<MenuLine> {
+    let count = selection.len().to_string();
+    let several = selection.len() > 1;
+    let Some(on_both) = on_both else {
+        let label = if several {
+            say_with(Key::RailRemoveItems, &[("count", &count)])
+        } else {
+            say(Key::RailRemoveAsk).to_owned()
+        };
+        return vec![entry(label, keys::REMOVE_KEYS, Command::RemoveItems)];
+    };
+    let here = canvas_name(item.canvas);
+    let place = if on_both {
+        entry(
+            say_with(Key::RailKeepOn, &[("canvas", here)]),
+            &[],
+            Command::KeepHereOnly(item),
+        )
+    } else {
+        let there = canvas_name(item.canvas.other());
+        entry(
+            say_with(Key::RailPutOn, &[("canvas", there)]),
+            &[],
+            Command::PutOnOther(item),
+        )
+    };
+    let remove = if several {
+        say_with(
+            Key::RailRemoveItemsFrom,
+            &[("count", &count), ("canvas", here)],
+        )
+    } else {
+        say_with(Key::RailRemoveFrom, &[("canvas", here)])
+    };
+    vec![
+        place,
+        entry(remove, keys::REMOVE_KEYS, Command::RemoveItems),
+    ]
 }
 
 /// The Transform section of the item menu of `item`, which is `found`:
-/// the transform editor, then Fit, Stretch, Center and Reset (ADR-0029,
-/// ADR-0272).
-fn transform_section(item: SceneItemId, found: &SceneItem) -> Vec<MenuLine> {
-    let mut lines = vec![
-        MenuLine::Section(say(Key::RailTransform)),
-        entry(
+/// the transform editor, which works on the PC canvas, then Fit, Fill,
+/// Stretch, Center and Reset (ADR-0029, ADR-0272).
+fn transform_section(item: ItemOn, found: &SceneItem) -> Vec<MenuLine> {
+    let mut lines = vec![MenuLine::Section(say(Key::RailTransform))];
+    if item.canvas == StudioCanvas::Pc {
+        lines.push(entry(
             say(Key::RailEditTransform),
             super::super::transform::EDIT_KEYS,
             Command::EditTransform,
-        ),
-    ];
-    let locked = || found.locked.then(|| say(Key::RailUnlockFirst).to_owned());
+        ));
+    }
+    let arrange = |label, keys, how| {
+        let locked = found.locked.then(|| say(Key::RailUnlockFirst).to_owned());
+        entry_unless(say(label), keys, Command::Arrange(item, how), locked)
+    };
     // Groups cannot have bounds.
     if !matches!(found.content, ItemContent::Group(_)) {
         lines.extend([
-            entry_unless(
-                say(Key::RailFit),
-                keys::FIT_KEYS,
-                Command::Arrange(item, Arrangement::Fit),
-                locked(),
-            ),
-            entry_unless(
-                say(Key::RailStretch),
-                &[],
-                Command::Arrange(item, Arrangement::Stretch),
-                locked(),
-            ),
+            arrange(Key::RailFit, keys::FIT_KEYS, Arrangement::Fit),
+            arrange(Key::RailFill, &[], Arrangement::Fill),
+            arrange(Key::RailStretch, &[], Arrangement::Stretch),
         ]);
     }
     lines.extend([
-        entry_unless(
-            say(Key::RailCenter),
-            &[],
-            Command::Arrange(item, Arrangement::Center),
-            locked(),
-        ),
-        entry_unless(
-            say(Key::RailResetTransform),
+        arrange(Key::RailCenter, &[], Arrangement::Center),
+        arrange(
+            Key::RailResetTransform,
             keys::RESET_TRANSFORM_KEYS,
-            Command::Arrange(item, Arrangement::Reset),
-            locked(),
+            Arrangement::Reset,
         ),
     ]);
     lines
 }
 
-/// What can be added to `host`: the six kinds of source, then the other
-/// scenes, then a note on what a source does today.
-pub(super) fn add_source_menu(collection: &SceneCollection, host: SceneId) -> Vec<MenuLine> {
+/// What can be added to `target` in `host`: the kinds of source, then the
+/// other scenes, then a note on what a source does today.
+pub(super) fn add_source_menu(
+    collection: &SceneCollection,
+    host: SceneId,
+    target: CanvasTarget,
+) -> Vec<MenuLine> {
     let mut lines = vec![MenuLine::Section(say(Key::RailSource))];
-    lines.extend(
-        SourceKindTag::ALL
-            .iter()
-            .map(|tag| entry(model::kind_label(*tag), &[], Command::AddSource(*tag))),
-    );
+    lines.extend(SourceKindTag::ALL.iter().map(|tag| {
+        entry(
+            model::kind_label(*tag),
+            &[],
+            Command::AddSource(target, *tag),
+        )
+    }));
     let choices = nest_choices(collection, host);
     if !choices.is_empty() {
         lines.push(MenuLine::Section(say(Key::RailScene)));
@@ -476,13 +545,47 @@ pub(super) fn add_source_menu(collection: &SceneCollection, host: SceneId) -> Ve
             entry_unless(
                 choice.name,
                 &[],
-                Command::NestScene(choice.scene),
+                Command::NestScene(target, choice.scene),
                 choice.blocked.map(str::to_owned),
             )
         }));
     }
     lines.push(MenuLine::Separator);
     lines.push(MenuLine::Caption(say(Key::RailShowInPreview).into()));
+    lines
+}
+
+/// The sources and scenes of `scene` that only the other canvas shows, to
+/// put on `canvas` too, front-most first and each once.
+fn already_there(
+    collection: &SceneCollection,
+    scene: &Scene,
+    canvas: StudioCanvas,
+) -> Vec<MenuLine> {
+    let mut found: Vec<&SceneItem> = Vec::new();
+    for item in walk(scene.items_on(canvas.other())) {
+        if !item.is_group()
+            && !scene.is_shown_on(canvas, item)
+            && !found.iter().any(|other| other.content == item.content)
+        {
+            found.push(item);
+        }
+    }
+    if found.is_empty() {
+        return Vec::new();
+    }
+    let title = match canvas.other() {
+        StudioCanvas::Pc => Key::RailAlreadyOnPc,
+        StudioCanvas::Mobile => Key::RailAlreadyOnMobile,
+    };
+    let mut lines = vec![MenuLine::Section(say(title))];
+    lines.extend(found.into_iter().rev().map(|item| {
+        entry(
+            model::item_name(collection, item),
+            &[],
+            Command::PutHere(canvas, item.id),
+        )
+    }));
     lines
 }
 
@@ -618,12 +721,17 @@ impl ScenesRail {
         match kind {
             MenuKind::Scene(scene) => {
                 let mut lines = scene_menu(&self.snapshot, scene);
-                lines.extend(self.paste_line(scene));
+                lines.extend(self.paste_line(scene, StudioCanvas::Pc));
                 lines.extend(self.projector_lines());
                 lines
             }
-            MenuKind::Item(item) => self.active_scene().map_or_default(|scene| {
-                let mut lines = self.status_lines(item);
+            MenuKind::Item(item) => self.scene_on(item.canvas).map_or_default(|scene| {
+                let mut lines = Vec::new();
+                if let (true, Some(found)) = (self.has_two_lists(), self.item_on(item)) {
+                    let name = model::item_name(&self.snapshot, found);
+                    lines.push(MenuLine::Caption(on_canvas(&name, item.canvas)));
+                }
+                lines.extend(self.status_lines(item));
                 lines.extend(self.page_lines(item));
                 lines.extend(self.playing_lines(item));
                 lines.extend(self.sound_lines(item));
@@ -631,17 +739,14 @@ impl ScenesRail {
                     &self.snapshot,
                     scene,
                     item,
-                    self.selection.items(),
+                    self.has_two_lists().then(|| self.is_on_both(item)),
+                    self.selected_on(item.canvas),
                     &self.captures,
                 ));
                 lines.extend(self.copy_lines(item));
                 lines
             }),
-            MenuKind::AddSource => self.active.map_or_default(|host| {
-                let mut lines: Vec<MenuLine> = self.paste_line(host).into_iter().collect();
-                lines.extend(add_source_menu(&self.snapshot, host));
-                lines
-            }),
+            MenuKind::AddSource(target) => self.add_lines(target),
             MenuKind::SceneMore => {
                 let files = &self.scenes.files;
                 let unavailable = files.unavailable_reason();
@@ -662,6 +767,29 @@ impl ScenesRail {
         }
     }
 
+    /// What the button that adds to `target` offers: for one canvas what
+    /// only the other one shows first, then what was copied.
+    fn add_lines(&self, target: CanvasTarget) -> Vec<MenuLine> {
+        let Some((host, _)) = self.host_of(target) else {
+            return Vec::new();
+        };
+        let mut lines = Vec::new();
+        if self.has_two_lists() {
+            lines.push(MenuLine::Caption(add_label(target)));
+            if let CanvasTarget::One(canvas) = target {
+                let scene = self.snapshot.scene(host);
+                lines.extend(
+                    scene.map_or_default(|scene| already_there(&self.snapshot, scene, canvas)),
+                );
+                lines.extend(self.paste_line(host, canvas));
+            }
+        } else {
+            lines.extend(self.paste_line(host, StudioCanvas::Pc));
+        }
+        lines.extend(add_source_menu(&self.snapshot, host, target));
+        lines
+    }
+
     /// Whether the PC canvas shows its safe areas.
     pub fn safe_areas(&self) -> bool {
         self.safe_areas
@@ -673,14 +801,14 @@ impl ScenesRail {
         self.menu.is_some()
     }
 
-    /// A right click on the PC canvas at `position` in the window, or its
+    /// A right click on a canvas at `position` in the window, or its
     /// menu keys: `item`'s menu, selecting it unless it is already part of
     /// the selection, or the canvas's own menu where no item is. The
     /// focus goes back to `return_focus` when the menu closes from the
     /// keyboard.
     pub fn context_menu_from_canvas(
         &mut self,
-        item: Option<SceneItemId>,
+        item: Option<ItemOn>,
         position: Point<Pixels>,
         return_focus: FocusHandle,
         cx: &mut Context<'_, Self>,
@@ -807,8 +935,12 @@ impl ScenesRail {
         let kind = open.kind;
         let label: SharedString = match kind {
             MenuKind::Scene(_) => say(Key::RailSceneActions).into(),
+            MenuKind::Item(item) if self.has_two_lists() => {
+                on_canvas(say(Key::RailSourceActions), item.canvas).into()
+            }
             MenuKind::Item(_) => say(Key::RailSourceActions).into(),
-            MenuKind::AddSource => say(Key::RailAddToScene).into(),
+            MenuKind::AddSource(target) if self.has_two_lists() => add_label(target).into(),
+            MenuKind::AddSource(_) => say(Key::RailAddToScene).into(),
             MenuKind::SceneMore => say(Key::RailMoreActions).into(),
             MenuKind::Collections => say(Key::RailCollections).into(),
             MenuKind::Canvas => say(Key::RailCanvasActions).into(),
@@ -1013,21 +1145,28 @@ mod tests {
         let snapshot = service.snapshot();
         let main = snapshot.scene(scene).unwrap();
         let displays = CaptureLists::default();
-        let lines = item_menu(&snapshot, main, a, &[a, b], &displays);
+        let lines = item_menu(&snapshot, main, ItemOn::pc(a), None, &[a, b], &displays);
         assert!(entries(&lines).contains(&("Group 2 items".to_owned(), true)));
         assert!(entries(&lines).contains(&("Remove 2 items…".to_owned(), true)));
 
         let group = service.group_items(scene, &[a, b]).unwrap();
         let snapshot = service.snapshot();
         let main = snapshot.scene(scene).unwrap();
-        let lines = item_menu(&snapshot, main, group, &[group], &displays);
+        let lines = item_menu(
+            &snapshot,
+            main,
+            ItemOn::pc(group),
+            None,
+            &[group],
+            &displays,
+        );
         assert!(entries(&lines).contains(&("Ungroup".to_owned(), true)));
         assert!(!entries(&lines)
             .iter()
             .any(|(label, _)| label == "Fit to canvas" || label == "Stretch to canvas"));
         assert!(entries(&lines).contains(&("Center".to_owned(), true)));
         assert!(entries(&lines).contains(&("Reset transform".to_owned(), true)));
-        let lines = item_menu(&snapshot, main, a, &[a], &displays);
+        let lines = item_menu(&snapshot, main, ItemOn::pc(a), None, &[a], &displays);
         assert!(entries(&lines).contains(&("Group".to_owned(), false)));
         assert!(entries(&lines).contains(&("Fit to canvas".to_owned(), true)));
         assert!(entries(&lines).contains(&("Stretch to canvas".to_owned(), true)));
@@ -1035,7 +1174,7 @@ mod tests {
         service.set_item_locked(scene, a, true).unwrap();
         let snapshot = service.snapshot();
         let main = snapshot.scene(scene).unwrap();
-        let lines = item_menu(&snapshot, main, a, &[a], &displays);
+        let lines = item_menu(&snapshot, main, ItemOn::pc(a), None, &[a], &displays);
         assert!(entries(&lines).contains(&("Center".to_owned(), false)));
     }
 
@@ -1063,7 +1202,14 @@ mod tests {
         let (a, b) = (add("A"), add("B"));
         let snapshot = service.snapshot();
         let main = snapshot.scene(scene).unwrap();
-        let lines = item_menu(&snapshot, main, a, &[a], &CaptureLists::default());
+        let lines = item_menu(
+            &snapshot,
+            main,
+            ItemOn::pc(a),
+            None,
+            &[a],
+            &CaptureLists::default(),
+        );
         let expected: [(&str, &[&str]); 10] = [
             ("Rename", keys::RENAME_KEYS),
             ("Duplicate", keys::DUPLICATE_KEYS),
@@ -1095,7 +1241,14 @@ mod tests {
         service.set_item_locked(scene, b, true).unwrap();
         let snapshot = service.snapshot();
         let main = snapshot.scene(scene).unwrap();
-        let lines = item_menu(&snapshot, main, b, &[b], &CaptureLists::default());
+        let lines = item_menu(
+            &snapshot,
+            main,
+            ItemOn::pc(b),
+            None,
+            &[b],
+            &CaptureLists::default(),
+        );
         assert_eq!(keys_of(&lines, "Show"), keys::VISIBILITY_KEYS);
         assert_eq!(keys_of(&lines, "Unlock"), keys::LOCK_KEYS);
         assert!(entries(&lines).contains(&("Fit to canvas".to_owned(), false)));
@@ -1110,7 +1263,7 @@ mod tests {
         let overlay = service.add_scene(Some("Overlay")).unwrap();
         let main = service.add_scene(Some("Main")).unwrap();
         service.add_nested_scene(main, overlay).unwrap();
-        let lines = add_source_menu(&service.snapshot(), overlay);
+        let lines = add_source_menu(&service.snapshot(), overlay, CanvasTarget::Both);
         let entries = entries(&lines);
         assert_eq!(entries.len(), SourceKindTag::ALL.len() + 1);
         assert_eq!(entries[0], ("Display".to_owned(), true));

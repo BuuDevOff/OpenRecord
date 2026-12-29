@@ -1,5 +1,6 @@
 //! The scenes rail: the left column of Production, with the scene list
-//! over the sources of the active scene (ADR-0026, TASK.md 11.4).
+//! over the sources of the active scene, one list for each canvas
+//! (ADR-0026, ADR-0419, TASK.md 11.4).
 //!
 //! Every edit goes through the one [`SceneService`] of [`UiServices`],
 //! so each lands in the undo history. Edits change memory only; the rail
@@ -17,11 +18,16 @@ mod accessible_names_tests;
 mod adding;
 #[cfg(test)]
 mod adding_tests;
+mod arranging;
 mod browser_settings;
 #[cfg(all(test, debug_assertions))]
 mod browser_settings_tests;
 #[cfg(test)]
 mod building_tests;
+mod canvas_lists;
+#[cfg(test)]
+mod canvas_lists_tests;
+mod canvases;
 mod collections;
 #[cfg(all(test, debug_assertions))]
 mod collections_tests;
@@ -36,6 +42,7 @@ mod files;
 #[cfg(test)]
 mod files_tests;
 mod item_keys;
+mod items;
 #[cfg(all(test, debug_assertions))]
 mod keyboard_tests;
 pub(super) mod keys;
@@ -86,8 +93,8 @@ use openrecord_application::ports::browser_page::BrowserPageControl;
 use openrecord_application::ports::scenes::CollectionKey;
 use openrecord_application::services::scene::{EditLabel, SaveState};
 use openrecord_domain::ids::{SceneId, SceneItemId};
-use openrecord_domain::scene::{Scene, SceneCollection, SceneError};
-use openrecord_domain::source::SourceKindTag;
+use openrecord_domain::scene::{SceneCollection, SceneError};
+use openrecord_domain::studio::{CanvasTarget, StudioCanvas};
 
 use self::browser_settings::PageField;
 use self::display_picker::DisplayPicker;
@@ -97,12 +104,13 @@ use self::keys::{
     Rename as RenameAction, Undo, KEY_CONTEXT,
 };
 use self::menus::{first_available, Command, MenuAnchor, MenuKind, OpenMenu};
-use self::model::{describe, item_drop, item_step, scene_step_index, Selection};
+use self::model::{describe, scene_step_index};
 pub(super) use self::scale_filter::filter_name;
 use self::source_settings::{escape_text, unescape_text, CaptureLists};
 pub(crate) use self::widget_settings::alert_phrases;
 use super::hotkeys::{is_part_shortcut, RENAME};
 use super::light::PanelLight;
+use super::selection::{ItemOn, Selection};
 use crate::components::{FieldState, TextInput, TextInputEvent};
 use crate::locale::{say_with, Key};
 use crate::services::{SceneServices, UiServices};
@@ -139,13 +147,13 @@ enum Pane {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RenameTarget {
     Scene(SceneId),
-    Item(SceneId, SceneItemId),
+    Item(SceneId, ItemOn),
     /// The open scene collection's name (ADR-0129).
     Collection,
     /// The text of the text source an item shows (ADR-0139).
-    Text(SceneId, SceneItemId),
+    Text(SceneId, ItemOn),
     /// A setting of the browser source an item shows (ADR-0313).
-    Page(SceneId, SceneItemId, PageField),
+    Page(SceneId, ItemOn, PageField),
 }
 
 impl RenameTarget {
@@ -171,7 +179,8 @@ struct Rename {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Removal {
     Scene(SceneId),
-    Items(SceneId, Vec<SceneItemId>),
+    /// Items of the list of a canvas.
+    Items(SceneId, StudioCanvas, Vec<SceneItemId>),
     /// A scene collection (ADR-0129).
     Collection(CollectionKey),
 }
@@ -181,10 +190,15 @@ struct RailFocus {
     /// The rail itself, focused by a press on its background.
     rail: FocusHandle,
     scenes: FocusHandle,
+    /// The lists of the PC and of the Mobile canvas.
     sources: FocusHandle,
+    mobile_sources: FocusHandle,
     add_scene: FocusHandle,
     more: FocusHandle,
+    /// Add everywhere, and what adds to one canvas.
     add_source: FocusHandle,
+    add_to_pc: FocusHandle,
+    add_to_mobile: FocusHandle,
     menu: FocusHandle,
     keep: FocusHandle,
     confirm: FocusHandle,
@@ -196,12 +210,32 @@ impl RailFocus {
             rail: cx.focus_handle(),
             scenes: cx.focus_handle().tab_stop(true),
             sources: cx.focus_handle().tab_stop(true),
+            mobile_sources: cx.focus_handle().tab_stop(true),
             add_scene: cx.focus_handle().tab_stop(true),
             more: cx.focus_handle().tab_stop(true),
             add_source: cx.focus_handle().tab_stop(true),
+            add_to_pc: cx.focus_handle().tab_stop(true),
+            add_to_mobile: cx.focus_handle().tab_stop(true),
             menu: cx.focus_handle(),
             keep: cx.focus_handle().tab_stop(true),
             confirm: cx.focus_handle().tab_stop(true),
+        }
+    }
+
+    /// The list of `canvas`.
+    fn list(&self, canvas: StudioCanvas) -> &FocusHandle {
+        match canvas {
+            StudioCanvas::Pc => &self.sources,
+            StudioCanvas::Mobile => &self.mobile_sources,
+        }
+    }
+
+    /// The button that adds to `target`.
+    fn add(&self, target: CanvasTarget) -> &FocusHandle {
+        match target {
+            CanvasTarget::Both => &self.add_source,
+            CanvasTarget::One(StudioCanvas::Pc) => &self.add_to_pc,
+            CanvasTarget::One(StudioCanvas::Mobile) => &self.add_to_mobile,
         }
     }
 }
@@ -220,10 +254,13 @@ pub struct ScenesRail {
     redo: Option<EditLabel>,
     save: SaveState,
     selection: Selection,
-    /// The scene `selection` belongs to.
-    selection_scene: Option<SceneId>,
-    /// Groups whose members are hidden from the tree. UI state only.
-    collapsed: HashSet<SceneItemId>,
+    /// Whether the sources have a list for each canvas, and the scene of
+    /// the second.
+    canvases: canvases::Canvases,
+    /// The scene the list of each canvas showed last, PC first.
+    shown: [Option<SceneId>; 2],
+    /// Groups whose members are hidden from their list. UI state only.
+    collapsed: HashSet<ItemOn>,
     pane: Pane,
     rename: Option<Rename>,
     removal: Option<Removal>,
@@ -281,6 +318,8 @@ pub struct ScenesRail {
     /// Which files of the scenes are not heard, as last read (ADR-0333).
     sounds: sound_notes::SoundNotes,
     _watch: Task<()>,
+    /// Follows the scenes the studio prepares.
+    _studio: Option<Task<()>>,
     /// Reads the statuses again about once a second.
     _statuses: Task<()>,
     /// Debug builds: a state to open with the first render.
@@ -296,6 +335,7 @@ impl fmt::Debug for ScenesRail {
             .field("active", &self.active)
             .field("revision", &self.revision)
             .field("selection", &self.selection.items().len())
+            .field("canvas", &self.selection.canvas())
             .field("pane", &self.pane)
             .finish_non_exhaustive()
     }
@@ -333,7 +373,8 @@ impl ScenesRail {
             redo: None,
             save: SaveState::Saved,
             selection: Selection::default(),
-            selection_scene: None,
+            canvases: canvases::Canvases::default(),
+            shown: [None; 2],
             collapsed: HashSet::new(),
             pane: Pane::Scenes,
             rename: None,
@@ -368,6 +409,7 @@ impl ScenesRail {
             statuses: source_status::Statuses::default(),
             sounds: sound_notes::follow(cx),
             _watch: watch,
+            _studio: canvases::follow_studio(cx),
             _statuses: source_status::poll(cx, Self::refresh_statuses),
             #[cfg(debug_assertions)]
             demo_start: demo.start,
@@ -413,7 +455,8 @@ impl ScenesRail {
     #[cfg(test)]
     pub(super) fn open_longest_menu(&mut self, cx: &mut Context<'_, Self>) {
         let opener = self.focus.add_source.clone();
-        self.open_menu(MenuKind::AddSource, MenuAnchor::Element, opener, cx);
+        let menu = MenuKind::AddSource(CanvasTarget::Both);
+        self.open_menu(menu, MenuAnchor::Element, opener, cx);
     }
 
     /// Choose the display and the area of `source`, as its menu does.
@@ -430,14 +473,9 @@ impl ScenesRail {
         &self.scenes.service
     }
 
-    /// The active scene in the current snapshot.
-    fn active_scene(&self) -> Option<&Scene> {
-        self.active.and_then(|id| self.snapshot.scene(id))
-    }
-
     /// Read the service again after a change, drop UI state that points
     /// at what no longer exists, and save a moment later.
-    fn sync(&mut self, cx: &mut Context<'_, Self>) {
+    pub(super) fn sync(&mut self, cx: &mut Context<'_, Self>) {
         let service = Arc::clone(self.service());
         let revision = service.revision();
         let save = service.save_state();
@@ -447,7 +485,7 @@ impl ScenesRail {
         let changed = self.revision != Some(revision);
         self.revision = Some(revision);
         self.collection.opened = service.opened();
-        self.snapshot = service.snapshot();
+        let before = std::mem::replace(&mut self.snapshot, service.snapshot());
         self.active = service.active();
         self.undo = service.undo_label();
         self.redo = service.redo_label();
@@ -455,17 +493,7 @@ impl ScenesRail {
         // Before the selection is checked: a switch may keep scene ids.
         self.follow_collection(cx);
 
-        if self.selection_scene != self.active {
-            self.selection.clear();
-            self.selection_scene = self.active;
-            self.collapsed.clear();
-        }
-        let snapshot = Arc::clone(&self.snapshot);
-        let scene = self.active.and_then(|id| snapshot.scene(id));
-        self.selection.prune(scene);
-        self.collapsed
-            .retain(|id| scene.is_some_and(|scene| scene.item(*id).is_some()));
-        self.prune_targets(&snapshot);
+        self.follow_scenes(&before, cx);
 
         if model::save_due(changed, self.scenes.persistence, &self.save) {
             self.schedule_save(cx);
@@ -475,18 +503,16 @@ impl ScenesRail {
 
     /// Close the rename field, the removal question and the menu when what
     /// they act on is gone (after an undo, say).
-    fn prune_targets(&mut self, snapshot: &SceneCollection) {
+    fn prune_targets(&mut self) {
+        let snapshot = &self.snapshot;
         let scene_exists = |id: SceneId| snapshot.scene(id).is_some();
-        let item_exists = |scene: SceneId, item: SceneItemId| snapshot.item(scene, item).is_some();
         if let Some(rename) = &self.rename {
             let alive = match rename.target {
                 RenameTarget::Scene(id) => scene_exists(id),
                 RenameTarget::Collection => true,
                 RenameTarget::Item(scene, item)
                 | RenameTarget::Text(scene, item)
-                | RenameTarget::Page(scene, item, _) => {
-                    Some(scene) == self.active && item_exists(scene, item)
-                }
+                | RenameTarget::Page(scene, item, _) => self.is_listed(scene, item),
             };
             if !alive {
                 self.rename = None;
@@ -498,10 +524,9 @@ impl ScenesRail {
                 Removal::Scene(id) => scene_exists(*id),
                 // Checked against the list when it comes back.
                 Removal::Collection(_) => true,
-                Removal::Items(scene, items) => {
-                    Some(*scene) == self.active
-                        && items.iter().all(|item| item_exists(*scene, *item))
-                }
+                Removal::Items(scene, canvas, items) => items
+                    .iter()
+                    .all(|item| self.is_listed(*scene, ItemOn::new(*canvas, *item))),
             };
             if !alive {
                 self.removal = None;
@@ -511,8 +536,12 @@ impl ScenesRail {
         if let Some(open) = &self.menu {
             let alive = match open.kind {
                 MenuKind::Scene(id) => scene_exists(id),
-                MenuKind::Item(item) => self.active.is_some_and(|scene| item_exists(scene, item)),
-                MenuKind::AddSource => self.active.is_some(),
+                MenuKind::Item(item) => self
+                    .scene_id_on(item.canvas)
+                    .is_some_and(|scene| self.is_listed(scene, item)),
+                MenuKind::AddSource(target) => {
+                    self.active.is_some() && (target == CanvasTarget::Both || self.has_two_lists())
+                }
                 MenuKind::SceneMore | MenuKind::Canvas | MenuKind::Collections => true,
             };
             if !alive {
@@ -566,14 +595,19 @@ impl ScenesRail {
     fn pane_focus(&self) -> FocusHandle {
         match self.pane {
             Pane::Scenes => self.focus.scenes.clone(),
-            Pane::Sources => self.focus.sources.clone(),
+            Pane::Sources => self.focus.list(self.selection.canvas()).clone(),
         }
     }
 
     /// The panel holding the focus, else the one used last.
     fn focused_pane(&mut self, window: &Window, cx: &mut Context<'_, Self>) -> Pane {
-        if self.focus.sources.contains_focused(window, cx)
-            || self.focus.add_source.is_focused(window)
+        let focus = &self.focus;
+        if StudioCanvas::ALL
+            .into_iter()
+            .any(|canvas| focus.list(canvas).contains_focused(window, cx))
+            || [&focus.add_source, &focus.add_to_pc, &focus.add_to_mobile]
+                .into_iter()
+                .any(|add| add.is_focused(window))
         {
             self.pane = Pane::Sources;
         } else if self.focus.scenes.contains_focused(window, cx)
@@ -589,9 +623,15 @@ impl ScenesRail {
     /// Whether the focus is on a list or on the rail's background, and not
     /// on one of its buttons or in the display picker.
     fn lists_have_focus(&self, window: &Window) -> bool {
-        [&self.focus.scenes, &self.focus.sources, &self.focus.rail]
-            .into_iter()
-            .any(|focus| focus.is_focused(window))
+        let focus = &self.focus;
+        [
+            &focus.scenes,
+            &focus.sources,
+            &focus.mobile_sources,
+            &focus.rail,
+        ]
+        .into_iter()
+        .any(|focus| focus.is_focused(window))
     }
 
     // ----- Scenes -----
@@ -657,193 +697,6 @@ impl ScenesRail {
         }
     }
 
-    // ----- Items -----
-
-    fn click_item(&mut self, item: SceneItemId, event: &ClickEvent, cx: &mut Context<'_, Self>) {
-        self.pane = Pane::Sources;
-        let modifiers = event.modifiers();
-        if modifiers.secondary(cx) {
-            self.selection.toggle(item);
-        } else if modifiers.shift {
-            let order = self.item_order();
-            self.selection.extend_to(item, &order);
-        } else {
-            self.selection.select_only(item);
-        }
-        cx.notify();
-    }
-
-    // ----- From the canvas (ADR-0029) -----
-
-    /// The selected items of the active scene.
-    pub fn selected(&self) -> &[SceneItemId] {
-        self.selection.items()
-    }
-
-    /// A press on the canvas picked `item`: select it alone, unless it is
-    /// selected already, and show it in the Sources list.
-    pub fn select_from_canvas(&mut self, item: SceneItemId, cx: &mut Context<'_, Self>) {
-        self.pane = Pane::Sources;
-        if !self.selection.contains(item) {
-            self.selection.select_only(item);
-        }
-        self.reveal(item);
-        cx.notify();
-    }
-
-    /// A press on the canvas with the add-to-selection modifier picked
-    /// `item`: add it to the selection, or take it out.
-    pub fn toggle_from_canvas(&mut self, item: SceneItemId, cx: &mut Context<'_, Self>) {
-        self.pane = Pane::Sources;
-        self.selection.toggle(item);
-        self.reveal(item);
-        cx.notify();
-    }
-
-    /// A press on empty canvas: nothing is selected.
-    pub fn clear_from_canvas(&mut self, cx: &mut Context<'_, Self>) {
-        if !self.selection.items().is_empty() {
-            self.selection.clear();
-            cx.notify();
-        }
-    }
-
-    /// Open the group holding `item`, so its row shows.
-    fn reveal(&mut self, item: SceneItemId) {
-        let group = self
-            .active_scene()
-            .and_then(|scene| scene.locate(item))
-            .and_then(|location| location.group);
-        if let Some(group) = group {
-            self.collapsed.remove(&group);
-        }
-    }
-
-    /// The items as the tree shows them.
-    fn item_order(&self) -> Vec<SceneItemId> {
-        self.active_scene().map_or_default(|scene| {
-            model::source_rows(&self.snapshot, scene, &self.collapsed, &self.selection)
-                .into_iter()
-                .map(|row| row.item)
-                .collect()
-        })
-    }
-
-    fn add_source(
-        &mut self,
-        tag: SourceKindTag,
-        cx: &mut Context<'_, Self>,
-    ) -> Option<SceneItemId> {
-        let host = self.active?;
-        self.pane = Pane::Sources;
-        let result = self.service().add_source(host, tag.default_kind(), None);
-        let (_, item) = self.apply(result, cx)?;
-        self.selection.select_only(item);
-        Some(item)
-    }
-
-    fn nest_scene(&mut self, nested: SceneId, cx: &mut Context<'_, Self>) {
-        let Some(host) = self.active else {
-            return;
-        };
-        self.pane = Pane::Sources;
-        let result = self.service().add_nested_scene(host, nested);
-        if let Some(item) = self.apply(result, cx) {
-            self.selection.select_only(item);
-        }
-    }
-
-    fn duplicate_item(&mut self, item: SceneItemId, cx: &mut Context<'_, Self>) {
-        let Some(scene) = self.active else {
-            return;
-        };
-        self.pane = Pane::Sources;
-        let result = self.service().duplicate_item(scene, item);
-        if let Some(copy) = self.apply(result, cx) {
-            self.selection.select_only(copy);
-        }
-    }
-
-    fn set_visible(&mut self, item: SceneItemId, visible: bool, cx: &mut Context<'_, Self>) {
-        if let Some(scene) = self.active {
-            let result = self.service().set_item_visible(scene, item, visible);
-            self.apply(result, cx);
-        }
-    }
-
-    fn set_locked(&mut self, item: SceneItemId, locked: bool, cx: &mut Context<'_, Self>) {
-        if let Some(scene) = self.active {
-            let result = self.service().set_item_locked(scene, item, locked);
-            self.apply(result, cx);
-        }
-    }
-
-    fn group(&mut self, cx: &mut Context<'_, Self>) {
-        let Some(scene) = self.active else {
-            return;
-        };
-        self.pane = Pane::Sources;
-        let items = self.selection.items().to_vec();
-        let result = self.service().group_items(scene, &items);
-        if let Some(group) = self.apply(result, cx) {
-            self.selection.select_only(group);
-        }
-    }
-
-    fn ungroup(&mut self, group: SceneItemId, cx: &mut Context<'_, Self>) {
-        let Some(scene) = self.active else {
-            return;
-        };
-        self.pane = Pane::Sources;
-        let result = self.service().ungroup(scene, group);
-        self.apply(result, cx);
-    }
-
-    fn move_item(&mut self, item: SceneItemId, toward_front: bool, cx: &mut Context<'_, Self>) {
-        self.pane = Pane::Sources;
-        let Some(scene) = self.active_scene() else {
-            return;
-        };
-        let scene_id = scene.id;
-        if let Some(to) = item_step(scene, item, toward_front) {
-            let result = self.service().move_item(scene_id, item, to, None);
-            self.apply(result, cx);
-        }
-    }
-
-    fn drop_item(&mut self, item: SceneItemId, target: SceneItemId, cx: &mut Context<'_, Self>) {
-        self.pane = Pane::Sources;
-        let Some(scene) = self.active_scene() else {
-            return;
-        };
-        let scene_id = scene.id;
-        if let Some(to) = item_drop(scene, item, target) {
-            let result = self.service().move_item(scene_id, item, to, None);
-            if self.apply(result, cx).is_some() {
-                self.selection.select_only(item);
-            }
-        }
-    }
-
-    fn toggle_group(&mut self, group: SceneItemId, cx: &mut Context<'_, Self>) {
-        if !self.collapsed.remove(&group) {
-            self.collapsed.insert(group);
-            // Members leave the tree: keep the selection on what is shown.
-            if let Some(scene) = self.active_scene() {
-                let members: Vec<SceneItemId> = scene.item(group).map_or_default(|group| {
-                    group.members().iter().map(|member| member.id).collect()
-                });
-                if members
-                    .iter()
-                    .any(|member| self.selection.contains(*member))
-                {
-                    self.selection.select_only(group);
-                }
-            }
-        }
-        cx.notify();
-    }
-
     // ----- Rename -----
 
     fn start_rename(
@@ -858,14 +711,14 @@ impl ScenesRail {
             }
             RenameTarget::Item(scene, item) => self
                 .snapshot
-                .item(scene, item)
+                .item(scene, item.id)
                 .map(|found| model::item_name(&self.snapshot, found)),
             RenameTarget::Collection => self.library().map(|_| self.snapshot.name().to_owned()),
             RenameTarget::Text(scene, item) => {
-                source_settings::item_text(&self.snapshot, scene, item)
+                source_settings::item_text(&self.snapshot, scene, item.id)
                     .map(|text| escape_text(&text))
             }
-            RenameTarget::Page(scene, item, field) => self.page_field_text(scene, item, field),
+            RenameTarget::Page(scene, item, field) => self.page_field_text(scene, item.id, field),
         };
         let Some(current) = current else {
             return;
@@ -876,12 +729,12 @@ impl ScenesRail {
             RenameTarget::Scene(_) => Key::RailSceneName,
             RenameTarget::Item(..) => Key::RailSourceName,
             RenameTarget::Collection => Key::RailCollectionName,
-            RenameTarget::Text(scene, item) if self.is_network(scene, item) => Key::NetworkField,
+            RenameTarget::Text(scene, item) if self.is_network(scene, item.id) => Key::NetworkField,
             RenameTarget::Text(..) => Key::RailSourceText,
             RenameTarget::Page(_, _, field) => field.label(),
         };
         let (placeholder, limit) = match target {
-            RenameTarget::Text(scene, item) if self.is_network(scene, item) => {
+            RenameTarget::Text(scene, item) if self.is_network(scene, item.id) => {
                 (Key::NetworkField, TEXT_FIELD_BYTES)
             }
             RenameTarget::Text(..) => (Key::RailText, TEXT_FIELD_BYTES),
@@ -944,11 +797,11 @@ impl ScenesRail {
             // keeping that text gives it no name of its own.
             RenameTarget::Item(scene, item) => self
                 .snapshot
-                .item(scene, item)
+                .item(scene, item.id)
                 .is_some_and(|found| model::item_name(&self.snapshot, found) == text),
             RenameTarget::Collection => true,
             RenameTarget::Text(scene, item) => {
-                source_settings::item_text(&self.snapshot, scene, item)
+                source_settings::item_text(&self.snapshot, scene, item.id)
                     .is_some_and(|now| now == unescape_text(&text))
             }
             // Told apart once it is read.
@@ -960,14 +813,14 @@ impl ScenesRail {
             match target {
                 RenameTarget::Scene(scene) => self.service().rename_scene(scene, &text),
                 RenameTarget::Item(scene, item) => {
-                    self.service().rename_item(scene, item, Some(&text))
+                    self.service().rename_item(scene, item.id, Some(&text))
                 }
                 RenameTarget::Collection => Ok(()),
                 RenameTarget::Text(scene, item) => {
-                    self.set_item_text(scene, item, unescape_text(&text))
+                    self.set_item_text(scene, item.id, unescape_text(&text))
                 }
                 RenameTarget::Page(scene, item, field) => {
-                    self.set_page_field(scene, item, field, &text)
+                    self.set_page_field(scene, item.id, field, &text)
                 }
             }
         };
@@ -1040,7 +893,8 @@ impl ScenesRail {
     }
 
     fn ask_remove_items(&mut self, cx: &mut Context<'_, Self>) {
-        let Some(scene) = self.active else {
+        let canvas = self.selection.canvas();
+        let Some(scene) = self.scene_id_on(canvas) else {
             return;
         };
         let items = self.selection.items().to_vec();
@@ -1050,7 +904,7 @@ impl ScenesRail {
         self.pane = Pane::Sources;
         self.menu = None;
         self.rename = None;
-        self.removal = Some(Removal::Items(scene, items));
+        self.removal = Some(Removal::Items(scene, canvas, items));
         self.pending_focus = Some(self.focus.keep.clone());
         cx.notify();
     }
@@ -1069,7 +923,10 @@ impl ScenesRail {
         self.pending_focus = Some(self.pane_focus());
         let result = match removal {
             Removal::Scene(scene) => self.service().remove_scene(scene),
-            Removal::Items(scene, items) => self.service().remove_items(scene, &items),
+            Removal::Items(scene, canvas, items) if self.has_two_lists() => {
+                self.service().remove_items_on(scene, canvas, &items)
+            }
+            Removal::Items(scene, _, items) => self.service().remove_items(scene, &items),
             Removal::Collection(key) => {
                 self.remove_collection(key, cx);
                 return;
@@ -1174,7 +1031,7 @@ impl ScenesRail {
     /// of the selection, and open its menu there.
     fn item_context_menu(
         &mut self,
-        item: SceneItemId,
+        item: ItemOn,
         position: Point<Pixels>,
         cx: &mut Context<'_, Self>,
     ) {
@@ -1182,7 +1039,7 @@ impl ScenesRail {
         if !self.selection.contains(item) {
             self.selection.select_only(item);
         }
-        let opener = self.focus.sources.clone();
+        let opener = self.focus.list(item.canvas).clone();
         self.open_menu(
             MenuKind::Item(item),
             MenuAnchor::Pointer(position),
@@ -1202,15 +1059,27 @@ impl ScenesRail {
         self.run_command(command, window, cx);
     }
 
-    /// Open the field of what `target` names in the shown scene, in the
-    /// sources; nothing without a scene.
+    /// Open the field of `target`, in the Scenes panel.
+    fn type_in_scenes(
+        &mut self,
+        target: RenameTarget,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.pane = Pane::Scenes;
+        self.start_rename(target, window, cx);
+    }
+
+    /// Open the field of what `target` names in the scene the list of
+    /// `item` shows; nothing without a scene.
     fn type_in_scene(
         &mut self,
+        item: ItemOn,
         target: impl FnOnce(SceneId) -> RenameTarget,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        if let Some(scene) = self.active {
+        if let Some(scene) = self.scene_id_on(item.canvas) {
             self.pane = Pane::Sources;
             self.start_rename(target(scene), window, cx);
         }
@@ -1235,8 +1104,7 @@ impl ScenesRail {
         self.told = None;
         match command {
             Command::RenameScene(scene) => {
-                self.pane = Pane::Scenes;
-                self.start_rename(RenameTarget::Scene(scene), window, cx);
+                self.type_in_scenes(RenameTarget::Scene(scene), window, cx);
             }
             Command::DuplicateScene(scene) => self.duplicate_scene(scene, cx),
             Command::MoveScene(scene, up) => self.move_scene(scene, up, cx),
@@ -1245,22 +1113,19 @@ impl ScenesRail {
             Command::Export => self.export(cx),
             Command::Undo => self.undo(cx),
             Command::Redo => self.redo(cx),
-            Command::AddSource(tag) => {
-                self.pending_focus = Some(self.focus.sources.clone());
-                if let Some(item) = self.add_source(tag, cx) {
-                    self.ask_what_it_shows(item, tag, window, cx);
-                }
+            Command::AddSource(target, tag) => {
+                self.add_and_ask(target, tag, window, cx);
             }
-            Command::NestScene(scene) => {
-                self.nest_scene(scene, cx);
-                self.pending_focus = Some(self.focus.sources.clone());
-            }
+            Command::NestScene(target, scene) => self.nest_scene(target, scene, cx),
+            Command::PutHere(canvas, item) => self.put_here(canvas, item, cx),
+            Command::PutOnOther(item) => self.put_on_other(item, cx),
+            Command::KeepHereOnly(item) => self.keep_here_only(item, cx),
             Command::RenameItem(item) => {
-                self.type_in_scene(|scene| RenameTarget::Item(scene, item), window, cx);
+                self.type_in_scene(item, |scene| RenameTarget::Item(scene, item), window, cx);
             }
             Command::DuplicateItem(item) => self.duplicate_item(item, cx),
             Command::CopyItems(item) => self.copy_items(item, cx),
-            Command::PasteItems(scene) => self.paste_items(scene, cx),
+            Command::PasteItems(scene, canvas) => self.paste_items(scene, canvas, cx),
             Command::CopyFilters(item) => self.copy_filters(item, cx),
             Command::PasteFilters(item) => self.paste_filters(item, cx),
             Command::SetVisible(item, visible) => self.set_visible(item, visible, cx),
@@ -1292,10 +1157,15 @@ impl ScenesRail {
             Command::SkipAlert(source) => self.skip_alert(source, cx),
             Command::ClearAlerts(source) => self.clear_alerts(source, cx),
             Command::EditText(item) => {
-                self.type_in_scene(|scene| RenameTarget::Text(scene, item), window, cx);
+                self.type_in_scene(item, |scene| RenameTarget::Text(scene, item), window, cx);
             }
             Command::EditPageField(item, field) => {
-                self.type_in_scene(|scene| RenameTarget::Page(scene, item, field), window, cx);
+                self.type_in_scene(
+                    item,
+                    |scene| RenameTarget::Page(scene, item, field),
+                    window,
+                    cx,
+                );
             }
             Command::ChoosePageFile(source) => self.choose_page_file(source, cx),
             Command::PageRate(source, fps) => self.set_page_rate(source, fps, cx),
@@ -1306,10 +1176,7 @@ impl ScenesRail {
             Command::SwitchCollection(index) => self.switch_collection(index, cx),
             Command::NewCollection => self.new_collection(cx),
             Command::DuplicateCollection => self.duplicate_collection(cx),
-            Command::RenameCollection => {
-                self.pane = Pane::Scenes;
-                self.start_rename(RenameTarget::Collection, window, cx);
-            }
+            Command::RenameCollection => self.type_in_scenes(RenameTarget::Collection, window, cx),
             Command::RemoveCollection(index) => self.ask_remove_collection(index, cx),
             Command::ImportCollection => self.import_collection(cx),
             Command::ShowSafeAreas(show) => self.safe_areas = show,
@@ -1353,20 +1220,22 @@ impl ScenesRail {
                 }
             }
             Pane::Sources => {
-                if let (Some(scene), Some(item)) = (self.active, self.current_item()) {
-                    self.start_rename(RenameTarget::Item(scene, item), window, cx);
+                if let Some(item) = self.current_item(window) {
+                    self.type_in_scene(item, |scene| RenameTarget::Item(scene, item), window, cx);
                 }
             }
         }
     }
 
-    /// The item the keyboard is on: the cursor if selected, else the
-    /// first selected item.
-    fn current_item(&self) -> Option<SceneItemId> {
+    /// The item the keyboard is on. With the focus on the list of a canvas,
+    /// one selected on the other is not.
+    fn current_item(&self, window: &Window) -> Option<ItemOn> {
+        let focused = StudioCanvas::ALL
+            .into_iter()
+            .find(|canvas| self.focus.list(*canvas).is_focused(window));
         self.selection
-            .cursor()
-            .filter(|cursor| self.selection.contains(*cursor))
-            .or_else(|| self.selection.items().first().copied())
+            .current()
+            .filter(|item| focused.is_none_or(|canvas| canvas == item.canvas))
     }
 
     fn on_remove(&mut self, _: &Remove, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -1376,6 +1245,7 @@ impl ScenesRail {
                     self.ask_remove_scene(scene, cx);
                 }
             }
+            Pane::Sources if self.current_item(window).is_none() => {}
             Pane::Sources => self.ask_remove_items(cx),
         }
     }
@@ -1388,7 +1258,7 @@ impl ScenesRail {
                 }
             }
             Pane::Sources => {
-                if let Some(item) = self.current_item() {
+                if let Some(item) = self.current_item(window) {
                     self.duplicate_item(item, cx);
                 }
             }
@@ -1409,8 +1279,8 @@ impl ScenesRail {
                 }
             }
             Pane::Sources => {
-                if let Some(item) = self.current_item() {
-                    let opener = self.focus.sources.clone();
+                if let Some(item) = self.current_item(window) {
+                    let opener = self.focus.list(item.canvas).clone();
                     self.open_menu(MenuKind::Item(item), MenuAnchor::Element, opener, cx);
                 }
             }
@@ -1425,7 +1295,7 @@ impl ScenesRail {
                 }
             }
             Pane::Sources => {
-                if let Some(item) = self.current_item() {
+                if let Some(item) = self.current_item(window) {
                     self.move_item(item, up, cx);
                 }
             }

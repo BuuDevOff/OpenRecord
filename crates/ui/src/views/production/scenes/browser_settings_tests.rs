@@ -21,6 +21,7 @@ use super::menus::{Command, MenuKind, MenuLine};
 use super::{RenameTarget, ScenesRail};
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
+use crate::views::production::selection::ItemOn;
 use crate::views::production::ProductionView;
 
 /// One display frame at 60 Hz.
@@ -129,7 +130,7 @@ impl Opened {
 
     /// Open `field`, replace what it holds and press Enter.
     fn type_in(&mut self, field: PageField, typed: &str) {
-        self.run(Command::EditPageField(self.item, field));
+        self.run(Command::EditPageField(ItemOn::pc(self.item), field));
         self.cx.simulate_input(typed);
         frames(&mut self.cx, 1);
         self.press("enter");
@@ -151,9 +152,11 @@ impl Opened {
     fn menu(&self) -> Vec<String> {
         self.rail
             .read_with(&self.cx, |rail, _| {
-                rail.menu_lines(MenuKind::Item(self.item))
+                rail.menu_lines(MenuKind::Item(ItemOn::pc(self.item)))
             })
             .into_iter()
+            // The name of the item, and its canvas.
+            .skip(1)
             .map(|line| match line {
                 MenuLine::Entry(entry) => match entry.hint {
                     Some(hint) => format!("{} [{hint}]", entry.label),
@@ -203,7 +206,7 @@ fn an_address_is_typed_on_the_row_and_only_its_site_is_shown() {
 #[test]
 fn the_size_the_rate_and_the_style_sheet_are_edited() {
     let mut o = Opened::new();
-    o.run(Command::EditPageField(o.item, PageField::Size));
+    o.run(Command::EditPageField(ItemOn::pc(o.item), PageField::Size));
     assert_eq!(o.field().unwrap().0, "1920×1080");
     o.press("escape");
     o.type_in(PageField::Size, "800×600");
@@ -216,7 +219,7 @@ fn the_size_the_rate_and_the_style_sheet_are_edited() {
     assert!(o.menu().contains(&"Pictures per second [30]".to_owned()));
     o.run(Command::PageRate(o.source, 60));
     assert_eq!(o.browser().fps, 60);
-    let lines = browser_lines(o.source, o.item, &o.browser());
+    let lines = browser_lines(o.source, ItemOn::pc(o.item), &o.browser());
     assert!(
         lines
             .iter()
@@ -237,7 +240,10 @@ fn a_local_page_is_chosen_and_an_empty_address_leaves_it() {
     frames(&mut o.cx, 1);
     let local = Some(BrowserPage::File("overlays/goal.html".into()));
     assert_eq!(o.browser().page, local);
-    o.run(Command::EditPageField(o.item, PageField::Address));
+    o.run(Command::EditPageField(
+        ItemOn::pc(o.item),
+        PageField::Address,
+    ));
     assert_eq!(o.field().unwrap().0, "", "a path is no address");
     o.press("enter");
     assert_eq!(o.browser().page, local);

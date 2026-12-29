@@ -20,8 +20,9 @@ use openrecord_application::services::source_status::PreviewSourceStatus;
 #[cfg(test)]
 use openrecord_application::services::source_status::SourceReconnects;
 use openrecord_application::services::video_devices::ModeChoice;
-use openrecord_domain::ids::{SceneItemId, SourceId};
+use openrecord_domain::ids::SourceId;
 use openrecord_domain::scene::ItemContent;
+use openrecord_domain::studio::StudioCanvas;
 
 use super::browser_settings::page_reason;
 use super::menus::{entry_unless, Command, MenuLine};
@@ -34,6 +35,7 @@ use crate::locale::{current, fill, say, say_with, service_words, Key};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{px, radius};
+use crate::views::production::selection::ItemOn;
 
 /// How often the statuses are read again.
 pub(in crate::views::production) const STATUS_INTERVAL: Duration = Duration::from_secs(1);
@@ -187,6 +189,7 @@ pub(super) struct Statuses {
 impl ScenesRail {
     /// Read the statuses again; draw the rail again when they changed.
     pub(super) fn refresh_statuses(&mut self, cx: &mut Context<'_, Self>) {
+        self.refresh_canvases(cx);
         let port = statuses_port(cx);
         let read = Statuses {
             by_source: port.statuses(),
@@ -198,9 +201,9 @@ impl ScenesRail {
         }
     }
 
-    /// The source `item` of the active scene shows, and its status.
-    pub(super) fn item_status(&self, item: SceneItemId) -> Option<(SourceId, &SourceStatus)> {
-        let found = self.active_scene()?.item(item)?;
+    /// The source `item` shows, and its status.
+    pub(super) fn item_status(&self, item: ItemOn) -> Option<(SourceId, &SourceStatus)> {
+        let found = self.item_on(item)?;
         let ItemContent::Source(source) = found.content else {
             return None;
         };
@@ -210,14 +213,18 @@ impl ScenesRail {
             .map(|status| (source, status))
     }
 
-    /// The row's accessible description: its caption, then its status
-    /// when it is not simply open.
+    /// The row's accessible description: the canvases that show it when each
+    /// has a list, its caption, then its status when it is not simply open.
     pub(super) fn row_description(&self, row: &SourceRow) -> SharedString {
-        match self.item_status(row.item) {
+        let caption = self.places(row).map_or_else(
+            || row.caption.clone(),
+            |places| format!("{places}. {}", row.caption),
+        );
+        match self.item_status(row.on()) {
             Some((_, status)) if status.is_notable() => {
-                format!("{}. {}", row.caption, words(status).line()).into()
+                format!("{caption}. {}", words(status).line()).into()
             }
-            _ => row.caption.clone().into(),
+            _ => caption.into(),
         }
     }
 
@@ -230,15 +237,19 @@ impl ScenesRail {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Option<Stateful<Div>> {
-        let (_, status) = self.item_status(row.item)?;
+        let (_, status) = self.item_status(row.on())?;
         if !status.is_notable() {
             return None;
         }
         let raw = row.item.get();
         let line = words(status).line();
         let (icon_name, color) = status_icon(status, palette);
+        let (id, tip) = match row.canvas {
+            StudioCanvas::Pc => ("source-status", "source-status-tip"),
+            StudioCanvas::Mobile => ("mobile-source-status", "mobile-source-status-tip"),
+        };
         let badge = div()
-            .id(("source-status", raw))
+            .id((id, raw))
             .role(Role::Image)
             .aria_label(line.clone())
             .flex()
@@ -249,10 +260,10 @@ impl ScenesRail {
             .rounded(px(radius::SM))
             .child(icon(icon_name, ICON, color));
         #[cfg(test)]
-        let badge = badge.debug_selector(move || format!("source-status-{raw}"));
+        let badge = badge.debug_selector(move || format!("{id}-{raw}"));
         Some(pointer_tooltip(
             badge,
-            ("source-status-tip", raw),
+            (tip, raw),
             line,
             palette,
             window,
@@ -262,7 +273,7 @@ impl ScenesRail {
 
     /// The first lines of `item`'s menu: its status and, for a lost
     /// source, Reconnect. None while it is simply open.
-    pub(super) fn status_lines(&self, item: SceneItemId) -> Vec<MenuLine> {
+    pub(super) fn status_lines(&self, item: ItemOn) -> Vec<MenuLine> {
         let Some((source, status)) = self.item_status(item) else {
             return Vec::new();
         };

@@ -51,6 +51,7 @@ mod scene_shortcuts;
 #[cfg(test)]
 mod scene_shortcuts_tests;
 mod scenes;
+mod selection;
 mod stage;
 mod stats;
 mod stream_health;

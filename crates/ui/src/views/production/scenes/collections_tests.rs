@@ -21,12 +21,14 @@ use openrecord_application::ports::scenes::{
 use openrecord_application::services::scene::{EditLabel, SceneCollections, SceneService};
 use openrecord_domain::ids::{SceneId, SceneItemId};
 use openrecord_domain::source::SourceKind;
+use openrecord_domain::studio::{CanvasTarget, StudioCanvas};
 
 use super::menus::{entry_at, MenuKind, MenuLine};
 use super::model::{source_rows, RowKind};
 use super::{demo, Removal, RenameTarget, ScenesRail};
 use crate::services::{ScenePersistence, SceneServices, UiServices};
 use crate::theme::{Appearance, ThemeSettings};
+use crate::views::production::selection::ItemOn;
 use crate::views::production::ProductionView;
 
 /// One display frame at 60 Hz.
@@ -396,8 +398,8 @@ fn the_menu_lists_the_collections_and_opens_another_by_pointer() {
         // Select an item and fold its group, then open "Game", whose ids
         // are the same: nothing aimed at "Talk show" survives.
         rig.rail.update(&mut rig.cx, |rail, cx| {
-            rail.selection.select_only(BRAND);
-            rail.collapsed.insert(BRAND);
+            rail.selection.select_only(ItemOn::pc(BRAND));
+            rail.collapsed.insert(ItemOn::pc(BRAND));
             cx.notify();
         });
         let epoch = rig.rail.read_with(&rig.cx, |rail, _| rail.collection.epoch);
@@ -420,12 +422,20 @@ fn the_menu_lists_the_collections_and_opens_another_by_pointer() {
         });
         // The nested scene and the group are in the tree of the new one.
         let kinds: Vec<RowKind> = rig.rail.read_with(&rig.cx, |rail, _| {
-            let scene = rail.active_scene().expect("Main camera is active");
+            let scene = rail
+                .scene_on(StudioCanvas::Pc)
+                .expect("Main camera is active");
             assert_eq!(scene.id, MAIN_CAMERA);
-            source_rows(&rail.snapshot, scene, &rail.collapsed, &rail.selection)
-                .into_iter()
-                .map(|row| row.kind)
-                .collect()
+            source_rows(
+                &rail.snapshot,
+                scene,
+                StudioCanvas::Pc,
+                &rail.collapsed,
+                &rail.selection,
+            )
+            .into_iter()
+            .map(|row| row.kind)
+            .collect()
         });
         assert!(kinds.contains(&RowKind::Scene));
         assert!(kinds.iter().any(|kind| matches!(
@@ -1011,7 +1021,11 @@ fn the_tree_draws_nested_scenes_and_groups_and_edits_them_from_menus() {
     }
 
     // Nest "Starting soon" from the Add menu.
-    run_entry(&mut rig, MenuKind::AddSource, "Starting soon");
+    run_entry(
+        &mut rig,
+        MenuKind::AddSource(CanvasTarget::Both),
+        "Starting soon",
+    );
     let nested = rig
         .rail
         .read_with(&rig.cx, |rail, _| rail.selection.items().to_vec());
@@ -1034,13 +1048,14 @@ fn the_tree_draws_nested_scenes_and_groups_and_edits_them_from_menus() {
 
     // Group the Camera and the nested Overlay, then ungroup them.
     rig.rail.update(&mut rig.cx, |rail, cx| {
-        rail.selection.select_only(SceneItemId::from_raw(21));
-        rail.selection.toggle(SceneItemId::from_raw(22));
+        rail.selection
+            .select_only(ItemOn::pc(SceneItemId::from_raw(21)));
+        rail.selection.toggle(ItemOn::pc(SceneItemId::from_raw(22)));
         cx.notify();
     });
     run_entry(
         &mut rig,
-        MenuKind::Item(SceneItemId::from_raw(21)),
+        MenuKind::Item(ItemOn::pc(SceneItemId::from_raw(21))),
         "Group 2 items",
     );
     let group = rig
@@ -1058,7 +1073,7 @@ fn the_tree_draws_nested_scenes_and_groups_and_edits_them_from_menus() {
         .expect("a group");
     assert_eq!(members.len(), 2);
     assert!(members.contains(&SceneItemId::from_raw(21)));
-    run_entry(&mut rig, MenuKind::Item(group), "Ungroup");
+    run_entry(&mut rig, MenuKind::Item(ItemOn::pc(group)), "Ungroup");
     assert!(rig.service.snapshot().item(MAIN_CAMERA, group).is_none());
 
     // The More menu's Undo entry takes the ungroup back, Redo again.

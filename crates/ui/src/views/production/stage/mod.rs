@@ -84,6 +84,7 @@ use super::layout::{header_meta, panel_header};
 use super::sampling::Tick;
 use super::scenes::keys::{FitToCanvas, ResetTransform, ToggleLocked, ToggleVisible};
 use super::scenes::{ItemShortcut, ScenesRail};
+use super::selection::ItemOn;
 use super::studio::program_view::ProgramView;
 use super::studio::StudioBar;
 use crate::components::{glass_panel, GHOST_HEIGHT};
@@ -369,7 +370,7 @@ impl PreviewStage {
         let Some(scene) = service.active() else {
             return;
         };
-        let selected = self.rail.read(cx).selected().to_vec();
+        let selected = self.rail.read(cx).selected_on(StudioCanvas::Pc).to_vec();
         let safe_areas = self.rail.read(cx).safe_areas();
         let toggle = modifiers.secondary(cx);
         self.log_latency();
@@ -385,8 +386,9 @@ impl PreviewStage {
         });
         match press {
             Press::Select { item, drag } => {
-                self.rail
-                    .update(cx, |rail, cx| rail.select_from_canvas(item, cx));
+                self.rail.update(cx, |rail, cx| {
+                    rail.select_from_canvas(ItemOn::new(StudioCanvas::Pc, item), cx);
+                });
                 if let (Some(action), Some(start)) = (drag, self.layout.item(item)) {
                     self.latency = Some(DragLatency::default());
                     let drag = Drag::new(start.clone(), action, at, CANVAS, &self.layout);
@@ -411,9 +413,9 @@ impl PreviewStage {
                     });
                 }
             }
-            Press::Toggle(item) => self
-                .rail
-                .update(cx, |rail, cx| rail.toggle_from_canvas(item, cx)),
+            Press::Toggle(item) => self.rail.update(cx, |rail, cx| {
+                rail.toggle_from_canvas(ItemOn::new(StudioCanvas::Pc, item), cx);
+            }),
             Press::Clear => self.rail.update(cx, ScenesRail::clear_from_canvas),
             Press::Nothing => {}
         }
@@ -432,13 +434,14 @@ impl PreviewStage {
         window.focus(&self.focus, cx);
         self.release(cx);
         self.end_nudge(cx);
-        let selected = self.rail.read(cx).selected().to_vec();
+        let selected = self.rail.read(cx).selected_on(StudioCanvas::Pc).to_vec();
         let item = self
             .layout
             .hit(at)
             .and_then(|path| arrange::pick(path, &selected));
         let focus = self.focus.clone();
         self.rail.update(cx, |rail, cx| {
+            let item = item.map(|id| ItemOn::new(StudioCanvas::Pc, id));
             rail.context_menu_from_canvas(item, position, focus, cx);
         });
     }
@@ -449,7 +452,7 @@ impl PreviewStage {
         let Some(view) = self.screen.get() else {
             return;
         };
-        let item = match self.rail.read(cx).selected() {
+        let item = match self.rail.read(cx).selected_on(StudioCanvas::Pc) {
             &[item] => self.layout.item(item),
             _ => None,
         };
@@ -461,6 +464,7 @@ impl PreviewStage {
         let focus = self.focus.clone();
         window.focus(&focus, cx);
         self.rail.update(cx, |rail, cx| {
+            let item = item.map(|id| ItemOn::new(StudioCanvas::Pc, id));
             rail.context_menu_from_canvas(item, position, focus, cx);
         });
     }
@@ -609,7 +613,7 @@ impl PreviewStage {
         let Some(scene) = service.active() else {
             return;
         };
-        let &[item] = self.rail.read(cx).selected() else {
+        let &[item] = self.rail.read(cx).selected_on(StudioCanvas::Pc) else {
             return;
         };
         let snapshot = service.snapshot();
@@ -652,11 +656,12 @@ impl PreviewStage {
             return;
         }
         self.end_nudge(cx);
-        let &[item] = self.rail.read(cx).selected() else {
+        let &[item] = self.rail.read(cx).selected_on(StudioCanvas::Pc) else {
             return;
         };
-        self.rail
-            .update(cx, |rail, cx| rail.run_item_shortcut(item, shortcut, cx));
+        self.rail.update(cx, |rail, cx| {
+            rail.run_item_shortcut(ItemOn::new(StudioCanvas::Pc, item), shortcut, cx);
+        });
         self.request_redraw(cx);
     }
 
@@ -1033,7 +1038,7 @@ impl PreviewStage {
                 })
             });
         let rail = self.rail.read(cx);
-        let selected = rail.selected();
+        let selected = rail.selected_on(StudioCanvas::Pc);
         let safe_areas = if rail.safe_areas() {
             SafeArea::ALL.map(|area| area.rect(CANVAS)).to_vec()
         } else {

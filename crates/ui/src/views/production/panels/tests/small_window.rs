@@ -106,6 +106,35 @@ fn a_menu_of_the_scenes_fits_their_smallest_window() {
     assert_inside(&mut scenes, "scene-rail-menu");
 }
 
+/// Both lists of sources are reached there: the panel scrolls.
+#[test]
+fn the_two_source_lists_stay_in_the_smallest_window_of_the_scenes() {
+    let (mut rig, _service) = open_scene();
+    click(&mut rig.cx, "panel-detach-scenes");
+    let mut scenes = rig.panel(PanelKind::Scenes);
+    let (width, height) = min_size(PanelKind::Scenes);
+    scenes.simulate_resize(size(px(width), px(height)));
+    frames(&mut scenes, 3);
+    assert_inside(&mut scenes, "sources-panel");
+    let lists = scenes.debug_bounds("source-lists").expect("they are drawn");
+    assert!(lists.size.height >= px(30.0), "{lists:?}");
+    let last = scenes
+        .debug_bounds("sources-of-mobile")
+        .expect("so is this");
+    scenes.simulate_event(gpui::ScrollEvent {
+        position: lists.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-2000.0))),
+        ..Default::default()
+    });
+    frames(&mut scenes, 3);
+    let after = scenes.debug_bounds("sources-of-mobile").expect("still");
+    assert!(after.bottom() <= last.bottom());
+    assert!(
+        after.bottom() <= lists.bottom() + px(1.0),
+        "{after:?} in {lists:?}"
+    );
+}
+
 #[test]
 fn the_display_picker_fits_the_smallest_window_of_the_scenes() {
     let (mut rig, _service) = open_scene_of(SourceKindTag::Display.default_kind());

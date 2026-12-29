@@ -15,21 +15,18 @@ use std::sync::Arc;
 
 use gpui::Context;
 use openrecord_application::ports::capture::GAME_SOURCE_ID;
-use openrecord_application::services::program_preview::PreviewConfig;
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::scene::SceneError;
-use openrecord_domain::scene::{
-    Affine2, BoundsFit, ItemContent, SceneCollection, SceneItem, Transform,
-};
+use openrecord_domain::scene::{ItemContent, SceneCollection, SceneItem};
 use openrecord_domain::source::{
     CaptureTarget, NetworkSource, SourceKind, SourceRegion, TextAlign, TextOutline,
     DEFAULT_COLOR_RGBA,
 };
 
+use openrecord_domain::studio::StudioCanvas;
+
 use super::device_settings::{device_lines, DeviceModes};
-use super::menus::{
-    entry, entry_unless, first_available, hinted, Arrangement, Command, MenuKind, MenuLine,
-};
+use super::menus::{entry, entry_unless, first_available, hinted, Command, MenuKind, MenuLine};
 use super::model::kind_label;
 use super::plugin_settings::plugin_lines;
 use super::words::align_words;
@@ -37,7 +34,7 @@ use super::{Pane, ScenesRail};
 use crate::locale::{current, say, say_with, service_words, text, Key};
 use crate::native::file_dialog::{pick_path, OpenRequest, Picked};
 use crate::services::UiServices;
-use crate::views::production::arrange;
+use crate::views::production::selection::ItemOn;
 
 /// The hint of the display, window, device or color a source uses now.
 pub(super) const IN_USE: Key = Key::RailInUse;
@@ -164,6 +161,7 @@ impl TargetKind {
 /// none for groups and nested scenes.
 pub(super) fn settings_lines(
     collection: &SceneCollection,
+    canvas: StudioCanvas,
     item: &SceneItem,
     lists: &CaptureLists,
 ) -> Vec<MenuLine> {
@@ -173,6 +171,7 @@ pub(super) fn settings_lines(
     let Some(source) = collection.source(id) else {
         return Vec::new();
     };
+    let on = ItemOn::new(canvas, item.id);
     let mut lines = vec![MenuLine::Section(kind_label(source.kind.tag()))];
     match &source.kind {
         SourceKind::Display { target, cursor } | SourceKind::Window { target, cursor } => {
@@ -216,11 +215,7 @@ pub(super) fn settings_lines(
             outline,
             ..
         } => {
-            lines.push(entry(
-                say(Key::RailEditText),
-                &[],
-                Command::EditText(item.id),
-            ));
+            lines.push(entry(say(Key::RailEditText), &[], Command::EditText(on)));
             lines.extend(text_lines(id, *size_px, *rgba, *align, *outline));
         }
         SourceKind::Slideshow(show) => {
@@ -230,7 +225,7 @@ pub(super) fn settings_lines(
             lines.extend(super::video_file_settings::video_file_lines(id, video));
         }
         SourceKind::Browser(browser) => {
-            lines.extend(super::browser_settings::browser_lines(id, item.id, browser));
+            lines.extend(super::browser_settings::browser_lines(id, on, browser));
         }
         SourceKind::ChatWidget(widget) => {
             lines.extend(super::widget_settings::chat_widget_lines(id, widget));
@@ -242,7 +237,7 @@ pub(super) fn settings_lines(
             lines.extend(super::media_settings::playlist_lines(id, playlist));
         }
         SourceKind::Network(network) => {
-            lines.extend(super::network_settings::network_lines(item.id, network));
+            lines.extend(super::network_settings::network_lines(on, network));
         }
         SourceKind::AudioFile(audio) => {
             lines.extend(super::media_settings::audio_file_lines(id, audio));
@@ -539,8 +534,7 @@ impl ScenesRail {
             return;
         }
         let Some(target) = self
-            .active_scene()
-            .and_then(|scene| scene.item(item))
+            .item_on(item)
             .and_then(|item| match item.content {
                 ItemContent::Source(id) => self.snapshot.source(id),
                 _ => None,
@@ -805,66 +799,18 @@ impl ScenesRail {
         })
         .detach();
     }
-
-    /// Place `item` of the active scene on the canvas as `how` says.
-    pub(super) fn arrange_item(
-        &mut self,
-        item: SceneItemId,
-        how: Arrangement,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let Some(scene) = self.active else {
-            return;
-        };
-        let Some(transform) = self
-            .active_scene()
-            .and_then(|found| found.item(item))
-            .map(|found| found.transform)
-        else {
-            return;
-        };
-        let canvas = PreviewConfig::DEFAULT.canvas;
-        self.pane = Pane::Sources;
-        let arranged = match how {
-            Arrangement::Fit | Arrangement::Stretch => {
-                let parent = self
-                    .active_scene()
-                    .and_then(|found| arrange::parent_of(found, item))
-                    .unwrap_or(Affine2::IDENTITY);
-                let fit = if how == Arrangement::Fit {
-                    BoundsFit::Contain
-                } else {
-                    BoundsFit::Stretch
-                };
-                arrange::filled(transform, parent, canvas, fit)
-            }
-            Arrangement::Reset => Transform::IDENTITY,
-            Arrangement::Center => {
-                let sizes = cx.global::<UiServices>().preview.source_sizes();
-                let layout = arrange::layout(&self.snapshot, scene, canvas, &|source| {
-                    sizes.get(&source).copied()
-                });
-                let Some(placed) = layout.item(item) else {
-                    self.notice = Some((Pane::Sources, say(Key::RailSizeUnknown).into()));
-                    cx.notify();
-                    return;
-                };
-                arrange::centered(placed, canvas)
-            }
-        };
-        let result = self
-            .service()
-            .set_item_transform(scene, item, arranged, None);
-        self.apply(result, cx);
-    }
 }
+
 #[cfg(test)]
 mod tests {
     use openrecord_application::services::scene::SceneService;
     use openrecord_domain::source::SourceKindTag;
 
     use super::*;
+    use crate::views::production::arrange;
     use crate::views::production::scenes::menus::MenuEntry;
+    use openrecord_application::services::program_preview::PreviewConfig;
+    use openrecord_domain::scene::{Affine2, BoundsFit, Transform};
 
     fn labels(lines: &[MenuLine]) -> Vec<String> {
         lines
@@ -902,7 +848,7 @@ mod tests {
         edit(&service, source);
         let snapshot = service.snapshot();
         let found = snapshot.scene(scene).unwrap().item(item).unwrap();
-        labels(&settings_lines(&snapshot, found, lists))
+        labels(&settings_lines(&snapshot, StudioCanvas::Pc, found, lists))
     }
 
     #[test]
@@ -1095,7 +1041,7 @@ mod tests {
         let (_, item) = service.add_source(scene, kind, Some("Text")).unwrap();
         let snapshot = service.snapshot();
         let found = snapshot.scene(scene).unwrap().item(item).unwrap();
-        settings_lines(&snapshot, found, &CaptureLists::default())
+        settings_lines(&snapshot, StudioCanvas::Pc, found, &CaptureLists::default())
             .into_iter()
             .filter_map(|line| match line {
                 MenuLine::Entry(entry) => Some(entry),

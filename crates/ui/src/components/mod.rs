@@ -31,7 +31,7 @@ mod text_input;
 mod toggle;
 mod tooltip;
 
-pub use button::{button, content_color, icon_only_button, ButtonKind};
+pub use button::{button, button_with_icon, content_color, icon_only_button, ButtonKind};
 pub use empty_state::empty_state;
 pub use field::{field, FieldMessage};
 pub use find_mark::{mark, marking, FindTarget};

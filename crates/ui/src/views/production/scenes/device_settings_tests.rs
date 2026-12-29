@@ -20,6 +20,7 @@ use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 use crate::views::production::scenes::menus::{MenuAnchor, MenuKind, MenuLine};
 use crate::views::production::scenes::{demo, ScenesRail};
+use crate::views::production::selection::ItemOn;
 use crate::views::production::ProductionView;
 
 const SOURCE: SourceId = SourceId::from_raw(2);
@@ -341,14 +342,14 @@ impl Opened {
     /// Open the Camera item's menu as the rail does: list, then read.
     fn refresh(&mut self) {
         self.rail.update(&mut self.cx, |rail, cx| {
-            rail.refresh_targets_for(MenuKind::Item(CAMERA), cx);
+            rail.refresh_targets_for(MenuKind::Item(ItemOn::pc(CAMERA)), cx);
         });
         self.cx.run_until_parked();
     }
 
     fn lines(&mut self) -> Vec<String> {
         self.rail.read_with(&self.cx, |rail, _| {
-            labels(&rail.menu_lines(MenuKind::Item(CAMERA)))
+            labels(&rail.menu_lines(MenuKind::Item(ItemOn::pc(CAMERA))))
         })
     }
 
@@ -470,7 +471,7 @@ fn the_formats_are_read_again_when_the_user_asks_and_the_menu_stays() {
     assert_eq!(catalog.reads().len(), 1);
     opened.rail.update_in(&mut opened.cx, |rail, window, cx| {
         let from = rail.focus.sources.clone();
-        let menu = MenuKind::Item(CAMERA);
+        let menu = MenuKind::Item(ItemOn::pc(CAMERA));
         rail.open_menu(menu, MenuAnchor::Element, from, cx);
         rail.run_command(Command::ReadFormats(SOURCE), window, cx);
         assert!(rail.menu.is_some(), "it shows them");

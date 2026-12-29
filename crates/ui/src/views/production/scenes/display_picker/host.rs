@@ -47,7 +47,7 @@ impl ScenesRail {
         cx: &mut Context<'_, Self>,
     ) {
         if self.picker.take().is_some() {
-            self.pending_focus = Some(self.focus.sources.clone());
+            self.pending_focus = Some(self.focus.list(self.selection.canvas()).clone());
             cx.notify();
         }
     }

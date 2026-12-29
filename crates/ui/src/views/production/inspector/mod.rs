@@ -39,17 +39,19 @@ use gpui::{
     actions, div, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
     KeyBinding, Keystroke, ParentElement as _, Pixels, ScrollHandle, Styled as _, Task, Window,
 };
-use openrecord_application::services::scene::{GestureId, SceneService};
+use openrecord_application::services::scene::{copied_ids, GestureId, SceneService};
 use openrecord_domain::ids::{SceneId, SceneItemId};
 use openrecord_domain::scene::{
-    BlendMode, ChromaKey, ImageMask, MaskChannel, SceneError, SourceFilter,
+    BlendMode, ChromaKey, ImageMask, MaskChannel, SceneCollection, SceneError, SourceFilter,
 };
+use openrecord_domain::studio::StudioCanvas;
 
 use self::model::{FilterKind, Knob, Shown};
 use super::hotkeys::{follow_part_shortcuts, is_part_shortcut, INSPECT};
 use super::scenes::keys::{REDO_KEYS, UNDO_KEYS};
 use super::scenes::words::refusal_key;
 use super::scenes::ScenesRail;
+use super::selection::ItemOn;
 use crate::locale::{say, Key, Reason, Sentence};
 use crate::native::file_dialog::{pick_path, OpenRequest, Picked};
 use crate::services::UiServices;
@@ -124,8 +126,8 @@ pub(super) fn overlay(inspector: &Entity<SourceInspector>, cx: &App) -> Option<i
     )
 }
 
-/// Open `inspector` on the one item selected in `rail`, in the active
-/// scene. Returns whether it opened: not when nothing is selected or
+/// Open `inspector` on the one item selected in `rail`, on either canvas.
+/// Returns whether it opened: not when nothing is selected or
 /// several items are.
 pub(super) fn inspect_selection(
     inspector: &Entity<SourceInspector>,
@@ -133,13 +135,15 @@ pub(super) fn inspect_selection(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    let [item] = rail.read(cx).selected() else {
+    let rail = rail.read(cx);
+    let canvas = rail.selected_canvas();
+    let &[item] = rail.selected_on(canvas) else {
         return false;
     };
-    let item = *item;
-    let Some(scene) = cx.global::<UiServices>().scenes.service.active() else {
+    let Some(scene) = rail.scene_id_on(canvas) else {
         return false;
     };
+    let item = ItemOn::new(canvas, item);
     inspector.update(cx, |inspector, cx| inspector.open(scene, item, window, cx));
     true
 }
@@ -210,6 +214,10 @@ pub struct SourceInspector {
     /// The scene service's [`SceneService::opened`] when the item was
     /// opened.
     opened: u64,
+    /// The canvas the item is inspected on.
+    canvas: StudioCanvas,
+    /// The scenes, as last read.
+    read: Arc<SceneCollection>,
     /// What is shown of it.
     shown: Option<Shown>,
     /// The panel, which takes the keys no control takes.
@@ -278,6 +286,8 @@ impl SourceInspector {
         });
         Self {
             target: None,
+            canvas: StudioCanvas::Pc,
+            read: service.snapshot(),
             opened: service.opened(),
             service,
             shown: None,
@@ -312,12 +322,14 @@ impl SourceInspector {
     pub fn open(
         &mut self,
         scene: SceneId,
-        item: SceneItemId,
+        item: ItemOn,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
         self.end_gesture();
-        self.target = Some((scene, item));
+        self.target = Some((scene, item.id));
+        self.canvas = item.canvas;
+        self.read = self.service.snapshot();
         self.opened = self.service.opened();
         self.notice = None;
         self.sync(cx);
@@ -360,6 +372,8 @@ impl SourceInspector {
             return;
         }
         let snapshot = self.service.snapshot();
+        let before = std::mem::replace(&mut self.read, Arc::clone(&snapshot));
+        let item = self.followed(scene, item, &before);
         let Some(found) = snapshot.item(scene, item) else {
             self.close(cx);
             return;
@@ -373,6 +387,27 @@ impl SourceInspector {
             self.shown = Some(shown);
             cx.notify();
         }
+    }
+
+    /// `item`, or its copy when it is inspected on the Mobile canvas and
+    /// that canvas got a list of its own since `before` (ADR-0419).
+    fn followed(
+        &mut self,
+        scene: SceneId,
+        item: SceneItemId,
+        before: &SceneCollection,
+    ) -> SceneItemId {
+        if self.canvas == StudioCanvas::Pc {
+            return item;
+        }
+        let (Some(before), Some(after)) = (before.scene(scene), self.read.scene(scene)) else {
+            return item;
+        };
+        let Some(copy) = copied_ids(before, after).get(&item).copied() else {
+            return item;
+        };
+        self.target = Some((scene, copy));
+        copy
     }
 
     /// The focus handle of `stop`, made the first time it is drawn.

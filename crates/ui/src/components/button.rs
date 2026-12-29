@@ -57,6 +57,28 @@ pub fn button(
         .child(label)
 }
 
+/// [`button`] with the icon `glyph` before its label.
+pub fn button_with_icon(
+    id: impl Into<ElementId>,
+    glyph: IconName,
+    label: impl Into<SharedString>,
+    kind: ButtonKind,
+    disabled: bool,
+    palette: &Palette,
+) -> Stateful<Div> {
+    let label = label.into();
+    let glyph = icon(
+        glyph,
+        icon_size::for_control(HEIGHT),
+        content_color(kind, palette),
+    );
+    styled(id, kind, disabled, palette)
+        .aria_label(label.clone())
+        .px(px(spacing::L))
+        .child(glyph)
+        .child(label)
+}
+
 /// A square button showing the icon `glyph` alone, for a bar short of
 /// room. Its icon is its only content, so the caller gives it an
 /// accessible name and a tooltip naming it.

@@ -258,10 +258,14 @@ fn every_button_and_switch_in_production_has_a_name() {
         .filter_map(|(_, _, label)| label.as_deref())
         .collect();
     for wanted in [
-        "Show Camera",
-        "Lock Camera",
-        "Lock Logo",
-        "Collapse Brand",
+        "Add everywhere",
+        "Add on PC only",
+        "Add on Mobile only",
+        "Show Camera, on PC",
+        "Lock Camera, on Mobile",
+        "Lock Logo, on PC",
+        "Collapse Brand, on Mobile",
+        "Actions for Brand, on PC",
         "More scene actions",
     ] {
         assert!(labels.contains(&wanted), "{wanted} missing from {labels:?}");

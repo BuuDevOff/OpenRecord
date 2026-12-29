@@ -7,10 +7,11 @@ use gpui::{
     KeyDownEvent, MouseButton, MouseDownEvent, Role, SharedString, Stateful, Window,
 };
 use openrecord_application::services::scene::SaveState;
-use openrecord_domain::ids::SceneId;
+use openrecord_domain::ids::{SceneId, SceneItemId};
+use openrecord_domain::studio::StudioCanvas;
 
 use super::keys::CONFIRM_CONTEXT;
-use super::menus::MenuKind;
+use super::menus::{canvas_name, MenuKind};
 use super::model::{
     host_count, item_removal_question, scene_removal_question, scene_rows, step, SceneRow,
 };
@@ -422,10 +423,21 @@ impl ScenesRail {
             )
     }
 
-    /// The question for removing the selected items.
-    pub(super) fn items_question(&self, items: &[openrecord_domain::ids::SceneItemId]) -> String {
-        self.active_scene()
-            .map_or_default(|scene| item_removal_question(&self.snapshot, scene, items))
+    /// The question for removing the selected items from the list of
+    /// `canvas`.
+    pub(super) fn items_question(&self, canvas: StudioCanvas, items: &[SceneItemId]) -> String {
+        let question = self
+            .scene_on(canvas)
+            .map_or_default(|scene| item_removal_question(&self.snapshot, scene, items));
+        if self.has_two_lists() {
+            let canvas = canvas_name(canvas);
+            say_with(
+                Key::RailRemoveOnOne,
+                &[("question", &question), ("canvas", canvas)],
+            )
+        } else {
+            question
+        }
     }
 
     fn on_scene_list_key(

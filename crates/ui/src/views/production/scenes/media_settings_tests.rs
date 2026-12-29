@@ -26,6 +26,7 @@ use crate::locale::{choose, Language, LanguageChoice};
 use crate::native::file_dialog::{FakeFileDialogs, OpenRequest, Picked};
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
+use crate::views::production::selection::ItemOn;
 use crate::views::production::ProductionView;
 
 /// One display frame at 60 Hz.
@@ -142,9 +143,9 @@ impl Rig {
 
     fn menu(&mut self) -> Vec<String> {
         let item = self.item;
-        let lines = self
-            .rail
-            .read_with(&self.cx, |rail, _| rail.menu_lines(MenuKind::Item(item)));
+        let lines = self.rail.read_with(&self.cx, |rail, _| {
+            rail.menu_lines(MenuKind::Item(ItemOn::pc(item)))
+        });
         labels(&lines)
     }
 }

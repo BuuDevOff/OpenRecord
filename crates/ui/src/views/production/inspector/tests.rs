@@ -18,6 +18,7 @@ use openrecord_domain::scene::{
     SourceFilter,
 };
 use openrecord_domain::source::SourceKindTag;
+use openrecord_domain::studio::StudioCanvas;
 
 use super::model::{FilterKind, Knob};
 use super::{Control, InspectorEvent, SourceInspector, Stop};
@@ -25,6 +26,7 @@ use crate::locale::Sentence;
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 use crate::views::production::scenes::keys::{REDO_KEYS, UNDO_KEYS};
+use crate::views::production::selection::ItemOn;
 use crate::views::production::ProductionView;
 
 /// One display frame at 60 Hz.
@@ -146,7 +148,9 @@ fn open_on(service: Arc<SceneService>) -> Rig {
 fn inspect(rig: &mut Rig, item: SceneItemId) {
     let (inspector, scene) = (rig.inspector.clone(), rig.scene);
     rig.cx.update(|window, cx| {
-        inspector.update(cx, |inspector, cx| inspector.open(scene, item, window, cx));
+        inspector.update(cx, |inspector, cx| {
+            inspector.open(scene, ItemOn::pc(item), window, cx);
+        });
     });
     frames(&mut rig.cx, 3);
 }
@@ -675,8 +679,8 @@ fn the_production_tab_opens_the_inspector_on_the_selected_item() {
     // Two items selected: still nothing; one: the inspector opens on it.
     let rail = view.read_with(&cx, |view, _| view.scenes.clone());
     rail.update(&mut cx, |rail, cx| {
-        rail.select_from_canvas(first, cx);
-        rail.toggle_from_canvas(second, cx);
+        rail.select_from_canvas(ItemOn::pc(first), cx);
+        rail.toggle_from_canvas(ItemOn::pc(second), cx);
     });
     frames(&mut cx, 2);
     key_down(&mut cx, inspect, false);
@@ -685,7 +689,7 @@ fn the_production_tab_opens_the_inspector_on_the_selected_item() {
     assert!(cx.debug_bounds("inspector").is_none());
     rail.update(&mut cx, |rail, cx| {
         rail.clear_from_canvas(cx);
-        rail.select_from_canvas(second, cx);
+        rail.select_from_canvas(ItemOn::pc(second), cx);
     });
     frames(&mut cx, 2);
     key_down(&mut cx, inspect, false);
@@ -727,7 +731,7 @@ fn the_production_tab_opens_the_inspector_on_the_selected_item() {
     cx.run_until_parked();
     frames(&mut cx, 2);
     assert_eq!(
-        rail.read_with(&cx, |rail, _| rail.selected().to_vec()),
+        rail.read_with(&cx, |rail, _| rail.selected_on(StudioCanvas::Pc).to_vec()),
         [first]
     );
     key_down(&mut cx, inspect, false);

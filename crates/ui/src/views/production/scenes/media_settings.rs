@@ -15,7 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::Context;
 use openrecord_application::services::scene::playlists::NowPlaying;
-use openrecord_domain::ids::{SceneItemId, SourceId};
+use openrecord_domain::ids::SourceId;
 use openrecord_domain::scene::ItemContent;
 use openrecord_domain::source::{AudioFile, MediaPlaylist, PlaylistOrder, SourceKind};
 
@@ -23,6 +23,7 @@ use super::menus::{entry, entry_unless, hinted, Command, MenuLine};
 use super::{Pane, ScenesRail};
 use crate::locale::{current, fill, text, Key};
 use crate::native::file_dialog::{pick_path, pick_paths, OpenRequest, Picked};
+use crate::views::production::selection::ItemOn;
 
 /// Most files the menu lists; the others play through Next.
 const LISTED: usize = 30;
@@ -373,11 +374,8 @@ fn new_seed() -> u64 {
 impl ScenesRail {
     /// What the playlist the item `item` shows plays, as the first line of
     /// its menu.
-    pub(super) fn playing_lines(&self, item: SceneItemId) -> Vec<MenuLine> {
-        let Some(scene) = self.active_scene() else {
-            return Vec::new();
-        };
-        let Some(&ItemContent::Source(source)) = scene.item(item).map(|found| &found.content)
+    pub(super) fn playing_lines(&self, item: ItemOn) -> Vec<MenuLine> {
+        let Some(&ItemContent::Source(source)) = self.item_on(item).map(|found| &found.content)
         else {
             return Vec::new();
         };

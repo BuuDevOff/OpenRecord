@@ -13,6 +13,7 @@ use super::menus::{Command, MenuAnchor, MenuKind, MenuLine};
 use super::{demo, model, RenameTarget, ScenesRail};
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
+use crate::views::production::selection::ItemOn;
 use crate::views::production::ProductionView;
 
 /// "Main camera", the active sample scene.
@@ -72,11 +73,16 @@ impl Rig {
         let item = self.item;
         self.rail.update_in(&mut self.cx, |rail, _, cx| {
             let focus = cx.focus_handle();
-            rail.open_menu(MenuKind::Item(item), MenuAnchor::Element, focus, cx);
+            rail.open_menu(
+                MenuKind::Item(ItemOn::pc(item)),
+                MenuAnchor::Element,
+                focus,
+                cx,
+            );
         });
         self.cx.run_until_parked();
         self.rail.read_with(&self.cx, |rail, _| {
-            rail.menu_lines(MenuKind::Item(item))
+            rail.menu_lines(MenuKind::Item(ItemOn::pc(item)))
                 .into_iter()
                 .filter_map(|line| match line {
                     MenuLine::Entry(entry) => Some(match entry.hint {
@@ -112,7 +118,7 @@ fn an_address_is_typed_on_the_row_and_shown_without_its_token() {
     let mut rig = Rig::new(SourceKindTag::Network);
     assert!(rig.menu().contains(&"(No address typed.)".to_owned()));
     let type_in = |rig: &mut Rig, address: &str| {
-        rig.run(Command::EditText(rig.item));
+        rig.run(Command::EditText(ItemOn::pc(rig.item)));
         let address = address.to_owned();
         rig.rail.update(&mut rig.cx, |rail, cx| {
             let rename = rail.rename.as_ref().expect("the field is open");

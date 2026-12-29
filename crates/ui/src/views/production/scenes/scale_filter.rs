@@ -2,12 +2,12 @@
 //! its source is sampled when it is drawn at another size.
 
 use gpui::Context;
-use openrecord_domain::ids::SceneItemId;
 use openrecord_domain::scene::{ItemContent, ScaleFilter, SceneItem};
 
 use super::menus::{entry, hinted, Command, MenuLine};
 use super::{Pane, ScenesRail};
 use crate::locale::{current, text, Key, Language};
+use crate::views::production::selection::ItemOn;
 
 /// The name of `filter`, for its menu entry and its button.
 pub(in crate::views::production) fn filter_name(
@@ -30,7 +30,7 @@ pub(in crate::views::production) fn filter_name(
 /// it shows the filter in use and moves to the next one, so the menu
 /// stays short; the transform editor lists all five. None for a group or
 /// a nested scene, whose items have their own.
-pub(super) fn scale_filter_entry(item: SceneItemId, found: &SceneItem) -> Option<MenuLine> {
+pub(super) fn scale_filter_entry(item: ItemOn, found: &SceneItem) -> Option<MenuLine> {
     if !matches!(found.content, ItemContent::Source(_)) {
         return None;
     }
@@ -56,18 +56,20 @@ fn after(filter: ScaleFilter) -> ScaleFilter {
 }
 
 impl ScenesRail {
-    /// Sample the source of `item` of the active scene with `filter`.
+    /// Sample the source of `item` with `filter`.
     pub(super) fn set_scale_filter(
         &mut self,
-        item: SceneItemId,
+        item: ItemOn,
         filter: ScaleFilter,
         cx: &mut Context<'_, Self>,
     ) {
-        let Some(scene) = self.active else {
+        let Some(scene) = self.scene_id_on(item.canvas) else {
             return;
         };
         self.pane = Pane::Sources;
-        let result = self.service().set_item_scale_filter(scene, &[item], filter);
+        let result = self
+            .service()
+            .set_item_scale_filter(scene, &[item.id], filter);
         self.apply(result, cx);
     }
 }
@@ -121,7 +123,14 @@ mod tests {
         let menu = |item| {
             let snapshot = service.snapshot();
             let host = snapshot.scene(scene).unwrap();
-            item_menu(&snapshot, host, item, &[item], &CaptureLists::default())
+            item_menu(
+                &snapshot,
+                host,
+                ItemOn::pc(item),
+                None,
+                &[item],
+                &CaptureLists::default(),
+            )
         };
         let depth = service.undo_depth();
         for (shown, filter) in [

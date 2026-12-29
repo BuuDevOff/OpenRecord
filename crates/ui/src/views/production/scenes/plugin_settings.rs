@@ -8,7 +8,7 @@
 use gpui::Context;
 use openrecord_application::ports::plugin_host::InstalledPlugin;
 use openrecord_application::ports::plugin_pictures::PluginSourceProblem;
-use openrecord_domain::ids::{SceneItemId, SourceId};
+use openrecord_domain::ids::SourceId;
 use openrecord_domain::plugin::Capability;
 use openrecord_domain::scene::ItemContent;
 use openrecord_domain::source::{CaptureTarget, SourceKind};
@@ -18,6 +18,7 @@ use super::source_settings::{target_lines, Targets};
 use super::ScenesRail;
 use crate::locale::{current, text, Key};
 use crate::services::UiServices;
+use crate::views::production::selection::ItemOn;
 
 /// The settings lines of the plugin source `source`, which shows
 /// `plugin`.
@@ -62,12 +63,9 @@ fn shown_by_sources(installed: Vec<InstalledPlugin>) -> Vec<CaptureTarget> {
 }
 
 impl ScenesRail {
-    /// Whether `item` of the active scene shows a plugin source.
-    pub(super) fn shows_plugin(&self, item: SceneItemId) -> bool {
-        let content = self
-            .active_scene()
-            .and_then(|scene| scene.item(item))
-            .map(|item| &item.content);
+    /// Whether `item` shows a plugin source.
+    pub(super) fn shows_plugin(&self, item: ItemOn) -> bool {
+        let content = self.item_on(item).map(|item| &item.content);
         let Some(ItemContent::Source(source)) = content else {
             return false;
         };

@@ -1,5 +1,4 @@
-//! The Sources panel: the items of the active scene as a tree, front-most
-//! first, each group followed by its members. Each row has an eye (shown
+//! The Sources panel: what a canvas shows as a tree, front-most first, each group followed by its members. Each row has an eye (shown
 //! or hidden) and a lock; the selection may hold several items.
 
 use std::any::Any;
@@ -9,14 +8,17 @@ use gpui::{
     div, prelude::*, Anchor, AnyElement, ClickEvent, Context, Div, FontWeight, KeyDownEvent,
     MouseButton, MouseDownEvent, Role, SharedString, Stateful, Window,
 };
-use openrecord_domain::ids::{SceneId, SceneItemId};
+use openrecord_domain::ids::SceneItemId;
 use openrecord_domain::scene::Scene;
+use openrecord_domain::studio::{CanvasTarget, StudioCanvas};
 
 use super::browser_settings::PageField;
-use super::menus::MenuKind;
-use super::model::{can_drop_item, removal_question_after, source_rows, step, RowKind, SourceRow};
+use super::menus::{on_canvas, MenuKind};
+use super::model::{can_drop_item, removal_question_after, step, RowKind, SourceRow};
 use super::scene_list::count_label;
-use super::widgets::{flag_button, streak, DragPreview, ICON, ROW_GAP, SOURCE_ROW_HEIGHT};
+use super::widgets::{
+    flag_button, row_button, streak, DragPreview, ICON, ROW_GAP, SOURCE_ROW_HEIGHT,
+};
 use super::{Pane, Removal, RenameTarget, ScenesRail};
 use crate::components::motion;
 use crate::components::{
@@ -27,6 +29,7 @@ use crate::locale::{say, say_with, Key};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 use crate::views::production::layout::{header_meta, panel_header};
+use crate::views::production::selection::ItemOn;
 
 /// Left padding of a row at the root.
 const ROOT_INSET: f32 = spacing::S;
@@ -37,10 +40,38 @@ const MEMBER_INSET: f32 = ROOT_INSET + ICON + CHEVRON_GAP;
 /// Border of the rows and quiet buttons, for their focus rings.
 const BORDER: f32 = 1.0;
 
+/// The name of an element of a list, on the PC canvas and on the Mobile
+/// one: both lists can show an item under the same identifier.
+struct Named(&'static str, &'static str);
+
+impl Named {
+    const fn on(&self, canvas: StudioCanvas) -> &'static str {
+        match canvas {
+            StudioCanvas::Pc => self.0,
+            StudioCanvas::Mobile => self.1,
+        }
+    }
+}
+
+const TREE: Named = Named("source-tree", "mobile-source-tree");
+const ARRIVE: Named = Named("source-arrive", "mobile-source-arrive");
+const ROW: Named = Named("source-row", "mobile-source-row");
+const CHEVRON: Named = Named("source-group-chevron", "mobile-source-group-chevron");
+const CHEVRON_TIP: Named = Named(
+    "source-group-chevron-tip",
+    "mobile-source-group-chevron-tip",
+);
+const EYE: Named = Named("source-eye", "mobile-source-eye");
+const EYE_TIP: Named = Named("source-eye-tip", "mobile-source-eye-tip");
+const LOCK: Named = Named("source-lock", "mobile-source-lock");
+const LOCK_TIP: Named = Named("source-lock-tip", "mobile-source-lock-tip");
+const MORE: Named = Named("source-more", "mobile-source-more");
+const MORE_TIP: Named = Named("source-more-tip", "mobile-source-more-tip");
+
 /// An item being dragged to a new place in the tree.
 #[derive(Debug, Clone)]
 pub(super) struct DraggedItem {
-    id: SceneItemId,
+    item: ItemOn,
     is_group: bool,
     name: SharedString,
     /// The collection it was dragged in (ADR-0129).
@@ -55,27 +86,20 @@ impl ScenesRail {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Div {
-        let rows = self
-            .active_scene()
-            .map(|scene| source_rows(&self.snapshot, scene, &self.collapsed, &self.selection));
-        // An item just added, or shown by opening its group, slides in.
-        // Each scene keeps its own list, so switching scenes slides nothing.
-        let arriving = motion::arrivals(
-            ("source-arrivals", self.active.map_or(0, SceneId::get)),
-            rows.iter().flatten().map(|row| row.item.get()),
-            window,
-            cx,
-        );
-        let scene_name = self.active_scene().map(|scene| scene.name.clone());
+        let two = self.has_two_lists();
         let mut header = panel_header(say(Key::RailSources), palette);
-        if let Some(rows) = rows.as_ref().filter(|rows| !rows.is_empty()) {
-            let items = self.active_scene().map_or(rows.len(), Scene::item_count);
-            header = header.child(header_meta(
-                count_label(items, Key::RailOneItem, Key::RailManyItems),
-                palette,
-            ));
+        if !two {
+            let items = self.scene_on(StudioCanvas::Pc).map_or(0, |scene| {
+                openrecord_domain::scene::walk(&scene.items).count()
+            });
+            if items > 0 {
+                header = header.child(header_meta(
+                    count_label(items, Key::RailOneItem, Key::RailManyItems),
+                    palette,
+                ));
+            }
+            header = header.child(self.add_source_button(palette, cx));
         }
-        header = header.child(self.add_source_button(palette, cx));
 
         let mut panel = glass_panel(palette)
             .child(self.lights[1].clone())
@@ -92,73 +116,100 @@ impl ScenesRail {
         if let Some((Pane::Sources, told)) = &self.told {
             panel = panel.child(super::widgets::told_line(told.clone(), palette));
         }
-        let body = match (rows, scene_name) {
-            (Some(rows), Some(scene_name)) if !rows.is_empty() => self
-                .tree(&rows, &scene_name, &arriving, palette, window, cx)
-                .into_any_element(),
-            (Some(_), _) => div()
+        let empty = |title, body| {
+            div()
                 .flex_1()
-                .child(empty_state(
-                    say(Key::RailNoSources),
-                    say(Key::RailNoSourcesBody),
-                    palette,
-                ))
-                .into_any_element(),
-            (None, _) => div()
-                .flex_1()
-                .child(empty_state(
-                    say(Key::RailNoSelection),
-                    say(Key::RailNoSelectionBody),
-                    palette,
-                ))
-                .into_any_element(),
+                .child(empty_state(say(title), say(body), palette))
+                .into_any_element()
+        };
+        let body = if self.active.is_none() {
+            if two {
+                panel = panel.child(self.add_everywhere_button(palette, cx));
+            }
+            empty(Key::RailNoSelection, Key::RailNoSelectionBody)
+        } else if two {
+            self.both_lists(palette, window, cx).into_any_element()
+        } else {
+            let rows = self.rows_on(StudioCanvas::Pc).unwrap_or_default();
+            if rows.is_empty() {
+                empty(Key::RailNoSources, Key::RailNoSourcesBody)
+            } else {
+                self.tree(StudioCanvas::Pc, &rows, palette, window, cx)
+                    .into_any_element()
+            }
         };
         panel = panel.child(body);
         panel.children(self.memory_note(palette))
     }
 
+    /// The Add button of the header, when only the PC canvas is on.
     fn add_source_button(&self, palette: &Palette, cx: &mut Context<'_, Self>) -> Stateful<Div> {
-        let open = self
-            .menu
-            .as_ref()
-            .is_some_and(|open| open.kind == MenuKind::AddSource);
+        let target = CanvasTarget::Both;
         let disabled = self.active.is_none();
-        let mut add = ghost_button("scene-rail-add-source", open, disabled, palette)
-            .relative()
-            .role(Role::Button)
-            .aria_label(say(Key::RailAddToScene))
-            .aria_expanded(open)
-            .child(say(Key::RailAdd));
-        if disabled {
-            return add.aria_description(say(Key::RailAddSceneFirst));
-        }
-        let opener = self.focus.add_source.clone();
-        add = add
-            .track_focus(&self.focus.add_source)
-            .on_click(cx.listener(move |rail, event: &ClickEvent, _, cx| {
-                rail.toggle_header_menu(MenuKind::AddSource, opener.clone(), event, cx);
-            }));
-        if self.visible_focus.as_ref() == Some(&self.focus.add_source) {
-            add = add.child(focus_ring(radius::SM, BORDER, palette));
-        }
-        add.children(self.element_menu(MenuKind::AddSource, Anchor::TopRight, palette, cx))
+        let add = ghost_button(
+            "scene-rail-add-source",
+            self.adds_to(target),
+            disabled,
+            palette,
+        )
+        .aria_label(say(Key::RailAddToScene))
+        .when(disabled, |add| {
+            add.aria_description(say(Key::RailAddSceneFirst))
+        })
+        .child(say(Key::RailAdd));
+        self.opens_add_menu(add, target, radius::SM, palette, cx)
     }
 
-    fn tree(
+    /// The rows an item just added, or shown by opening its group, slides
+    /// into. Each scene keeps its own lists, so switching scenes slides
+    /// nothing, nor does a Mobile list just made, whose items were shown.
+    fn arriving(
         &self,
+        canvas: StudioCanvas,
         rows: &[SourceRow],
-        scene_name: &str,
-        arriving: &HashSet<u64>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> HashSet<u64> {
+        let scene = self.scene_on(canvas);
+        let list = match canvas {
+            StudioCanvas::Pc => "source-arrivals",
+            StudioCanvas::Mobile if scene.is_some_and(Scene::has_own_mobile_items) => {
+                "mobile-source-arrivals"
+            }
+            StudioCanvas::Mobile => "followed-source-arrivals",
+        };
+        motion::arrivals(
+            (list, scene.map_or(0, |scene| scene.id.get())),
+            rows.iter().map(|row| row.item.get()),
+            window,
+            cx,
+        )
+    }
+
+    /// The list of `canvas`, which shows `rows`.
+    pub(super) fn tree(
+        &self,
+        canvas: StudioCanvas,
+        rows: &[SourceRow],
         palette: &Palette,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Stateful<Div> {
-        let ringed = self.visible_focus.as_ref() == Some(&self.focus.sources);
+        let arriving = self.arriving(canvas, rows, window, cx);
+        let focus = self.focus.list(canvas);
+        let ringed = self.visible_focus.as_ref() == Some(focus);
+        let scene_name = self
+            .scene_on(canvas)
+            .map_or_default(|scene| scene.name.clone());
+        let mut label = say_with(Key::RailSourcesIn, &[("scene", &scene_name)]);
+        if self.has_two_lists() {
+            label = on_canvas(&label, canvas);
+        }
         let mut tree = div()
-            .id("source-tree")
-            .track_focus(&self.focus.sources)
+            .id(TREE.on(canvas))
+            .track_focus(focus)
             .role(Role::Tree)
-            .aria_label(say_with(Key::RailSourcesIn, &[("scene", scene_name)]))
+            .aria_label(label)
             .flex()
             .flex_col()
             .flex_1()
@@ -167,10 +218,12 @@ impl ScenesRail {
             .overflow_y_scroll()
             .m(px(-RING_ROOM))
             .p(px(RING_ROOM))
-            .on_key_down(cx.listener(Self::on_tree_key));
-        let cursor = self.selection.cursor();
+            .on_key_down(cx.listener(move |rail, event, _, cx| {
+                rail.on_tree_key(canvas, event, cx);
+            }));
+        let cursor = self.selection.cursor_on(canvas);
         let removal_row = match &self.removal {
-            Some(Removal::Items(_, items)) => {
+            Some(Removal::Items(_, on, items)) if *on == canvas => {
                 removal_question_after(rows, items).map(|after| (after, items.clone()))
             }
             _ => None,
@@ -180,18 +233,33 @@ impl ScenesRail {
             let element = self.source_row(row, is_cursor, ringed && is_cursor, palette, window, cx);
             let key = row.item.get();
             tree = if arriving.contains(&key) {
-                tree.child(motion::arrive(element, ("source-arrive", key)))
+                tree.child(motion::arrive(element, (ARRIVE.on(canvas), key)))
             } else {
                 tree.child(element)
             };
             if let Some((at, items)) = &removal_row {
                 if *at == row.item {
-                    let question = self.items_question(items);
+                    let question = self.items_question(canvas, items);
                     tree = tree.child(self.removal_strip(question, palette, cx));
                 }
             }
         }
         tree
+    }
+
+    /// A click on the row of `item` selects it; a double click renames it.
+    fn press_row(
+        &mut self,
+        item: ItemOn,
+        event: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if event.click_count() < 2 || event.is_keyboard() {
+            self.click_item(item, event, cx);
+        } else if let Some(scene) = self.scene_id_on(item.canvas) {
+            self.start_rename(RenameTarget::Item(scene, item), window, cx);
+        }
     }
 
     fn source_row(
@@ -203,25 +271,23 @@ impl ScenesRail {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
-        let id = row.item;
+        let item = row.on();
+        let canvas = row.canvas;
         if let Some(field) = self.item_rename_field(row, palette) {
             return field.into_any_element();
         }
-        let raw = id.get();
+        let raw = item.id.get();
         let in_group = row.group.is_some();
         let dragged = DraggedItem {
-            id,
+            item,
             is_group: matches!(row.kind, RowKind::Group { .. }),
             name: row.name.clone().into(),
             epoch: self.collection.epoch,
         };
         let drop_fill = palette.raised_hover;
         let drop_edge = palette.shared.accent_edge;
-
-        let text = row_text(row, palette);
-
         let mut base = div()
-            .id(("source-row", raw))
+            .id((ROW.on(canvas), raw))
             .role(Role::TreeItem)
             .aria_label(row.name.clone())
             .aria_description(self.row_description(row))
@@ -240,35 +306,33 @@ impl ScenesRail {
             .border_color(gpui::transparent_black());
         #[cfg(test)]
         {
-            base = base.debug_selector(move || format!("source-row-{raw}"));
+            base = base.debug_selector(move || format!("{}-{raw}", ROW.on(canvas)));
         }
         if let RowKind::Group { expanded, .. } = row.kind {
             base = base
                 .aria_expanded(expanded)
-                .child(Self::chevron_button(row, expanded, palette, window, cx));
+                .child(self.chevron_button(row, expanded, palette, window, cx));
         }
         if in_group {
             base = base.child(indent_guide(palette));
         }
         let mut base = base
-            .child(text)
+            .child(row_text(row, self.places(row), palette))
             .children(self.status_badge(row, palette, window, cx))
-            .child(Self::eye(row, palette, window, cx))
-            .child(Self::lock(row, palette, window, cx))
+            .child(self.eye(row, palette, window, cx))
+            .child(self.lock(row, palette, window, cx))
+            .children(
+                self.has_two_lists()
+                    .then(|| Self::more(row, palette, window, cx)),
+            )
             .on_click(cx.listener(move |rail, event: &ClickEvent, window, cx| {
-                if event.click_count() >= 2 && !event.is_keyboard() {
-                    if let Some(scene) = rail.active {
-                        rail.start_rename(RenameTarget::Item(scene, id), window, cx);
-                    }
-                } else {
-                    rail.click_item(id, event, cx);
-                }
+                rail.press_row(item, event, window, cx);
             }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |rail, event: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    rail.item_context_menu(id, event.position, cx);
+                    rail.item_context_menu(item, event.position, cx);
                 }),
             )
             .on_drag(dragged, |dragged: &DraggedItem, _, _, cx| {
@@ -279,7 +343,10 @@ impl ScenesRail {
                 dragged
                     .downcast_ref::<DraggedItem>()
                     .is_some_and(|dragged| {
-                        dragged.id != id && can_drop_item(dragged.is_group, in_group)
+                        // Each list has an order of its own.
+                        dragged.item.canvas == canvas
+                            && dragged.item != item
+                            && can_drop_item(dragged.is_group, in_group)
                     })
             })
             .drag_over::<DraggedItem>(move |style, _, _, _| {
@@ -287,8 +354,8 @@ impl ScenesRail {
             })
             .on_drop(cx.listener(move |rail, dragged: &DraggedItem, _, cx| {
                 // A drag begun in another collection names its items.
-                if dragged.epoch == rail.collection.epoch {
-                    rail.drop_item(dragged.id, id, cx);
+                if dragged.epoch == rail.collection.epoch && dragged.item.canvas == canvas {
+                    rail.drop_item(dragged.item, item.id, cx);
                 }
             }));
         if is_cursor {
@@ -304,20 +371,21 @@ impl ScenesRail {
         if ringed {
             base = base.child(focus_ring(radius::MD, BORDER, palette));
         }
-        base.children(self.element_menu(MenuKind::Item(id), Anchor::TopLeft, palette, cx))
+        base.children(self.element_menu(MenuKind::Item(item), Anchor::TopLeft, palette, cx))
             .into_any_element()
     }
 
     /// The rename field in place of `row`, if it is being renamed or its
     /// text is being edited.
     fn item_rename_field(&self, row: &SourceRow, palette: &Palette) -> Option<Div> {
-        let scene = self.active?;
+        let scene = self.scene_id_on(row.canvas)?;
+        let item = row.on();
         let field = self
-            .rename_field(RenameTarget::Item(scene, row.item), palette)
-            .or_else(|| self.rename_field(RenameTarget::Text(scene, row.item), palette))
+            .rename_field(RenameTarget::Item(scene, item), palette)
+            .or_else(|| self.rename_field(RenameTarget::Text(scene, item), palette))
             .or_else(|| {
                 PageField::ALL.into_iter().find_map(|field| {
-                    self.rename_field(RenameTarget::Page(scene, row.item, field), palette)
+                    self.rename_field(RenameTarget::Page(scene, item, field), palette)
                 })
             })?;
         let inset = if row.group.is_some() {
@@ -340,21 +408,23 @@ impl ScenesRail {
     /// The chevron that opens or folds a group. It takes no focus: the
     /// tree's Left and Right keys do the same.
     fn chevron_button(
+        &self,
         row: &SourceRow,
         expanded: bool,
         palette: &Palette,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Stateful<Div> {
-        let group = row.item;
+        let group = row.on();
+        let raw = row.item.get();
         let action = if expanded {
             Key::RailCollapse
         } else {
             Key::RailExpand
         };
-        let label: SharedString = say_with(action, &[("name", &row.name)]).into();
+        let label = self.on_row(say_with(action, &[("name", &row.name)]), row);
         let button = div()
-            .id(("source-group-chevron", group.get()))
+            .id((CHEVRON.on(row.canvas), raw))
             .role(Role::Button)
             .aria_label(label.clone())
             .aria_expanded(expanded)
@@ -370,7 +440,7 @@ impl ScenesRail {
             .child(chevron(expanded, ICON, palette.text_muted));
         pointer_tooltip(
             button,
-            ("source-group-chevron-tip", group.get()),
+            (CHEVRON_TIP.on(row.canvas), raw),
             label,
             palette,
             window,
@@ -379,21 +449,22 @@ impl ScenesRail {
     }
 
     fn eye(
+        &self,
         row: &SourceRow,
         palette: &Palette,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Stateful<Div> {
-        let id = row.item;
+        let (item, raw) = (row.on(), row.item.get());
         let visible = row.visibility.flag();
         let (icon_name, color) = if visible {
             (IconName::Eye, palette.text_muted)
         } else {
             (IconName::EyeOff, palette.text_faint)
         };
-        let label: SharedString = say_with(Key::RailShowName, &[("name", &row.name)]).into();
+        let label = self.on_row(say_with(Key::RailShowName, &[("name", &row.name)]), row);
         let button = flag_button(
-            ("source-eye", id.get()),
+            (EYE.on(row.canvas), raw),
             icon_name,
             color,
             label.clone(),
@@ -401,12 +472,12 @@ impl ScenesRail {
             palette,
         )
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(cx.listener(move |rail, _, _, cx| rail.set_visible(id, !visible, cx)));
+        .on_click(cx.listener(move |rail, _, _, cx| rail.set_visible(item, !visible, cx)));
         #[cfg(test)]
-        let button = button.debug_selector(move || format!("source-eye-{}", id.get()));
+        let button = button.debug_selector(move || format!("{}-{raw}", EYE.on(item.canvas)));
         pointer_tooltip(
             button,
-            ("source-eye-tip", id.get()),
+            (EYE_TIP.on(row.canvas), raw),
             label,
             palette,
             window,
@@ -415,21 +486,22 @@ impl ScenesRail {
     }
 
     fn lock(
+        &self,
         row: &SourceRow,
         palette: &Palette,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Stateful<Div> {
-        let id = row.item;
+        let (item, raw) = (row.on(), row.item.get());
         let locked = row.locked;
         let (icon_name, color) = if locked {
             (IconName::Lock, palette.text_muted)
         } else {
             (IconName::LockOpen, palette.text_faint)
         };
-        let label: SharedString = say_with(Key::RailLockName, &[("name", &row.name)]).into();
+        let label = self.on_row(say_with(Key::RailLockName, &[("name", &row.name)]), row);
         let button = flag_button(
-            ("source-lock", id.get()),
+            (LOCK.on(row.canvas), raw),
             icon_name,
             color,
             label.clone(),
@@ -437,12 +509,12 @@ impl ScenesRail {
             palette,
         )
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(cx.listener(move |rail, _, _, cx| rail.set_locked(id, !locked, cx)));
+        .on_click(cx.listener(move |rail, _, _, cx| rail.set_locked(item, !locked, cx)));
         #[cfg(test)]
-        let button = button.debug_selector(move || format!("source-lock-{}", id.get()));
+        let button = button.debug_selector(move || format!("{}-{raw}", LOCK.on(item.canvas)));
         pointer_tooltip(
             button,
-            ("source-lock-tip", id.get()),
+            (LOCK_TIP.on(row.canvas), raw),
             label,
             palette,
             window,
@@ -450,20 +522,83 @@ impl ScenesRail {
         )
     }
 
-    fn on_tree_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<'_, Self>) {
+    /// The button that opens the menu of `row`, in the panel with two lists.
+    fn more(
+        row: &SourceRow,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Stateful<Div> {
+        let (item, canvas, raw) = (row.on(), row.canvas, row.item.get());
+        let name = on_canvas(&row.name, canvas);
+        let label: SharedString = say_with(Key::RailActionsOf, &[("name", &name)]).into();
+        let button = row_button(
+            (MORE.on(canvas), raw),
+            IconName::More,
+            label.clone(),
+            palette,
+        )
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(move |rail, event: &ClickEvent, _, cx| {
+            rail.pane = Pane::Sources;
+            if !rail.selection.contains(item) {
+                rail.selection.select_only(item);
+            }
+            let opener = rail.focus.list(canvas).clone();
+            rail.toggle_header_menu(MenuKind::Item(item), opener, event, cx);
+        }));
+        #[cfg(test)]
+        let button = button.debug_selector(move || format!("{}-{raw}", MORE.on(canvas)));
+        pointer_tooltip(
+            button,
+            (MORE_TIP.on(canvas), raw),
+            label,
+            palette,
+            window,
+            cx,
+        )
+    }
+
+    /// `name`, the name of a control of `row`, with its canvas when each
+    /// has a list.
+    fn on_row(&self, name: String, row: &SourceRow) -> SharedString {
+        if self.has_two_lists() {
+            on_canvas(&name, row.canvas).into()
+        } else {
+            name.into()
+        }
+    }
+
+    /// The canvases that show `row`, when each has a list.
+    pub(super) fn places(&self, row: &SourceRow) -> Option<&'static str> {
+        self.has_two_lists().then(|| {
+            say(match (row.on_both, row.canvas) {
+                (true, _) => Key::RailOnBoth,
+                (false, StudioCanvas::Pc) => Key::RailOnPcOnly,
+                (false, StudioCanvas::Mobile) => Key::RailOnMobileOnly,
+            })
+        })
+    }
+
+    fn on_tree_key(
+        &mut self,
+        canvas: StudioCanvas,
+        event: &KeyDownEvent,
+        cx: &mut Context<'_, Self>,
+    ) {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
         if modifiers.alt || modifiers.control || modifiers.platform || modifiers.function {
             return;
         }
-        let Some(scene) = self.active_scene() else {
+        let Some(rows) = self.rows_on(canvas) else {
             return;
         };
-        let rows = source_rows(&self.snapshot, scene, &self.collapsed, &self.selection);
+        let on = |id| ItemOn::new(canvas, id);
         let order: Vec<SceneItemId> = rows.iter().map(|row| row.item).collect();
         let cursor = self
             .selection
-            .cursor()
+            .cursor_on(canvas)
             .filter(|cursor| order.contains(cursor));
         let key = keystroke.key.as_str();
         match key {
@@ -474,9 +609,9 @@ impl ScenesRail {
                 cx.stop_propagation();
                 self.pane = Pane::Sources;
                 if modifiers.shift {
-                    self.selection.extend_to(next, &order);
+                    self.selection.extend_to(on(next), &order);
                 } else {
-                    self.selection.select_only(next);
+                    self.selection.select_only(on(next));
                 }
                 cx.notify();
             }
@@ -496,7 +631,7 @@ impl ScenesRail {
                         _,
                     )
                     | ("left", RowKind::Group { expanded: true, .. }, _) => {
-                        self.toggle_group(row.item, cx);
+                        self.toggle_group(row.on(), cx);
                     }
                     (
                         "right",
@@ -508,12 +643,12 @@ impl ScenesRail {
                         _,
                     ) if members > 0 => {
                         if let Some(first) = order.iter().skip_while(|id| **id != row.item).nth(1) {
-                            self.selection.select_only(*first);
+                            self.selection.select_only(on(*first));
                             cx.notify();
                         }
                     }
                     ("left", _, Some(group)) => {
-                        self.selection.select_only(group);
+                        self.selection.select_only(on(group));
                         cx.notify();
                     }
                     _ => {}
@@ -536,8 +671,9 @@ fn indent_guide(palette: &Palette) -> Div {
         .bg(palette.border)
 }
 
-/// The name over the caption of a row.
-fn row_text(row: &SourceRow, palette: &Palette) -> Div {
+/// The name over the caption of a row: the canvases that show it when each
+/// has a list (`places`), else its kind and what it is set to.
+fn row_text(row: &SourceRow, places: Option<&'static str>, palette: &Palette) -> Div {
     let caption_color = if row.selected {
         palette.text_muted
     } else {
@@ -568,6 +704,6 @@ fn row_text(row: &SourceRow, palette: &Palette) -> Div {
                 .text_size(px(font_size::CAPTION))
                 .line_height(px(16.0))
                 .text_color(caption_color)
-                .child(row.caption.clone()),
+                .child(places.map_or_else(|| row.caption.clone(), str::to_owned)),
         )
 }

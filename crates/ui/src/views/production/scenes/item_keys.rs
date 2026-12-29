@@ -5,12 +5,12 @@
 //! do what the item menu's entries of the same name do, which list them.
 
 use gpui::{Context, Window};
-use openrecord_domain::ids::SceneItemId;
 use openrecord_domain::scene::ItemContent;
 
 use super::keys::{FitToCanvas, ResetTransform, ToggleLocked, ToggleVisible};
 use super::menus::Arrangement;
 use super::{Pane, ScenesRail};
+use crate::views::production::selection::ItemOn;
 
 /// What an item's shortcut does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,16 +26,16 @@ pub enum ItemShortcut {
 }
 
 impl ScenesRail {
-    /// Run `shortcut` on `item` of the active scene. A locked item keeps
+    /// Run `shortcut` on `item`, on its canvas alone. A locked item keeps
     /// its transform and the Sources list says why; Fit leaves a group
     /// alone, as its menu does not offer it.
     pub fn run_item_shortcut(
         &mut self,
-        item: SceneItemId,
+        item: ItemOn,
         shortcut: ItemShortcut,
         cx: &mut Context<'_, Self>,
     ) {
-        let Some(found) = self.active_scene().and_then(|scene| scene.item(item)) else {
+        let Some(found) = self.item_on(item) else {
             return;
         };
         let (visible, locked) = (found.visible, found.locked);
@@ -59,7 +59,7 @@ impl ScenesRail {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        match (self.focused_pane(window, cx), self.current_item()) {
+        match (self.focused_pane(window, cx), self.current_item(window)) {
             (Pane::Sources, Some(item)) => self.run_item_shortcut(item, shortcut, cx),
             _ => cx.propagate(),
         }

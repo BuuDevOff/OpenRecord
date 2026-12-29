@@ -23,10 +23,12 @@ use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::scene::{ItemContent, Scene, SceneCollection, SceneItem};
 use openrecord_domain::source::{Source, SourceKind, SourceKindTag, TextAlign};
+use openrecord_domain::studio::{CanvasTarget, StudioCanvas};
 
 use super::menus::{MenuAnchor, MenuKind};
 use super::{Pane, RenameTarget, ScenesRail};
 use crate::services::{ScenePersistence, UiServices};
+use crate::views::production::selection::ItemOn;
 
 /// The environment variable read at start.
 const ENV: &str = "OPENRECORD_UI_DEMO";
@@ -189,9 +191,9 @@ impl ScenesRail {
             return;
         };
         let first_item = self
-            .active_scene()
+            .scene_on(StudioCanvas::Pc)
             .and_then(|scene| scene.items.last())
-            .map(|item| item.id);
+            .map(|item| ItemOn::new(StudioCanvas::Pc, item.id));
         match start {
             Start::SceneRename => {
                 self.start_rename(RenameTarget::Scene(scene), window, cx);
@@ -207,7 +209,12 @@ impl ScenesRail {
             }
             Start::SourceAdd => {
                 let opener = self.focus.add_source.clone();
-                self.open_menu(MenuKind::AddSource, MenuAnchor::Element, opener, cx);
+                self.open_menu(
+                    MenuKind::AddSource(CanvasTarget::Both),
+                    MenuAnchor::Element,
+                    opener,
+                    cx,
+                );
             }
             Start::SourceMenu | Start::SourceRemove | Start::SourceRename => {
                 let Some(item) = first_item else {

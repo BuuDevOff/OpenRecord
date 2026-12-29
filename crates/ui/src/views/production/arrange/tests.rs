@@ -1244,3 +1244,54 @@ fn a_move_snaps_to_the_safe_areas_only_while_they_are_shown() {
     assert_eq!(transform.position.x, 96.0);
     assert_eq!(guides, vec![Guide::Vertical(96.0)]);
 }
+
+/// A tall canvas is laid out from the Mobile list, and a chat widget with
+/// a place of its own is where that list puts it before it is made too.
+#[test]
+fn a_tall_canvas_is_laid_out_from_the_mobile_list() {
+    use openrecord_application::services::scene::SceneService;
+    use openrecord_domain::source::{PortraitPlace, SourceKindTag};
+
+    let tall = StudioCanvas::Mobile.stage();
+    let service = SceneService::in_memory();
+    let scene = service.add_scene(None).unwrap();
+    let SourceKind::ChatWidget(mut widget) = SourceKindTag::ChatWidget.default_kind() else {
+        panic!("a chat widget");
+    };
+    widget.portrait = Some(PortraitPlace::Top);
+    let place = widget.place_on(tall).unwrap();
+    let (source, chat) = service
+        .add_source(scene, SourceKind::ChatWidget(widget), None)
+        .unwrap();
+    let (_, other) = service
+        .add_source(scene, SourceKindTag::Color.default_kind(), None)
+        .unwrap();
+
+    let followed = layout(&service.snapshot(), scene, tall, &no_sizes);
+    let placed = followed.item(chat).unwrap();
+    let corner = placed.point((0.0, 0.0));
+    assert_eq!(
+        (corner.x, corner.y),
+        (f64::from(place.x), f64::from(place.y))
+    );
+    assert_eq!(
+        placed.size,
+        (f64::from(place.size.width), f64::from(place.size.height))
+    );
+
+    service
+        .remove_items_on(scene, StudioCanvas::Mobile, &[other])
+        .unwrap();
+    let own = layout(&service.snapshot(), scene, tall, &no_sizes);
+    let [copy] = own.items() else {
+        panic!("the widget alone: {own:?}");
+    };
+    assert_eq!(copy.point((0.0, 0.0)), corner);
+    assert_eq!(copy.size, placed.size);
+
+    // The PC canvas keeps both, the widget at its own size.
+    let wide = layout(&service.snapshot(), scene, CANVAS, &no_sizes);
+    assert!(wide.item(other).is_some());
+    assert_ne!(wide.item(chat).unwrap().size, placed.size);
+    assert!(service.snapshot().source(source).is_some());
+}

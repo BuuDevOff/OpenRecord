@@ -21,6 +21,7 @@ use super::source_settings::{escape_text, unescape_text};
 use super::{Pane, ScenesRail};
 use crate::locale::{current, fill, service_words, text, Key, Language};
 use crate::native::file_dialog::{pick_path, OpenRequest, Picked};
+use crate::views::production::selection::ItemOn;
 
 /// The frame rates the menu steps through, with their text.
 const RATES: [(u32, &str); 5] = [(5, "5"), (10, "10"), (15, "15"), (30, "30"), (60, "60")];
@@ -109,7 +110,7 @@ fn parse_size(typed: &str) -> Option<Size> {
 /// in the language of the moment.
 pub(super) fn browser_lines(
     source: SourceId,
-    item: SceneItemId,
+    item: ItemOn,
     browser: &BrowserSource,
 ) -> Vec<MenuLine> {
     let language = current();
@@ -237,11 +238,12 @@ impl ScenesRail {
 
     /// Reload and the switch, at the top of a browser source's menu;
     /// nothing where this build has no browser sources.
-    pub(super) fn page_lines(&self, item: SceneItemId) -> Vec<MenuLine> {
-        let (Some(pages), Some(scene)) = (&self.browser_pages, self.active) else {
+    pub(super) fn page_lines(&self, item: ItemOn) -> Vec<MenuLine> {
+        let (Some(pages), Some(scene)) = (&self.browser_pages, self.scene_id_on(item.canvas))
+        else {
             return Vec::new();
         };
-        let Some((source, browser)) = browser_of(&self.snapshot, scene, item) else {
+        let Some((source, browser)) = browser_of(&self.snapshot, scene, item.id) else {
             return Vec::new();
         };
         let say = |key| text(key, current());

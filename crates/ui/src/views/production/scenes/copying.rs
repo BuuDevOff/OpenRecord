@@ -10,11 +10,13 @@
 use gpui::Context;
 use openrecord_domain::ids::{SceneId, SceneItemId};
 use openrecord_domain::scene::ItemContent;
+use openrecord_domain::studio::StudioCanvas;
 
 use super::menus::{entry, entry_unless, Command, MenuLine};
 use super::model::item_name;
 use super::{Pane, ScenesRail};
 use crate::locale::{say, say_with, Key};
+use crate::views::production::selection::ItemOn;
 
 /// Where something was copied: a scene, and the collection it is in
 /// ([`openrecord_application::services::scene::SceneService::opened`]).
@@ -32,9 +34,9 @@ pub(super) struct Copied {
 }
 
 impl ScenesRail {
-    /// The active scene, in the collection open now.
-    fn place(&self) -> Option<Place> {
-        self.active.map(|scene| Place {
+    /// The scene the list of `canvas` shows, in the collection open now.
+    fn place(&self, canvas: StudioCanvas) -> Option<Place> {
+        self.scene_id_on(canvas).map(|scene| Place {
             opened: self.service().opened(),
             scene,
         })
@@ -52,8 +54,9 @@ impl ScenesRail {
         (place.opened == self.service().opened()).then_some((place.scene, item))
     }
 
-    /// The entry that pastes the copied items in `scene`, once some are.
-    pub(super) fn paste_line(&self, scene: SceneId) -> Option<MenuLine> {
+    /// The entry that pastes the copied items on `canvas` of `scene`, once
+    /// some are.
+    pub(super) fn paste_line(&self, scene: SceneId, canvas: StudioCanvas) -> Option<MenuLine> {
         let (from, items) = self.copied_items()?;
         let mut found = items
             .iter()
@@ -73,19 +76,19 @@ impl ScenesRail {
         Some(entry_unless(
             label,
             &[],
-            Command::PasteItems(scene),
+            Command::PasteItems(scene, canvas),
             gone.then(|| say(Key::RailCopiedGone).to_owned()),
         ))
     }
 
     /// The copy entries of the menu of `item`: the selection it is in, and
     /// for a source its filters, and those copied before.
-    pub(super) fn copy_lines(&self, item: SceneItemId) -> Vec<MenuLine> {
-        let Some(found) = self.active_scene().and_then(|scene| scene.item(item)) else {
+    pub(super) fn copy_lines(&self, item: ItemOn) -> Vec<MenuLine> {
+        let Some(found) = self.item_on(item) else {
             return Vec::new();
         };
-        let selected = self.selection.items();
-        let copy = if selected.len() > 1 && selected.contains(&item) {
+        let selected = self.selected_on(item.canvas);
+        let copy = if selected.len() > 1 && selected.contains(&item.id) {
             say_with(
                 Key::RailCopyItems,
                 &[("count", &selected.len().to_string())],
@@ -131,47 +134,52 @@ impl ScenesRail {
     }
 
     /// `item` and, when it is one of several selected, the others.
-    fn with_selection(&self, item: SceneItemId) -> Vec<SceneItemId> {
-        let selected = self.selection.items();
-        if selected.contains(&item) {
+    pub(super) fn with_selection(&self, item: ItemOn) -> Vec<SceneItemId> {
+        let selected = self.selected_on(item.canvas);
+        if selected.contains(&item.id) {
             selected.to_vec()
         } else {
-            vec![item]
+            vec![item.id]
         }
     }
 
     /// Remember `item`, with the selection it is in, for a paste.
-    pub(super) fn copy_items(&mut self, item: SceneItemId, cx: &mut Context<'_, Self>) {
+    pub(super) fn copy_items(&mut self, item: ItemOn, cx: &mut Context<'_, Self>) {
         let items = self.with_selection(item);
-        self.copied.items = self.place().map(|place| (place, items));
+        self.copied.items = self.place(item.canvas).map(|place| (place, items));
         self.told = Some((Pane::Sources, say(Key::RailCopied).into()));
         cx.notify();
     }
 
     /// Remember the filters of `item` for a paste.
-    pub(super) fn copy_filters(&mut self, item: SceneItemId, cx: &mut Context<'_, Self>) {
-        self.copied.filters = self.place().map(|place| (place, item));
+    pub(super) fn copy_filters(&mut self, item: ItemOn, cx: &mut Context<'_, Self>) {
+        self.copied.filters = self.place(item.canvas).map(|place| (place, item.id));
         self.told = Some((Pane::Sources, say(Key::RailCopiedFilters).into()));
         cx.notify();
     }
 
-    /// Place what was copied in front of everything in `scene`, and select
-    /// it when that is the scene shown.
-    pub(super) fn paste_items(&mut self, scene: SceneId, cx: &mut Context<'_, Self>) {
+    /// Place what was copied in front of everything on `canvas` of `scene`,
+    /// and select it when that is the scene its list shows.
+    pub(super) fn paste_items(
+        &mut self,
+        scene: SceneId,
+        canvas: StudioCanvas,
+        cx: &mut Context<'_, Self>,
+    ) {
         let Some((from, items)) = self.copied_items() else {
             return;
         };
         let items = items.to_vec();
-        let shown = self.active == Some(scene);
+        let shown = self.scene_id_on(canvas) == Some(scene);
         self.pane = if shown { Pane::Sources } else { Pane::Scenes };
-        let result = self.service().copy_items(from, &items, scene);
+        let result = self.service().paste_items_on(from, &items, scene, canvas);
         let Some(copies) = self.apply(result, cx) else {
             return;
         };
         if shown {
             self.selection.clear();
             for copy in copies {
-                self.selection.toggle(copy);
+                self.selection.toggle(ItemOn::new(canvas, copy));
             }
         } else if let Some(scene) = self.snapshot.scene(scene) {
             let said = say_with(Key::RailPasted, &[("scene", &scene.name)]);
@@ -181,8 +189,9 @@ impl ScenesRail {
 
     /// Give `item`, with the sources of the selection it is in, the
     /// filters copied, in place of their own.
-    pub(super) fn paste_filters(&mut self, item: SceneItemId, cx: &mut Context<'_, Self>) {
-        let (Some(from), Some(scene)) = (self.copied_filters(), self.active) else {
+    pub(super) fn paste_filters(&mut self, item: ItemOn, cx: &mut Context<'_, Self>) {
+        let (Some(from), Some(scene)) = (self.copied_filters(), self.scene_id_on(item.canvas))
+        else {
             return;
         };
         let sources: Vec<SceneItemId> = self

@@ -25,6 +25,7 @@ use super::SourceInspector;
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 use crate::views::production::scenes::source_status::{words, TestWiring, STATUS_INTERVAL};
+use crate::views::production::selection::ItemOn;
 
 /// One display frame at 60 Hz.
 const FRAME: Duration = Duration::from_micros(16_667);
@@ -181,7 +182,9 @@ fn open(reconnects: Option<Arc<SourceReconnects>>) -> Rig {
     };
     let (inspector, scene, item) = (rig.inspector.clone(), rig.scene, rig.item);
     rig.cx.update(|window, cx| {
-        inspector.update(cx, |inspector, cx| inspector.open(scene, item, window, cx));
+        inspector.update(cx, |inspector, cx| {
+            inspector.open(scene, ItemOn::pc(item), window, cx);
+        });
     });
     rig.frames(3);
     rig

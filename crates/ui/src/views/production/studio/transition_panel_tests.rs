@@ -40,6 +40,7 @@ use crate::native::file_dialog::{
 };
 use crate::services::{StudioServices, UiServices};
 use crate::theme::{Appearance, ThemeSettings};
+use crate::views::production::selection::ItemOn;
 
 const PC: StudioCanvas = StudioCanvas::Pc;
 const MOBILE: StudioCanvas = StudioCanvas::Mobile;
@@ -699,7 +700,9 @@ fn the_settings_take_the_keys_from_the_selected_source_and_close_from_outside() 
                 .add_source(scene, SourceKindTag::Color.default_kind(), None)
                 .expect("a source");
             let rail = rig.view.read_with(&rig.cx, |view, _| view.scenes.clone());
-            rail.update(&mut rig.cx, |rail, cx| rail.select_from_canvas(item, cx));
+            rail.update(&mut rig.cx, |rail, cx| {
+                rail.select_from_canvas(ItemOn::pc(item), cx);
+            });
             if enabled {
                 press(&mut rig.cx, STUDIO_MODE.keys);
             }

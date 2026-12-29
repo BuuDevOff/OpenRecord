@@ -17,7 +17,9 @@ use super::*;
 use crate::theme::{Appearance, ThemeSettings};
 use crate::views::production::scenes::demo;
 use crate::views::production::scenes::menus::MenuKind;
+use crate::views::production::selection::ItemOn;
 use crate::views::production::ProductionView;
+use openrecord_domain::ids::SceneItemId;
 
 /// Any source, for the lines alone.
 const SOURCE: SourceId = SourceId::from_raw(2);
@@ -157,7 +159,7 @@ fn open(plugins: Option<Vec<InstalledPlugin>>) -> Opened {
 
 impl Opened {
     fn refresh(&mut self) {
-        let item = MenuKind::Item(self.item);
+        let item = MenuKind::Item(ItemOn::pc(self.item));
         self.rail.update(&mut self.cx, |rail, cx| {
             rail.refresh_targets_for(item, cx);
         });
@@ -165,7 +167,7 @@ impl Opened {
     }
 
     fn lines(&mut self) -> Vec<String> {
-        let item = MenuKind::Item(self.item);
+        let item = MenuKind::Item(ItemOn::pc(self.item));
         self.rail
             .read_with(&self.cx, |rail, _| labels(&rail.menu_lines(item)))
     }

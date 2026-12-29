@@ -27,6 +27,7 @@ use crate::locale::{choose, Language, LanguageChoice};
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 use crate::tokens::motion;
+use crate::views::production::selection::ItemOn;
 use crate::views::production::ProductionView;
 
 /// One display frame at 60 Hz.
@@ -126,8 +127,10 @@ impl Opened {
 
     fn menu(&mut self, item: SceneItemId) -> Vec<String> {
         self.rail.read_with(&self.cx, |rail, _| {
-            rail.menu_lines(MenuKind::Item(item))
+            rail.menu_lines(MenuKind::Item(ItemOn::pc(item)))
                 .iter()
+                // The name of the item, and its canvas.
+                .skip(1)
                 .take_while(|line| !matches!(line, MenuLine::Separator))
                 .map(|line| match line {
                     MenuLine::Entry(entry) => match &entry.disabled {
@@ -234,7 +237,7 @@ fn only_a_source_that_is_not_simply_open_shows_an_icon_with_its_status() {
     assert!(f.cx.debug_bounds("tooltip").is_some(), "the tooltip shows");
 
     let status = f.rail.read_with(&f.cx, |rail, _| {
-        rail.item_status(window_item)
+        rail.item_status(ItemOn::pc(window_item))
             .map(|(_, status)| status.clone())
     });
     assert_eq!(
@@ -345,8 +348,8 @@ fn the_menu_of_a_lost_source_offers_reconnect_when_the_build_can() {
     );
     // An open source's menu starts with its settings, as before.
     let first = f.rail.read_with(&f.cx, |rail, _| {
-        rail.menu_lines(MenuKind::Item(display_item))
-            .first()
+        rail.menu_lines(MenuKind::Item(ItemOn::pc(display_item)))
+            .get(1)
             .cloned()
     });
     assert!(!matches!(first, Some(MenuLine::Caption(_))), "{first:?}");

@@ -77,6 +77,30 @@ pub(super) fn flag_button(
         .child(icon(icon_name, ICON, color))
 }
 
+/// A square icon button of a source row that runs something: what its menu
+/// button is. The caller attaches the click handler.
+pub(super) fn row_button(
+    id: impl Into<gpui::ElementId>,
+    icon_name: IconName,
+    label: impl Into<SharedString>,
+    palette: &Palette,
+) -> Stateful<Div> {
+    let hover = palette.raised_hover;
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(ROW_BUTTON))
+        .rounded(px(radius::SM))
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .child(icon(icon_name, ICON, palette.text_muted))
+}
+
 /// A one-line note in faint caption text.
 pub(super) fn caption(text: impl Into<SharedString>, palette: &Palette) -> Div {
     div()

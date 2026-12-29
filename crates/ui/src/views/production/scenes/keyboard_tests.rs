@@ -20,6 +20,7 @@ use openrecord_application::in_memory::InMemorySceneRepository;
 use openrecord_application::services::scene::SceneService;
 use openrecord_domain::ids::{SceneId, SceneItemId};
 use openrecord_domain::source::SourceKindTag;
+use openrecord_domain::studio::{CanvasTarget, StudioCanvas};
 
 use super::menus::{entry_at, Command};
 use super::model::{item_name, source_rows};
@@ -169,7 +170,7 @@ fn scene_name(service: &SceneService, scene: SceneId) -> String {
 }
 
 fn cursor(rail: &Entity<ScenesRail>, cx: &VisualTestContext) -> Option<SceneItemId> {
-    rail.read_with(cx, |rail, _| rail.selection.cursor())
+    rail.read_with(cx, |rail, _| rail.selection.cursor_on(StudioCanvas::Pc))
 }
 
 fn selected(rail: &Entity<ScenesRail>, cx: &VisualTestContext) -> Vec<SceneItemId> {
@@ -179,11 +180,17 @@ fn selected(rail: &Entity<ScenesRail>, cx: &VisualTestContext) -> Vec<SceneItemI
 /// The source tree's rows of the active scene, as drawn.
 fn tree(rail: &Entity<ScenesRail>, cx: &VisualTestContext) -> Vec<SceneItemId> {
     rail.read_with(cx, |rail, _| {
-        let scene = rail.active_scene().expect("a scene is active");
-        source_rows(&rail.snapshot, scene, &rail.collapsed, &rail.selection)
-            .iter()
-            .map(|row| row.item)
-            .collect()
+        let scene = rail.scene_on(StudioCanvas::Pc).expect("a scene is active");
+        source_rows(
+            &rail.snapshot,
+            scene,
+            StudioCanvas::Pc,
+            &rail.collapsed,
+            &rail.selection,
+        )
+        .iter()
+        .map(|row| row.item)
+        .collect()
     })
 }
 
@@ -486,7 +493,7 @@ fn a_source_is_added_hidden_locked_and_moved_from_the_keyboard_alone() {
         run_from_menu(
             &rail,
             cx,
-            |command| command == Command::AddSource(SourceKindTag::Color),
+            |command| command == Command::AddSource(CanvasTarget::Both, SourceKindTag::Color),
             "Color",
         );
         let now = tree(&rail, cx);

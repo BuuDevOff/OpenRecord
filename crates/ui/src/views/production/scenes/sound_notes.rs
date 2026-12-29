@@ -14,7 +14,7 @@ use std::path::Path;
 
 use gpui::{Context, Task};
 use openrecord_application::ports::audio_engine::{SoundProblem, SoundTrouble};
-use openrecord_domain::ids::{SceneItemId, SourceId};
+use openrecord_domain::ids::SourceId;
 use openrecord_domain::scene::ItemContent;
 use openrecord_domain::source::SourceKind;
 
@@ -23,6 +23,7 @@ use super::source_status::STATUS_INTERVAL;
 use super::ScenesRail;
 use crate::locale::{current, fill, text, Key};
 use crate::services::UiServices;
+use crate::views::production::selection::ItemOn;
 
 /// The files that were not heard, by source, and the sources without an
 /// input, as last read, and what reads them again.
@@ -114,8 +115,8 @@ fn sentence(kind: &SourceKind, trouble: &SoundTrouble) -> Option<String> {
 impl ScenesRail {
     /// Why the file the item `item` shows is not heard, as a line of its
     /// menu.
-    pub(super) fn sound_lines(&self, item: SceneItemId) -> Option<MenuLine> {
-        let &ItemContent::Source(source) = &self.active_scene()?.item(item)?.content else {
+    pub(super) fn sound_lines(&self, item: ItemOn) -> Option<MenuLine> {
+        let &ItemContent::Source(source) = &self.item_on(item)?.content else {
             return None;
         };
         if self.sounds.without_room.contains(&source) {

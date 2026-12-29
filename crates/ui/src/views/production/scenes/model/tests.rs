@@ -29,16 +29,22 @@ fn scene_with(names: &[&str]) -> (SceneService, SceneId, Vec<SceneItemId>) {
 fn shown(service: &SceneService, scene: SceneId) -> Vec<String> {
     let snapshot = service.snapshot();
     let scene = snapshot.scene(scene).unwrap();
-    source_rows(&snapshot, scene, &HashSet::new(), &Selection::default())
-        .into_iter()
-        .map(|row| {
-            if row.group.is_some() {
-                format!("  {}", row.name)
-            } else {
-                row.name
-            }
-        })
-        .collect()
+    source_rows(
+        &snapshot,
+        scene,
+        StudioCanvas::Pc,
+        &HashSet::new(),
+        &Selection::default(),
+    )
+    .into_iter()
+    .map(|row| {
+        if row.group.is_some() {
+            format!("  {}", row.name)
+        } else {
+            row.name
+        }
+    })
+    .collect()
 }
 
 fn scene_of(service: &SceneService, scene: SceneId) -> Scene {
@@ -100,8 +106,14 @@ fn the_tree_lists_the_front_first_with_members_under_their_group() {
 
     let snapshot = service.snapshot();
     let main = snapshot.scene(scene).unwrap();
-    let collapsed: HashSet<SceneItemId> = [group].into_iter().collect();
-    let rows = source_rows(&snapshot, main, &collapsed, &Selection::default());
+    let collapsed: HashSet<ItemOn> = [ItemOn::pc(group)].into_iter().collect();
+    let rows = source_rows(
+        &snapshot,
+        main,
+        StudioCanvas::Pc,
+        &collapsed,
+        &Selection::default(),
+    );
     assert_eq!(rows.len(), 2);
     assert_eq!(
         rows[1].kind,
@@ -122,10 +134,11 @@ fn members_of_a_hidden_group_are_not_shown_but_keep_their_flag() {
     service.set_item_locked(scene, items[0], true).unwrap();
     let snapshot = service.snapshot();
     let mut selection = Selection::default();
-    selection.select_only(items[1]);
+    selection.select_only(ItemOn::pc(items[1]));
     let rows = source_rows(
         &snapshot,
         snapshot.scene(scene).unwrap(),
+        StudioCanvas::Pc,
         &HashSet::new(),
         &selection,
     );
@@ -156,6 +169,7 @@ fn rows_name_nested_scenes_and_prefer_the_items_own_name() {
     let rows = source_rows(
         &snapshot,
         snapshot.scene(main).unwrap(),
+        StudioCanvas::Pc,
         &HashSet::new(),
         &Selection::default(),
     );
@@ -258,45 +272,6 @@ fn captions_say_what_each_kind_is_set_to() {
         }),
         "Text · empty"
     );
-}
-
-#[test]
-fn selection_picks_toggles_extends_and_forgets_removed_items() {
-    let id = SceneItemId::from_raw;
-    let order = [id(5), id(4), id(3), id(2)];
-    let mut selection = Selection::default();
-    selection.select_only(id(4));
-    selection.toggle(id(2));
-    assert_eq!(selection.items(), [id(4), id(2)]);
-    selection.toggle(id(4));
-    assert_eq!(selection.items(), [id(2)]);
-    assert_eq!(selection.cursor(), Some(id(4)));
-
-    selection.select_only(id(4));
-    selection.extend_to(id(2), &order);
-    assert_eq!(selection.items(), [id(4), id(3), id(2)]);
-    assert_eq!(selection.cursor(), Some(id(2)));
-    // The range is measured from the last row picked without Shift.
-    selection.extend_to(id(5), &order);
-    assert_eq!(selection.items(), [id(5), id(4)]);
-    assert_eq!(selection.cursor(), Some(id(5)));
-
-    // Without a cursor, Shift click selects one row.
-    let mut fresh = Selection::default();
-    fresh.extend_to(id(3), &order);
-    assert_eq!(fresh.items(), [id(3)]);
-
-    let (service, scene, items) = scene_with(&["A", "B"]);
-    let mut selection = Selection::default();
-    selection.select_only(items[0]);
-    selection.toggle(items[1]);
-    service.remove_items(scene, &items[1..]).unwrap();
-    assert!(selection.prune(Some(&scene_of(&service, scene))));
-    assert_eq!(selection.items(), &items[..1]);
-    assert_eq!(selection.cursor(), Some(items[0]));
-    assert!(!selection.prune(Some(&scene_of(&service, scene))));
-    assert!(selection.prune(None));
-    assert_eq!(selection.items(), []);
 }
 
 #[test]
@@ -531,7 +506,13 @@ fn the_removal_question_follows_the_members_of_a_removed_group() {
     let group = service.group_items(scene, &items[..2]).unwrap();
     let snapshot = service.snapshot();
     let main = snapshot.scene(scene).unwrap();
-    let open = source_rows(&snapshot, main, &HashSet::new(), &Selection::default());
+    let open = source_rows(
+        &snapshot,
+        main,
+        StudioCanvas::Pc,
+        &HashSet::new(),
+        &Selection::default(),
+    );
     // Front first: C, then the group with B and A.
     assert_eq!(removal_question_after(&open, &[group]), Some(items[0]));
     assert_eq!(removal_question_after(&open, &[items[2]]), Some(items[2]));
@@ -539,7 +520,8 @@ fn the_removal_question_follows_the_members_of_a_removed_group() {
     let collapsed = source_rows(
         &snapshot,
         main,
-        &HashSet::from([group]),
+        StudioCanvas::Pc,
+        &HashSet::from([ItemOn::pc(group)]),
         &Selection::default(),
     );
     assert_eq!(removal_question_after(&collapsed, &[group]), Some(group));

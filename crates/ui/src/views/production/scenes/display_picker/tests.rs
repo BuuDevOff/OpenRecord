@@ -22,6 +22,7 @@ use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::scene::{ItemContent, Scene, SceneCollection, SceneItem};
 use openrecord_domain::source::{CaptureTarget, Source, SourceKind, SourceRegion};
+use openrecord_domain::studio::StudioCanvas;
 
 use super::{DisplayPicker, Placed, Still};
 use crate::services::UiServices;
@@ -443,7 +444,7 @@ fn the_menu_says_which_area_is_kept_and_another_display_drops_it() {
     let lines = |o: &Opened| {
         let snapshot = o.service.snapshot();
         let item = snapshot.item(SCENE, SCREEN_ITEM).unwrap().clone();
-        settings_lines(&snapshot, &item, &CaptureLists::default())
+        settings_lines(&snapshot, StudioCanvas::Pc, &item, &CaptureLists::default())
             .into_iter()
             .filter_map(|line| match line {
                 MenuLine::Caption(text) => Some(text),
