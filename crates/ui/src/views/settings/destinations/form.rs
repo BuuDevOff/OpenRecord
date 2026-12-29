@@ -650,6 +650,13 @@ pub(in crate::views::settings) fn url_error(url: &str, protocol: Protocol) -> Op
         };
         return Some(say(key).to_owned());
     }
+    let path = tail.split(['?', '#']).next().unwrap_or_default();
+    if matches!(protocol, Protocol::Rtmp | Protocol::Rtmps) && path.trim_matches('/').is_empty() {
+        return Some(say_with(
+            Key::DestPathMissing,
+            &[("example", example_url(protocol))],
+        ));
+    }
     None
 }
 
@@ -1016,6 +1023,26 @@ mod tests {
             url_error("srt://[2001:db8::1]", Protocol::Srt).as_deref(),
             Some("SRT needs a port, like srt://ingest.example.com:9000.")
         );
+    }
+
+    #[test]
+    fn rtmp_needs_a_path() {
+        for url in [
+            "rtmp://live.example.com",
+            "rtmp://live.example.com:1935/",
+            "rtmp://live.example.com//",
+        ] {
+            assert_eq!(
+                url_error(url, Protocol::Rtmp).as_deref(),
+                Some("Add the path after the server name, like rtmp://ingest.example.com/live."),
+                "{url}"
+            );
+        }
+        assert_eq!(
+            url_error("rtmps://live.example.com?x=1", Protocol::Rtmps).as_deref(),
+            Some("Add the path after the server name, like rtmps://ingest.example.com/live.")
+        );
+        assert_eq!(url_error("https://whip.example.com", Protocol::Whip), None);
     }
 
     #[test]
