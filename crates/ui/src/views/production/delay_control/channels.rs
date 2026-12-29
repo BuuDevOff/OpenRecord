@@ -10,6 +10,7 @@ use gpui::{
     Window,
 };
 use openrecord_application::ports::instant_delay::ChannelDelayReadout;
+use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform;
 use openrecord_domain::stream::Destination;
 
@@ -89,6 +90,24 @@ impl QuickDelay {
             .or_else(|| first(|delay| delay.in_stream))
             .or_else(|| first(|delay| delay.enabled))
             .or_else(|| first(|_| true))
+    }
+
+    /// Which channel the delay is for; `None` for all of them.
+    pub(super) fn one_id(&self) -> Option<DestinationId> {
+        self.one().map(|(channel, _)| channel.id)
+    }
+
+    /// The channels or their delays were read again, the panel being for
+    /// `was_for` before: a delay being chosen for a channel that is gone is
+    /// never sent to another one, or to all.
+    pub(super) fn forget_draft_of(
+        &mut self,
+        was_for: Option<DestinationId>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.panel.is_open() && self.one_id() != was_for && self.is_drafting(cx) {
+            self.put_back(cx);
+        }
     }
 
     /// Show the delay of one channel, or of all.

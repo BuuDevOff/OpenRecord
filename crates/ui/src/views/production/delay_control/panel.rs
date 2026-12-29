@@ -68,6 +68,8 @@ enum Opened {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Draft {
     delay: StreamDelay,
+    /// The arrows chose it among the common delays.
+    common: bool,
     /// It was sent, and its answer is not here yet.
     sent: bool,
 }
@@ -196,7 +198,7 @@ impl QuickDelay {
         }
         self.notice = None;
         self.panel.opened = Opened::Asked;
-        self.panel.apart = self.delays.separate;
+        self.panel.apart = self.separate();
         // Drawn at the next frame: it takes the keys then.
         self.pending_focus = Some(self.panel.focus.common.clone());
         self.load_settings(cx);
@@ -208,7 +210,7 @@ impl QuickDelay {
     pub(super) fn open_on_answer(&mut self, cx: &mut Context<'_, Self>) {
         if !self.panel.is_open() {
             self.panel.opened = Opened::Raised;
-            self.panel.apart = self.delays.separate;
+            self.panel.apart = self.separate();
             self.pending_focus = Some(self.panel.focus.common.clone());
             self.load_settings(cx);
         }
@@ -305,18 +307,21 @@ impl QuickDelay {
             .map_or_else(|| self.in_force(), |draft| draft.delay)
     }
 
-    /// The place among the [`COMMON`] delays of the one shown; past the last
-    /// when it is none of them, or when choosing it again does something: it
-    /// ends an emergency or the separate delays, or makes a lost file again.
+    /// The place among the [`COMMON`] delays of the one in force, sent, or
+    /// chosen there with the arrows; past the last when it is none of them,
+    /// or when choosing it again does something: it ends an emergency or the
+    /// separate delays, or makes a lost file again. One typed, or on the
+    /// slider, has no place: the option at it can still be pressed.
     pub(super) fn common_place(&self) -> usize {
         let state = self.readout.state;
         let again = self.holding
             || state.storage != StorageHealth::Healthy
             || state.output == OutputState::Failed
-            || (self.delays.separate && self.one().is_none());
+            || (self.separate() && self.one().is_none());
         let shown = match self.panel.draft {
-            None if again => None,
-            _ => Some(self.value().seconds()),
+            Some(draft) if draft.sent || draft.common => Some(draft.delay.seconds()),
+            _ if again => None,
+            _ => Some(self.in_force().seconds()),
         };
         COMMON
             .iter()
@@ -333,7 +338,11 @@ impl QuickDelay {
             });
         self.panel.used();
         self.panel.invalid = false;
-        self.panel.draft = Some(Draft { delay, sent: true });
+        self.panel.draft = Some(Draft {
+            delay,
+            common: false,
+            sent: true,
+        });
         self.send(ask, false, cx);
         self.fill_field(cx);
     }
@@ -347,10 +356,29 @@ impl QuickDelay {
 
     /// Show `delay` without sending it.
     pub(super) fn draft(&mut self, delay: StreamDelay, cx: &mut Context<'_, Self>) {
-        self.panel.draft = Some(Draft { delay, sent: false });
+        self.panel.draft = Some(Draft {
+            delay,
+            common: false,
+            sent: false,
+        });
         self.panel.invalid = false;
         self.fill_field(cx);
         cx.notify();
+    }
+
+    /// The pointer pressed the slider: what was typed, or chosen with the
+    /// keys, is not what it chooses.
+    pub(super) fn hold(&mut self, cx: &mut Context<'_, Self>) {
+        self.put_back(cx);
+        self.panel.sliding = true;
+    }
+
+    /// A press on the common delay the arrows chose, which the control does
+    /// not tell as a change: send it.
+    pub(super) fn press_common(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(delay) = self.panel.unsent() {
+            self.apply(delay, cx);
+        }
     }
 
     /// The pointer let the slider go: send where it left it, once.
@@ -387,6 +415,9 @@ impl QuickDelay {
         };
         if next != now {
             self.draft(next, cx);
+            if let Some(draft) = &mut self.panel.draft {
+                draft.common = common;
+            }
         }
         true
     }
@@ -407,7 +438,11 @@ impl QuickDelay {
         let typed = self.panel.field.read(cx).text().trim().to_owned();
         let read = StreamDelay::parse_seconds(&typed);
         self.panel.invalid = read.is_err() && !typed.is_empty();
-        self.panel.draft = read.ok().map(|delay| Draft { delay, sent: false });
+        self.panel.draft = read.ok().map(|delay| Draft {
+            delay,
+            common: false,
+            sent: false,
+        });
         self.mark_field(cx);
         cx.notify();
     }
@@ -415,7 +450,10 @@ impl QuickDelay {
     fn submit_field(&mut self, cx: &mut Context<'_, Self>) {
         let read = StreamDelay::parse_seconds(self.panel.field.read(cx).text().trim());
         if let Ok(delay) = read {
-            self.apply(delay, cx);
+            // Enter in a field nobody typed in sends nothing.
+            if self.panel.unsent().is_some() {
+                self.apply(delay, cx);
+            }
         } else {
             self.panel.invalid = true;
             self.mark_field(cx);
@@ -515,10 +553,12 @@ impl QuickDelay {
         if let Some((channel, readout)) = self.one() {
             return (self.said_of(channel, readout, language), false);
         }
-        if self.delays.separate {
+        let output = self.readout.state.output;
+        let stopped = self.holding || output == OutputState::Failed;
+        if self.separate() && !stopped {
             return say(Key::DelayPanelEach);
         }
-        if self.holding || runs_delayed(self.readout.state.output) {
+        if stopped || runs_delayed(output) {
             let shown = self.shown(language);
             return (format!("{}. {}.", shown.words, shown.detail), false);
         }

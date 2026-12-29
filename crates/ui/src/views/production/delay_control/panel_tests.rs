@@ -763,3 +763,196 @@ fn the_choices_fit_in_the_panel_in_both_languages() {
         }
     }
 }
+
+/// A common delay typed or chosen with the arrows is not in force yet: a
+/// press on it sends it.
+#[test]
+fn a_press_on_the_common_delay_being_chosen_sends_it() {
+    let at = |rig: &mut Rig, place: f32| {
+        let common = rig.bounds("delay-common");
+        point(common.left() + px(place), common.center().y)
+    };
+    for typed in [true, false] {
+        let mut rig = open_over(Fake::new(1, false, false).at(300));
+        // Off, the first of them.
+        if typed {
+            rig.type_over("0");
+        } else {
+            rig.press("home");
+        }
+        assert_eq!(rig.said(), "Press Enter to apply 0 s.");
+        assert_eq!(rig.delay.asked(), []);
+        let off = at(&mut rig, 24.0);
+        rig.click(off);
+        assert_eq!(rig.delay.asked(), [all(StreamDelay::OFF)], "typed: {typed}");
+    }
+}
+
+/// The slider has room around its rail: a press there is no delay.
+#[test]
+fn a_press_beside_the_rail_does_not_send_what_was_typed() {
+    let mut rig = open_over(Fake::new(1, false, false).at(30));
+    rig.type_over("45");
+    let band = rig.bounds("delay-slider");
+    rig.click(point(band.left() - px(2.0), band.center().y));
+    assert_eq!(rig.delay.asked(), []);
+    assert_eq!(rig.field(), "30");
+}
+
+/// Escape during a drag gives it up: the pointer chooses nothing more until
+/// it is pressed again.
+#[test]
+fn escape_gives_up_a_drag() {
+    let mut rig = open_over(Fake::new(1, false, false).at(30));
+    let from = rig.on_slider(30);
+    rig.cx.simulate_mouse_move(from, None, Modifiers::none());
+    rig.cx
+        .simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    // The first move begins the drag.
+    for delay in [45, 60] {
+        let to = rig.on_slider(delay);
+        rig.cx
+            .simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        frames(&mut rig.cx, 1);
+    }
+    assert_eq!(rig.field(), "60");
+    rig.press("escape");
+    assert_eq!(rig.field(), "30");
+    let on = rig.on_slider(300);
+    rig.cx
+        .simulate_mouse_move(on, MouseButton::Left, Modifiers::none());
+    frames(&mut rig.cx, 1);
+    assert_eq!(rig.field(), "30");
+    rig.cx
+        .simulate_mouse_up(on, MouseButton::Left, Modifiers::none());
+    frames(&mut rig.cx, 2);
+    assert_eq!(rig.delay.asked(), []);
+    assert_eq!(rig.field(), "30");
+}
+
+/// Through a relay every channel has the same delay, whatever was saved for
+/// each: neither the button nor the line says otherwise.
+#[test]
+fn a_relay_is_never_said_to_have_a_delay_per_channel() {
+    let delay = Fake::new(2, false, false).at(60);
+    {
+        let mut delays = delay.delays.lock().unwrap();
+        (delays.separate, delays.relayed) = (true, true);
+    }
+    let rig = open_over(delay);
+    assert_eq!(rig.words(), "Delay, 1 min");
+    assert_eq!(rig.said(), "All channels go out 1 min late.");
+}
+
+/// A delay chosen for one channel is never sent to the others because that
+/// channel left the list, or the list could not be read.
+#[test]
+fn a_delay_typed_for_a_channel_that_goes_is_forgotten() {
+    for (left, apart_again) in [(0, false), (1, true)] {
+        let mut rig = open_over(Fake::new(2, false, false).at(300));
+        rig.focus_on(|one, _| one.panel.focus.target.clone());
+        rig.press("right");
+        rig.click_on("delay-channel-1");
+        rig.type_over("290");
+        rig.delay.delays.lock().unwrap().channels.truncate(left);
+        rig.cx.executor().advance_clock(POLL * 20);
+        frames(&mut rig.cx, 3);
+        assert_eq!(rig.drawn("delay-channels"), apart_again);
+        rig.press("enter");
+        assert_eq!(rig.delay.asked(), [], "{left} left");
+    }
+}
+
+/// An emergency, or a stream whose every channel is suspended, comes before
+/// the delays being separate.
+#[test]
+fn an_emergency_and_a_suspended_stream_are_said_first() {
+    let said = |separate, output, holding| {
+        let delay = Fake::new(2, false, false).at(60);
+        {
+            delay.readout.lock().unwrap().state.output = output;
+            *delay.holding.lock().unwrap() = holding;
+            delay.delays.lock().unwrap().separate = separate;
+        }
+        let mut rig = open_over(delay);
+        rig.quick
+            .update(&mut rig.cx, |one, cx| one.set_apart(false, cx));
+        frames(&mut rig.cx, 2);
+        rig.said()
+    };
+    assert!(said(true, OutputState::Delayed, true).starts_with("Emergency: held back."));
+    let suspended = said(false, OutputState::Failed, false);
+    assert!(suspended.starts_with("Suspended"), "{suspended}");
+}
+
+/// The question about one channel stays when a delay asked meanwhile for
+/// another one is taken.
+#[test]
+fn a_question_stays_while_another_channel_changes() {
+    let mut rig = open_over(Fake::new(2, true, false).at(300));
+    rig.quick.update(&mut rig.cx, |one, cx| {
+        let id = DestinationId::from_raw;
+        one.send(Ask::Channel(id(1), StreamDelay::OFF), false, cx);
+        one.send(Ask::Channel(id(2), seconds(600)), false, cx);
+    });
+    frames(&mut rig.cx, 3);
+    assert_eq!(rig.delay.asked(), [Asked::One(2, seconds(600), false)]);
+    assert!(rig.drawn("delay-question"));
+    rig.click_on("delay-lower");
+    assert_eq!(
+        rig.delay.asked()[1..],
+        [Asked::One(1, StreamDelay::OFF, true)]
+    );
+}
+
+/// The shortcuts still work after a command from the background closed the
+/// panel that had the focus.
+#[test]
+fn the_shortcuts_go_on_after_the_background_closed_the_panel() {
+    use crate::views::production::actions::DELAY_INCREASE;
+    let mut rig = open_over(Fake::new(1, false, false).at(30));
+    rig.quick.update(&mut rig.cx, |one, cx| {
+        one.background_shortcut(DelayShortcut::Increase, cx);
+    });
+    frames(&mut rig.cx, 3);
+    assert!(!rig.is_open());
+    assert_eq!(rig.delay.asked().len(), 1);
+    rig.cx.simulate_keystrokes(DELAY_INCREASE.keys);
+    frames(&mut rig.cx, 3);
+    assert_eq!(rig.delay.asked().len(), 2);
+}
+
+/// Every control has a name whatever the panel shows, in both languages.
+#[test]
+fn every_state_of_the_panel_names_its_controls() {
+    for language in Language::ALL {
+        for (channels, relayed, asks, more) in [
+            (2, false, true, false),
+            (2, false, false, true),
+            (0, false, false, false),
+            (2, true, false, false),
+        ] {
+            let delay = Fake::new(channels, asks, false).at(300);
+            delay.delays.lock().unwrap().relayed = relayed;
+            {
+                let mut readout = delay.readout.lock().unwrap();
+                if more {
+                    readout.state.output = OutputState::Delayed;
+                }
+            }
+            let mut rig = rig(delay, 1440.0, 800.0, language);
+            if asks {
+                rig.type_over("0");
+                rig.press("enter");
+                assert!(rig.drawn("delay-question"));
+            }
+            if more {
+                rig.click_on("delay-more");
+                assert!(rig.drawn("delay-entries"));
+            }
+            rig.cx.simulate_accessibility_activation();
+            frames(&mut rig.cx, 3);
+            assert_eq!(tree(&mut rig.cx).unnamed_controls(), Vec::<String>::new());
+        }
+    }
+}

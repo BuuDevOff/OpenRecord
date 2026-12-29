@@ -336,7 +336,13 @@ impl QuickDelay {
         // are taken before.
         let on_change: OnChange<StreamDelay> = Rc::new(move |next, _, cx| {
             // The control goes away only with its view.
-            let _ = control.update(cx, |control, cx| control.draft(next, cx));
+            let dragged = cx.has_active_drag();
+            let _ = control.update(cx, |control, cx| {
+                // Escape gave the drag up: it chooses nothing more.
+                if control.panel.sliding || !dragged {
+                    control.draft(next, cx);
+                }
+            });
         });
         let focus = &self.panel.focus.slider;
         let ringed = on_keyboard(focus, window);
@@ -353,10 +359,11 @@ impl QuickDelay {
         );
         // A press on the ticks is no press on the slider.
         let held = div()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|control, _: &MouseDownEvent, _, _| control.panel.sliding = true),
-            )
+            .capture_any_mouse_down(cx.listener(|control, event: &MouseDownEvent, _, cx| {
+                if event.button == MouseButton::Left {
+                    control.hold(cx);
+                }
+            }))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|control, _: &MouseUpEvent, _, cx| control.release(cx)),
@@ -418,7 +425,7 @@ impl QuickDelay {
     }
 
     /// Off, 15 s, 30 s, 60 s and 300 s.
-    fn common(&self, look: Look<'_>, window: &Window, cx: &Context<'_, Self>) -> Div {
+    fn common(&self, look: Look<'_>, window: &Window, cx: &Context<'_, Self>) -> Stateful<Div> {
         let labels = COMMON.map(|seconds| {
             SharedString::from(if seconds == 0 {
                 text(Key::DelayQuickPresetOff, look.language).to_owned()
@@ -441,10 +448,12 @@ impl QuickDelay {
         let focus = &self.panel.focus.common;
         let ringed = on_keyboard(focus, window);
         div()
+            .id("delay-common-part")
             .relative()
             .flex_none()
             .flex()
             .debug_selector(|| "delay-common".to_owned())
+            .on_click(cx.listener(|control, _: &ClickEvent, _, cx| control.press_common(cx)))
             .capture_key_down(Self::choosing(true, cx))
             .child(
                 segmented(

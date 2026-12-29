@@ -227,7 +227,7 @@ impl QuickDelay {
         let shown = shown(
             &self.readout,
             self.live,
-            self.delays.separate,
+            self.separate(),
             self.settings.unit,
             language,
         );
@@ -293,6 +293,7 @@ impl QuickDelay {
                 .await;
             let settings = read.ok().flatten().unwrap_or_default();
             let _ = this.update(cx, |control, cx| {
+                let was_for = control.one_id();
                 control.remember(settings.target);
                 control.settings = settings;
                 if let Ok(listed) = listed {
@@ -307,6 +308,7 @@ impl QuickDelay {
                 if control.delays_read == read_from {
                     control.set_delays(delays);
                 }
+                control.forget_draft_of(was_for, cx);
                 if let Some(service) = &control.service {
                     control.lowering = service.lowering();
                 }
@@ -314,6 +316,12 @@ impl QuickDelay {
             });
         })
         .detach();
+    }
+
+    /// Each channel has its own delay; never through a relay, which gives
+    /// them all the same one whatever was saved for each.
+    pub(super) const fn separate(&self) -> bool {
+        self.delays.separate && !self.delays.relayed
     }
 
     fn set_delays(&mut self, delays: ChannelDelays) {
@@ -477,7 +485,9 @@ impl QuickDelay {
                     .await;
                 let heard = this.update(cx, |control, cx| {
                     control.doing = control.waiting.pop_front();
+                    let was_for = control.one_id();
                     control.set_delays(delays);
+                    control.forget_draft_of(was_for, cx);
                     control.answered(sent, answer, cx);
                 });
                 if heard.is_err() {
@@ -501,12 +511,16 @@ impl QuickDelay {
                 if let Ask::All(DelayCommand::Target(delay)) | Ask::Channel(_, delay) = sent.ask {
                     self.remember(delay);
                 }
-                self.question = None;
+                // One about another channel still waits for its answer.
+                self.question = self.question.filter(|question| {
+                    matches!((question.ask, sent.ask),
+                        (Ask::Channel(asked, _), Ask::Channel(taken, _)) if asked != taken)
+                });
                 self.notice = None;
                 if sent.background && self.panel.is_open() {
                     self.panel.shut();
                     self.pending_focus = None;
-                } else if self.panel.is_raised() {
+                } else if self.panel.is_raised() && self.question.is_none() {
                     // What it opened on is over; it had taken the focus.
                     self.panel.shut();
                     self.pending_focus = Some(self.button.clone());
