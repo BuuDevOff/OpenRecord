@@ -5,10 +5,12 @@
 - **Authors:** BuuDevOff
 - **Related:** ADR-0017 (GPU frames are never written once published),
   ADR-0061 section 14 (the program canvas), ADR-0127 (filters), ADR-0180 (the
-  virtual camera), ADR-0260 (fades and wipes), ADR-0418 (the time of a slot).
+  virtual camera), ADR-0198 (kept filtered copies), ADR-0260 (fades and
+  wipes), ADR-0418 (the time of a slot).
 - **Code:** `crates/application/src/services/program_canvas/still.rs`,
-  `mix.rs`.
-- **Tests:** `program_canvas/still_tests.rs`, `edit_tests.rs`.
+  `mix.rs`; `crates/compositor/src/filters/cache.rs`.
+- **Tests:** `program_canvas/still_tests.rs`, `edit_tests.rs`; the tests of
+  `cache.rs`.
 - **Supersedes / superseded by:** none. It changes one consequence of ADR-0061
   section 14: a still scene still gives a frame per slot, no longer a
   composition per slot.
@@ -41,6 +43,9 @@ images, texts or a window where nothing moves costs the same graphics work,
   makes its canvas again when it falls silent.
 - The kept picture and frames are let go before another picture is composed,
   so no pool needs one more texture.
+- When only part of a scene moves, the filtered copy of a texture that did not
+  change is kept as ADR-0198 keeps those of CPU frames. It is let go before a
+  call that no longer has that texture filters anything.
 
 ## Consequences
 

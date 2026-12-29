@@ -21,6 +21,12 @@
 //! made from is not among the call's sources (a still image the other
 //! scene of a transition, or a later layer, still shows). The buffer is
 //! written only if its size fits.
+//!
+//! Textures of the graphics card filtered elsewhere are kept the same way: a
+//! window that stands still beside a camera is filtered once. A texture is
+//! told by its shared handle, and goes back to its pool only when the last
+//! clone drops (ADR-0017). As pools are small, an entry whose textures are
+//! not among a call's sources goes before that call filters anything.
 
 use std::fmt;
 use std::sync::Arc;
@@ -80,7 +86,8 @@ impl FilterCache {
     /// [`filter_scene`](Self::filter_scene), `elsewhere` filtering the
     /// sources that are not on the CPU: given a chain, a layer's source and
     /// the sources of the call, it returns the filtered frame, or `None`
-    /// to have the chain run here. It is asked on every call.
+    /// to have the chain run here. It is asked on every call for a CPU
+    /// source, and for a texture unless its filtered copy is kept.
     pub(crate) fn filter_scene_with(
         &mut self,
         scene: &Scene,
@@ -93,10 +100,24 @@ impl FilterCache {
         ) -> Result<Option<VideoFrame>, CompositorError>,
     ) -> Result<(Scene, Vec<VideoFrame>), CompositorError> {
         self.call += 1;
+        self.entries.retain(|entry| entry.textures_among(sources));
         let mut all = sources.to_vec();
         let filtered = filter_scene_chains(scene, filters, &mut all, |chain, source, originals| {
+            let texture = matches!(source, VideoFrame::Gpu { .. });
+            let masks = masks_of(chain, originals).filter(|_| texture);
+            if let Some(kept) = masks
+                .as_ref()
+                .and_then(|masks| self.kept(chain, source, masks))
+            {
+                return Ok(kept);
+            }
             match elsewhere(chain, source, originals)? {
-                Some(frame) => Ok(frame),
+                Some(frame) => {
+                    if let Some(masks) = masks {
+                        self.keep(chain, source, masks, &frame);
+                    }
+                    Ok(frame)
+                }
                 None => self.chain(chain, source, originals),
             }
         });
@@ -119,30 +140,12 @@ impl FilterCache {
         originals: &[VideoFrame],
     ) -> Result<VideoFrame, CompositorError> {
         let call = self.call;
-        // None when a mask names no source: the chain then fails as it
-        // would without the cache.
-        let masks: Option<Vec<VideoFrame>> = chain
-            .iter()
-            .filter_map(|filter| match filter {
-                LayerFilter::ImageMask { mask, .. } => Some(originals.get(*mask).cloned()),
-                _ => None,
-            })
-            .collect();
-        let Some(masks) = masks.filter(|_| matches!(source, VideoFrame::Cpu { .. })) else {
+        let masks = masks_of(chain, originals).filter(|_| matches!(source, VideoFrame::Cpu { .. }));
+        let Some(masks) = masks else {
             return apply_chain(chain, source, originals, None);
         };
-        if let Some(entry) = self.entries.iter_mut().find(|entry| {
-            entry.chain == chain
-                && same_buffer(&entry.source, source)
-                && entry.masks.len() == masks.len()
-                && entry
-                    .masks
-                    .iter()
-                    .zip(&masks)
-                    .all(|(a, b)| same_buffer(a, b))
-        }) {
-            entry.used = call;
-            return Ok(stamped(&entry.output, source));
+        if let Some(kept) = self.kept(chain, source, &masks) {
+            return Ok(kept);
         }
         let spare = self
             .entries
@@ -163,19 +166,73 @@ impl FilterCache {
                 VideoFrame::Gpu { .. } => None,
             });
         let output = apply_chain(chain, source, originals, spare)?;
+        self.keep(chain, source, masks, &output);
+        Ok(output)
+    }
+
+    /// The copy kept of `source` through `chain` with `masks`, if any.
+    fn kept(
+        &mut self,
+        chain: &[LayerFilter],
+        source: &VideoFrame,
+        masks: &[VideoFrame],
+    ) -> Option<VideoFrame> {
+        let entry = self.entries.iter_mut().find(|entry| {
+            entry.chain == chain
+                && same_buffer(&entry.source, source)
+                && entry.masks.len() == masks.len()
+                && entry
+                    .masks
+                    .iter()
+                    .zip(masks)
+                    .all(|(a, b)| same_buffer(a, b))
+        })?;
+        entry.used = self.call;
+        Some(stamped(&entry.output, source))
+    }
+
+    fn keep(
+        &mut self,
+        chain: &[LayerFilter],
+        source: &VideoFrame,
+        masks: Vec<VideoFrame>,
+        output: &VideoFrame,
+    ) {
         self.entries.push(Entry {
             source: source.clone(),
             masks,
             chain: chain.to_vec(),
             output: output.clone(),
-            used: call,
+            used: self.call,
         });
-        Ok(output)
     }
 }
 
-/// Whether `a` and `b` are CPU frames of the same buffer, read the same
-/// way.
+impl Entry {
+    /// Whether every texture it holds is among `sources`; true for one that
+    /// holds none.
+    fn textures_among(&self, sources: &[VideoFrame]) -> bool {
+        std::iter::once(&self.source)
+            .chain(&self.masks)
+            .filter(|frame| matches!(frame, VideoFrame::Gpu { .. }))
+            .all(|frame| sources.iter().any(|source| same_buffer(source, frame)))
+    }
+}
+
+/// The image of each image mask of `chain`, in order. None when a mask names
+/// no source: the chain then fails as it would without the cache.
+fn masks_of(chain: &[LayerFilter], originals: &[VideoFrame]) -> Option<Vec<VideoFrame>> {
+    chain
+        .iter()
+        .filter_map(|filter| match filter {
+            LayerFilter::ImageMask { mask, .. } => Some(originals.get(*mask).cloned()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether `a` and `b` are frames of the same CPU buffer or of the same
+/// texture, read the same way.
 fn same_buffer(a: &VideoFrame, b: &VideoFrame) -> bool {
     match (a, b) {
         (
@@ -199,6 +256,34 @@ fn same_buffer(a: &VideoFrame, b: &VideoFrame) -> bool {
             (format, width, height, stride)
                 == (other_format, other_width, other_height, other_stride)
                 && Arc::ptr_eq(data, other_data)
+        }
+        (
+            VideoFrame::Gpu {
+                format,
+                width,
+                height,
+                handle,
+                ..
+            },
+            VideoFrame::Gpu {
+                format: other_format,
+                width: other_width,
+                height: other_height,
+                handle: other_handle,
+                ..
+            },
+        ) => {
+            (format, width, height, handle.backend)
+                == (
+                    other_format,
+                    other_width,
+                    other_height,
+                    other_handle.backend,
+                )
+                && std::ptr::addr_eq(
+                    Arc::as_ptr(&handle.resource),
+                    Arc::as_ptr(&other_handle.resource),
+                )
         }
         _ => false,
     }
@@ -225,6 +310,16 @@ fn stamped(output: &VideoFrame, source: &VideoFrame) -> VideoFrame {
             pts: from_pts,
             ..
         },
+    )
+    | (
+        VideoFrame::Gpu {
+            color_space, pts, ..
+        },
+        VideoFrame::Gpu {
+            color_space: from_space,
+            pts: from_pts,
+            ..
+        },
     ) = (&mut frame, source)
     {
         *color_space = *from_space;
@@ -237,7 +332,7 @@ fn stamped(output: &VideoFrame, source: &VideoFrame) -> VideoFrame {
 mod tests {
     use openrecord_application::ports::compositor::{Layer, Rect};
     use openrecord_domain::scene::{ChromaKey, ColorCorrection, MaskChannel};
-    use openrecord_media_core::{PixelFormat, Timestamp};
+    use openrecord_media_core::{ColorSpace, GpuTextureHandle, PixelFormat, Timestamp};
 
     use super::super::filter_scene;
     use super::super::test_support::{frame, hash};
@@ -247,6 +342,84 @@ mod tests {
         frame(PixelFormat::Bgra8, 21, 13, |x, y| {
             [hash(x, y, salt), 180 + hash(x, y, salt + 1) / 4, 20, 255]
         })
+    }
+
+    /// The texture `texture` of the graphics card, at `pts`.
+    fn card(texture: &Arc<u32>, pts: i64) -> VideoFrame {
+        VideoFrame::Gpu {
+            format: PixelFormat::Bgra8,
+            width: 21,
+            height: 13,
+            handle: GpuTextureHandle::new("test", Arc::clone(texture)),
+            color_space: ColorSpace::SRGB,
+            pts: Timestamp::from_nanos(pts),
+        }
+    }
+
+    #[test]
+    fn a_texture_is_filtered_again_only_when_it_its_chain_or_its_mask_changes() {
+        let mut cache = FilterCache::default();
+        let (window, other) = (Arc::new(1), Arc::new(2));
+        let masked = LayerFilter::ImageMask {
+            mask: 1,
+            channel: MaskChannel::Alpha,
+            invert: false,
+        };
+        let scene = Scene {
+            layers: vec![Layer::new(0, Rect::new(0.0, 0.0, 21.0, 13.0))],
+            ..Scene::default()
+        };
+        let mut passes = 0;
+        let mut run = |cache: &mut FilterCache, chain: &[LayerFilter], sources: &[VideoFrame]| {
+            let before = passes;
+            let (_, all) = cache
+                .filter_scene_with(&scene, &[chain.to_vec()], sources, |_, _, _| {
+                    passes += 1;
+                    Ok(Some(card(&Arc::new(100 + passes), 0)))
+                })
+                .unwrap();
+            (passes - before, all.last().unwrap().clone())
+        };
+        let still = mask();
+        let at = |pts| [card(&window, pts), still.clone()];
+
+        let (ran, first) = run(&mut cache, &[warm(), masked], &at(1));
+        assert_eq!(ran, 1);
+        let (ran, again) = run(&mut cache, &[warm(), masked], &at(2));
+        assert_eq!(ran, 0);
+        assert!(same_buffer(&first, &again));
+        assert_eq!(again.pts(), Timestamp::from_nanos(2));
+        // Another chain, another mask, another texture.
+        assert_eq!(run(&mut cache, &[masked], &at(3)).0, 1);
+        let masks = [card(&window, 4), mask()];
+        assert_eq!(run(&mut cache, &[masked], &masks).0, 1);
+        // The first has gone unused for two calls.
+        assert_eq!(cache.len(), 2);
+        assert_eq!(run(&mut cache, &[masked], &[card(&other, 5), mask()]).0, 1);
+        // The window's textures went before that call filtered: only the
+        // one shown now is held.
+        assert_eq!(cache.len(), 1);
+        drop((first, again, masks));
+        assert_eq!(Arc::strong_count(&window), 1);
+    }
+
+    #[test]
+    fn a_texture_that_failed_to_filter_is_tried_again() {
+        let mut cache = FilterCache::default();
+        let scene = Scene {
+            layers: vec![Layer::new(0, Rect::new(0.0, 0.0, 21.0, 13.0))],
+            ..Scene::default()
+        };
+        for _ in 0..2 {
+            let failed = cache.filter_scene_with(
+                &scene,
+                &[vec![warm()]],
+                &[card(&Arc::new(1), 0)],
+                |_, _, _| Err(CompositorError::Unsupported("not now".into())),
+            );
+            assert!(failed.is_err());
+            assert_eq!(cache.len(), 0);
+        }
     }
 
     fn mask() -> VideoFrame {

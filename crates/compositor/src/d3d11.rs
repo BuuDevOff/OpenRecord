@@ -66,7 +66,7 @@ pub struct D3d11Compositor {
     /// Source filters on the device, created when a GPU source is first
     /// filtered (ADR-0127).
     filters: Option<D3d11SourceFilters>,
-    /// Filtered copies of the CPU sources of the last calls: a source met
+    /// Filtered copies of the sources of the last calls: a source met
     /// again is not filtered again (ADR-0198).
     filtered: FilterCache,
 }
@@ -193,9 +193,9 @@ impl D3d11Compositor {
     /// both scenes of a transition, the second time on the first call's
     /// sources, then [`compose_transition`](Self::compose_transition).
     ///
-    /// The copies of CPU sources are kept as the preview keeps them
-    /// (ADR-0198): a still image is filtered once, a capture once for each
-    /// of its frames, however many scenes are drawn.
+    /// The copies are kept as the preview keeps them (ADR-0198): a still
+    /// image is filtered once, a capture once for each of its frames,
+    /// however many scenes are drawn.
     ///
     /// # Errors
     ///
