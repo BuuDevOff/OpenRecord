@@ -894,6 +894,7 @@ impl Inner {
             .map(|program| ProgramTrack::new(program.canvas, &program.studio));
         let mut drawn: Option<Drawn> = None;
         let mut laid = Vec::new();
+        let mut mixing = false;
         loop {
             // Take the changes so far; the next one wakes this thread.
             while let Poll::Ready(Some(())) = changes.poll_next_unpin(&mut context) {}
@@ -913,6 +914,14 @@ impl Inner {
                 .as_ref()
                 .map_or(0, |program| program.studio.revision());
             let (shot, collection) = self.shown(track.as_mut());
+            if mixing && shot.mix.is_none() {
+                // A fade or a wipe has ended: what drew it holds canvases
+                // of its own, which nothing needs until the next one.
+                if let Some(transitions) = &self.transitions {
+                    transitions.rest();
+                }
+            }
+            mixing = shot.mix.is_some();
             let (size, pictures) = self.next_size();
             let wanted = Drawn {
                 revision,

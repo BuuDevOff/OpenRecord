@@ -194,6 +194,7 @@ type Mixed = (
 struct Mixer {
     frames: Mutex<Vec<Mixed>>,
     fail: bool,
+    rests: AtomicUsize,
 }
 
 impl Mixer {
@@ -228,6 +229,10 @@ impl PreviewTransitionRenderer for Mixer {
             return Err(CompositorError::Unsupported("no mixing here".into()));
         }
         Ok(vec![0; (width * height * 4) as usize])
+    }
+
+    fn rest(&self) {
+        self.rests.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -272,6 +277,7 @@ fn a_fade_is_drawn_mixed_on_every_tick_then_the_incoming_program_alone() {
     wait_for("more mixed frames", || mixer.count() >= count + 3);
     assert_eq!(mixer.last().unwrap().4, Timestamp::from_nanos(510_000_000));
     assert_eq!(s.f.renderer.count(), plain);
+    assert_eq!(mixer.rests.load(Ordering::SeqCst), 0, "not while it mixes");
 
     // Once it ends: the incoming Program alone, drawn once.
     s.clock.set_ms(1_010);
@@ -281,6 +287,8 @@ fn a_fade_is_drawn_mixed_on_every_tick_then_the_incoming_program_alone() {
     std::thread::sleep(Duration::from_millis(30));
     assert_eq!(mixer.count(), count);
     assert_eq!(s.f.renderer.count(), drawn);
+    // What mixes let its canvases go, once.
+    assert_eq!(mixer.rests.load(Ordering::SeqCst), 1);
     s.preview.stop();
 }
 
