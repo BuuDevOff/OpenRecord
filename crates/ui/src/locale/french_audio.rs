@@ -7,6 +7,7 @@ use super::Key;
 /// names and words French spells the same way.
 #[cfg(test)]
 pub(super) const SAME_AS_ENGLISH: &[Key] = &[
+    Key::ListenStopShort,
     Key::PatchKindSource,
     Key::RoutingModeSimple,
     Key::SimpleMicrophones,
@@ -226,7 +227,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::ListenMore, "{names} et {count} de plus"),
     (Key::ListenDevices, "{device} et {count} de plus"),
     (Key::ListenStop, "Couper l’écoute"),
-    (Key::ListenStopShort, "Arrêter"),
+    (Key::ListenStopShort, "Stop"),
     (Key::ListenStopName, "Couper toute l’écoute"),
     (Key::ListenMenu, "Écouter sur"),
     (Key::ListenMenuName, "{state}. Choisir où vous écoutez"),
