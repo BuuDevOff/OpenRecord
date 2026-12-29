@@ -33,7 +33,7 @@ use openrecord_application::ports::plugin_process::{
 use tracing::{error, info, warn};
 
 use super::profile::ProfileFolder;
-use super::protocol::{picture_bytes, FromHost, HostProblem, Opening, ToHost};
+use super::protocol::{picture_bytes, FromHost, HostProblem, Opening, Pictures, ToHost};
 use super::HOST_ARGUMENT;
 
 /// What a page's process, its browser's processes included, may use: the
@@ -479,36 +479,39 @@ impl Watch {
         let size = self.request.size;
         thread::Builder::new()
             .name("openrecord-browser-read".to_owned())
-            .spawn(move || loop {
-                let said = match FromHost::read(&mut output, picture) {
-                    Ok(Some(FromHost::Picture(rows))) => {
-                        let mut shared = lock(&shared);
-                        if shared.life != life {
-                            return;
+            .spawn(move || {
+                let mut kept = Pictures::default();
+                loop {
+                    let said = match FromHost::read_into(&mut output, picture, &mut kept) {
+                        Ok(Some(FromHost::Picture(rows))) => {
+                            let mut shared = lock(&shared);
+                            if shared.life != life {
+                                return;
+                            }
+                            shared.show(Some(PagePicture { size, rows }));
+                            Said::Alive
                         }
-                        shared.show(Some(PagePicture { size, rows }));
-                        Said::Alive
-                    }
-                    Ok(Some(FromHost::Ready | FromHost::Alive)) => Said::Alive,
-                    Ok(Some(FromHost::Loaded)) => {
-                        let mut shared = lock(&shared);
-                        if shared.life == life && shared.shown.problem.is_some() {
-                            shared.show(None);
+                        Ok(Some(FromHost::Ready | FromHost::Alive)) => Said::Alive,
+                        Ok(Some(FromHost::Loaded)) => {
+                            let mut shared = lock(&shared);
+                            if shared.life == life && shared.shown.problem.is_some() {
+                                shared.show(None);
+                            }
+                            Said::Loaded
                         }
-                        Said::Loaded
-                    }
-                    Ok(Some(FromHost::Problem(problem))) => {
-                        let mut shared = lock(&shared);
-                        if shared.life == life && problem == HostProblem::NotLoaded {
-                            shared.fail(PageProblem::NotLoaded);
+                        Ok(Some(FromHost::Problem(problem))) => {
+                            let mut shared = lock(&shared);
+                            if shared.life == life && problem == HostProblem::NotLoaded {
+                                shared.fail(PageProblem::NotLoaded);
+                            }
+                            Said::Problem(problem)
                         }
-                        Said::Problem(problem)
+                        Ok(None) | Err(_) => Said::Ended,
+                    };
+                    let over = matches!(said, Said::Ended);
+                    if events.send(Event::Said(life, said)).is_err() || over {
+                        return;
                     }
-                    Ok(None) | Err(_) => Said::Ended,
-                };
-                let over = matches!(said, Said::Ended);
-                if events.send(Event::Said(life, said)).is_err() || over {
-                    return;
                 }
             })?;
         Ok(())
