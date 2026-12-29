@@ -93,12 +93,17 @@ impl ProgramPreviewService {
     /// preview is stopped first.
     #[must_use]
     pub fn with_canvas(mut self, size: Size) -> Self {
+        let canvas = Layout::of_stage(size).size;
         let inner = self.inner_mut();
         inner.config = PreviewConfig {
-            canvas: Layout::of_stage(size).size,
+            canvas,
             max_size: size,
             ..inner.config
         };
+        // Chat widgets may have a size of their own on this canvas.
+        if let Some(chat) = &mut inner.chat {
+            chat.canvas = canvas;
+        }
         self
     }
 }
