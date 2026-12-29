@@ -24,7 +24,8 @@
 //! While the panel is drawn, it asks the service for its revision every
 //! [`POLL`]; a new revision reads the view again and redraws. Once a
 //! redraw it asked for is not drawn (the drawer is hidden), it stops
-//! asking until it is drawn again.
+//! asking until it is drawn again. So it does while other windows cover it
+//! (ADR-0431); what came meanwhile is read as soon as it can be seen.
 //!
 //! Nothing here logs a message, an author or a channel name, and element
 //! identifiers carry indexes only.
@@ -59,12 +60,13 @@ use crate::components::{
     button, empty_state, ghost_button, platform_badge, tab_stop, ButtonKind, TextInput,
     TextInputEvent,
 };
+use crate::exposure::ExposedInWindow;
 use crate::locale::{fill, language, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::{Appearance, Palette};
 use crate::tokens::{font_size, px, radius, spacing, with_alpha};
 
-/// How often a drawn panel asks the service whether anything changed.
+/// How often a panel that can be seen asks the service whether anything changed.
 pub const POLL: Duration = Duration::from_millis(250);
 
 /// Most rows listed while the user reads back: enough to scroll down
@@ -124,6 +126,8 @@ pub struct ChatPanel {
     polling: bool,
     /// Whether a redraw the poll asked for has not been drawn yet.
     unseen: bool,
+    /// Whether the panel is under other windows.
+    exposed: ExposedInWindow,
     /// The language the fields' labels are in.
     language: Language,
     _subscriptions: Vec<Subscription>,
@@ -200,6 +204,7 @@ impl ChatPanel {
             scroll: ScrollHandle::new(),
             polling: false,
             unseen: false,
+            exposed: ExposedInWindow::default(),
             language,
             _subscriptions: subscriptions,
         };
@@ -463,10 +468,11 @@ impl ChatPanel {
         cx.notify();
     }
 
-    /// Ask the service for its revision every [`POLL`] while drawn.
+    /// Ask the service for its revision every [`POLL`] while drawn and not
+    /// under other windows.
     fn keep_polling(&mut self, cx: &mut Context<'_, Self>) {
         self.unseen = false;
-        if self.polling {
+        if self.polling || !self.exposed.is_seen(cx) {
             return;
         }
         self.polling = true;
@@ -483,7 +489,7 @@ impl ChatPanel {
     /// One poll: redraw on a new revision; stop once a redraw asked for
     /// was not drawn.
     fn tick(&mut self, cx: &mut Context<'_, Self>) -> bool {
-        if self.unseen {
+        if self.unseen || !self.exposed.is_seen(cx) {
             self.polling = false;
             return false;
         }
@@ -500,6 +506,15 @@ impl ChatPanel {
             self.unseen = true;
         }
         true
+    }
+
+    /// The panel went under other windows, or came back: what came meanwhile
+    /// is read at once, and the redraw starts the polls again.
+    fn exposure_changed(&mut self, cx: &mut Context<'_, Self>) {
+        if !self.polling {
+            self.tick(cx);
+        }
+        cx.notify();
     }
 
     /// Give the fields their labels in `language`, once it changed.
@@ -779,6 +794,7 @@ impl Render for ChatPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let language = language(cx);
         self.relabel(language, cx);
+        let probe = self.exposed.probe(window, cx, Self::exposure_changed);
         self.keep_polling(cx);
         let palette = cx.global::<Appearance>().settings.palette();
         let filters = self.filters(language, &palette, window, cx);
@@ -872,6 +888,7 @@ impl Render for ChatPanel {
             )
             .children(newer)
             .child(composer)
+            .child(probe)
     }
 }
 

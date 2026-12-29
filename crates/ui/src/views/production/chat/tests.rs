@@ -16,6 +16,9 @@ use openrecord_application::ports::chat::{
     ChatCapabilities, ChatConnection, ChatError, ChatEvent, ChatProvider, ChatSink, LocalClock,
 };
 use openrecord_application::ports::destinations::DestinationRepository;
+use openrecord_application::ports::exposure::{
+    Exposure, ExposureTracker, ManualExposureTracker, NativeWindow, UnknownExposure,
+};
 use openrecord_application::services::chat::ChatService;
 use openrecord_domain::chat::{
     ChatAuthor, ChatMessage, ProviderId, RateLimit, Segment, UnixMillis,
@@ -26,6 +29,7 @@ use openrecord_domain::stream::{Destination, Protocol};
 
 use super::model::MAX_SHOWN;
 use super::{ChatPanel, POLL};
+use crate::exposure::TestNativeWindow;
 use crate::locale::Language;
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
@@ -110,6 +114,11 @@ struct Rig {
 /// Production over a chat that joined Twitch's `nova`, with `nova` as a
 /// destination.
 fn open() -> Rig {
+    open_tracked(Arc::new(UnknownExposure))
+}
+
+/// The same, `exposure` telling what other windows cover.
+fn open_tracked(exposure: Arc<dyn ExposureTracker>) -> Rig {
     let chat = Arc::new(ChatService::new(NonZeroUsize::new(1000).unwrap()));
     let channel = Arc::new(Channel::default());
     chat.join(&Provider(Arc::clone(&channel)), "nova")
@@ -131,8 +140,10 @@ fn open() -> Rig {
         chat: Arc::clone(&chat),
         local_clock: Arc::new(UtcClock),
         destinations,
+        exposure,
         ..base
     });
+    app.set_global(TestNativeWindow(NativeWindow::from_raw(0x2a)));
     app.set_global(Appearance {
         settings: ThemeSettings::default(),
     });
@@ -281,6 +292,54 @@ fn new_messages_scroll_to_the_bottom_unless_the_list_was_scrolled_up() {
     rig.chat.receive(message("twitch", "later", "later"));
     poll(&mut rig.cx);
     assert_eq!(-scroll.offset().y, scroll.max_offset().y);
+}
+
+#[test]
+fn a_covered_chat_rests_and_shows_what_came_as_soon_as_it_is_seen() {
+    let tracker = Arc::new(ManualExposureTracker::new(Exposure::Visible));
+    let mut rig = open_tracked(Arc::clone(&tracker) as _);
+    for n in 0..80 {
+        rig.chat
+            .receive(message("twitch", &format!("m{n}"), &format!("message {n}")));
+    }
+    open_chat(&mut rig);
+    poll(&mut rig.cx);
+    let panel = panel(&mut rig);
+    let state = |rig: &Rig| {
+        panel.read_with(&rig.cx, |panel, _| {
+            (panel.rows().len(), panel.unread, panel.polling)
+        })
+    };
+    assert_eq!(state(&rig), (80, 0, true));
+
+    // At the bottom: covered, it asks nothing; seen, it follows the newest.
+    tracker.set(Exposure::Covered);
+    poll(&mut rig.cx);
+    rig.chat.receive(message("twitch", "a", "while covered"));
+    poll(&mut rig.cx);
+    assert_eq!(state(&rig), (80, 0, false));
+    tracker.set(Exposure::Visible);
+    frames(&mut rig.cx, 2);
+    assert_eq!(state(&rig), (81, 0, true), "without waiting for a poll");
+    let scroll = panel.read_with(&rig.cx, |panel, _| panel.scroll.clone());
+    assert_eq!(-scroll.offset().y, scroll.max_offset().y);
+
+    // Reading back: the list stays, and what came is counted.
+    scroll.set_offset(gpui::point(px(0.0), px(-40.0)));
+    tracker.set(Exposure::Covered);
+    poll(&mut rig.cx);
+    for id in ["b", "c", "d"] {
+        rig.chat.receive(message("twitch", id, "while covered"));
+    }
+    poll(&mut rig.cx);
+    tracker.set(Exposure::Visible);
+    frames(&mut rig.cx, 2);
+    assert_eq!(state(&rig), (84, 3, true));
+    assert_eq!(scroll.offset().y, px(-40.0));
+    // And it goes on.
+    rig.chat.receive(message("twitch", "e", "seen"));
+    poll(&mut rig.cx);
+    assert_eq!(state(&rig), (85, 4, true));
 }
 
 /// A full list drops no row under a reader, applies what a moderator

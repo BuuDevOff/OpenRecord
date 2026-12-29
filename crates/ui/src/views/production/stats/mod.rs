@@ -4,8 +4,8 @@
 //! upload, in all and per channel.
 //!
 //! [`StatsPanel`] reads the [`MediaMeters`] of [`UiServices`] about once
-//! a second, only while it is drawn: the panel is open in a Production
-//! tab on screen. Each sample asks for a redraw; a request no render
+//! a second, only while it is drawn, the panel open in a Production tab on
+//! screen, and not wholly under other windows (ADR-0431). Each sample asks for a redraw; a request no render
 //! answers by the second tick after it means the panel is gone, and
 //! sampling stops until it is drawn again ([`SamplerGate`]). The figures
 //! are kept formatted ([`MediaReadout`]), in the language the interface
@@ -25,6 +25,7 @@ use openrecord_application::ports::resources::{LatencyFigures, MediaMeters, Medi
 use super::readout::DASH;
 use super::sampling::{SamplerGate, Tick, SAMPLE_PERIOD};
 use crate::components::{stat_row, status_pill, StatusTone};
+use crate::exposure::ExposedInWindow;
 use crate::locale::{fill, language, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::{Appearance, Palette};
@@ -180,6 +181,7 @@ pub struct StatsPanel {
     meters: Arc<dyn MediaMeters>,
     readout: MediaReadout,
     gate: SamplerGate,
+    exposed: ExposedInWindow,
     /// The sampling loop; dropping it cancels the loop.
     sampler: Option<Task<()>>,
     /// Samples taken, for the tests.
@@ -195,6 +197,7 @@ impl StatsPanel {
             meters: Arc::clone(&cx.global::<UiServices>().media_meters),
             readout: MediaReadout::default(),
             gate: SamplerGate::default(),
+            exposed: ExposedInWindow::default(),
             sampler: None,
             #[cfg(test)]
             samples: 0,
@@ -222,7 +225,10 @@ impl StatsPanel {
     fn spawn_sampler(&self, window: &Window, cx: &mut Context<'_, Self>) -> Task<()> {
         let meters = Arc::clone(&self.meters);
         cx.spawn_in(window, async move |this, cx| loop {
-            let tick = this.update(cx, |panel, _| panel.gate.tick(true));
+            let tick = this.update(cx, |panel, cx| {
+                let seen = panel.exposed.is_seen(cx);
+                panel.gate.tick(seen)
+            });
             let Ok(Tick::Sample) = tick else {
                 break;
             };
@@ -254,7 +260,9 @@ impl StatsPanel {
 
 impl Render for StatsPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        if self.gate.rendered(true) {
+        // A change redraws the panel, which starts the sampling again.
+        let probe = self.exposed.probe(window, cx, |_, cx| cx.notify());
+        if self.gate.rendered(self.exposed.is_seen(cx)) {
             self.sampler = Some(self.spawn_sampler(window, cx));
         }
         let palette = cx.global::<Appearance>().settings.palette();
@@ -330,6 +338,7 @@ impl Render for StatsPanel {
                     ))
                     .child(row("stats-upload", Key::StatsUpload, &readout.upload)),
             )
+            .child(probe)
     }
 }
 

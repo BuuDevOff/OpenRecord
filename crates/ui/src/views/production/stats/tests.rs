@@ -5,9 +5,13 @@
 use std::sync::Mutex;
 
 use gpui::{px, size, Entity, TestAppContext, VisualTestContext};
+use openrecord_application::ports::exposure::{
+    Exposure, ExposureTracker, ManualExposureTracker, NativeWindow,
+};
 use openrecord_application::ports::resources::FrameDrops;
 
 use super::*;
+use crate::exposure::TestNativeWindow;
 use crate::theme::ThemeSettings;
 
 fn ms(millis: u64) -> Duration {
@@ -187,10 +191,16 @@ struct Rig {
 
 impl Rig {
     fn open() -> Self {
+        Self::open_tracked(&Arc::new(ManualExposureTracker::new(Exposure::Unknown)))
+    }
+
+    fn open_tracked(tracker: &Arc<ManualExposureTracker>) -> Self {
         let meters = Arc::new(FakeMeters::default());
         let mut app = TestAppContext::single();
+        app.set_global(TestNativeWindow(NativeWindow::from_raw(0x2a)));
         app.set_global(UiServices {
             media_meters: Arc::clone(&meters) as Arc<dyn MediaMeters>,
+            exposure: Arc::clone(tracker) as Arc<dyn ExposureTracker>,
             ..UiServices::in_memory()
         });
         app.set_global(Appearance {
@@ -326,6 +336,36 @@ fn sampling_stops_once_the_panel_is_no_longer_drawn_and_starts_again() {
         .panel()
         .read_with(&rig.cx, |panel, _| panel.is_sampling()));
     assert!(rig.sampled() > stopped, "drawn again, it reads again");
+}
+
+#[test]
+fn a_panel_under_other_windows_reads_nothing_until_it_can_be_seen() {
+    let tracker = Arc::new(ManualExposureTracker::new(Exposure::Visible));
+    let mut rig = Rig::open_tracked(&tracker);
+    rig.tick();
+    assert!(rig.sampled() >= 2);
+
+    tracker.set(Exposure::Covered);
+    rig.tick();
+    let covered = rig.sampled();
+    for _ in 0..5 {
+        rig.tick();
+    }
+    assert_eq!(rig.sampled(), covered);
+    assert!(!rig
+        .panel()
+        .read_with(&rig.cx, |panel, _| panel.is_sampling()));
+
+    // Seen again: the newest figures at once, without waiting a period.
+    *rig.meters.now.lock().expect("the snapshot lock") = busy();
+    tracker.set(Exposure::Visible);
+    rig.frames(2);
+    assert_eq!(
+        rig.readout(),
+        MediaReadout::from_snapshot(&busy(), Language::English)
+    );
+    rig.tick();
+    assert!(rig.sampled() >= covered + 2, "and goes on");
 }
 
 // ----- in the Production tab --------------------------------------------------

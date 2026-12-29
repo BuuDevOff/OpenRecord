@@ -18,9 +18,10 @@
 //! It also tells the refresh rate of the display the window is on, which
 //! limits how often a preview draws ([`Exposed::refresh_rate`]).
 //!
-//! Two views use it: the Production tab, whose resource sampling runs only
-//! while some of the tab can be seen, and the preview stage, which pulls
-//! and draws preview frames only while some of the PC canvas can be seen.
+//! The Production tab samples its resources only while some of the tab can
+//! be seen, the preview stage pulls and draws preview frames only while some
+//! of the PC canvas can, and the figures of the Performance panel and the
+//! chat are read only while they can ([`ExposedInWindow`]).
 //! Neither stops a recording, a stream or the program output: those run
 //! whatever the window shows.
 //!
@@ -44,7 +45,9 @@
 
 use std::time::Duration;
 
-use gpui::{canvas, prelude::*, Bounds, Context, Entity, Pixels, Task, Window};
+use gpui::{
+    canvas, prelude::*, App, Bounds, Context, Entity, Pixels, Subscription, Task, Window, WindowId,
+};
 use openrecord_application::ports::exposure::{
     ClientRect, Exposure, ExposureChanges, ExposureTracker, ExposureWatch, NativeWindow,
 };
@@ -174,6 +177,40 @@ impl Exposed {
         if self.tracking.set(exposure) {
             cx.notify();
         }
+    }
+}
+
+/// The [`Exposed`] of a view that one window draws, then another, as a panel
+/// taken out of the main window: a watch stays with the window it began in.
+#[derive(Default)]
+pub struct ExposedInWindow {
+    drawn_in: Option<(WindowId, Entity<Exposed>, Subscription)>,
+}
+
+impl ExposedInWindow {
+    /// The probe to lay out as the last child of the view's element, drawn
+    /// in `window` now. `changed` runs at every change of the answer.
+    pub fn probe<V: 'static>(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<'_, V>,
+        changed: impl Fn(&mut V, &mut Context<'_, V>) + 'static,
+    ) -> impl IntoElement {
+        let id = window.window_handle().window_id();
+        let same = self.drawn_in.take().filter(|(drawn, ..)| *drawn == id);
+        let (_, exposed, _) = self.drawn_in.insert(same.unwrap_or_else(|| {
+            let exposed = cx.new(Exposed::new);
+            let observed = cx.observe(&exposed, move |view, _, cx| changed(view, cx));
+            (id, exposed, observed)
+        }));
+        Exposed::probe(exposed)
+    }
+
+    /// Whether the view can be seen, as far as the tracker can tell.
+    pub fn is_seen(&self, cx: &App) -> bool {
+        self.drawn_in
+            .as_ref()
+            .is_none_or(|(_, exposed, _)| exposed.read(cx).exposure().should_render())
     }
 }
 
