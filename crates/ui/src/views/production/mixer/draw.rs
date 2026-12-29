@@ -2,12 +2,13 @@
 //!
 //! Each strip is a column of glass: its name, the stereo meter (the
 //! engine's peak in a lighter shade behind its RMS, and the hold marks)
-//! beside the fader, the fader's readout, the mute, solo,
-//! clipping and effects buttons, and under them the trim of an input
-//! (ADR-0110) and the pan of a stereo strip. In a mixer too low for that
-//! column ([`fits_tall`]) the trim, the pan and the sends stand beside the
-//! buttons in a wider strip, so that no control covers another; an input's monitoring button
-//! (ADR-0154) sits beside the effects button. The effects editor of a strip ([`super::draw_effects`]) floats
+//! beside the fader, the fader's readout, and four keys: mute, solo, the
+//! headphones that listen to a source ([`super::monitor`]) and the
+//! clipping light. The device ([`super::devices`]) is under the name, and
+//! under the fader the trim of an input (ADR-0110) and the pan of a stereo
+//! strip. In a mixer too low for that column ([`fits_tall`]) the device
+//! goes beside the name and the trim, the pan and the sends beside the
+//! keys, in a wider strip, so that no control covers another. The effects editor of a strip ([`super::draw_effects`]) floats
 //! over what is above the mixer. Every
 //! control is a Tab stop with the shared
 //! focus ring. Drawing formats nothing and builds the same elements
@@ -20,9 +21,10 @@ use gpui::{
     Render, Role, Stateful, Toggled, Window,
 };
 
+use super::devices::{self, MenuKind};
 use super::fader;
 use super::meter::{MeterView, CHANNELS};
-use super::monitor::{self, MenuView};
+use super::monitor;
 use super::pan;
 use super::panel::MixerPanel;
 use super::rows::StripRow;
@@ -51,22 +53,19 @@ const STRIP_WIDTH: f32 = 108.0;
 /// Width of the column of a strip's readout and buttons: two buttons and
 /// a gap.
 const COLUMN: f32 = 52.0;
-/// Width of the column beside the buttons of a low strip: its trim, pan
-/// and sends, under its routing line.
-const SIDE: f32 = 88.0;
-/// What a low strip has more, for its name: the effects, the monitoring
-/// and the routing line stand on the same line.
-const NAME_ROOM: f32 = 16.0;
+/// Width of the column beside the keys of a low strip: its trim, pan and
+/// sends.
+const SIDE: f32 = 104.0;
 /// Space between the lines of a strip.
 const LINE_GAP: f32 = 2.0;
-/// Height of a strip's name, trim and pan and of its readout, buttons,
-/// routing line and monitoring over one another, with its padding and border: under it a
-/// strip without sends is drawn low.
+/// Height of a strip's name, device, readout, keys, trim and pan over one
+/// another, with its padding and border: under it a strip without sends is
+/// drawn low.
 const TALL: f32 = 2.0 * (spacing::XS + 1.0)
-    + 4.0 * line_height::CAPTION
+    + 3.0 * line_height::CAPTION
     + 2.0 * control::SM
     + 2.0 * PAN_HEIGHT
-    + 7.0 * LINE_GAP;
+    + 6.0 * LINE_GAP;
 /// Width of one meter bar.
 const BAR: f32 = 5.0;
 /// Thickness of the fader's slot.
@@ -690,6 +689,17 @@ pub(super) fn small_button(
         .line_height(px(line_height::CAPTION))
 }
 
+/// A key of a strip: a [`small_button`] whose edge shows it can be
+/// pressed, lit when `on`.
+pub(super) fn key_button(id: (&'static str, usize), on: bool, palette: &Palette) -> Stateful<Div> {
+    let key = small_button(id, on, palette);
+    if on {
+        key.bg(palette.selected)
+    } else {
+        key.bg(palette.well).border_color(palette.control_border)
+    }
+}
+
 /// The effects button of strip `index`, beside its name: as high as a
 /// line of text, so that it takes nothing from the fader. `open` says
 /// whether the strip's effects editor is open.
@@ -735,7 +745,7 @@ fn clip_button(
     cx: &mut Context<'_, MixerPanel>,
 ) -> Stateful<Div> {
     let clipped = row.shown.clipped;
-    let clip = small_button(("mixer-clip", index), false, palette)
+    let clip = key_button(("mixer-clip", index), false, palette)
         .debug_selector(move || format!("mixer-clip-{index}"))
         .role(Role::Button)
         .aria_label(row.texts.clip.clone())
@@ -759,17 +769,22 @@ fn clip_button(
                 .border_1()
                 .border_color(palette.control_border),
         );
-    reachable(keep_focus(clip), &row.focus.clip, keyboard, palette, window).w_full()
+    reachable(keep_focus(clip), &row.focus.clip, keyboard, palette, window)
 }
 
-/// The readout and the mute, solo and clipping buttons of strip `index`,
-/// in a column beside its fader.
+/// The readout (with `readout`) and the four keys of strip `index`, in a column beside its
+/// fader. A source has its listening switch, with its menu while it is
+/// open (`menu`); a bus or a track says whether it is heard.
+#[allow(clippy::too_many_arguments)]
 fn controls(
     index: usize,
     row: &StripRow,
+    blocked: bool,
+    menu: Option<Div>,
+    readout: bool,
     keyboard: bool,
     palette: &Palette,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<'_, MixerPanel>,
 ) -> Div {
     let toggled = |on: bool| {
@@ -779,7 +794,7 @@ fn controls(
             Toggled::False
         }
     };
-    let mute = small_button(("mixer-mute", index), row.strip.muted, palette)
+    let mute = key_button(("mixer-mute", index), row.strip.muted, palette)
         .debug_selector(move || format!("mixer-mute-{index}"))
         .role(Role::Button)
         .aria_label(row.texts.mute.clone())
@@ -788,7 +803,7 @@ fn controls(
             panel.toggle_mute(index, cx);
         }))
         .child("M");
-    let solo = small_button(("mixer-solo", index), row.strip.solo, palette)
+    let solo = key_button(("mixer-solo", index), row.strip.solo, palette)
         .debug_selector(move || format!("mixer-solo-{index}"))
         .role(Role::Button)
         .aria_label(row.texts.solo.clone())
@@ -797,26 +812,29 @@ fn controls(
             panel.toggle_solo(index, cx);
         }))
         .child("S");
+    let listen = if row.monitor.is_some() {
+        monitor::switch(index, row, blocked, menu, keyboard, palette, window, cx)
+    } else {
+        super::routes::badge(index, &row.routes, palette)
+    };
+    let line = || div().flex().flex_none().gap(px(COLUMN - 2.0 * control::SM));
     div()
         .flex()
         .flex_col()
         .flex_none()
         .w(px(COLUMN))
         .gap(px(LINE_GAP))
-        .child(
+        .children(readout.then(|| {
             div()
                 .flex_none()
                 .text_center()
                 .text_size(px(font_size::CAPTION))
                 .line_height(px(line_height::CAPTION))
                 .text_color(palette.text_muted)
-                .child(row.texts.gain.clone()),
-        )
+                .child(row.texts.gain.clone())
+        }))
         .child(
-            div()
-                .flex()
-                .flex_none()
-                .gap(px(COLUMN - 2.0 * control::SM))
+            line()
                 .child(reachable(
                     keep_focus(mute),
                     &row.focus.mute,
@@ -832,63 +850,92 @@ fn controls(
                     window,
                 )),
         )
-        .child(clip_button(index, row, keyboard, palette, window, cx))
+        .child(
+            line()
+                .child(listen)
+                .child(clip_button(index, row, keyboard, palette, window, cx)),
+        )
 }
 
-/// Strip `index`: its name over its meter, its fader and its controls,
-/// then its trim, its pan and its sends ([`super::rows::sends`]), under
-/// them or, in a `low` mixer, beside them. `menu` is its monitoring menu,
-/// when open.
-#[allow(clippy::too_many_arguments)]
+/// What of the panel strip `index` shows besides its row.
+#[allow(clippy::struct_excessive_bools)] // Each is a fact of the strip.
+struct Around {
+    /// The mixer is low.
+    low: bool,
+    /// There is room for the fader's readout: a low mixer gives it to the
+    /// line above the strips while that one says something.
+    readout: bool,
+    /// Its effects editor is open.
+    effects: bool,
+    /// The listening device already plays it.
+    blocked: bool,
+    /// The menu of its headphones, when open.
+    listening: Option<Div>,
+    /// The menu of its device, when open.
+    device: Option<Div>,
+    /// Its name.
+    label: super::label::LabelView,
+}
+
+/// Strip `index`: its name and its device over its meter, its fader and
+/// its keys, then its trim, its pan and its sends
+/// ([`super::rows::sends`]), under them or, in a low mixer, beside them.
 fn strip(
     index: usize,
     row: &StripRow,
-    low: bool,
-    open: bool,
-    menu: Option<&MenuView>,
-    label: super::label::LabelView,
+    around: Around,
     keyboard: bool,
     palette: &Palette,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<'_, MixerPanel>,
 ) -> Div {
+    let low = around.low;
     let swatch = row.color.unwrap_or(palette.shared.accent);
     let width = if low {
-        STRIP_WIDTH + spacing::XS + SIDE + NAME_ROOM
+        STRIP_WIDTH + spacing::XS + SIDE
     } else {
         STRIP_WIDTH
     };
-    let mut buttons = controls(index, row, keyboard, palette, window, cx);
-    let routes = super::routes::line(index, &row.routes, palette);
-    // The lines after the buttons, in the order Tab follows either way.
+    let keys = controls(
+        index,
+        row,
+        around.blocked,
+        around.listening,
+        around.readout,
+        keyboard,
+        palette,
+        window,
+        cx,
+    );
+    let menu = around.device;
+    let device = row
+        .device
+        .as_ref()
+        .map(|line| devices::device_button(index, row, line, menu, keyboard, palette, window, cx));
+    // The lines after the keys, in the order Tab follows either way.
     let after = [
         trim_row(index, row, keyboard, palette, window, cx),
         pan_row(index, row, keyboard, palette, window, cx),
     ];
     let sends = super::rows::sends::draw(index, row, keyboard, palette, window, cx);
-    let monitor = row
-        .monitor
-        .map(|mode| monitor::button(index, row, mode, menu, keyboard, palette, window, cx));
-    // Low, the monitoring and the routing line go on the name's: beside the
-    // buttons there is room for the trim, the pan and two sends. High, they
-    // go under the buttons, and the name has the line.
-    let (beside, under, on_top) = if low {
-        let side = div()
+    let name = super::label::name(
+        index,
+        row,
+        swatch,
+        around.label,
+        keyboard,
+        palette,
+        window,
+        cx,
+    );
+    let effects = effects_button(index, row, around.effects, keyboard, palette, window, cx);
+    let line = || {
+        div()
             .flex()
-            .flex_col()
             .flex_none()
-            .w(px(SIDE + NAME_ROOM))
-            .gap(px(LINE_GAP))
-            .children(after)
-            .children(sends);
-        (
-            Some(side),
-            None,
-            monitor.into_iter().chain([routes]).collect(),
-        )
-    } else {
-        buttons = buttons.child(routes).children(monitor);
-        (None, Some((after, sends)), Vec::new())
+            .items_center()
+            .gap(px(spacing::XS))
+            .h(px(line_height::CAPTION))
     };
     let strip = div()
         .flex()
@@ -902,35 +949,35 @@ fn strip(
         .rounded(px(radius::MD))
         .bg(palette.raised)
         .border_1()
-        .border_color(palette.border)
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(spacing::XS))
-                .child(super::label::name(
-                    index, row, swatch, label, keyboard, palette, window, cx,
-                ))
-                .child(effects_button(
-                    index, row, open, keyboard, palette, window, cx,
-                ))
-                .children(on_top),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_1()
-                .min_h(px(0.0))
-                .gap(px(spacing::XS))
-                .child(meter(&row.shown, palette))
-                .child(fader(index, row, keyboard, palette, window, cx))
-                .child(buttons)
-                .children(beside),
-        );
-    match under {
-        Some((lines, sends)) => strip.children(lines).children(sends),
-        None => strip,
+        .border_color(palette.border);
+    let body = div()
+        .flex()
+        .flex_1()
+        .min_h(px(0.0))
+        .gap(px(spacing::XS))
+        .child(meter(&row.shown, palette))
+        .child(fader(index, row, keyboard, palette, window, cx))
+        .child(keys);
+    if low {
+        let side = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(SIDE))
+            .gap(px(LINE_GAP))
+            .children(after)
+            .children(sends);
+        strip
+            .child(line().child(name).children(device).child(effects))
+            .child(body.child(side))
+    } else {
+        // A strip without a device keeps the line, so that strips line up.
+        strip
+            .child(line().child(name).child(effects))
+            .child(line().children(device))
+            .child(body)
+            .children(after)
+            .children(sends)
     }
 }
 
@@ -1036,21 +1083,19 @@ impl Render for MixerPanel {
             .iter()
             .enumerate()
             .map(|(index, row)| {
-                let edited = open == Some(row.node);
-                let menu = self.menu_view(row);
-                let label = self.label_view(row);
-                strip(
-                    index,
-                    row,
+                let menu = |kind, cx: &mut Context<'_, Self>| -> Option<Div> {
+                    self.strip_menu_view(row, kind, &palette, window, cx)
+                };
+                let around = Around {
                     low,
-                    edited,
-                    menu.as_ref(),
-                    label,
-                    keyboard,
-                    &palette,
-                    window,
-                    cx,
-                )
+                    readout: !low || error.is_none(),
+                    effects: open == Some(row.node),
+                    blocked: self.feeds_back(row.node),
+                    listening: menu(MenuKind::Listening, cx),
+                    device: menu(MenuKind::Device, cx),
+                    label: self.label_view(row),
+                };
+                strip(index, row, around, keyboard, &palette, window, cx)
             })
             .collect();
         let editor = self.floating_editor(keyboard, &palette, window, cx);
@@ -1105,7 +1150,7 @@ mod tests {
 
     #[test]
     fn strips_are_tall_only_where_every_line_has_room() {
-        assert!((TALL - 164.0).abs() < 1e-6, "{TALL}");
+        assert!((TALL - 146.0).abs() < 1e-6, "{TALL}");
         assert!(fits_tall(TALL, 0.0));
         assert!(!fits_tall(TALL - 1.0, 0.0));
         assert!(!fits_tall(TALL, 16.0));

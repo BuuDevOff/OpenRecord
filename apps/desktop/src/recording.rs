@@ -113,6 +113,7 @@ pub use conditions::{
 #[cfg(test)]
 pub(crate) use finish::tests::record as record_for_tests;
 pub use links::SceneLinks;
+pub use system::card_refusal;
 
 /// How often a stop at exit asks again while a start or stop is in flight.
 const BUSY_RETRY: Duration = Duration::from_millis(50);

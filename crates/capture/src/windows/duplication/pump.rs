@@ -87,6 +87,10 @@ pub(super) struct Timing {
     /// How long the output may be missing before the source counts as
     /// closed.
     pub missing_grace: Duration,
+    /// The shortest time from asking for one frame to asking for the next,
+    /// the copy of the first included. What changes meanwhile, the pointer
+    /// too, is in the next frame.
+    pub between_frames: Duration,
 }
 
 impl Timing {
@@ -95,6 +99,7 @@ impl Timing {
         first_retry: Duration::from_millis(10),
         max_retry: Duration::from_millis(250),
         missing_grace: Duration::from_secs(2),
+        between_frames: Duration::ZERO,
     };
 }
 
@@ -183,6 +188,25 @@ fn wait_or_stop(control: &Receiver<Control>, delay: Duration) -> bool {
     }
 }
 
+/// Longest sleep between two looks at the session's commands.
+const LOOK_EVERY: Duration = Duration::from_millis(10);
+
+/// Sleep until `until`; `true` when the session asked the loop to end. A
+/// wait on the channel may end 15 ms late, a frame of 60 a second: `sleep`
+/// does not.
+fn pause_or_stop(control: &Receiver<Control>, until: Instant) -> bool {
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return false;
+        }
+        std::thread::sleep(left.min(LOOK_EVERY));
+        if stop_requested(control) {
+            return true;
+        }
+    }
+}
+
 /// Wait for `Start`, then acquire and deliver frames until the session
 /// stops, the device is lost or the output goes away.
 pub(super) fn run(
@@ -202,9 +226,13 @@ pub(super) fn run(
         if stop_requested(control) {
             return Exit::Stopped;
         }
+        let asked = Instant::now();
         let initial_delay = match duplicator.acquire(timing.acquire_timeout) {
             Ok(Acquired::Frame(frame)) => {
                 shared.deliver(frame);
+                if pause_or_stop(control, asked + timing.between_frames) {
+                    return Exit::Stopped;
+                }
                 continue;
             }
             Ok(Acquired::NoNewFrame) => continue,
@@ -311,6 +339,8 @@ mod tests {
     #[derive(Debug)]
     enum Step {
         Frame(i64),
+        /// A frame whose copy takes this long.
+        Slow(i64, Duration),
         /// A frame of this width and height, every pixel [x, y, 0, 0xFF].
         Sized(u32, u32),
         Timeout,
@@ -330,6 +360,8 @@ mod tests {
         steps: VecDeque<Step>,
         stop: Sender<Control>,
         log: Vec<&'static str>,
+        /// When each acquisition was asked for.
+        asked: Vec<Instant>,
     }
 
     impl Scripted {
@@ -345,8 +377,13 @@ mod tests {
     impl Duplicator for Scripted {
         fn acquire(&mut self, _timeout: Duration) -> Result<Acquired, AcquireError> {
             self.log.push("acquire");
+            self.asked.push(Instant::now());
             match self.next() {
                 Some(Step::Frame(pts)) => Ok(Acquired::Frame(frame(pts))),
+                Some(Step::Slow(pts, copy)) => {
+                    std::thread::sleep(copy);
+                    Ok(Acquired::Frame(frame(pts)))
+                }
                 Some(Step::Sized(width, height)) => Ok(Acquired::Frame(sized(width, height))),
                 Some(Step::Timeout) | None => Ok(Acquired::NoNewFrame),
                 Some(Step::AccessLost) => Err(AcquireError::AccessLost),
@@ -412,6 +449,7 @@ mod tests {
         first_retry: Duration::from_millis(1),
         max_retry: Duration::from_millis(4),
         missing_grace: Duration::ZERO,
+        between_frames: Duration::ZERO,
     };
 
     struct Outcome {
@@ -419,6 +457,7 @@ mod tests {
         pts: Vec<i64>,
         events: Vec<CaptureEvent>,
         log: Vec<&'static str>,
+        asked: Vec<Instant>,
         shared: Shared,
         frames: Vec<VideoFrame>,
     }
@@ -458,6 +497,7 @@ mod tests {
             steps: steps.into(),
             stop: control_tx.clone(),
             log: Vec::new(),
+            asked: Vec::new(),
         };
         let exit = run(&mut duplicator, &control_rx, &shared, timing);
         let frames: Vec<VideoFrame> = frame_rx
@@ -474,6 +514,7 @@ mod tests {
             frames,
             events: event_rx.try_iter().collect(),
             log: duplicator.log,
+            asked: duplicator.asked,
             shared,
         }
     }
@@ -488,6 +529,61 @@ mod tests {
         assert_eq!(outcome.pts, vec![1, 2]);
         assert!(outcome.events.is_empty(), "{:?}", outcome.events);
         assert_eq!(outcome.log, vec!["acquire"; 4]);
+    }
+
+    #[test]
+    fn a_frame_is_followed_by_a_pause_and_nothing_else_is() {
+        let timing = Timing {
+            between_frames: Duration::from_millis(25),
+            ..FAST
+        };
+        let outcome = play(
+            vec![
+                Step::Frame(1),
+                Step::Frame(2),
+                Step::Timeout,
+                Step::Timeout,
+                // The last change before a still screen.
+                Step::Frame(3),
+                Step::Timeout,
+            ],
+            &timing,
+        );
+        assert_eq!(outcome.pts, vec![1, 2, 3]);
+        let waits: Vec<Duration> = outcome.asked.windows(2).map(|w| w[1] - w[0]).collect();
+        for (wait, paused) in waits.iter().zip([true, true, false, false, true]) {
+            assert!(!paused || *wait >= timing.between_frames, "{waits:?}");
+        }
+    }
+
+    #[test]
+    fn a_slow_copy_is_not_followed_by_a_pause() {
+        let timing = Timing {
+            between_frames: Duration::from_millis(400),
+            ..FAST
+        };
+        let copy = Duration::from_millis(450);
+        let begun = Instant::now();
+        let outcome = play(
+            vec![Step::Slow(1, copy), Step::Slow(2, copy), Step::Timeout],
+            &timing,
+        );
+        assert_eq!(outcome.pts, vec![1, 2]);
+        // Two copies are 0.9 s; with a pause after each, 1.7 s.
+        assert!(begun.elapsed() < Duration::from_millis(1_500));
+    }
+
+    #[test]
+    fn a_stop_does_not_wait_for_the_pause_after_a_frame() {
+        let timing = Timing {
+            between_frames: Duration::from_secs(60),
+            ..FAST
+        };
+        // The script runs out on the frame, which asks to stop.
+        let begun = Instant::now();
+        let outcome = play(vec![Step::Frame(1)], &timing);
+        assert_eq!((outcome.exit, outcome.pts), (Exit::Stopped, vec![1]));
+        assert!(begun.elapsed() < Duration::from_secs(5));
     }
 
     #[test]
@@ -640,6 +736,7 @@ mod tests {
             steps: VecDeque::new(),
             stop: control_tx.clone(),
             log: Vec::new(),
+            asked: Vec::new(),
         };
         control_tx.send(Control::Stop).unwrap();
         assert_eq!(

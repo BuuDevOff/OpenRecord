@@ -20,7 +20,9 @@ which ran on 2026-12-28.
 - [ ] HEVC, with its bitrate lowered halfway:
   `$env:OPENRECORD_TEST_CARD='intel'; cargo test -p openrecord-desktop -- --ignored --nocapture a_graphics_card_encodes_hevc`
 - [ ] One recording in the app, on a computer without an NVIDIA card, with
-  Settings > Output naming Intel's encoder. The file plays.
+  Settings > Output naming Intel's encoder. The file plays. If it names Microsoft's
+  encoder instead, the page says why: note it, eighteen reports of 0.9.0-alpha.4
+  were in that case (ADR-0436).
 
 ## An NVIDIA GeForce RTX 40 or later
 
@@ -32,4 +34,6 @@ These cards encode AV1 (ADR-0360).
   played back. Recorded once (2026-12-29, a performance report of
   0.9.0-alpha.4): 295 s at 1080p60 on an RTX 4090, 18,189 pictures, none skipped
   by the encoder. Left: someone plays such a file.
+- [ ] The same with nothing chosen: the default is AV1 there (ADR-0435). With the
+  clips on, the recording is in H.264.
 - [ ] One stream in AV1 to a server that takes it.

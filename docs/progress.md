@@ -54,6 +54,39 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-29 — Sound against picture, and why Intel's encoder is passed over (ADR-0436, ADR-0437)
+
+- **Asked by the owner:** the offset between sound and picture measured and in the
+  statistics, for 0.9.0-alpha.5; and Quick Sync used on Intel graphics.
+- **Found:** eighteen reports of 0.9.0-alpha.4 from Intel graphics (HD 630, UHD)
+  all encoded on the processor. Quick Sync is tried first, so it was passed over.
+  Nothing in the reports says where.
+- **Done:** a report says where the card's encoder stopped, in nine fixed words. The
+  low latency mode, which Windows lists as optional, no longer rules an encoder out.
+  `metrics.audio_sync` holds how far the computer's sound is from each new picture.
+- **Tests on Windows:** `openrecord-application`, `openrecord-audio`,
+  `openrecord-telemetry`, `openrecord-updates`, the Media Foundation tests of
+  `openrecord-encoding` and `openrecord-desktop`; an AMD chip encoded the program
+  with the new settings.
+- **Not checked:** Quick Sync itself, as no Intel graphics was at hand, so this is
+  not known to fix it. No real recording has given an `audio_sync` figure yet: it
+  was tested with simulated devices and clocks.
+
+### 2026-12-29 — AV1 by default where the card encodes it (ADR-0435)
+
+- **Asked by the owner:** AV1 by default for recordings on GeForce RTX 40 and
+  later. Thirty reports were read first. The card looks four times busier on the
+  RTX 5070 (32.4 %) than on the RTX 4080 (8.2 %) because the 5070 recorded 1440p at
+  120 fps and the 4080 1080p at 60: 3.6 times the pixels.
+- **Done:** a recording nobody chose a codec for is in AV1 when the card encodes
+  it and neither a stream nor the clips run. Its pictures a second, bit rate and
+  encode time are read while it runs, and are in its report.
+- **Tests on Windows:** `openrecord-desktop`, 542 passed and 18 ignored; all of
+  `openrecord-ui`, `openrecord-storage` and `openrecord-application`; the upgrade of
+  preferences from version 36.
+- **Not checked:** the choice on a real RTX 40 or 50, and that an AV1 file made
+  there plays. The gain rests on one session in each codec on one RTX 4090.
+
 ### 2026-12-29 — Windows signing goes through SignPath (ADR-0434)
 
 - **Done:** the release workflow sends the Windows files to SignPath in two
@@ -140,6 +173,28 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
   the report does not say why; one session counted 11,593 blocks of sound
   missing from an input; the report keeps the rate a recording began with when
   a stream joins it, and told a bit rate that its own total contradicts.
+
+### 2026-12-29 — Less processor, memory and graphics memory (ADR-0429 to 0432)
+
+- **How:** ten studies of the code gave 51 findings, some of them twice. They
+  were applied in four lots; the ones left out, and why, are below.
+- **Done:** a still scene is composed once a second; fades, filters, previews and
+  NVENC give graphics memory back; silent AAC tracks and covered panels rest; a
+  mono microphone is treated once; a short clip copies only its own seconds; packet
+  memory follows its use; MKV and RTMPS make fewer system calls; scene videos are
+  decoded on the card; images are shared between views.
+- **Measured, in test programs, not in the app, on the RTX 3090 Ti computer with
+  other work running:** one 1080p60 H.264 file in one view took 52 % of a core
+  decoded on the card, 105 % on the processor; in four views 218 % against 514 %.
+  Ten AAC encoders held about 5.5 MB unfed, 97 MB once fed (unoptimised build). One
+  MKV test file took 205 writes instead of 725, with the same bytes.
+- **Not measured:** everything else, and the app as a whole against OBS Studio.
+  Intel and AMD cards, and NVENC with its smaller packet memory, were not tried.
+- **To watch:** one Instant Delay test timed out once on a busy computer, then
+  passed several hundred times; no cause was found.
+- **Left out:** composing while paused, and one network connection or one video
+  decode for all views, need a design decision; pacing of the capture before
+  Windows 11 24H2 needs such a computer; webcam filters on the card change pixels.
 
 ### 2026-12-29 — First AV1 recording on an RTX 40, told by a report
 

@@ -614,14 +614,15 @@ impl SettingsView {
         }
         if let Ok(Some(document)) = &document {
             let locked = outputs_run_now(cx);
+            // What streams carry, then what each channel does instead.
+            let streams = self.stream_panel(document, locked, palette, cx);
+            let streams = self.channels(streams, document, locked, palette, cx);
             page = page
-                .child(self.monitor_panel(document, palette, cx))
                 .child(self.inputs_panel(document, palette, cx))
+                .child(self.monitor_panel(document, palette, cx))
                 .child(self.outputs_panel(document, palette, cx))
                 .child(self.tracks_panel(document, locked, palette, cx))
-                .child(self.stream_panel(document, locked, palette, cx))
-                .child(self.channels_panel(document, locked, palette, cx))
-                .child(self.devices_panel(palette, cx))
+                .child(streams)
                 .across(self.routing_panel(palette, cx));
             if locked {
                 page = page.wide(page_note(text(OUTPUTS_RUN, language), palette));

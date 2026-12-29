@@ -7,6 +7,9 @@
 //! The containers that hold it are the matrix's to say (ADR-0070), so the
 //! same choice kept while another container is picked changes nothing
 //! until one of them is picked again ([`RecordingCodec::in_container`]).
+//!
+//! Without a choice, the launcher takes AV1 where the card encodes it and
+//! nothing else uses the shared encoder (ADR-0435).
 
 use super::RecordingContainer;
 use crate::ports::encoding::VideoCodec;
@@ -14,8 +17,11 @@ use crate::ports::encoding::VideoCodec;
 /// The video codec of the recordings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum RecordingCodec {
-    /// The one of the encoder Record and Go Live share.
+    /// AV1 where the graphics card encodes it and the shared encoder does
+    /// not run already, the usual codec otherwise (ADR-0435).
     #[default]
+    Automatic,
+    /// The one of the encoder Record and Go Live share.
     Usual,
     /// AV1, on the graphics card, on an encoder of the recording's own
     /// (ADR-0360).
@@ -26,14 +32,14 @@ pub enum RecordingCodec {
 
 impl RecordingCodec {
     /// Every choice, the default first.
-    pub const ALL: [Self; 3] = [Self::Usual, Self::Av1, Self::Vp9];
+    pub const ALL: [Self; 4] = [Self::Automatic, Self::Usual, Self::Av1, Self::Vp9];
 
-    /// The codec asked for; `None` for the shared encoder's, whatever it
-    /// is.
+    /// The codec asked for by name; `None` for the shared encoder's,
+    /// whatever it is, and for the automatic choice.
     #[must_use]
     pub const fn video_codec(self) -> Option<VideoCodec> {
         match self {
-            Self::Usual => None,
+            Self::Automatic | Self::Usual => None,
             Self::Av1 => Some(VideoCodec::Av1),
             Self::Vp9 => Some(VideoCodec::Vp9),
         }
@@ -57,7 +63,7 @@ mod tests {
 
     #[test]
     fn vp9_is_recorded_in_matroska_and_webm_only() {
-        assert_eq!(RecordingCodec::default(), RecordingCodec::Usual);
+        assert_eq!(RecordingCodec::default(), RecordingCodec::Automatic);
         for container in RecordingContainer::ALL {
             let takes = matches!(
                 container,
@@ -69,10 +75,9 @@ mod tests {
                 RecordingCodec::Usual
             };
             assert_eq!(RecordingCodec::Vp9.in_container(container), recorded);
-            assert_eq!(
-                RecordingCodec::Usual.in_container(container),
-                RecordingCodec::Usual
-            );
+            for any in [RecordingCodec::Automatic, RecordingCodec::Usual] {
+                assert_eq!(any.in_container(container), any);
+            }
         }
     }
 

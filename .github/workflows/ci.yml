@@ -84,6 +84,20 @@ jobs:
         env:
           CARGO_BUILD_WARNINGS: deny
 
+      # The programs people get are built without debug assertions, and the
+      # step above looks at them with. Code under `cfg(debug_assertions)`
+      # that the rest calls passes there and does not compile in a release.
+      # The dependencies keep theirs, so that they are not built again.
+      - name: cargo clippy, as in a release
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: >-
+          cargo clippy --workspace --lib --bins --examples --locked --keep-going
+          --config 'profile.dev.debug-assertions=false'
+          --config 'profile.dev.package."*".debug-assertions=true'
+        env:
+          CARGO_BUILD_WARNINGS: deny
+
       # Layer rules of ADR-0002 / ADR-0004. Dependency metadata does not
       # depend on the host OS, so one runner is enough.
       - name: Architecture boundaries

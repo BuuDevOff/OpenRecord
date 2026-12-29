@@ -22,6 +22,7 @@ pub use reader::{
     AudioEngineReading, LiveEncodeLatency, LiveVideoDrops, MediaMeterReader, StreamReading,
 };
 
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -117,6 +118,8 @@ pub struct MediaMetrics {
     render_latency: Histogram,
     capture_to_output: Histogram,
     capture_to_preview: Histogram,
+    audio_sync: Histogram,
+    sound_lag: SoundLag,
     frames_encoded: Counter,
     frames_over_budget: Counter,
     frames_lost_capture: Counter,
@@ -232,6 +235,9 @@ pub struct RunCounts {
     pub capture_to_output: LatencyCounts,
     /// From a frame's capture to the first preview picture with it.
     pub capture_to_preview: LatencyCounts,
+    /// Between the computer's sound and the picture it goes with, before
+    /// the encoders.
+    pub audio_sync: LatencyCounts,
     /// The pipelines', stopped and running.
     pub pipelines: RunningNow,
     /// Blocks of sound a source had too little data for.
@@ -326,6 +332,7 @@ impl MediaMetrics {
     /// so a source taken out of the plan makes that reading a new
     /// baseline instead of a spike.
     pub fn observe_audio_engine(&self, metrics: &AudioEngineMetrics) {
+        self.sound_lag.set(farthest_lag(metrics));
         let sum = |field: fn(&SourceMetrics) -> u64| {
             metrics
                 .sources
@@ -347,6 +354,11 @@ impl MediaMetrics {
             .add(baseline.late_blocks.delta(metrics.mixer.late_blocks));
         self.audio_tap_overflow_blocks
             .add(baseline.tap_overflow_blocks.delta(tap_overflows));
+    }
+
+    /// No audio engine runs: the picture has no sound to be compared with.
+    pub fn no_audio_engine(&self) {
+        self.sound_lag.set(None);
     }
 
     /// Read the stream destinations' counters at `at` (time since any
@@ -392,6 +404,7 @@ impl MediaMetrics {
             compose: self.render_latency.counts_with(&none),
             capture_to_output: self.capture_to_output.counts_with(&none),
             capture_to_preview: self.capture_to_preview.counts_with(&none),
+            audio_sync: self.audio_sync.counts_with(&none),
             pipelines,
             audio_gap_blocks: self.audio_underrun_blocks.get(),
             audio_overrun_frames: self.audio_overrun_frames.get(),
@@ -455,6 +468,41 @@ impl MediaMetricsSnapshot {
     }
 }
 
+/// How far the computer's sound lags its timeline, in nanoseconds: the
+/// source farthest from it when several play.
+fn farthest_lag(metrics: &AudioEngineMetrics) -> Option<i64> {
+    let lags = metrics.sources.iter();
+    let farthest = lags
+        .filter_map(|source| source.sync.desktop_lag_us)
+        .max_by(|a, b| a.abs().total_cmp(&b.abs()))?;
+    #[allow(clippy::cast_possible_truncation)] // it saturates
+    let nanos = (farthest * 1e3) as i64;
+    Some(nanos)
+}
+
+/// The sound's last known lag, in nanoseconds, read for each picture.
+#[derive(Debug)]
+struct SoundLag(AtomicI64);
+
+impl SoundLag {
+    const UNKNOWN: i64 = i64::MIN;
+
+    fn set(&self, nanos: Option<i64>) {
+        let nanos = nanos.unwrap_or(Self::UNKNOWN);
+        self.0.store(nanos, Ordering::Relaxed);
+    }
+
+    fn get(&self) -> Option<i64> {
+        Some(self.0.load(Ordering::Relaxed)).filter(|nanos| *nanos != Self::UNKNOWN)
+    }
+}
+
+impl Default for SoundLag {
+    fn default() -> Self {
+        Self(AtomicI64::new(Self::UNKNOWN))
+    }
+}
+
 fn figures(summary: &LatencySummary) -> LatencyFigures {
     LatencyFigures {
         count: summary.count,
@@ -478,6 +526,16 @@ impl RenderMetrics for MediaMetrics {
 
     fn capture_presented(&self, since_capture: Duration) {
         self.capture_to_preview.record(since_capture);
+    }
+
+    /// Both are late on the program's timeline, the picture up to its slot
+    /// and the sound by what its clock is corrected of: what a viewer hears
+    /// is one against the other.
+    fn picture_placed(&self, late: i64) {
+        if let Some(sound) = self.sound_lag.get() {
+            let apart = late.saturating_sub(sound).unsigned_abs();
+            self.audio_sync.record(Duration::from_nanos(apart));
+        }
     }
 }
 
@@ -680,6 +738,42 @@ mod tests {
         // The same reading again adds nothing.
         metrics.observe_audio_engine(&engine(vec![source(1, 4, 10), source(2, 1, 6)], 3, 2));
         assert_eq!(metrics.snapshot(), snapshot);
+    }
+
+    /// The sound is apart from the picture by what one lags more than the
+    /// other; without the computer's sound there is nothing to say.
+    #[test]
+    fn the_sound_is_measured_against_the_picture_it_goes_with() {
+        let metrics = MediaMetrics::new();
+        let counted = || {
+            let told = metrics.audio_sync.summary();
+            (told.count, told.max)
+        };
+        let heard = |lag_us: Option<f64>| {
+            let mut sources = vec![source(1, 0, 0), source(2, 0, 0)];
+            // A microphone.
+            sources[0].sync.phase_error_us = 90_000.0;
+            sources[1].sync.desktop_lag_us = lag_us;
+            metrics.observe_audio_engine(&engine(sources, 0, 0));
+        };
+        metrics.picture_placed(16_000_000);
+        heard(None);
+        metrics.picture_placed(16_000_000);
+        assert_eq!(counted().0, 0, "not measured, not zero");
+        let counts = metrics.counts_with(&RunningNow::default());
+        assert_eq!(counts.audio_sync.spread(), None);
+
+        heard(Some(-2_000.0));
+        metrics.picture_placed(16_000_000);
+        assert_eq!(counted(), (1, Some(ms(18))));
+        // The sound later than the picture is apart from it as much.
+        heard(Some(30_000.0));
+        metrics.picture_placed(10_000_000);
+        assert_eq!(counted(), (2, Some(ms(20))));
+
+        metrics.no_audio_engine();
+        metrics.picture_placed(16_000_000);
+        assert_eq!(counted().0, 2);
     }
 
     #[test]

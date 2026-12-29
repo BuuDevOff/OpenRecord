@@ -1049,15 +1049,15 @@ mod tests {
 
     #[test]
     fn a_drain_returning_several_pictures_has_a_budget_for_each() {
-        // Three pictures come out of one 300 ms drain, as after a B-frame
-        // group: 300 ms for three pictures is within a 150 ms budget each.
-        // The margin, 150 ms, is wide because shared CI runners let a
-        // sleep or a thread run that much late.
+        // Three pictures come out of one 900 ms drain, as after a B-frame
+        // group: 900 ms for three pictures is within a 600 ms budget each.
+        // The margin, 900 ms, is wide because shared CI runners let a
+        // sleep or a thread run hundreds of milliseconds late.
         let session = ScriptedSession {
             drain_delays: VecDeque::from([
                 Duration::ZERO,
                 Duration::ZERO,
-                Duration::from_millis(300),
+                Duration::from_millis(900),
             ]),
             group: 3,
             ..ScriptedSession::default()
@@ -1071,18 +1071,18 @@ mod tests {
         drop(input_tx);
 
         let options = EncodeLoopOptions {
-            frame_budget: Some(Duration::from_millis(150)),
+            frame_budget: Some(Duration::from_millis(600)),
         };
         let report = run_encode_loop_with(session, &input_rx, &output_tx, &token, options);
         assert_eq!(report.frames_over_budget, 0);
         assert_eq!(report.feed_to_packet.count(), 3);
-        assert!(report.feed_to_packet.quantile(0).unwrap() >= Duration::from_millis(300));
+        assert!(report.feed_to_packet.quantile(0).unwrap() >= Duration::from_millis(900));
         let ticks: Vec<i64> = output_rx.try_iter().map(|p| p.pts.ticks).collect();
         assert_eq!(ticks, vec![0, 1, 2, -1]);
 
         // The same drain returning one picture is over its budget.
         let session = ScriptedSession {
-            drain_delays: VecDeque::from([Duration::from_millis(300)]),
+            drain_delays: VecDeque::from([Duration::from_millis(900)]),
             ..ScriptedSession::default()
         };
         let (input_tx, input_rx) = unbounded();

@@ -55,12 +55,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Codec, bitrate, quality, H.264, HEVC, AV1, graphics card",
     ),
     (
-        Key::SearchWordsDevices,
-        "Microphone, input, buffer, latency",
-    ),
-    (
         Key::SearchWordsSources,
-        "Microphone, application, game, add, delay, sync",
+        "Microphone, input, application, game, add, delay, sync, buffer, latency",
     ),
     (
         Key::SearchWordsSystem,

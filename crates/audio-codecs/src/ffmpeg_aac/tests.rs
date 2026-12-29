@@ -199,6 +199,27 @@ impl Script {
         let program = folder.join("ffmpeg");
         std::fs::write(&program, format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // A test on another thread that started a program while this one
+        // was being written holds it open until that program runs, and
+        // Linux refuses to start a file open for writing. Once it has
+        // started, nothing can hold it any more.
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let started = Command::new(&program)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .status();
+            match started {
+                Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                    assert!(Instant::now() < deadline, "the program stays busy");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                other => {
+                    other.unwrap();
+                    break;
+                }
+            }
+        }
         Self(folder)
     }
 

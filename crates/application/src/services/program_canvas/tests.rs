@@ -1155,6 +1155,7 @@ fn without_a_working_filterer_the_layers_keep_their_blend_modes_unfiltered() {
 struct Timings {
     frame_times: Mutex<Vec<Duration>>,
     to_output: Mutex<Vec<Duration>>,
+    placed: Mutex<Vec<i64>>,
 }
 
 impl RenderMetrics for Timings {
@@ -1168,6 +1169,10 @@ impl RenderMetrics for Timings {
 
     fn capture_presented(&self, _since_capture: Duration) {
         unreachable!("the canvas presents nothing");
+    }
+
+    fn picture_placed(&self, late: i64) {
+        self.placed.lock().unwrap().push(late);
     }
 }
 
@@ -1256,6 +1261,12 @@ fn each_captured_frame_counts_once_from_its_capture_to_the_output() {
         *timings.to_output.lock().unwrap(),
         [Duration::from_millis(30), Duration::from_millis(15)]
     );
+    // Each is told once too, with the time its picture has in the program.
+    let placed = timings.placed.lock().unwrap().clone();
+    assert_eq!(placed.len(), 2, "{placed:?}");
+    // Its slot began at the clock's 40 ms, or just before.
+    assert!(placed[0] <= 30_000_000 && placed[1] <= 15_000_000);
+    assert!(placed[0] > 0, "{placed:?}");
     // One frame time for each frame delivered, none for the first frame
     // held for the display.
     let delivered = opened.session.metrics().frames_delivered;

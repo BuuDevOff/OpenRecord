@@ -19,7 +19,7 @@ pub const ROW_HEADER: f32 = 168.0;
 /// Height of the row of track names.
 pub const COLUMN_HEADER: f32 = 44.0;
 /// Width of a crosspoint.
-pub const CELL_WIDTH: f32 = 60.0;
+pub const CELL_WIDTH: f32 = 88.0;
 /// Height of a crosspoint.
 pub const CELL_HEIGHT: f32 = 32.0;
 /// Tallest the grid's body grows before it scrolls: ten rows.

@@ -41,6 +41,7 @@ use openrecord_application::ports::encoding::{
     RateControlModeKind, VideoCodec, VideoEncoder, VideoEncoderConfig,
 };
 use openrecord_application::services::encoder_settings::check_video_settings;
+use openrecord_application::services::encoder_settings::encoder_choice::CardRefusal;
 use openrecord_media_core::bitstream::{
     avc_decoder_configuration, h264_nal, h264_nal_type, hevc_decoder_configuration, hevc_nal,
     hevc_nal_type, split_annex_b,
@@ -75,6 +76,7 @@ use super::color::color_attributes;
 use super::com::{apartment_error, backend_error, ensure_mta, MfRuntime};
 use super::enumerate::{subtype, Listed};
 use super::mapping::{plan, CodecProperty, CodecValue, EncodePlan};
+use super::step;
 use super::textures::{DeviceManager, TextureDevice, TexturesInFlight};
 use super::timeline::{Timeline, HNS_PER_SECOND};
 
@@ -349,6 +351,7 @@ impl MfVideoEncoder {
         runtime: MfRuntime,
     ) -> Result<Self, EncoderError> {
         let Listed { entry, activate } = listed;
+        step::at(CardRefusal::Activate);
         // SAFETY: creates the MFT the activation object describes.
         let transform: IMFTransform = unsafe { activate.ActivateObject() }
             .map_err(|e| backend_error(backend, "activate the encoder MFT", &e))?;
@@ -400,12 +403,15 @@ impl MfVideoEncoder {
             None
         };
         // Before the media types, as Direct3D 11 aware MFTs ask.
+        step::at(CardRefusal::Device);
         let textures = TextureInput::given(textures, &transform)
             .map_err(error("give the MFT the Direct3D 11 device"))?;
+        step::at(CardRefusal::Settings);
         let codec_api: ICodecAPI = transform
             .cast()
             .map_err(error("read the MFT's ICodecAPI"))?;
         apply(backend, &codec_api, &plan)?;
+        step::at(CardRefusal::Types);
         let output = video_type(&output_subtype, &config).map_err(error("describe the output"))?;
         let input =
             video_type(&MFVideoFormat_NV12, &config).map_err(error("describe the NV12 input"))?;
@@ -1010,7 +1016,11 @@ pub(super) fn worker_threads(transform: &IMFTransform, threads: NonZeroU8) -> bo
 
 /// Set every setting of `plan`; a required one the MFT does not support
 /// fails with its name.
-fn apply(backend: &str, codec_api: &ICodecAPI, plan: &EncodePlan) -> Result<(), EncoderError> {
+pub(super) fn apply(
+    backend: &str,
+    codec_api: &ICodecAPI,
+    plan: &EncodePlan,
+) -> Result<(), EncoderError> {
     for setting in &plan.settings {
         let guid = property_guid(setting.property);
         let name = property_name(setting.property);

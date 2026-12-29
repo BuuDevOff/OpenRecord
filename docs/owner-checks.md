@@ -93,6 +93,14 @@ Sound:
 - [ ] Settings > Audio > Sources: add an application that plays sound and
   record it alone. Desktop Audio also holds it, so mute that one.
   (ADR-0323)
+- [ ] In the mixer, press the headphones of your microphone, hear yourself, and
+  press again: it stops. Then hear two sources and press **Stop listening**.
+- [ ] Unplug a headset you listen on: its strip says so, and offers the others.
+- [ ] Record a track that stays silent for a minute, then speak: the first word is
+  whole and in time.
+- [ ] Record a scene where nothing moves, then move a source and change a filter:
+  each change shows at once in the file.
+- [ ] Record a scene with a video file: it plays, loops and seeks as before.
 - [ ] Listen to each effect on your voice, and check that a clap lines up
   with the picture; if not, set the source's delay. (ADR-0155)
 - [ ] Unplug the headset or the microphone while recording, then plug it

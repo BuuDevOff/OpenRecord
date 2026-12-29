@@ -11,8 +11,9 @@ use openrecord_application::ports::audio_device_settings::{
     NoAudioDeviceSettings, PlaybackDevices,
 };
 use openrecord_application::services::audio_routing::AudioRoutingService;
-use openrecord_domain::audio_routing::MonitorMode;
+use openrecord_domain::audio_routing::{MonitorMode, Monitoring};
 
+use super::super::audio_choices::devices_after;
 use super::super::SettingsCategory;
 use super::*;
 use crate::services::{AudioServices, UiServices};

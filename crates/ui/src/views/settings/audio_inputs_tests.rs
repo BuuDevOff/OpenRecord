@@ -8,10 +8,11 @@ use std::sync::{Arc, Mutex};
 use gpui::{px, size, Entity, TestAppContext, VisualTestContext, WeakEntity, Window};
 use openrecord_application::in_memory::{InMemoryAudioRoutingRepository, UnavailablePresetCodec};
 use openrecord_application::ports::audio::AudioDeviceError;
-use openrecord_application::ports::audio_inputs::AudioInputOffers;
+use openrecord_application::ports::audio_inputs::{AudioInputOffers, InputOffer};
 use openrecord_application::ports::plugin_sounds::PluginSoundState;
+use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_domain::audio_routing::{
-    default_document, NetworkSource, NetworkSourceError, NodeRef,
+    default_document, DeviceRef, NetworkSource, NetworkSourceError, NodeRef,
 };
 use openrecord_domain::plugin::PluginId;
 

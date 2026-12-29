@@ -97,7 +97,7 @@ impl Masks {
         let spawned = std::thread::Builder::new()
             .name("openrecord-canvas-mask".into())
             .spawn(move || {
-                let _ = done.send(images.load(&path));
+                let _ = done.send(images.load_shown(&path));
             });
         match spawned {
             Ok(_) => Entry::Loading(result),

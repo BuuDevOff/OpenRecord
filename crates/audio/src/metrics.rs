@@ -83,6 +83,8 @@ pub struct SyncGauges {
     pub correction_ppm: AtomicU64,
     /// Phase error of the last steered block, in nanoseconds.
     pub phase_error_ns: AtomicI64,
+    /// Whether that block was one of the computer's own sound.
+    pub desktop_steered: AtomicBool,
     /// Whether [`Self::fit_residual_ns`] holds a value.
     pub residual_known: AtomicBool,
     /// RMS distance of the averaged timestamps from the fit, in ns.
@@ -99,12 +101,14 @@ impl SyncGauges {
     /// Snapshot for [`SourceMetrics`](openrecord_application::ports::audio_engine::SourceMetrics).
     pub fn snapshot(&self) -> SourceSyncMetrics {
         let known = |flag: &AtomicBool| flag.load(Ordering::Relaxed);
+        #[allow(clippy::cast_precision_loss)]
+        let phase_error_us = self.phase_error_ns.load(Ordering::Relaxed) as f64 / 1e3;
         SourceSyncMetrics {
             corrected: known(&self.corrected),
             drift_ppm: known(&self.drift_known).then(|| read_f64(&self.drift_ppm)),
             correction_ppm: read_f64(&self.correction_ppm),
-            #[allow(clippy::cast_precision_loss)]
-            phase_error_us: self.phase_error_ns.load(Ordering::Relaxed) as f64 / 1e3,
+            phase_error_us,
+            desktop_lag_us: known(&self.desktop_steered).then_some(phase_error_us),
             fit_residual_us: known(&self.residual_known)
                 .then(|| read_f64(&self.fit_residual_ns) / 1e3),
             clamped_blocks: read(&self.clamped_blocks),

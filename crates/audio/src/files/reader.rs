@@ -18,12 +18,15 @@
 //! after its end header; turned off, the file ends at the next end the
 //! reader reaches.
 //!
-//! The thread sleeps a little when the ring is full or the file has
-//! ended, and leaves when asked to stop or when reading fails (the
-//! stream then reports that it ended).
+//! With a full ring the thread sleeps while a quarter of it plays, and
+//! after the end of a file until a restart, or the loop turned on, wakes
+//! it. It leaves when asked to stop or when reading fails (the stream then
+//! reports that it ended).
 
 use std::io::{Read, Seek, SeekFrom};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::OnceLock;
+use std::thread::Thread;
 use std::time::Duration;
 
 use rtrb::{Producer, RingBuffer};
@@ -36,8 +39,13 @@ use crate::files::wav::{decode, WavFormat};
 /// Frames read per chunk.
 pub const CHUNK_FRAMES: usize = 1024;
 
-/// How long the reader sleeps when it has nothing to do.
-const IDLE: Duration = Duration::from_millis(2);
+/// How long the reader sleeps when it waits for the pacer to drop what a
+/// restart left in the ring.
+const SOON: Duration = Duration::from_millis(2);
+
+/// Longest sleep after the end of a file. What starts it again wakes the
+/// reader; this is for a wake that would have been missed.
+const REST: Duration = Duration::from_millis(250);
 
 /// One run of samples in the ring.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -73,6 +81,8 @@ pub struct Shared {
     /// silences included; what is not in the rings before it is silence.
     /// Other readers leave it at the start of time.
     pub read_to: AtomicI64,
+    /// The reader's thread, once it runs.
+    reader: OnceLock<Thread>,
 }
 
 impl Default for Shared {
@@ -85,6 +95,7 @@ impl Default for Shared {
             loops: AtomicU64::new(0),
             restarts: AtomicU64::new(0),
             read_to: AtomicI64::new(i64::MIN),
+            reader: OnceLock::new(),
         }
     }
 }
@@ -94,6 +105,20 @@ impl Shared {
     pub fn restart(&self) {
         self.restarts.fetch_add(1, Ordering::Relaxed);
         self.epoch.fetch_add(1, Ordering::AcqRel);
+        self.wake_reader();
+    }
+
+    /// Whether the file starts over at its end, from now on.
+    pub fn set_looping(&self, looping: bool) {
+        self.looping.store(looping, Ordering::Release);
+        self.wake_reader();
+    }
+
+    /// Have the reader look at once at what it was asked.
+    fn wake_reader(&self) {
+        if let Some(reader) = self.reader.get() {
+            reader.unpark();
+        }
     }
 }
 
@@ -200,6 +225,10 @@ pub struct Reader<F> {
     position: u64,
     epoch: u64,
     ended: bool,
+    /// Frames read since the last restart.
+    fresh: usize,
+    /// Frames a quarter of the sample ring holds, and how long they play.
+    quarter: (usize, Duration),
 }
 
 impl<F> std::fmt::Debug for Reader<F> {
@@ -261,6 +290,8 @@ impl<F: Frames> Reader<F> {
     fn of(file: F, channels: u16, rate: u32) -> (Self, RingEnds) {
         let channels = usize::from(channels);
         let (samples, chunks, ends) = rings(channels, rate);
+        let quarter = ring_frames(rate) / 4;
+        let plays = Duration::from_secs(quarter as u64) / rate.max(1);
         let reader = Self {
             file,
             channels,
@@ -270,6 +301,8 @@ impl<F: Frames> Reader<F> {
             position: 0,
             epoch: 0,
             ended: false,
+            fresh: 0,
+            quarter: (quarter, plays),
         };
         (reader, ends)
     }
@@ -277,15 +310,31 @@ impl<F: Frames> Reader<F> {
     /// Read until asked to stop or reading fails. Run on the reader
     /// thread.
     pub fn run(mut self, shared: &Shared) {
+        // Before the first look at what is asked, so that no wake is lost.
+        let _ = shared.reader.set(std::thread::current());
         while !shared.stop.load(Ordering::Acquire) {
             match self.step(shared) {
                 Ok(true) => {}
-                Ok(false) => std::thread::park_timeout(IDLE),
+                Ok(false) => std::thread::park_timeout(self.pause()),
                 Err(()) => {
                     shared.failed.store(true, Ordering::Release);
                     break;
                 }
             }
+        }
+    }
+
+    /// How long to sleep with nothing to do.
+    fn pause(&self) -> Duration {
+        if self.ended {
+            REST
+        } else if self.fresh < 2 * self.quarter.0 {
+            // The ring is full of what was read before a restart: the pacer
+            // drops all of it at its next packet.
+            SOON
+        } else {
+            // Half of the ring at least is still to play after that.
+            self.quarter.1
         }
     }
 
@@ -297,6 +346,7 @@ impl<F: Frames> Reader<F> {
             self.epoch = wanted;
             self.seek_start()?;
             self.ended = false;
+            self.fresh = 0;
         }
         if self.ended {
             // Looping turned on after the end was read: go on from the
@@ -332,6 +382,7 @@ impl<F: Frames> Reader<F> {
             frames += got;
             self.position += got as u64;
         }
+        self.fresh = self.fresh.saturating_add(frames);
         if frames > 0 {
             let samples = frames * channels;
             // Room was checked above: this pushes everything.
@@ -359,5 +410,92 @@ impl<F: Frames> Reader<F> {
         self.file.rewind()?;
         self.position = 0;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    use super::*;
+
+    /// A file of `len` silent frames in mono.
+    struct Silence {
+        len: usize,
+        left: usize,
+    }
+
+    impl Frames for Silence {
+        fn read(&mut self, out: &mut [f32]) -> Result<usize, ()> {
+            let frames = self.left.min(out.len());
+            self.left -= frames;
+            Ok(frames)
+        }
+
+        fn rewind(&mut self) -> Result<(), ()> {
+            self.left = self.len;
+            Ok(())
+        }
+    }
+
+    fn silence(len: usize) -> (Reader<Silence>, RingEnds) {
+        Reader::of(Silence { len, left: len }, 1, 48_000)
+    }
+
+    #[test]
+    fn a_full_ring_is_filled_again_long_before_it_is_empty() {
+        let shared = Shared::default();
+        let (mut reader, mut rings) = silence(1 << 20);
+        while reader.step(&shared).unwrap() {}
+        let nap = reader.pause();
+        assert_eq!(nap, Duration::from_millis(125));
+
+        // After a restart the ring holds what no one will hear: the reader
+        // looks again soon, until it has read enough of the new start.
+        shared.restart();
+        while reader.step(&shared).unwrap() {}
+        assert_eq!(reader.pause(), SOON);
+        let old = rings.samples.slots();
+        rings.samples.read_chunk(old).unwrap().commit_all();
+        while rings.chunks.pop().is_ok() {}
+        while reader.step(&shared).unwrap() {}
+        assert_eq!(reader.pause(), nap);
+    }
+
+    #[test]
+    fn what_starts_an_ended_file_again_wakes_its_reader() {
+        let shared = Arc::new(Shared::default());
+        let (reader, mut rings) = silence(100);
+        let told = Arc::clone(&shared);
+        let thread = std::thread::spawn(move || reader.run(&told));
+        let mut next = || {
+            let asked = Instant::now();
+            loop {
+                if let Ok(chunk) = rings.chunks.pop() {
+                    return (chunk, asked.elapsed());
+                }
+                assert!(asked.elapsed() < Duration::from_secs(10), "it reads");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        assert_eq!(next().0.frames, 100);
+        assert!(next().0.end);
+        for _ in 0..3 {
+            // Well into its rest.
+            std::thread::sleep(Duration::from_millis(20));
+            shared.restart();
+            let (chunk, after) = next();
+            assert_eq!(chunk.frames, 100);
+            assert!(after < Duration::from_millis(150), "{after:?}");
+            assert!(next().0.end);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        shared.set_looping(true);
+        let (_, after) = next();
+        assert!(after < Duration::from_millis(150), "{after:?}");
+        shared.stop.store(true, Ordering::Release);
+        thread.thread().unpark();
+        thread.join().unwrap();
     }
 }

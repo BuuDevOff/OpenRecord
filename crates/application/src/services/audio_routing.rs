@@ -73,6 +73,7 @@ mod effect_presets;
 mod heard;
 mod inputs;
 mod kept_live;
+mod listening;
 mod monitoring;
 mod plan_guard;
 mod scene_files;
@@ -81,6 +82,7 @@ mod sync_offset;
 
 pub use changes::{Changed, RoutingWatch};
 pub use inputs::same_capture;
+pub use listening::{can_stop_listening, is_listened};
 pub use plan_guard::PlanGuard;
 
 /// Undo steps kept.

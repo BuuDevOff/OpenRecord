@@ -71,7 +71,7 @@ const PREFERENCES: &[Fixture] = fixtures!("preferences":
     "v21.json", "v22.json", "v23.json", "v24.json", "v25.json",
     "v26.json", "v27.json", "v28.json", "v29.json", "v30.json", "v31.json",
     "v32.json",
-    "v33.json", "v34.json", "v35.json",
+    "v33.json", "v34.json", "v35.json", "v36.json",
 );
 
 const AUDIO_ROUTING: &[Fixture] = fixtures!("audio-routing":
@@ -477,10 +477,10 @@ fn the_preferences_fields_since_version_20_read_into_the_model() {
         (processing.graphics_card, processing.software_threads),
         (None, None)
     );
-    // Before version 31, recordings in the usual codec.
+    // Before version 31, no codec for the recordings alone.
     let v30 = open("preferences/v30.json");
     assert!(v30.processing().unwrap().graphics_card.is_some());
-    assert_eq!(v30.recording_codec().unwrap(), RecordingCodec::Usual);
+    assert_eq!(v30.recording_codec().unwrap(), RecordingCodec::Automatic);
     // Before version 32, VP9 was the only other codec of recordings.
     let v31 = open("preferences/v31.json");
     assert_eq!(v31.recording_codec().unwrap(), RecordingCodec::Vp9);
@@ -497,6 +497,10 @@ fn the_preferences_fields_since_version_20_read_into_the_model() {
     // Version 36 adds performance mode, on as before it (ADR-0414).
     let v35 = open("preferences/v35.json");
     assert!(v35.delay_policy().unwrap().unwrap().performance);
+    // Before version 37, no choice stood for the usual codec: it is the
+    // automatic one now (ADR-0435).
+    let v36 = open("preferences/v36.json");
+    assert_eq!(v36.recording_codec().unwrap(), RecordingCodec::Automatic);
 
     let v34 = open("preferences/v34.json");
     let clips = v34.clip_preferences().unwrap();

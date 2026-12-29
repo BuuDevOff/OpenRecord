@@ -1,5 +1,6 @@
 //! The frames a recording on a pipeline of its own has lost so far
-//! (ADR-0349), read while it runs, as those of a program pipeline are.
+//! (ADR-0349) and what its encoder did (ADR-0435), read while it runs, as
+//! those of a program pipeline are.
 //!
 //! The capture session belongs to the recording, which stops it and lets
 //! it go. A [`RecordingMeter`] only looks: it never waits for a recording
@@ -10,14 +11,17 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError, Weak};
 use crate::ports::capture::{CaptureError, VideoCaptureMetricsSnapshot, VideoCaptureSession};
 use crate::ports::performance_reports::EncodedVideo;
 use crate::services::canvas_loop::{PacingMeter, PacingStats};
+use crate::services::encode_loop::{EncodeMeter, EncodeProgress};
 
 type Session = Option<Box<dyn VideoCaptureSession>>;
 
-/// The capture session of a recording, and what counts its canvas.
+/// The capture session of a recording, and what counts its canvas and its
+/// encoder.
 #[derive(Debug)]
 pub(super) struct MeteredCapture {
     session: Arc<Mutex<Session>>,
     pacing: Arc<PacingMeter>,
+    encode: Arc<EncodeMeter>,
     video: EncodedVideo,
 }
 
@@ -25,11 +29,13 @@ impl MeteredCapture {
     pub(super) fn new(
         session: Box<dyn VideoCaptureSession>,
         pacing: Arc<PacingMeter>,
+        encode: Arc<EncodeMeter>,
         video: EncodedVideo,
     ) -> Self {
         Self {
             session: Arc::new(Mutex::new(Some(session))),
             pacing,
+            encode,
             video,
         }
     }
@@ -42,6 +48,7 @@ impl MeteredCapture {
         RecordingMeter {
             session: Arc::downgrade(&self.session),
             pacing: Arc::clone(&self.pacing),
+            encode: Arc::clone(&self.encode),
             video: self.video.clone(),
         }
     }
@@ -65,11 +72,13 @@ impl Drop for MeteredCapture {
     }
 }
 
-/// Reads the frames a running recording has lost so far.
+/// Reads the frames a running recording has lost so far, and what its
+/// encoder did.
 #[derive(Debug, Clone)]
 pub struct RecordingMeter {
     session: Weak<Mutex<Session>>,
     pacing: Arc<PacingMeter>,
+    encode: Arc<EncodeMeter>,
     video: EncodedVideo,
 }
 
@@ -86,6 +95,19 @@ impl RecordingMeter {
         };
         let capture = session.as_ref()?.metrics();
         Some((capture, self.pacing.snapshot()))
+    }
+
+    /// Everything its encoder did so far; `None` once the recording stops,
+    /// whose report then holds it. Never waits for a stop.
+    #[must_use]
+    pub fn encoded(&self) -> Option<EncodeProgress> {
+        let session = self.session.upgrade()?;
+        let runs = match session.try_lock() {
+            Ok(session) => session.is_some(),
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner().is_some(),
+            Err(TryLockError::WouldBlock) => false,
+        };
+        runs.then(|| self.encode.progress())
     }
 
     /// What the recording encodes (ADR-0368).
@@ -148,6 +170,7 @@ mod tests {
         MeteredCapture::new(
             Box::new(Counting(descriptor, Arc::clone(alive))),
             Arc::new(PacingMeter::new()),
+            Arc::new(EncodeMeter::new()),
             EncodedVideo {
                 backend: BackendId::new("software.test"),
                 codec: VideoCodec::Av1,
@@ -172,17 +195,18 @@ mod tests {
         let meter = capture.meter();
         assert_eq!(meter.read().unwrap().0.frames_dropped, 7);
         assert_eq!(meter.video().codec, VideoCodec::Av1);
+        assert!(meter.encoded().is_some());
 
         // The recording is stopping: the reader does not wait for it.
         let stopping = capture.lock();
-        assert!(meter.read().is_none());
+        assert!(meter.read().is_none() && meter.encoded().is_none());
         drop(stopping);
 
         let (stopped, last) = capture.close();
         assert!(stopped.is_ok());
         assert_eq!(last.frames_dropped, 7);
         assert_eq!(Arc::strong_count(&alive), 1, "the session is gone");
-        assert!(meter.read().is_none());
+        assert!(meter.read().is_none() && meter.encoded().is_none());
         assert!(!meter.is_over());
         drop(capture);
         assert!(meter.is_over());

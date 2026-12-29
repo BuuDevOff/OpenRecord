@@ -335,12 +335,17 @@ supersede an earlier one; we never edit history.
 | [0424](0424-aac-on-linux-from-the-installed-ffmpeg.md) | AAC on Linux from the installed FFmpeg | Proposed |
 | [0425](0425-scenes-of-obs-and-streamlabs.md) | Scenes of OBS Studio and Streamlabs | Proposed |
 | [0426](0426-the-virtual-camera-is-listed-before-it-is-turned-on.md) | The virtual camera is listed before it is turned on | Proposed |
+| [0427](0427-listening-in-one-press-and-a-patchbay-that-shows-the-way.md) | Listening in one press, devices on the strips, and a patchbay that shows the way of a sound | Proposed |
 | [0428](0428-settings-and-clips-from-other-programs.md) | Settings and clips from other programs | Proposed |
 | [0429](0429-a-still-scene-is-composed-once.md) | The picture of a still scene is sent again, not composed again | Proposed |
 | [0430](0430-memory-of-stored-packets-follows-its-use.md) | The memory of stored packets follows its use | Proposed |
 | [0431](0431-silent-hidden-and-idle-work-rests.md) | Silent, hidden and idle work rests | Proposed |
+| [0432](0432-scene-videos-decoded-on-the-card.md) | The videos of a scene are decoded on the graphics card | Proposed |
 | [0433](0433-a-fragmented-recording-says-its-length.md) | A fragmented recording says its length | Proposed |
 | [0434](0434-windows-files-signed-through-signpath.md) | Windows files are signed through SignPath | Proposed |
+| [0435](0435-av1-where-it-costs-the-least.md) | Recordings are in AV1 where the card encodes it | Proposed |
+| [0436](0436-why-the-card-did-not-encode.md) | A report says why the graphics card did not encode | Proposed |
+| [0437](0437-the-sound-against-the-picture.md) | How far the sound is from the picture is measured | Proposed |
 
 ## Writing a new ADR
 

@@ -1482,7 +1482,11 @@ keys! {
     OutputWebmHelp = "settings.recording.output.webm_help",
     /// The title of the codec of recordings (ADR-0343).
     OutputCodecLabel = "settings.recording.output.codec_label",
-    /// The codec recordings have without a choice.
+    /// The codec is chosen for the user (ADR-0435).
+    OutputCodecAutomatic = "settings.recording.output.codec_automatic",
+    /// Under the codec, on a card that encodes AV1, without a choice.
+    OutputCodecAutomaticHelp = "settings.recording.output.codec_automatic_help",
+    /// The codec of the encoder Record and Go Live share.
     OutputCodecUsual = "settings.recording.output.codec_usual",
     /// Under the codec, when AV1 is chosen (ADR-0360).
     OutputCodecAv1Help = "settings.recording.output.codec_av1_help",
@@ -3077,14 +3081,10 @@ keys! {
     SimpleVia = "audio.simple.via",
     // Audio: the mixer's dock, strips, sends and colours.
     MixerTitle = "audio.mixer.title",
-    MixerDockRight = "audio.mixer.dock_right",
     MixerDockRightName = "audio.mixer.dock_right_name",
-    MixerDockBelow = "audio.mixer.dock_below",
     MixerDockBelowName = "audio.mixer.dock_below_name",
     MixerShowName = "audio.mixer.show_name",
     MixerHideName = "audio.mixer.hide_name",
-    MixerShow = "audio.mixer.show",
-    MixerHide = "audio.mixer.hide",
     MixerViewName = "audio.mixer.view_name",
     MixerTabStrips = "audio.mixer.tab_strips",
     MixerTabStripsName = "audio.mixer.tab_strips_name",
@@ -3115,19 +3115,71 @@ keys! {
     MonitorOff = "audio.monitor.off",
     MonitorOnly = "audio.monitor.only",
     MonitorAndOutput = "audio.monitor.and_output",
-    MonitorShortOff = "audio.monitor.short_off",
-    MonitorShortOnly = "audio.monitor.short_only",
-    MonitorShortBoth = "audio.monitor.short_both",
-    MonitorSpoken = "audio.monitor.spoken",
     MonitorNotChanged = "audio.monitor.not_changed",
     MonitorMenuName = "audio.monitor.menu_name",
-    RouteNoSend = "audio.route.no_send",
-    RouteOneSend = "audio.route.one_send",
-    RouteSends = "audio.route.sends",
-    RouteHeard = "audio.route.heard",
-    RouteNotHeard = "audio.route.not_heard",
-    RouteShown = "audio.route.shown",
-    RouteSpoken = "audio.route.spoken",
+    /// The switch of a source not listened to.
+    ListenTo = "audio.listen.to",
+    /// The switch of a source listened to.
+    ListenToStop = "audio.listen.to_stop",
+    /// The line that says who is heard, when nobody is.
+    ListenOff = "audio.listen.off",
+    /// Who is heard and where: `{names}` on `{device}`.
+    ListenWho = "audio.listen.who",
+    ListenWhere = "audio.listen.where",
+    ListenGoneShort = "audio.listen.gone_short",
+    /// What is listened to is muted on its strip.
+    ListenMuted = "audio.listen.muted",
+    /// The listening device is unplugged.
+    ListenGone = "audio.listen.gone",
+    /// More names than the line has room for.
+    ListenMore = "audio.listen.more",
+    /// Several devices play what is listened to.
+    ListenDevices = "audio.listen.devices",
+    ListenStop = "audio.listen.stop",
+    /// The same where there is little room.
+    ListenStopShort = "audio.listen.stop_short",
+    ListenStopName = "audio.listen.stop_name",
+    /// The menu of the listening devices.
+    ListenMenu = "audio.listen.menu",
+    /// The line that says who is heard, a button: `{state}`.
+    ListenMenuName = "audio.listen.menu_name",
+    /// What the menu says while nothing is listened to.
+    ListenHelp = "audio.listen.help",
+    ListenAll = "audio.listen.all_devices",
+    /// The title of the three ways to listen.
+    ListenChoices = "audio.listen.choices",
+    /// A bus or a track that is heard, for a screen reader.
+    ListenHeardName = "audio.listen.heard_name",
+    /// The device of a strip, a button: `{device}`.
+    StripDevice = "audio.strip.device",
+    /// The same, unplugged.
+    StripDeviceGone = "audio.strip.device_gone",
+    /// The same for a program that is closed.
+    StripAppGone = "audio.strip.app_gone",
+    StripDeviceMenu = "audio.strip.device_menu",
+    /// What a device menu says while it lists them.
+    StripDeviceReading = "audio.strip.device_reading",
+    /// What a source takes its sound from.
+    StripCaptures = "audio.strip.captures",
+    /// What an output or the listening plays on.
+    StripPlays = "audio.strip.plays",
+    /// An output that plays on nothing.
+    StripNoDevice = "audio.strip.no_device",
+    /// The default microphone, short.
+    StripDefaultMic = "audio.strip.default_mic",
+    /// The sound of the computer, short.
+    StripDefaultSound = "audio.strip.default_sound",
+    /// The default playback device, short.
+    StripDefaultOutput = "audio.strip.default_output",
+    StripRemoveSource = "audio.strip.remove_source",
+    StripRemoveOutput = "audio.strip.remove_output",
+    StripDeviceNotChanged = "audio.strip.device_not_changed",
+    MixerAddSource = "audio.mixer.add_source",
+    MixerAddSourceName = "audio.mixer.add_source_name",
+    MixerAddApplications = "audio.mixer.add_applications",
+    MixerAddDevices = "audio.mixer.add_devices",
+    MixerAddPlugins = "audio.mixer.add_plugins",
+    MixerAddMore = "audio.mixer.add_more",
     SendLevelName = "audio.send.level_name",
     SendTapName = "audio.send.tap_name",
     SendTapEffectsName = "audio.send.tap_effects_name",
@@ -3213,6 +3265,44 @@ keys! {
     PatchLinkActions = "audio.patchbay.link_actions",
     PatchActions = "audio.patchbay.actions",
     PatchFind = "audio.patchbay.find",
+    /// The patchbay's button that finds a box.
+    PatchFindTip = "audio.patchbay.find_tip",
+    /// The patchbay's button that adds a box.
+    PatchAddTip = "audio.patchbay.add_tip",
+    /// The patchbay's button that places the boxes in columns.
+    PatchTidyTip = "audio.patchbay.tidy_tip",
+    /// The patchbay's button that shows the whole graph.
+    PatchFitTip = "audio.patchbay.fit_tip",
+    PatchZoomIn = "audio.patchbay.zoom_in",
+    PatchZoomOut = "audio.patchbay.zoom_out",
+    /// The zoom shown, a button that goes back to 100%, for a screen reader.
+    PatchZoomReset = "audio.patchbay.zoom_reset",
+    /// What the patchbay says while nothing is pointed at.
+    PatchHelp = "audio.patchbay.help",
+    /// While a link is drawn from a box and no target is chosen.
+    PatchLinking = "audio.patchbay.linking",
+    /// What a click or Enter does.
+    PatchWillConnect = "audio.patchbay.will_connect",
+    /// What a click or Enter does.
+    PatchWillDisconnect = "audio.patchbay.will_disconnect",
+    /// A box without a link that carries sound.
+    PatchUnconnected = "audio.patchbay.unconnected",
+    /// What a box is: a source.
+    PatchKindSource = "audio.patchbay.kind.source",
+    /// What a box is: a mix of several sounds.
+    PatchKindMix = "audio.patchbay.kind.mix",
+    /// What a box is: what the user hears.
+    PatchKindListening = "audio.patchbay.kind.listening",
+    /// What a box is: a mix played on a device.
+    PatchKindOutput = "audio.patchbay.kind.output",
+    /// What a box is: a track.
+    PatchKindTrack = "audio.patchbay.kind.track",
+    /// What a box is: a processor.
+    PatchKindEffect = "audio.patchbay.kind.effect",
+    /// What a box is: a collapsed group.
+    PatchKindGroup = "audio.patchbay.kind.group",
+    /// The kind of a box whose sound is muted.
+    PatchKindMuted = "audio.patchbay.kind.muted",
     PatchAdd = "audio.patchbay.add",
     PatchGroupName = "audio.patchbay.group_name",
     PatchNodeName = "audio.patchbay.node_name",
@@ -3381,8 +3471,6 @@ keys! {
     SearchWordsClips = "settings.search.words.clips",
     /// Keywords of the Output page's Video encoder section.
     SearchWordsEncoder = "settings.search.words.encoder",
-    /// Keywords of the Audio page's Devices section.
-    SearchWordsDevices = "settings.search.words.devices",
     /// Words that find the audio sources.
     SearchWordsSources = "settings.search.words.sources",
     /// Keywords of the Advanced page's System section.
@@ -5706,43 +5794,25 @@ keys! {
     TextInputHideNamed = "common.text_input.hide_named",
 
     // Settings > Audio: the Devices panel (TASK.md 6.10b, ADR-0113).
-    /// The Devices panel's title.
-    AudioDevicesTitle = "settings.audio.devices.title",
-    /// Under the title.
-    AudioDevicesCaption = "settings.audio.devices.caption",
-    /// While the first report is read.
-    AudioDevicesReading = "settings.audio.devices.reading",
     /// Above the refusals of the feedback guard.
     AudioDevicesRefusedTitle = "settings.audio.devices.refused_title",
-    /// An input whose device is being opened.
-    AudioDevicesStateOpening = "settings.audio.devices.state.opening",
-    /// An input whose device is there.
-    AudioDevicesStatePresent = "settings.audio.devices.state.present",
-    /// An input whose device is opened again.
-    AudioDevicesStateReconnecting = "settings.audio.devices.state.reconnecting",
-    /// An input whose device is gone.
-    AudioDevicesStateGone = "settings.audio.devices.state.gone",
     /// What Opening means.
     AudioDevicesMeansOpening = "settings.audio.devices.means.opening",
-    /// What Connected means.
-    AudioDevicesMeansPresent = "settings.audio.devices.means.present",
+    /// The buffer sizes of a source's device.
+    AudioDevicesBufferLabel = "settings.audio.devices.buffer_label",
+    /// The same for a screen reader.
+    AudioDevicesBufferName = "settings.audio.devices.buffer_name",
     /// What Reconnecting means.
     AudioDevicesMeansReconnecting = "settings.audio.devices.means.reconnecting",
     /// What Disconnected means.
     AudioDevicesMeansGone = "settings.audio.devices.means.gone",
-    /// An input's `{name}` and its `{state}`.
-    AudioDevicesInputState = "settings.audio.devices.input_state",
-    /// The buffer in use, `{size}`, the device's default.
-    AudioDevicesBufferDefault = "settings.audio.devices.buffer_default",
-    /// The buffer in use, `{size}`.
-    AudioDevicesBuffer = "settings.audio.devices.buffer",
+    /// A source whose application is not open.
+    AudioDevicesMeansClosed = "settings.audio.devices.means.closed",
     /// The buffer runs at `{size}` instead: another input has the device
     /// open at `{other}`.
     AudioDevicesBufferShared = "settings.audio.devices.buffer_shared",
     /// No buffer size can be chosen, for the port's `{reason}`.
     AudioDevicesBufferRefused = "settings.audio.devices.buffer_refused",
-    /// An input the monitor does not play.
-    AudioDevicesNotMonitored = "settings.audio.devices.not_monitored",
     /// An input's part of the latency, not known yet.
     AudioDevicesInputNotOpen = "settings.audio.devices.input_not_open",
     /// The `{processing}` time, of which `{effects}` for effects.
@@ -5765,8 +5835,6 @@ keys! {
     AudioDevicesSharesOne = "settings.audio.devices.shares_one",
     /// Other sources, `{names}`, silenced with the mix they share.
     AudioDevicesSharesMany = "settings.audio.devices.shares_many",
-    /// No Monitor bus plays.
-    AudioDevicesMonitorOff = "settings.audio.devices.monitor_off",
     /// The monitor's buffer of `{size}`.
     AudioDevicesMonitorBuffer = "settings.audio.devices.monitor_buffer",
     /// The monitor's device reports no buffer size.

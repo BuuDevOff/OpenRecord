@@ -70,6 +70,7 @@ use crate::sound::NoSound;
 
 const SIZE: (u32, u32) = (160, 90);
 
+mod automatic_codec;
 mod canvases;
 pub(super) mod encoder_place;
 mod ffprobe;

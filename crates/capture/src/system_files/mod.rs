@@ -42,7 +42,7 @@ mod vaapi;
     clippy::cast_precision_loss,
     clippy::cast_sign_loss
 )]
-mod tests;
+pub(crate) mod tests;
 
 use std::fs::File;
 use std::path::Path;

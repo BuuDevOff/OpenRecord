@@ -160,10 +160,14 @@ fn the_stream_and_the_recording_judge_their_times_apart() {
             },
         })
         .expect("the recording starts");
-    assert_eq!(rig.launcher.capture.feed(GOP * 2), GOP * 2);
-    wait_until("every frame recorded and streamed", || {
-        rig.muxing.len(0) == 30 && rig.transport.received(CHANNEL).len() == 30
-    });
+    // Half a second at a time: a channel that is behind by more than its
+    // queue holds leaves frames out, as it should.
+    for frames in [15, 30] {
+        assert_eq!(rig.launcher.capture.feed(GOP), GOP);
+        wait_until("every frame recorded and streamed", || {
+            rig.muxing.len(0) == frames && rig.transport.received(CHANNEL).len() == frames
+        });
+    }
     assert!(clock.timestamps().clean());
     assert_eq!(rig.health(), StreamHealth::default());
 

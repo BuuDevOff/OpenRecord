@@ -212,6 +212,14 @@ impl EffectPresetFiles for FakePresetFiles {
     }
 }
 
+#[path = "listening_tests.rs"]
+mod listening;
+
+/// A selector made while the test runs.
+fn leaked(selector: String) -> &'static str {
+    Box::leak(selector.into_boxed_str())
+}
+
 struct Rig {
     cx: VisualTestContext,
     view: Entity<ProductionView>,
@@ -239,6 +247,11 @@ fn with_monitor() -> RoutingDocument {
 }
 
 fn open(document: RoutingDocument) -> Rig {
+    open_with(document, |services| services)
+}
+
+/// The same over what `ports` makes of the services.
+fn open_with(document: RoutingDocument, ports: impl FnOnce(UiServices) -> UiServices) -> Rig {
     let repository = Arc::new(InMemoryAudioRoutingRepository::with(AudioRoutingState {
         document,
         presets: Vec::new(),
@@ -254,7 +267,7 @@ fn open(document: RoutingDocument) -> Rig {
     let meters = Arc::new(FakeLevels::default());
     let preset_files = Arc::new(FakePresetFiles::default());
     let mut app = TestAppContext::single();
-    app.set_global(UiServices {
+    app.set_global(ports(UiServices {
         audio: AudioServices {
             routing: Some(Arc::clone(&routing)),
             meters: Arc::new(NoAudioMeters),
@@ -263,7 +276,7 @@ fn open(document: RoutingDocument) -> Rig {
             preset_files: Arc::clone(&preset_files) as _,
         },
         ..UiServices::in_memory()
-    });
+    }));
     app.set_global(Appearance {
         settings: ThemeSettings::default(),
     });
@@ -369,6 +382,7 @@ fn focused(rig: &mut Rig, index: usize) -> Option<&'static str> {
                 ("trim", &focus.trim),
                 ("pan", &focus.pan),
                 ("monitor", &focus.monitor),
+                ("device", &focus.device),
             ]
             .into_iter()
             .find(|(_, handle)| handle.is_focused(window))
@@ -1585,180 +1599,8 @@ fn monitor_of(rig: &Rig, index: usize) -> MonitorMode {
     rig.routing.document().inputs[index].monitor
 }
 
-/// Whether the monitoring menu is open, and on which entry.
-fn monitor_menu(rig: &Rig) -> Option<usize> {
-    rig.panel.read_with(&rig.cx, |panel, _| {
-        panel.monitor_menu.map(|m| m.highlighted)
-    })
-}
-
-fn menu_focused(rig: &mut Rig) -> bool {
-    let panel = rig.panel.clone();
-    rig.cx
-        .update(|window, cx| panel.read_with(cx, |panel, _| panel.monitor_focus.is_focused(window)))
-}
-
 #[test]
-fn the_monitoring_menu_is_reached_and_used_from_the_keyboard() {
-    let mut rig = open(with_microphone());
-    let mic = NodeRef::Input(rig.routing.document().inputs[1].id);
-    let index = index_of(&rig, mic);
-    assert_eq!(index, 1);
-    // Every input strip has the button; a bus or a track has none.
-    assert!(rig.cx.debug_bounds("mixer-monitor-0").is_some());
-    assert!(rig.cx.debug_bounds("mixer-monitor-1").is_some());
-    assert!(rig.cx.debug_bounds("mixer-monitor-2").is_none());
-    let spoken = rig.panel.read_with(&rig.cx, |panel, _| {
-        panel.strips[index].texts.monitor.clone()
-    });
-    assert_eq!(spoken.as_ref(), "Monitoring of Microphone: Monitor off");
-
-    // Tab: the effects button, then the monitoring button, then the fader.
-    let panel = rig.panel.clone();
-    rig.cx.update(|window, cx| {
-        let focus = panel.read_with(cx, |panel, _| panel.strips[index].focus.effects.clone());
-        window.focus(&focus, cx);
-    });
-    frames(&mut rig.cx, 1);
-    press(&mut rig.cx, "tab");
-    frames(&mut rig.cx, 1);
-    assert_eq!(focused(&mut rig, index), Some("monitor"));
-
-    // Enter opens the menu on the current mode, with the focus in it.
-    press(&mut rig.cx, "enter");
-    frames(&mut rig.cx, 2);
-    assert_eq!(monitor_menu(&rig), Some(0));
-    assert!(menu_focused(&mut rig));
-    assert!(rig.cx.debug_bounds("mixer-monitor-menu-1").is_some());
-    // The arrows move along the three modes and stop at the ends.
-    press(&mut rig.cx, "up");
-    assert_eq!(monitor_menu(&rig), Some(0));
-    press(&mut rig.cx, "end");
-    assert_eq!(monitor_menu(&rig), Some(2));
-    press(&mut rig.cx, "up");
-    assert_eq!(monitor_menu(&rig), Some(1));
-    // Enter chooses "Monitor only": the routing takes it with a new
-    // monitoring bus, the menu closes and the button has the focus back.
-    press(&mut rig.cx, "enter");
-    frames(&mut rig.cx, 3);
-    assert_eq!(monitor_menu(&rig), None);
-    assert_eq!(focused(&mut rig, index), Some("monitor"));
-    assert_eq!(monitor_of(&rig, 1), MonitorMode::MonitorOnly);
-    let document = rig.routing.document();
-    let bus = document.monitoring_bus().expect("a monitoring bus").id;
-    // The plan sends the microphone to it and nowhere else.
-    let graph = rig.routing.plan().graph.expect("a graph");
-    let from_mic: Vec<NodeKey> = graph
-        .connections
-        .iter()
-        .filter(|c| c.from == NodeKey::Input(SourceKey(document.inputs[1].id.get())))
-        .map(|c| c.to)
-        .collect();
-    assert_eq!(from_mic, [NodeKey::Bus(bus)]);
-    // The strips are read again: the monitoring bus has one.
-    let roles: Vec<&str> = rig.panel.read_with(&rig.cx, |panel, _| {
-        panel.strips.iter().map(|r| r.role).collect()
-    });
-    assert!(roles.contains(&"Monitor"), "{roles:?}");
-    let spoken = rig.panel.read_with(&rig.cx, |panel, _| {
-        panel.strips[index].texts.monitor.clone()
-    });
-    assert_eq!(
-        spoken.as_ref(),
-        "Monitoring of Microphone: Monitor only (mute output)"
-    );
-
-    // Escape closes the menu without a change; so does Tab.
-    press(&mut rig.cx, "space");
-    frames(&mut rig.cx, 2);
-    assert_eq!(monitor_menu(&rig), Some(1));
-    press(&mut rig.cx, "down");
-    press(&mut rig.cx, "escape");
-    frames(&mut rig.cx, 2);
-    assert_eq!(monitor_menu(&rig), None);
-    assert_eq!(focused(&mut rig, index), Some("monitor"));
-    press(&mut rig.cx, "enter");
-    frames(&mut rig.cx, 2);
-    press(&mut rig.cx, "tab");
-    frames(&mut rig.cx, 2);
-    assert_eq!(monitor_menu(&rig), None);
-    assert_eq!(monitor_of(&rig, 1), MonitorMode::MonitorOnly);
-
-    // One undo takes back the mode and the bus it brought.
-    let undo = if cfg!(target_os = "macos") {
-        "cmd-z"
-    } else {
-        "ctrl-z"
-    };
-    focus_fader(&mut rig, index);
-    press(&mut rig.cx, undo);
-    frames(&mut rig.cx, 2);
-    assert_eq!(monitor_of(&rig, 1), MonitorMode::Off);
-    assert!(rig.routing.document().monitoring_bus().is_none());
-    assert!(!rig.routing.can_undo());
-    let shown = rig
-        .panel
-        .read_with(&rig.cx, |panel, _| panel.strips[index].monitor);
-    assert_eq!(shown, Some(MonitorMode::Off));
-}
-
-#[test]
-fn a_mode_is_chosen_by_pointer_and_feedback_is_shown_disabled() {
-    let mut rig = open(with_microphone());
-    // The microphone: monitor and output, by pointer.
-    click(&mut rig, "mixer-monitor-1");
-    assert_eq!(monitor_menu(&rig), Some(0));
-    click(&mut rig, "mixer-monitor-item-2");
-    assert_eq!(monitor_menu(&rig), None);
-    assert_eq!(monitor_of(&rig, 1), MonitorMode::MonitorAndOutput);
-    // A press out of the menu closes it.
-    click(&mut rig, "mixer-monitor-1");
-    assert!(monitor_menu(&rig).is_some());
-    click(&mut rig, "mixer-fader-3");
-    assert_eq!(monitor_menu(&rig), None);
-    // A second press on the button closes it too.
-    click(&mut rig, "mixer-monitor-1");
-    click(&mut rig, "mixer-monitor-1");
-    assert_eq!(monitor_menu(&rig), None);
-
-    // Desktop Audio records the default speakers, where the monitor
-    // plays: the monitored modes are disabled and refused.
-    let undone = rig.routing.document();
-    click(&mut rig, "mixer-monitor-0");
-    assert_eq!(monitor_menu(&rig), Some(0));
-    click(&mut rig, "mixer-monitor-item-1");
-    assert_eq!(monitor_menu(&rig), Some(1), "a disabled entry stays open");
-    press(&mut rig.cx, "enter");
-    frames(&mut rig.cx, 2);
-    assert_eq!(monitor_menu(&rig), Some(1));
-    assert_eq!(rig.routing.document(), undone);
-    press(&mut rig.cx, "escape");
-    frames(&mut rig.cx, 2);
-    assert_eq!(monitor_menu(&rig), None);
-    assert_eq!(monitor_of(&rig, 0), MonitorMode::Off);
-
-    // Were the routing to refuse a mode anyway, the strip says why and
-    // shows what the routing holds.
-    rig.panel.update(&mut rig.cx, |panel, cx| {
-        panel.change_monitor(0, MonitorMode::MonitorOnly, cx);
-    });
-    frames(&mut rig.cx, 3);
-    let error = rig
-        .panel
-        .read_with(&rig.cx, |panel, _| panel.error.clone())
-        .expect("the reason");
-    assert!(
-        error.contains("The monitoring was not changed: Desktop Audio cannot be monitored"),
-        "{error}"
-    );
-    let shown = rig
-        .panel
-        .read_with(&rig.cx, |panel, _| panel.strips[0].monitor);
-    assert_eq!(shown, Some(MonitorMode::Off));
-}
-
-#[test]
-fn each_strip_says_its_aux_sends_and_whether_the_monitor_hears_it() {
+fn each_strip_shows_headphones_while_the_monitor_hears_it() {
     // Desktop Audio and Track 1 feed the monitoring bus, named the
     // monitoring route; Desktop Audio also sends to an Aux bus.
     let mut document = with_monitor();
@@ -1784,34 +1626,24 @@ fn each_strip_says_its_aux_sends_and_whether_the_monitor_hears_it() {
     };
 
     let desktop = badge(&rig, input);
-    assert_eq!((desktop.sends, desktop.heard), (1, true));
-    assert_eq!(
-        desktop.spoken.as_ref(),
-        "Desktop Audio: sends to 1 Aux bus; heard on the monitor"
-    );
+    assert!(desktop.heard);
     assert!(badge(&rig, master).heard, "through Track 1");
     assert!(!badge(&rig, aux).heard, "the Aux bus feeds nothing");
     assert!(
         !badge(&rig, NodeRef::Bus(monitor)).heard,
         "the bus is not its own source"
     );
-    // The line is drawn in the strip, clear of its clipping indicator: on
-    // the name's line at the mixer's default height.
+    // A bus shows it; an input has its switch, lit.
+    let index = index_of(&rig, master);
+    let headphones = leaked(format!("mixer-routes-{index}"));
+    assert!(rig.cx.debug_bounds(headphones).is_some());
+    assert_eq!(badge(&rig, master).spoken.as_ref(), "You hear Master");
     let index = index_of(&rig, input);
-    let line = rig
-        .cx
-        .debug_bounds(Box::leak(format!("mixer-routes-{index}").into_boxed_str()))
-        .expect("the routing line is drawn");
-    let clip = rig
-        .cx
-        .debug_bounds(Box::leak(format!("mixer-clip-{index}").into_boxed_str()))
-        .expect("the clipping indicator is drawn");
-    let fader = rig
-        .cx
-        .debug_bounds(Box::leak(format!("mixer-fader-{index}").into_boxed_str()))
-        .expect("the fader is drawn");
-    assert!(line.left() > fader.left(), "{line:?} in the strip");
-    assert!(!line.intersects(&clip), "{line:?} clear of {clip:?}");
+    let lit = |rig: &Rig| {
+        rig.panel
+            .read_with(&rig.cx, |panel, _| panel.strips[index].listened)
+    };
+    assert!(lit(&rig), "heard through the link drawn into the bus");
 
     // Soloing the Aux bus: the monitor hears it, and Desktop Audio
     // through it, no longer Master.
@@ -1830,10 +1662,8 @@ fn each_strip_says_its_aux_sends_and_whether_the_monitor_hears_it() {
     assert!(badge(&rig, aux).heard);
     assert!(badge(&rig, input).heard, "through the Aux bus");
     assert!(!badge(&rig, master).heard, "solo replaces what it heard");
-    assert_eq!(
-        badge(&rig, master).spoken.as_ref(),
-        "Master: no Aux send; not heard on the monitor"
-    );
+    assert!(rig.cx.debug_bounds(headphones).is_none());
+    assert!(lit(&rig));
 }
 
 #[test]
@@ -1904,8 +1734,7 @@ fn a_change_of_language_says_the_strips_again_in_it() {
     let (fader, pan, routes) = said(&rig);
     assert_eq!(fader, format!("Fader de {name}"));
     assert_eq!(pan, "Centre");
-    assert!(routes.starts_with(&format!("{name}\u{a0}: ")), "{routes}");
-    assert!(routes.ends_with("sur le retour"), "{routes}");
+    assert_eq!(routes, format!("Vous entendez {name}"));
 
     // And back, leaving the thread in English.
     rig.cx
@@ -1972,8 +1801,8 @@ fn monitoring_on_the_device_desktop_audio_records_is_said() {
         .set_input_monitoring(mic, MonitorMode::MonitorOnly)
         .expect("a monitored microphone");
     frames(&mut rig.cx, 3);
-    let recorded = "Desktop Audio records what you monitor a second time. Choose another \
-                    monitoring device in Settings > Audio.";
+    let recorded = "Desktop Audio records what you listen to a second time. Listen on another \
+                    device.";
     assert_eq!(said(&rig).as_deref(), Some(recorded));
     let headset = DeviceRef {
         endpoint_id: "headset".into(),
@@ -2018,7 +1847,7 @@ fn choosing_the_same_monitoring_mode_again_brings_back_a_removed_bus() {
     let index = index_of(&rig, mic);
     let choose = |rig: &mut Rig| {
         rig.panel.update(&mut rig.cx, |panel, cx| {
-            panel.change_monitor(index, MonitorMode::MonitorAndOutput, cx);
+            panel.toggle_listening(index, cx);
         });
         frames(&mut rig.cx, 3);
     };

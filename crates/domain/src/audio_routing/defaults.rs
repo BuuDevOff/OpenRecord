@@ -112,7 +112,7 @@ pub fn default_document() -> RoutingDocument {
     ];
     for (row, track) in document.tracks.iter().enumerate() {
         #[allow(clippy::cast_precision_loss)]
-        let y = row as f32 * 96.0;
+        let y = row as f32 * 64.0;
         document
             .editor
             .positions

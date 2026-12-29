@@ -36,6 +36,8 @@ mod encoder;
 #[cfg(windows)]
 mod enumerate;
 #[cfg(windows)]
+mod step;
+#[cfg(windows)]
 mod textures;
 
 pub use choice::{

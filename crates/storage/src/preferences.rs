@@ -188,10 +188,12 @@
 //! on. Version 32 is the same without it, which then reads as `false`.
 //!
 //! `recording_codec` is the video codec chosen for recordings alone
-//! (ADR-0343): `"av1"`, `"vp9"`, or `null` for the one of the encoder Record and Go
-//! Live share. It is kept whatever `recording_container` is, and applies
+//! (ADR-0343): `"av1"`, `"vp9"`, `"usual"` for the one of the encoder Record
+//! and Go Live share, or `null` for AV1 where it costs the least (ADR-0435).
+//! It is kept whatever `recording_container` is, and applies
 //! where that container takes it. Another name makes the file corrupt.
-//! Version 31 is the same without `"av1"` (ADR-0360), and version 30
+//! Version 36 is the same without `"usual"`, for which `null` stood,
+//! version 31 without `"av1"` (ADR-0360), and version 30
 //! without the field, which then reads as `null`.
 //!
 //! `processing` holds the choices of Settings > Advanced about the outputs
@@ -451,7 +453,7 @@ use upkeep::{decode_upkeep, encode_upkeep, StoredUpkeep, Upkeep};
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 36;
+const VERSION: u64 = 37;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 /// The largest file read, in bytes: far above what the settings fill, so
@@ -581,7 +583,7 @@ impl Default for Saved {
             canvas_set: None,
             audio_routing_mode: None,
             recording_container: None,
-            recording_codec: RecordingCodec::Usual,
+            recording_codec: RecordingCodec::Automatic,
             clipping: false,
             clips: ClipPreferences::default(),
             replay: None,
@@ -2227,7 +2229,7 @@ mod tests {
     }
 
     /// How a file written by this build names its version.
-    const CURRENT_VERSION: &str = "\"version\": 36";
+    const CURRENT_VERSION: &str = "\"version\": 37";
 
     fn open(path: &Path) -> JsonPreferencesStore {
         let opened = JsonPreferencesStore::open(path).unwrap();

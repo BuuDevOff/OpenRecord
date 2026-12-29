@@ -143,9 +143,9 @@ impl Live {
 /// A launcher of a pipeline of its own that starts a recording and counts
 /// its starts and stops.
 #[derive(Default)]
-struct Counted {
-    started: AtomicUsize,
-    stopped: Arc<AtomicUsize>,
+pub(super) struct Counted {
+    pub(super) started: AtomicUsize,
+    pub(super) stopped: Arc<AtomicUsize>,
 }
 
 struct CountedRun {

@@ -84,12 +84,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Encodeur, codec, débit, qualité, H.264, HEVC, AV1, carte graphique",
     ),
     (
-        Key::SearchWordsDevices,
-        "Appareils, micro, entrée, tampon, latence",
-    ),
-    (
         Key::SearchWordsSources,
-        "Ajouter un micro, application, jeu, décalage, synchro",
+        "Ajouter un micro, appareils, entrée, application, jeu, décalage, synchro, tampon, latence",
     ),
     (
         Key::SearchWordsSystem,

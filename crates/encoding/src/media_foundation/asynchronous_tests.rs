@@ -39,8 +39,10 @@ use windows::Win32::Media::MediaFoundation::{
 
 use super::choice::software_choice;
 use super::com::{in_mta, MfRuntime};
+use super::encoder::apply;
 use super::encoder::MfVideoEncoder;
 use super::enumerate::list;
+use super::mapping::{plan, CodecProperty, CodecValue};
 
 const WIDTH: u32 = 320;
 const HEIGHT: u32 = 240;
@@ -664,6 +666,43 @@ fn a_changed_output_type_is_taken_and_the_output_read_once_announced_again() {
     assert!(packets[0].is_keyframe);
     let flow = shared.flow();
     assert!(!flow.changes && !flow.offers, "the change was taken");
+}
+
+/// A setting that is only a hint does not keep an encoder that refuses it
+/// from opening; one that is needed does.
+#[test]
+fn a_refused_hint_is_left_out_and_a_refused_need_is_told() {
+    in_mta(|| {
+        let _runtime = MfRuntime::acquire().expect("start Media Foundation");
+        let listed = list(VideoCodec::H264).expect("list the encoder MFTs");
+        let entries: Vec<_> = listed.iter().map(|item| item.entry.clone()).collect();
+        let Some(chosen) = software_choice(&entries, VideoCodec::H264).cloned() else {
+            println!("SKIPPED: no Microsoft software H.264 encoder MFT");
+            return;
+        };
+        let item = listed
+            .into_iter()
+            .find(|item| item.entry == chosen)
+            .unwrap();
+        // SAFETY: creates the software encoder, in the MTA.
+        let encoder: IMFTransform =
+            unsafe { item.activate.ActivateObject() }.expect("the software encoder");
+        let codec_api: ICodecAPI = encoder.cast().expect("its settings");
+        let mut plan = plan(&config(0));
+        for setting in &mut plan.settings {
+            if setting.property == CodecProperty::BPictureCount {
+                assert!(!setting.required);
+                // No encoder takes that many.
+                setting.value = CodecValue::U32(1_000);
+            }
+        }
+        apply("test", &codec_api, &plan).expect("a hint is left out");
+        for setting in &mut plan.settings {
+            setting.required = true;
+        }
+        let error = apply("test", &codec_api, &plan).expect_err("a need is not");
+        assert!(matches!(error, EncoderError::UnsupportedConfig(_)));
+    });
 }
 
 /// An error the MFT reports in an event reaches the caller.

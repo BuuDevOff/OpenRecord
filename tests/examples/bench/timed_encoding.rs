@@ -17,7 +17,7 @@ use openrecord_application::ports::encoding::{
     EncodingPort, RateControlMode, VideoEncoder, VideoEncoderConfig,
 };
 use openrecord_application::ApplicationError;
-use openrecord_media_core::VideoFrame;
+use openrecord_media_core::{FrameStorage, VideoFrame};
 
 use crate::stats::FrameTimes;
 
@@ -113,6 +113,12 @@ impl VideoEncoder for TimedEncoder {
 
     fn codec_config(&self) -> Option<Bytes> {
         self.inner.codec_config()
+    }
+
+    // Without it an encoder on the graphics card is taken for one that
+    // reads the processor's memory, and the recording is refused.
+    fn input_storage(&self) -> FrameStorage {
+        self.inner.input_storage()
     }
 }
 

@@ -10,6 +10,7 @@ use openrecord_application::ports::encoding::{
 };
 use openrecord_application::ports::performance_reports::{Count, Ended, PerformanceReport, Trend};
 use openrecord_application::ports::usage_reports::{UsageReport, Used};
+use openrecord_application::services::encoder_settings::encoder_choice::CardRefusal;
 use openrecord_domain::stream::Protocol;
 use openrecord_media_core::{FrameRate, PixelFormat};
 
@@ -64,6 +65,10 @@ impl Readings for Fake {
             delay: Some(Duration::from_secs(20)),
             plugins: None,
         }
+    }
+
+    fn card_refused(&mut self) -> Option<CardRefusal> {
+        Some(CardRefusal::Settings)
     }
 
     fn startup(&mut self) -> Option<Duration> {
@@ -217,12 +222,26 @@ fn a_recording_is_told_once_when_it_ends_with_what_it_did_alone() {
     assert!(memory.last > memory.first);
     assert_eq!(told(&report.trends, Figure::Cpu), None);
     assert!(report.recording && !report.streaming);
+    assert_eq!(report.card_refused, None, "a card encoded it");
     assert_eq!((report.destinations, report.streams.len()), (0, 0));
     assert_eq!(
         (report.timeline.clone(), report.cost.samples_missed),
         (None, 0)
     );
     assert_eq!(rig.fake.rested, 1);
+}
+
+#[test]
+fn a_recording_the_processor_encoded_says_why_the_card_did_not() {
+    let mut rig = Rig::new(StatisticsLevel::Standard);
+    let mut running = recorded(1080);
+    running.video.backend = BackendId::new("software.media-foundation");
+    rig.does(Activity::Running(running));
+    rig.look(20);
+    rig.does(Activity::Idle);
+    let reports = rig.look(3);
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].card_refused, Some(CardRefusal::Settings));
 }
 
 #[test]

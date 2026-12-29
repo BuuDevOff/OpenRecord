@@ -422,7 +422,7 @@ fn the_section_opens_with_the_saved_choices() {
         shown(&view, &mut cx),
         Some(OutputChoices {
             container: RecordingContainer::Matroska,
-            codec: RecordingCodec::Usual,
+            codec: RecordingCodec::Automatic,
             replay,
             clips: false,
             remux: AutoRemux::To(Container::Mp4),

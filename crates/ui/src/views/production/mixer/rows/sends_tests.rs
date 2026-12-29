@@ -281,10 +281,7 @@ fn two_sends_to_one_bus_are_changed_each_on_its_own_line() {
         [1, 2].map(|at: usize| sends[at].settings.tap)
     };
     assert_eq!(taps(&rig), [TapPoint::PostFader, TapPoint::PreFader]);
-    let badge = rig
-        .panel
-        .read_with(&rig.cx, |panel, _| panel.strips[0].routes.sends);
-    assert_eq!(badge, 2, "two buses, three sends");
+    assert_eq!(sends(&rig).len(), 3);
 
     let panel = rig.panel.clone();
     panel.update(&mut rig.cx, |panel, cx| {

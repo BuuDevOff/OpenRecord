@@ -58,6 +58,37 @@ pub fn heard_in(document: &RoutingDocument, plan: MixPlan, bus: BusId) -> Vec<No
         .collect()
 }
 
+/// The nodes that hand `input`'s signal to `bus` in the plan of
+/// `routing`: the last step of every path it is heard through, `input`
+/// itself for its own send (ADR-0427).
+#[must_use]
+pub fn feeders(routing: &ValidatedRouting, input: InputId, bus: BusId) -> Vec<NodeRef> {
+    let document = routing.document();
+    let target = NodeKey::Bus(bus);
+    let from = node_key(NodeRef::Input(input));
+    let Some(graph) = build_plan(routing).graph else {
+        return Vec::new();
+    };
+    let connections = &graph.connections;
+    document
+        .nodes()
+        .filter(|node| {
+            let key = node_key(*node);
+            let muted = document.strip(*node).is_some_and(|strip| strip.muted);
+            connections
+                .iter()
+                .any(|c| c.from == key && c.to == target && passes(c, muted))
+                && (key == from || carries(document, connections, from, key))
+        })
+        .collect()
+}
+
+/// Whether `connection` carries sound out of a node that is `muted` or
+/// not.
+fn passes(connection: &ConnectionPlan, muted: bool) -> bool {
+    !connection.muted && (!muted || connection.tap != TapPoint::PostFader)
+}
+
 /// Whether `from`'s signal reaches `target` through `connections` that
 /// carry it: unmuted, and not reading the post-fader signal of a muted
 /// node, `from` included.
@@ -84,11 +115,8 @@ fn carries(
             return true;
         }
         let silenced = muted(node);
-        for connection in connections.iter().filter(|c| c.from == node && !c.muted) {
-            if silenced && connection.tap == TapPoint::PostFader {
-                continue;
-            }
-            if seen.insert(connection.to) {
+        for connection in connections.iter().filter(|c| c.from == node) {
+            if passes(connection, silenced) && seen.insert(connection.to) {
                 stack.push(connection.to);
             }
         }
