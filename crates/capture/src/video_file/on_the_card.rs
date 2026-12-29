@@ -54,8 +54,10 @@ static OF_SCENES: Mutex<Weak<D3d11Device>> = Mutex::new(Weak::new());
 /// than opening the next file of a playlist, or of the next scene.
 const KEPT_FOR: Duration = Duration::from_secs(5);
 
-/// Give back what the files closed so far took on `device`, a scenes' one,
-/// and the device itself with the last of them, in a while.
+/// Let `device`, a scenes' one, go in a while if no file is open on it
+/// then. One that is keeps it, and what the closed ones took: a device is
+/// not trimmed between two pictures. The next file to close comes here
+/// again.
 fn let_go_later(device: &Arc<D3d11Device>) {
     static WAITING: AtomicBool = AtomicBool::new(false);
     if WAITING.swap(true, Ordering::AcqRel) {
@@ -67,7 +69,10 @@ fn let_go_later(device: &Arc<D3d11Device>) {
         .spawn(move || {
             std::thread::sleep(KEPT_FOR);
             WAITING.store(false, Ordering::Release);
-            device.trim();
+            // Alone, nothing decodes on it.
+            if Arc::strong_count(&device) == 1 {
+                device.trim();
+            }
         });
     if waits.is_err() {
         // The device went with the thread that did not start.

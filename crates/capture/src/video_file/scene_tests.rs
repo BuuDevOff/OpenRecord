@@ -245,5 +245,7 @@ fn what_a_file_in_a_scene_costs() {
             "{name}: {share:.0} % of a core; pictures, late ones and MiB: {seen:?}, {} after",
             mib()
         );
+        std::thread::sleep(std::time::Duration::from_secs(12));
+        println!("{name}: {} MiB twelve seconds later", mib());
     }
 }

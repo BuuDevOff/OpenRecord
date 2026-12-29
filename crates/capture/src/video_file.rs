@@ -391,6 +391,18 @@ fn is_exact(native: &IMFMediaType) -> bool {
     })
 }
 
+/// Whether the video of `path` is of a type the card may decode for a
+/// scene. Reads the file's header, and loads no decoder.
+fn may_be_whole(path: &Path) -> bool {
+    let url = HSTRING::from(path.as_os_str());
+    // SAFETY: `url` is NUL-terminated and outlives the call; no attributes.
+    let reader = unsafe { MFCreateSourceReaderFromURL(&url, None) };
+    // SAFETY: the reader is live; the first native type of its video track,
+    // if it has one.
+    let native = reader.and_then(|reader| unsafe { reader.GetNativeMediaType(stream_index(), 0) });
+    native.is_ok_and(|native| is_exact(&native) && !ten_bit::is_hdr(&native))
+}
+
 /// Open the video at the network address `address`, read from what the
 /// server sends now; `refused` says why it does not open.
 pub(crate) fn open_address(
@@ -459,6 +471,10 @@ impl MfVideoStream {
     /// where it cannot be, and where they would not be the processor's.
     fn whole_on_the_card(path: &Path) -> Option<Self> {
         let _runtime = MfRuntime::acquire().ok()?;
+        // Asked first: making the device takes longer than opening a file.
+        if !may_be_whole(path) {
+            return None;
+        }
         Self::open(path, Some(Card::of_scenes()?)).ok()
     }
 

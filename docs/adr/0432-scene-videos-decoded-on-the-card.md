@@ -39,17 +39,21 @@ images and masks again and kept its own copy.
    and a system without a card stay with the processor. When the card fails
    on the way, the file is opened again on the processor and goes on after
    the last picture given.
-3. The scenes' files share a device of their own, not the previews': what
-   is recorded must not wait for a preview, nor stop with it (ADR-0355,
-   point 5). It is kept five seconds after its last file, since making one
-   takes longer than opening the next file of a playlist.
+3. The scenes' files share a device of their own, apart from the one the
+   previews draw on: the video of a recording does not wait for that
+   drawing, nor stop with it (ADR-0355, point 5). The files of every view
+   take turns on it, those of a recording too. It is kept five seconds after
+   its last file, since making one takes longer than opening the next file
+   of a playlist.
 4. `StillImageLoader` gains `load_shown(path)`, which is `load` by default.
    The views use it for images and masks. On every system a picture shown
    now is given again to the next view that asks for the same file, by
    path, length and time of writing. A thread forgets the ones nobody
    shows, every two seconds, and ends with the last.
-5. Desktop duplication waits half a frame of the rate asked for after each
-   frame, as Windows.Graphics.Capture is asked to.
+5. Desktop duplication asks for a frame at least half a frame, of the rate
+   asked for, after it asked for the one before, as
+   Windows.Graphics.Capture is asked to. A copy that takes longer than that
+   is not waited for on top.
 
 ## Options considered
 
