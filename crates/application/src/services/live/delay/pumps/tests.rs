@@ -179,7 +179,9 @@ fn the_next_packet_is_known_while_every_lane_plays_at_its_delay() {
         assert!(due > rig.now);
         let before = sent(&lanes);
         for (at, more) in [(due - 1, false), (due, true)] {
-            lanes.iter().for_each(|lane| lane.set_now(at));
+            for lane in &lanes {
+                lane.set_now(at);
+            }
             rig.pumps.step(rig.clock.at(at));
             assert_eq!(sent(&lanes) > before, more);
         }

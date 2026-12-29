@@ -706,6 +706,7 @@ mod tests {
     }
 
     /// A TLS connection to a server of this process, and that server.
+    #[allow(deprecated)] // *ring* is chosen, as in the client.
     fn over_tls(
         abort: &AbortSignal,
     ) -> (

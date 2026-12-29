@@ -1229,7 +1229,7 @@ mod tests {
             rewrites: true,
             ..Calls::default()
         });
-        assert!(!writer.head.is_empty());
+        assert_ne!(writer.head.len(), 0);
         writer.sync().unwrap();
         assert_eq!(writer.sink.bytes.len() as u64, writer.bytes_written);
     }
