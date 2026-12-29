@@ -747,6 +747,48 @@ fn a_store_takes_the_memory_of_what_it_holds_not_its_capacity() {
     );
 }
 
+/// Frame `index` of a scene whose frames take `data`.
+fn sized(index: i64, data: &Bytes) -> EncodedPacket {
+    EncodedPacket {
+        data: data.clone(),
+        ..frame(index, 0)
+    }
+}
+
+#[test]
+fn the_memory_of_a_busy_scene_goes_back_once_a_calm_one_took_its_place() {
+    let (store, mut writer) = store(256 * 1024 * 1024, DEFAULT_SEGMENT);
+    let mut cursor = store.open_cursor(delay(4)).expect("cursor");
+    writer.begin_epoch(vec![video_track()]).expect("epoch");
+    // 24 Mbit/s: a group of pictures takes more than what is always kept.
+    let busy = Bytes::from(vec![7; 100_000]);
+    let mut warm = None;
+    for index in 0..12 * GOP {
+        let packet = sized(index, &busy);
+        writer.append(0, &packet, captured(index)).expect("append");
+        if index >= 7 * GOP {
+            let allocated = store.stats().allocated;
+            assert_eq!(*warm.get_or_insert(allocated), allocated, "at {index}");
+        }
+    }
+    let peak = store.stats().allocated;
+    assert!(peak > 24 * 1024 * 1024, "{peak}");
+    let calm = Bytes::from(vec![9; 4_000]);
+    for index in 12 * GOP..24 * GOP {
+        let packet = sized(index, &calm);
+        writer.append(0, &packet, captured(index)).expect("append");
+    }
+    let stats = store.stats();
+    let kept = 4 * 1024 * 1024 + 2 * DEFAULT_SEGMENT as u64;
+    assert!(stats.allocated <= stats.held_bytes + kept, "{stats:?}");
+    // What is held reads as it was written.
+    cursor.seek_oldest();
+    let mut buf = Vec::new();
+    while let Read::Packet(_) = next_record(&mut cursor, &mut buf).expect("read") {
+        assert_eq!(buf, calm);
+    }
+}
+
 #[test]
 fn a_reader_finds_the_oldest_keyframe_from_a_position_and_steps_over_payloads() {
     let (store, mut writer) = store(1024 * 1024, DEFAULT_SEGMENT);

@@ -4,7 +4,9 @@
 //! it is written. Once the store holds none of its bytes, its memory
 //! serves the next segment written: an idle store takes no memory, a warm
 //! one allocates nothing, and the medium takes what the store held at most
-//! rather than its capacity. Each segment has its own lock, held for
+//! rather than its capacity. When the store comes to hold less, as after a
+//! busy scene, what the next seconds do not need is given back to the system
+//! ([`kept`], ADR-0430). Each segment has its own lock, held for
 //! one copy, so the writer and a reader contend only when they touch the
 //! same segment at the same time.
 
@@ -15,6 +17,17 @@ use crate::ports::packet_store::{MediumError, PacketMedium};
 
 /// The default segment: 64 KiB.
 pub const DEFAULT_SEGMENT: usize = 64 * 1024;
+
+/// Memory let go of that is always kept for the next segments.
+const MIN_KEPT: u64 = 4 * 1024 * 1024;
+
+/// How much of the memory let go of is kept for the next segments, for a
+/// store that holds `held` bytes and just let go of `back`: what came back
+/// at once is what a steady scene writes before the next time, so such a
+/// scene takes no new memory.
+fn kept(held: u64, back: u64) -> u64 {
+    MIN_KEPT.max(held / 4).max(back + back / 4)
+}
 
 /// A medium in memory; see the module documentation.
 #[derive(Debug)]
@@ -32,6 +45,8 @@ struct Spare {
     /// The logical position of the first segment not taken back yet.
     from: u64,
     segments: Vec<Vec<u8>>,
+    /// Bytes of `segments`.
+    bytes: u64,
 }
 
 impl MemoryMedium {
@@ -88,11 +103,27 @@ impl MemoryMedium {
         let fits = spare.segments.iter().rposition(|kept| kept.len() == size);
         if let Some(index) = fits {
             let mut memory = spare.segments.swap_remove(index);
+            spare.bytes -= size as u64;
             memory.fill(0);
             return memory;
         }
         self.allocated.fetch_add(size as u64, Ordering::Relaxed);
         vec![0; size]
+    }
+
+    /// Give back what `spare` has beyond `keep` bytes.
+    fn trim(&self, spare: &mut Spare, keep: u64) {
+        let mut over = 0;
+        while spare.bytes > keep {
+            let Some(memory) = spare.segments.get(over) else {
+                break;
+            };
+            spare.bytes -= memory.len() as u64;
+            self.allocated
+                .fetch_sub(memory.len() as u64, Ordering::Relaxed);
+            over += 1;
+        }
+        spare.segments.drain(..over);
     }
 
     /// Call `each(segment, offset in it, range start in the call, length)`
@@ -160,6 +191,7 @@ impl PacketMedium for MemoryMedium {
         // of the ring can hold memory to take back.
         let turn = (oldest / self.capacity).saturating_sub(1) * self.capacity;
         let mut at = spare.from.max(turn);
+        let before = spare.bytes;
         loop {
             let index = usize::try_from(at % self.capacity / self.segment as u64).unwrap_or(0);
             let end = at + self.segment_len(index) as u64;
@@ -170,11 +202,16 @@ impl PacketMedium for MemoryMedium {
             if at + self.capacity >= newest {
                 let memory = std::mem::take(&mut *self.lock(index));
                 if !memory.is_empty() {
+                    spare.bytes += memory.len() as u64;
                     spare.segments.push(memory);
                 }
             }
             at = end;
         }
         spare.from = at;
+        let back = spare.bytes - before;
+        if back > 0 {
+            self.trim(&mut spare, kept(newest.saturating_sub(oldest), back));
+        }
     }
 }
