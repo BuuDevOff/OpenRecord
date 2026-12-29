@@ -6,6 +6,7 @@ use openrecord_application::ports::performance_reports::{
     Cost, Features, Machine, Timeline, Trend,
 };
 use openrecord_application::ports::usage_reports::UsageTotals;
+use openrecord_application::services::encoder_settings::encoder_choice::CardRefusal;
 use openrecord_media_core::FrameRate;
 
 use super::*;
@@ -60,6 +61,7 @@ fn report() -> PerformanceReport {
             b_frames: 0,
             pixel_format: PixelFormat::Nv12,
         },
+        card_refused: None,
         encodes: 1,
         recording: true,
         streaming: true,
@@ -195,7 +197,7 @@ fn a_summary_holds_the_documented_fields() {
         json!({ "encoder": "nvenc", "codec": "h264", "width": 1920, "height": 1080,
                 "fps": 59.94, "bitrate_kbps": 6000, "rate_control": "cbr",
                 "preset": "balanced", "latency": "low", "keyframe_frames": 120,
-                "b_frames": 0, "pixel_format": "nv12" })
+                "b_frames": 0, "pixel_format": "nv12", "card_refused": null })
     );
     assert_eq!(body["scene"]["sources"]["camera"], 2);
     assert_eq!(body["scene"]["sources"]["text"], 0);
@@ -220,6 +222,32 @@ fn a_summary_holds_the_documented_fields() {
     );
     assert_eq!(body["timeline"]["cpu"], json!([1.23, null]));
     assert_eq!(body["cost"], json!({ "cpu_ms": 47, "samples_missed": 0 }));
+}
+
+/// The words `api.openrecord.studio` takes, each its own.
+#[test]
+fn why_the_card_did_not_encode_is_one_of_nine_words() {
+    let words = CardRefusal::ALL.map(|why| {
+        let report = PerformanceReport {
+            card_refused: Some(why),
+            ..report()
+        };
+        here("").body(&report)["video"]["card_refused"].clone()
+    });
+    assert_eq!(
+        json!(words),
+        json!([
+            "not_listed",
+            "no_device",
+            "activate",
+            "device",
+            "settings",
+            "types",
+            "frames",
+            "rate_change",
+            "later"
+        ])
+    );
 }
 
 #[test]

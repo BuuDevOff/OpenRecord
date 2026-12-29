@@ -13,6 +13,9 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- **Performance statistics tell two more things**, only if you turned them on: how
+  far the computer's sound is from the picture (ADR-0437), and why the graphics
+  card did not encode when the processor did (ADR-0436).
 - The virtual camera component says its name and version in Windows (ADR-0434).
 - The Sources panel has a list for the PC canvas and one for the Mobile canvas,
   each with its own order, groups, visibility and lock. **Add everywhere** adds a

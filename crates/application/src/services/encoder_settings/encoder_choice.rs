@@ -55,6 +55,62 @@ pub enum PassedOver {
     MicrosoftNotOpened,
 }
 
+/// How far the H.264 encoder of a graphics card came before it was passed
+/// over (ADR-0436). It goes in the performance reports as one of these
+/// words, never with what the driver answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CardRefusal {
+    /// No card lists one.
+    NotListed,
+    /// No Direct3D 11 device was made on the card.
+    NoDevice,
+    /// The driver did not make the encoder.
+    Activate,
+    /// The encoder did not take the card's device.
+    Device,
+    /// It refused a setting of the recording.
+    Settings,
+    /// It refused the size, the rate or the format of the pictures.
+    Types,
+    /// It opened and did not encode the first pictures.
+    Frames,
+    /// It encoded and could not go to a stream's bitrate.
+    RateChange,
+    /// It passed its trial and did not open later.
+    Later,
+}
+
+impl CardRefusal {
+    /// Every one, in the order they are met.
+    pub const ALL: [Self; 9] = [
+        Self::NotListed,
+        Self::NoDevice,
+        Self::Activate,
+        Self::Device,
+        Self::Settings,
+        Self::Types,
+        Self::Frames,
+        Self::RateChange,
+        Self::Later,
+    ];
+
+    /// Its name in a report.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::NotListed => "not_listed",
+            Self::NoDevice => "no_device",
+            Self::Activate => "activate",
+            Self::Device => "device",
+            Self::Settings => "settings",
+            Self::Types => "types",
+            Self::Frames => "frames",
+            Self::RateChange => "rate_change",
+            Self::Later => "later",
+        }
+    }
+}
+
 /// What Record says while the graphics card chosen is not there.
 pub const CARD_MISSING: &str = "The graphics card chosen in Settings is not there: \
      the automatic choice is used instead.";

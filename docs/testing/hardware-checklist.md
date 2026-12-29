@@ -20,7 +20,9 @@ which ran on 2026-12-28.
 - [ ] HEVC, with its bitrate lowered halfway:
   `$env:OPENRECORD_TEST_CARD='intel'; cargo test -p openrecord-desktop -- --ignored --nocapture a_graphics_card_encodes_hevc`
 - [ ] One recording in the app, on a computer without an NVIDIA card, with
-  Settings > Output naming Intel's encoder. The file plays.
+  Settings > Output naming Intel's encoder. The file plays. If it names Microsoft's
+  encoder instead, the page says why: note it, eighteen reports of 0.9.0-alpha.4
+  were in that case (ADR-0436).
 
 ## An NVIDIA GeForce RTX 40 or later
 

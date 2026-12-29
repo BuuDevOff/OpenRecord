@@ -32,6 +32,7 @@ use openrecord_application::ports::performance_reports::{
 use openrecord_application::ports::telemetry_consent::{
     InMemoryTelemetryConsent, TelemetryConsent, TelemetryConsentStore,
 };
+use openrecord_application::services::encoder_settings::encoder_choice::CardRefusal;
 use openrecord_domain::ids::DestinationId;
 use openrecord_telemetry::outbox::OUTBOX_DIR;
 use openrecord_telemetry::state_files::{
@@ -370,6 +371,8 @@ pub trait Readings: Send {
     fn scene(&mut self) -> Option<SceneCounts>;
     /// What else is on.
     fn features(&mut self) -> Features;
+    /// Why no graphics card encodes H.264, when one was looked for.
+    fn card_refused(&mut self) -> Option<CardRefusal>;
     /// From the start of the program until it is ready to open its window.
     fn startup(&mut self) -> Option<Duration>;
     /// The processor time the calling thread took.

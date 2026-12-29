@@ -148,7 +148,7 @@ pub use encoder_fallback::launched;
 pub use output_settings::{ProgramEncoder, SETTING_REFUSED};
 pub use processing::SystemCards;
 pub use stream_encode::stream_launchers;
-pub use system_encoder::listed_backend;
+pub use system_encoder::{card_refusal, listed_backend};
 
 /// Why a stream does not join a program that shows the display (ADR-0411).
 const SCENE_NOT_RECORDED: &str =

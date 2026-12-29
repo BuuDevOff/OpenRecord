@@ -17,6 +17,7 @@ use openrecord_application::ports::performance_reports::{
 use openrecord_application::ports::preferences::{AppearanceTheme, ClipLength, PreferencesStore};
 use openrecord_application::ports::resources::{MediaMeters, ResourceMonitor};
 use openrecord_application::ports::streaming::{LinkStatus, StreamStatusPort};
+use openrecord_application::services::encoder_settings::encoder_choice::CardRefusal;
 use openrecord_application::services::plugin_catalog::PluginCatalog;
 use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::studio::StudioService;
@@ -289,6 +290,10 @@ impl Readings for AppReadings {
                 .and_then(|plugins| plugins.installed().ok())
                 .and_then(|installed| u32::try_from(installed.len()).ok()),
         }
+    }
+
+    fn card_refused(&mut self) -> Option<CardRefusal> {
+        crate::recording::card_refusal()
     }
 
     fn startup(&mut self) -> Option<Duration> {

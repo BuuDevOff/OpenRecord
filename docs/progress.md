@@ -54,6 +54,24 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-29 — Sound against picture, and why Intel's encoder is passed over (ADR-0436, ADR-0437)
+
+- **Asked by the owner:** the offset between sound and picture measured and in the
+  statistics, for 0.9.0-alpha.5; and Quick Sync used on Intel graphics.
+- **Found:** eighteen reports of 0.9.0-alpha.4 from Intel graphics (HD 630, UHD)
+  all encoded on the processor. Quick Sync is tried first, so it was passed over.
+  Nothing in the reports says where.
+- **Done:** a report says where the card's encoder stopped, in nine fixed words. The
+  low latency mode, which Windows lists as optional, no longer rules an encoder out.
+  `metrics.audio_sync` holds how far the computer's sound is from each new picture.
+- **Tests on Windows:** `openrecord-application`, `openrecord-audio`,
+  `openrecord-telemetry`, `openrecord-updates`, the Media Foundation tests of
+  `openrecord-encoding` and `openrecord-desktop`; an AMD chip encoded the program
+  with the new settings.
+- **Not checked:** Quick Sync itself, as no Intel graphics was at hand, so this is
+  not known to fix it. No real recording has given an `audio_sync` figure yet: it
+  was tested with simulated devices and clocks.
+
 ### 2026-12-29 — AV1 by default where the card encodes it (ADR-0435)
 
 - **Asked by the owner:** AV1 by default for recordings on GeForce RTX 40 and

@@ -15,6 +15,7 @@ use openrecord_domain::stream::Protocol;
 use openrecord_media_core::{FrameRate, PixelFormat};
 
 use crate::errors::ApplicationError;
+use crate::services::encoder_settings::encoder_choice::CardRefusal;
 
 use super::encoding::{
     BackendId, LatencyMode, QualityPreset, RateControlMode, RateControlModeKind, VideoCodec,
@@ -156,6 +157,9 @@ pub enum Figure {
     Encode,
     /// Between two pictures given to the encoder.
     FrameInterval,
+    /// How far the computer's sound is from the picture it goes with,
+    /// before the encoders.
+    AudioSync,
 }
 
 impl Figure {
@@ -168,7 +172,7 @@ impl Figure {
     ];
 
     /// Every figure, in the order they are told.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::Cpu,
         Self::SystemCpu,
         Self::Memory,
@@ -191,6 +195,7 @@ impl Figure {
         Self::CaptureToPreview,
         Self::Encode,
         Self::FrameInterval,
+        Self::AudioSync,
     ];
 
     /// Its name in a report.
@@ -219,6 +224,7 @@ impl Figure {
             Self::CaptureToPreview => "capture_to_preview",
             Self::Encode => "encode",
             Self::FrameInterval => "frame_interval",
+            Self::AudioSync => "audio_sync",
         }
     }
 
@@ -243,7 +249,8 @@ impl Figure {
             | Self::CaptureToOutput
             | Self::CaptureToPreview
             | Self::Encode
-            | Self::FrameInterval => "ms",
+            | Self::FrameInterval
+            | Self::AudioSync => "ms",
         }
     }
 }
@@ -517,6 +524,8 @@ pub struct PerformanceReport {
     pub machine: Machine,
     /// The first video encoded, the program's when it is.
     pub video: EncodedVideo,
+    /// Why no graphics card encodes it, when one was looked for.
+    pub card_refused: Option<CardRefusal>,
     /// How many videos were encoded at once, that one included.
     pub encodes: usize,
     /// Whether it was recorded.

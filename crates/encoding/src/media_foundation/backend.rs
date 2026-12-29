@@ -9,6 +9,7 @@ use openrecord_application::ports::encoding::{
     RateControlMode, VideoCodec, VideoEncoder, VideoEncoderConfig,
 };
 use openrecord_application::services::encoder_settings::check_video_settings;
+use openrecord_application::services::encoder_settings::encoder_choice::CardRefusal;
 use openrecord_application::ApplicationError;
 
 use super::choice::{
@@ -18,6 +19,7 @@ use super::choice::{
 use super::com::{backend_error, in_mta, MfRuntime};
 use super::encoder::{has_record, MfVideoEncoder, RateSwitch};
 use super::enumerate::{list, list_on_adapter, Listed};
+use super::step;
 use super::textures::TextureDevice;
 
 /// Whether the Microsoft software encoders take B-frames: the H.264 one
@@ -172,26 +174,54 @@ impl MediaFoundationBackend {
         config: VideoEncoderConfig,
         then: RateControlMode,
     ) -> Result<(), EncoderError> {
-        let id = own_id(backend)?;
+        self.tried(backend, config, then)
+            .map_err(|(_, error)| error)
+    }
+
+    /// [`Self::trial`], which also says how far the encoder came.
+    ///
+    /// # Errors
+    ///
+    /// Where the trial stopped, and why.
+    pub fn tried(
+        &self,
+        backend: &BackendId,
+        config: VideoEncoderConfig,
+        then: RateControlMode,
+    ) -> Result<(), (CardRefusal, EncoderError)> {
+        let id = own_id(backend).map_err(|error| (CardRefusal::NotListed, error))?;
         in_mta(|| {
-            let mut encoder = self.open(id, config)?;
-            let mut packets = Vec::new();
-            encoder.feed_grey(0..TRIAL_FRAMES)?;
-            encoder.switch_rate(then, true)?;
-            encoder.feed_grey(TRIAL_FRAMES..2 * TRIAL_FRAMES)?;
-            encoder.flush(&mut packets)?;
-            if packets.first().is_some_and(|packet| packet.is_keyframe)
-                && packets.len() > TRIAL_FRAMES as usize
-            {
-                return Ok(());
-            }
-            Err(EncoderError::InitializationFailed(format!(
-                "{id}: {} grey frames gave {} packets, a keyframe first: {}",
-                2 * TRIAL_FRAMES,
-                packets.len(),
-                packets.first().is_some_and(|packet| packet.is_keyframe)
-            )))
+            self.encodes_and_switches(id, config, then)
+                .map_err(|error| (step::reached(), error))
         })
+    }
+
+    fn encodes_and_switches(
+        &self,
+        id: &'static str,
+        config: VideoEncoderConfig,
+        then: RateControlMode,
+    ) -> Result<(), EncoderError> {
+        let mut encoder = self.open(id, config)?;
+        let mut packets = Vec::new();
+        step::at(CardRefusal::Frames);
+        encoder.feed_grey(0..TRIAL_FRAMES)?;
+        let switched = encoder.switch_rate(then, true);
+        step::at(CardRefusal::RateChange);
+        switched?;
+        encoder.feed_grey(TRIAL_FRAMES..2 * TRIAL_FRAMES)?;
+        encoder.flush(&mut packets)?;
+        if packets.first().is_some_and(|packet| packet.is_keyframe)
+            && packets.len() > TRIAL_FRAMES as usize
+        {
+            return Ok(());
+        }
+        Err(EncoderError::InitializationFailed(format!(
+            "{id}: {} grey frames gave {} packets, a keyframe first: {}",
+            2 * TRIAL_FRAMES,
+            packets.len(),
+            packets.first().is_some_and(|packet| packet.is_keyframe)
+        )))
     }
 
     fn open(
@@ -201,6 +231,7 @@ impl MediaFoundationBackend {
     ) -> Result<MfVideoEncoder, EncoderError> {
         let preferred_vendor = self.preferred_vendor;
         in_mta(|| {
+            step::at(CardRefusal::NotListed);
             let _runtime = MfRuntime::acquire()
                 .map_err(|e| backend_error(backend, "start Media Foundation", &e))?;
             let listed = self
@@ -219,6 +250,7 @@ impl MediaFoundationBackend {
                 software_descriptor(&found, SOFTWARE_B_FRAMES)
             }
             .ok_or_else(missing)?;
+            step::at(CardRefusal::Settings);
             check_video_settings(&descriptor, &limits(), &config)?;
             refuse_vpx_b_frames(&config)?;
             let chosen = if backend == MF_HARDWARE_BACKEND_ID {

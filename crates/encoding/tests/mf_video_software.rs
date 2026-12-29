@@ -25,6 +25,7 @@ use openrecord_application::ports::encoding::{
 use openrecord_application::services::delay_protection::slate::{
     on_sign, prepare_slate_video, BACKGROUND_LUMA, SIGN_LUMA,
 };
+use openrecord_application::services::encoder_settings::encoder_choice::CardRefusal;
 use openrecord_encoding::media_foundation::{
     hardware_choice, software_choice, MediaFoundationBackend, MediaFoundationDecoding, MftEntry,
     MF_CODECS, MF_HARDWARE_BACKEND_ID, MF_SOFTWARE_BACKEND_ID, VENDOR_AMD, VENDOR_INTEL,
@@ -1357,9 +1358,24 @@ fn a_trial_tells_whether_a_config_encodes() {
     full_hd.width = 8_192;
     assert!(backend.trial(&software, full_hd, cbr(6_000)).is_err());
     let other = BackendId::new("software.other");
-    assert!(backend
-        .trial(&other, config(VideoCodec::H264, cbr(800)), cbr(900))
-        .is_err());
+    let small = config(VideoCodec::H264, cbr(800));
+    assert!(backend.trial(&other, small.clone(), cbr(900)).is_err());
+
+    // It says how far the encoder came.
+    let stopped = |id: &BackendId, config: VideoEncoderConfig, then| {
+        backend.tried(id, config, then).unwrap_err().0
+    };
+    assert_eq!(
+        stopped(&other, small.clone(), cbr(900)),
+        CardRefusal::NotListed
+    );
+    assert_eq!(
+        stopped(&software, small.clone(), cbr(0)),
+        CardRefusal::RateChange
+    );
+    let mut wide = small;
+    wide.width = 8_192;
+    assert_eq!(stopped(&software, wide, cbr(900)), CardRefusal::Settings);
 }
 
 /// The threads the user gives Microsoft's encoder (ADR-0345), up to the
