@@ -328,6 +328,7 @@ supersede an earlier one; we never edit history.
 | [0417](0417-only-errors-are-reported.md) | Only errors are reported, never warnings | Proposed |
 | [0418](0418-a-composed-picture-has-the-time-of-its-slot.md) | A composed picture has the time of its slot | Proposed |
 | [0419](0419-the-mobile-canvas-has-its-own-items.md) | The Mobile canvas has its own items | Proposed |
+| [0420](0420-an-instant-delay-panel-for-all-channels-or-one.md) | An Instant Delay panel, for all channels or one at a time | Proposed |
 
 ## Writing a new ADR
 
