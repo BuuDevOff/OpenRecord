@@ -327,6 +327,7 @@ supersede an earlier one; we never edit history.
 | [0416](0416-studio-mode-controls-in-the-preview.md) | Studio mode controls stand in the preview, not above it | Proposed |
 | [0417](0417-only-errors-are-reported.md) | Only errors are reported, never warnings | Proposed |
 | [0418](0418-a-composed-picture-has-the-time-of-its-slot.md) | A composed picture has the time of its slot | Proposed |
+| [0419](0419-the-mobile-canvas-has-its-own-items.md) | The Mobile canvas has its own items | Proposed |
 
 ## Writing a new ADR
 

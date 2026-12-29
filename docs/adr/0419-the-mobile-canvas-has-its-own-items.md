@@ -1,0 +1,103 @@
+# ADR-0419: The Mobile canvas has its own items
+
+- **Status:** Proposed
+- **Date:** 2026-12-29
+- **Authors:** BuuDevOff
+- **Related:** `TASK.md` 5.9; ADR-0026 (scene model, undo, scene file),
+  ADR-0029 (arranging on the canvas), ADR-0078 (studio mode), ADR-0130 (canvas
+  set), ADR-0276 (a pipeline per canvas), ADR-0291 (the Mobile canvas of the
+  stage), ADR-0304 (the sound of videos), ADR-0305 (the chat widget's place on
+  a tall canvas).
+- **Code:** none yet. It will be in `crates/domain/src/scene`,
+  `crates/application/src/services/scene` and `crates/storage/src/scenes`.
+- **Supersedes / superseded by:** once built, amends ADR-0026 (a scene has one
+  list of items), ADR-0029 (only the PC canvas is arranged), ADR-0304 (only
+  the PC Program is heard) and ADR-0305 (a chat widget's own place wins over
+  its transform on every tall canvas).
+
+## Context
+
+A scene has one list of items, placed on 1920 x 1080. The Mobile canvas draws
+the same coordinates on 1080 x 1920, so it shows the left part of the PC
+picture, and nothing can be moved there. The owner wants the Mobile canvas
+arranged by hand like the PC one (move, resize, crop, rotate, keyboard), each
+source precisely. A source may be on both canvases or on one of them. Each
+canvas has its own place, order, visibility and lock for what it shows. The
+source itself, its settings, its name and its capture, is shared.
+
+## Decision
+
+- **A second list.** `Scene` gets `mobile_items: Option<Vec<SceneItem>>`.
+  `None` means that the Mobile canvas follows the PC list and draws exactly as
+  before. `Some`, even empty, is the Mobile canvas's own list, placed on
+  1080 x 1920. Item identifiers are unique across both lists, so an identifier
+  says which canvas it is on. Sources stay in the collection and are placed by
+  either list.
+- **The shape chooses the list.** A canvas taller than wide draws the Mobile
+  list, any other the PC list: the same test as the one that chooses the stage
+  a scene is laid out on, since the coordinates belong to that stage. A nested
+  scene is drawn from its own list for that shape.
+- **The first Mobile edit makes the list.** It copies the PC list with new
+  identifiers and applies the edit to the copy, in one undo entry that puts
+  `None` back. An edit that changes nothing copies nothing.
+  Adding to a canvas, putting a source on the other canvas and removing from
+  one canvas make the list first too, so that the other canvas does not change.
+  Until then, an arrangement made on the PC canvas also shows on the Mobile one.
+- **New on Mobile:** a source or a nested scene starts as wide as the canvas
+  and centred, in bounds of 1080 x 1920, which need no size of the source. New
+  on PC, it starts at the top left corner at its size, as today. A group keeps
+  its members' arrangement and is made smaller or larger as a whole.
+- **Removing** from one canvas leaves the other. The source leaves the
+  collection when no item of either list, in any scene, places it.
+- **Nesting** is checked over both lists together: a scene cannot contain itself
+  through one list and then the other. The limit of 1,000 items is for each
+  list; the 20,000 of a collection count both.
+- **The chat widget's place on a tall canvas** becomes the position of its item
+  when the list is copied, so the picture does not change. In a list of its
+  own, the item's transform is what counts, and the place gives only the size.
+- **The item's name** stays the same on both canvases: renaming an item renames
+  the item of the other list that shows the same source and had the same name.
+  Its blend mode, filters and scale filter are separate once the lists are.
+- **The sound** of a video or an audio file is heard when the PC Program shows
+  it, as today, or when the Mobile Program shows it from a list of its own.
+  There is one mix: what only the Mobile canvas shows is heard in the PC
+  recording and stream too.
+- **The scene file** goes to version 18. The step from 17 gives each scene
+  `mobile_items: null`. An older build refuses the file instead of losing the
+  Mobile arrangement; the file of version 17 is kept beside it, as for every
+  migration.
+
+## Consequences
+
+- Existing collections open and draw as before, on both canvases.
+- Previews, recordings, streams, clips and the virtual camera need no choice of
+  their own: they ask for the scene at their size.
+- Right after the first Mobile edit the canvas still shows the left part of the
+  PC picture, apart from what was edited. "Fit to canvas" arranges the rest.
+- A source on one canvas only is captured only while that canvas is shown,
+  recorded or streamed.
+- A canvas of 1080 x 1920 draws a copied chat widget exactly where it was. On
+  another tall shape its place was computed from that shape, and may move.
+
+## Alternatives considered
+
+- **A second placement in each item.** One identifier, a shared name and shared
+  filters, but the order, what is on one canvas only and groups would need a
+  second list anyway, and every edit a canvas.
+- **Choosing the list by the canvas's mode.** A Custom canvas taller than wide
+  would then draw PC coordinates on the tall stage.
+- **Copying the list of every scene when a file is migrated.** An arrangement
+  made on the PC canvas would stop showing on the Mobile one for people who
+  never arrange it.
+
+## Open questions for the owner
+
+1. Is one mix right, or must what only the Mobile canvas shows be silent in the
+   PC recording and stream? Separate mixes are a larger piece of work.
+2. Should filters and the blend mode also stay the same on both canvases?
+3. A Custom canvas taller than wide shows the PC Program's scene with that
+   scene's Mobile arrangement. Is that what is wanted?
+
+## Verification
+
+Nothing is built yet. The tests to write are named in `TASK.md` 5.9.
