@@ -42,11 +42,15 @@ source itself, its settings, its name and its capture, is shared.
   `None` back. An edit that changes nothing copies nothing.
   Adding to a canvas, putting a source on the other canvas and removing from
   one canvas make the list first too, so that the other canvas does not change.
+  Adding a source everywhere makes it as well: the new source is placed on
+  Mobile as the next point says, not at its PC coordinates.
   Until then, an arrangement made on the PC canvas also shows on the Mobile one.
 - **New on Mobile:** a source or a nested scene starts as wide as the canvas
   and centred, in bounds of 1080 x 1920, which need no size of the source. New
-  on PC, it starts at the top left corner at its size, as today. A group keeps
-  its members' arrangement and is made smaller or larger as a whole.
+  on PC, it starts at the top left corner at its size, as today. A group put on
+  the other canvas is copied with its members, scaled as a whole by 0.5625
+  (1080 / 1920) and moved so that the canvas it comes from fits in the middle of
+  the other one: a group has no size of its own to fit.
 - **Removing** from one canvas leaves the other. The source leaves the
   collection when no item of either list, in any scene, places it.
 - **Nesting** is checked over both lists together: a scene cannot contain itself
@@ -97,6 +101,10 @@ source itself, its settings, its name and its capture, is shared.
 2. Should filters and the blend mode also stay the same on both canvases?
 3. A Custom canvas taller than wide shows the PC Program's scene with that
    scene's Mobile arrangement. Is that what is wanted?
+4. The first source added everywhere to an existing scene ends its following of
+   the PC canvas: what is moved on PC later no longer moves on Mobile. Is that
+   right, or should adding everywhere keep following until something is arranged
+   on Mobile?
 
 ## Verification
 

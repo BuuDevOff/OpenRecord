@@ -43,7 +43,9 @@ only, never on a source.
 - **Looking changes nothing.** Choosing a channel only shows it. The first delay
   set on one channel gives every channel the delay it is asked now as its own,
   in the same save, so that no channel loses its protection. A delay set on all
-  the channels ends the separate delays, also in one save.
+  the channels ends the separate delays: the common delay is saved first, then
+  the mode, which are two saves, so that a failure between them leaves the
+  separate delays in force.
 - **The delay is saved** for the next Go Live, as the delay for all is today.
 - **The slider and the field send once**, on release or on Enter, not at each
   step: a longer delay may need a larger file.
