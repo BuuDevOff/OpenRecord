@@ -17,7 +17,7 @@ use crate::ports::streaming::{
     AudioTrackInfo, NalFraming, PublishConnection, PublishError, Track, TransportCaps,
     VideoTrackInfo,
 };
-use crate::services::destinations::{DestinationError, PublishTarget};
+use crate::services::destinations::{DestinationError, PublishTarget, UrlProblem};
 
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -1380,6 +1380,30 @@ fn a_retry_connects_a_failed_destination_again_and_leaves_the_others_alone() {
         mock.events(1).contains(&Event::Finished(2)),
         "it unpublished"
     );
+}
+
+#[test]
+fn a_refused_server_url_is_not_called_a_missing_one() {
+    let mock = Arc::new(Mock::default());
+    let service = service(&mock, config(), 0);
+    let refused = || Err(DestinationError::InvalidIngestUrl(UrlProblem::Fragment));
+    let id = DestinationId::from_raw;
+    let resolved = vec![
+        (id(1), refused()),
+        (id(2), Err(DestinationError::IngestUrlRequired)),
+    ];
+    let mut session = service.start(resolved, layout(VideoCodec::H264)).unwrap();
+    let statuses = || -> Vec<_> { service.statuses().iter().map(|one| one.status).collect() };
+    let failed = |reason| LinkStatus::Failed { reason };
+    let expected = [
+        failed(StreamFailure::InvalidServerUrl),
+        failed(StreamFailure::NotConfigured),
+    ];
+    assert_eq!(statuses(), expected);
+
+    session.retry(id(1), refused(), ACCEPT_ALL).unwrap();
+    assert_eq!(statuses(), expected);
+    assert_eq!(mock.connects(1), 0);
 }
 
 #[test]

@@ -242,8 +242,9 @@ impl StreamingService {
     /// Each destination that resolved, whose protocol the transport
     /// implements and whose codecs it carries, gets a worker that starts
     /// connecting at once. The others start as
-    /// [`LinkStatus::Failed`] without any network I/O: `NotConfigured`
-    /// when the destination did not resolve, `UnsupportedProtocol` or
+    /// [`LinkStatus::Failed`] without any network I/O: `InvalidServerUrl`
+    /// when its server URL was refused, `NotConfigured` when it did not
+    /// resolve for another reason, `UnsupportedProtocol` or
     /// `UnsupportedCodec` otherwise. One failing destination never stops
     /// the others.
     ///
@@ -392,7 +393,10 @@ fn plan_target(
     layout: &StreamLayout,
     gate: &TargetGate<'_>,
 ) -> Result<(PublishTarget, usize), StreamFailure> {
-    let target = resolved.map_err(|_| StreamFailure::NotConfigured)?;
+    let target = resolved.map_err(|error| match error {
+        DestinationError::InvalidIngestUrl(_) => StreamFailure::InvalidServerUrl,
+        _ => StreamFailure::NotConfigured,
+    })?;
     let caps = transport
         .target_capabilities(&target)
         .ok_or(StreamFailure::UnsupportedProtocol)?;
