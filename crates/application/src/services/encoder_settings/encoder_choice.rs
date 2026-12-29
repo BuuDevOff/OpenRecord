@@ -72,7 +72,8 @@ pub enum CardRefusal {
     Settings,
     /// It refused the size, the rate or the format of the pictures.
     Types,
-    /// It opened and did not encode the first pictures.
+    /// It opened and did not encode the trial's pictures, before or after
+    /// the change of bitrate.
     Frames,
     /// It encoded and could not go to a stream's bitrate.
     RateChange,

@@ -209,6 +209,7 @@ impl MediaFoundationBackend {
         let switched = encoder.switch_rate(then, true);
         step::at(CardRefusal::RateChange);
         switched?;
+        step::at(CardRefusal::Frames);
         encoder.feed_grey(TRIAL_FRAMES..2 * TRIAL_FRAMES)?;
         encoder.flush(&mut packets)?;
         if packets.first().is_some_and(|packet| packet.is_keyframe)
