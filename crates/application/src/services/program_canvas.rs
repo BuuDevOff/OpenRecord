@@ -136,6 +136,10 @@ use self::still::Still;
 use crate::services::source_status::{ReconnectCursor, SourceReconnects};
 use crate::services::video_devices::VideoDeviceFeeds;
 
+/// How long a filterer with nothing to filter keeps what it holds: longer
+/// than a scene without filters shown between two that have some.
+const FILTERER_KEPT_FOR: Duration = Duration::from_secs(10);
+
 /// Longest the first frame waits for the sources of the scene to deliver
 /// theirs: a capture opens in well under a second.
 pub const FIRST_FRAME_WAIT: Duration = Duration::from_secs(2);
@@ -254,6 +258,9 @@ pub struct ProgramCanvas {
     sound_rank: SoundRank,
     /// How long the picture of a still scene is sent again (ADR-0429).
     kept_for: Duration,
+    /// How long the filterer keeps what it holds on the graphics card once
+    /// no layer has a filter.
+    filterer_kept_for: Duration,
 }
 
 impl fmt::Debug for ProgramCanvas {
@@ -304,6 +311,7 @@ impl ProgramCanvas {
             game: None,
             sound_rank: SoundRank::Program,
             kept_for: still::KEPT_FOR,
+            filterer_kept_for: FILTERER_KEPT_FOR,
         }
     }
 
@@ -552,6 +560,8 @@ impl VideoCapturePort for ProgramCanvas {
             metrics: Arc::clone(&self.metrics),
             composer,
             still: Still::new(self.kept_for),
+            filtered_at: None,
+            filterer_kept_for: self.filterer_kept_for,
             frames: frames_tx,
             source: source.id.clone(),
             shown: Arc::clone(&self.shown),
@@ -604,6 +614,9 @@ struct Runner {
     metrics: Arc<dyn RenderMetrics>,
     composer: Composer,
     still: Still,
+    /// When the filterer last filtered, until it is told to rest.
+    filtered_at: Option<Instant>,
+    filterer_kept_for: Duration,
     frames: Sender<CapturedVideoFrame>,
     source: CaptureSourceId,
     shown: Arc<Mutex<CanvasShown>>,
@@ -839,20 +852,27 @@ impl Runner {
 
     /// `laid` with its layers' sources passed through their filters, or
     /// unfiltered without a filterer or when it fails; `failed` keeps the
-    /// failure logged once until it filters again.
-    fn filtered(&self, laid: Laid, failed: &mut bool) -> (Scene, Vec<VideoFrame>) {
+    /// failure logged once until it filters again. A filterer with nothing to
+    /// filter for a while is told to rest.
+    fn filtered(&mut self, laid: Laid, failed: &mut bool) -> (Scene, Vec<VideoFrame>) {
         let Laid {
             scene,
             chains,
             sources,
             ..
         } = laid;
-        if chains.is_empty() {
-            return (scene, sources);
-        }
         let Some(filterer) = &self.filterer else {
             return (scene, sources);
         };
+        if chains.is_empty() {
+            let kept_for = self.filterer_kept_for;
+            if self.filtered_at.is_some_and(|at| at.elapsed() >= kept_for) {
+                filterer.rest();
+                self.filtered_at = None;
+            }
+            return (scene, sources);
+        }
+        self.filtered_at = Some(Instant::now());
         match filterer.filter_scene(&scene, &chains, &sources) {
             Ok(drawn) => {
                 *failed = false;

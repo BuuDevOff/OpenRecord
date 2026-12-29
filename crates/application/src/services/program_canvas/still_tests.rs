@@ -347,6 +347,7 @@ impl TransitionComposer for Counting {
 struct Filterer {
     calls: AtomicUsize,
     failing: AtomicBool,
+    rests: AtomicUsize,
 }
 
 impl SceneFilterer for Filterer {
@@ -361,6 +362,10 @@ impl SceneFilterer for Filterer {
             return Err(CompositorError::Unsupported("not now".into()));
         }
         Ok((scene.clone(), sources.to_vec()))
+    }
+
+    fn rest(&self) {
+        self.rests.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -532,6 +537,37 @@ fn an_edit_and_a_filter_are_composed() {
         *rgba ^= 0x00FF_0000;
         rig.scenes.set_source_kind(source, color, None).unwrap();
     });
+    opened.session.stop().unwrap();
+}
+
+/// The filterer lets go of the graphics card's memory once no layer has a
+/// filter, still scene or not, and not while one has.
+#[test]
+fn a_filterer_with_nothing_to_filter_any_more_is_told_to_rest_once() {
+    let mut rig = rig();
+    rig.canvas.kept_for = Duration::from_millis(20);
+    rig.canvas.filterer_kept_for = Duration::from_millis(60);
+    let color = SourceKindTag::Color.default_kind();
+    let (_, item) = rig.scenes.add_source(rig.scene, color, None).unwrap();
+    let warm = SourceFilter::ColorCorrection(ColorCorrection {
+        contrast: 0.2,
+        ..ColorCorrection::default()
+    });
+    let filter = rig.scenes.add_item_filter(rig.scene, item, warm).unwrap();
+    let mut opened = start(&rig.canvas);
+    wait_for("many pictures", || {
+        rig.filterer.calls.load(Ordering::SeqCst) >= 10
+    });
+    assert_eq!(rig.filterer.rests.load(Ordering::SeqCst), 0);
+    rig.scenes
+        .remove_item_filter(rig.scene, item, filter)
+        .unwrap();
+    wait_for("the rest", || {
+        rig.filterer.rests.load(Ordering::SeqCst) == 1
+    });
+    let composed = rig.counts.scenes();
+    wait_for("more pictures", || rig.counts.scenes() >= composed + 10);
+    assert_eq!(rig.filterer.rests.load(Ordering::SeqCst), 1);
     opened.session.stop().unwrap();
 }
 

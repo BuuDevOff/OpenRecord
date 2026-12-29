@@ -13,7 +13,7 @@ use openrecord_media_core::VideoFrame;
 use crate::recording::graphics::{Compositor, Device};
 
 /// Passes the program canvas's layers through their filters on `device`,
-/// with a compositor of its own made on first use: a GPU source is
+/// with a compositor of its own made on first use, and again after a rest: a GPU source is
 /// filtered on the device, a CPU one (a colour, an image, a text) by the
 /// CPU reference, as `Compositor::filter_scene` does. The copies are
 /// frames the canvas's compositor on the same device draws.
@@ -60,5 +60,12 @@ impl SceneFilterer for DeviceFilterer {
             empty => empty.insert(Compositor::new(Arc::clone(&self.device), self.canvas)?),
         };
         compositor.filter_scene(scene, filters, sources)
+    }
+
+    fn rest(&self) {
+        *self
+            .compositor
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
     }
 }

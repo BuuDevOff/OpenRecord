@@ -32,6 +32,10 @@ const POOL_CAPACITY: usize = 2;
 /// Pools kept, one per pixel format and size; the least recently used
 /// goes past this.
 const MAX_POOLS: usize = 16;
+/// Scenes filtered without a pool before its textures are released: a
+/// second or two, so that a window going between two sizes does not make
+/// them again and again.
+const KEPT_POOL_CALLS: u64 = 120;
 /// Output textures of one format and size alive at once, in use or free.
 /// A scene holds one per filtered GPU layer (both scenes, in a
 /// transition) plus the one a chain is writing, so this bounds the
@@ -43,11 +47,19 @@ pub const MAX_FILTER_OUTPUTS: usize = 64;
 #[derive(Debug)]
 pub struct D3d11SourceFilters {
     engine: SourceFilterEngine,
-    /// Output pools by pixel format and size, created on first use, the
-    /// most recently used last.
-    pools: Vec<(PixelFormat, (u32, u32), TexturePool)>,
+    /// Output pools, created on first use, the most recently used last.
+    pools: Vec<OutputPool>,
     /// The CPU mask images on the device.
     masks: MaskUploads,
+}
+
+/// The output textures of one pixel format and size.
+#[derive(Debug)]
+struct OutputPool {
+    key: (PixelFormat, (u32, u32)),
+    textures: TexturePool,
+    /// The call that last took one.
+    used: u64,
 }
 
 /// Mask images uploaded and kept: past this, the least recently used
@@ -129,13 +141,16 @@ impl D3d11SourceFilters {
 
     /// Another scene is filtered: the mask images no scene of the last
     /// calls used are let go, as [`FilterCache`](crate::filters::FilterCache)
-    /// lets go its copies.
+    /// lets go its copies, and so are the output textures of a size that no
+    /// source has had for a while. A frame still held keeps its texture.
     pub(crate) fn next_call(&mut self) {
         self.masks.call += 1;
         let call = self.masks.call;
         self.masks
             .kept
             .retain(|kept| call - kept.used <= KEPT_CALLS);
+        self.pools
+            .retain(|pool| call - pool.used <= KEPT_POOL_CALLS);
     }
 
     /// The device the filters run on.
@@ -258,11 +273,7 @@ impl D3d11SourceFilters {
             )));
         }
         let key = (*format, (*width, *height));
-        if let Some(found) = self
-            .pools
-            .iter()
-            .position(|(f, size, _)| (*f, *size) == key)
-        {
+        if let Some(found) = self.pools.iter().position(|pool| pool.key == key) {
             let entry = self.pools.remove(found);
             self.pools.push(entry);
         } else {
@@ -279,12 +290,17 @@ impl D3d11SourceFilters {
             if self.pools.len() >= MAX_POOLS {
                 self.pools.remove(0);
             }
-            self.pools.push((key.0, key.1, pool));
+            self.pools.push(OutputPool {
+                key,
+                textures: pool,
+                used: 0,
+            });
         }
-        let Some((_, _, pool)) = self.pools.last() else {
+        let Some(pool) = self.pools.last_mut() else {
             unreachable!("pushed above");
         };
-        let output = pool.acquire(*width, *height).map_err(gpu_error)?;
+        pool.used = self.masks.call;
+        let output = pool.textures.acquire(*width, *height).map_err(gpu_error)?;
         {
             let guard = device.lock_context();
             pass(&self.engine, &guard, input, &output, &mut self.masks)?;
@@ -336,5 +352,72 @@ fn mask_params(m: &MaskConstants) -> MaskParams {
         source_size: m.source_size,
         mask_size: m.mask_size,
         unused: [0; 2],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use openrecord_gpu::d3d11::{read_texture, upload_image, AdapterPreference};
+    use openrecord_media_core::{ColorSpace, Timestamp};
+
+    use super::*;
+
+    /// A grey source of `width` × 4 on `device`.
+    fn source(device: &Arc<D3d11Device>, width: u32) -> VideoFrame {
+        let grey = vec![90_u8; width as usize * 16];
+        let texture = upload_image(
+            &device.lock_context(),
+            width,
+            4,
+            PixelFormat::Bgra8,
+            &grey,
+            width * 4,
+        )
+        .expect("an upload");
+        VideoFrame::Gpu {
+            format: PixelFormat::Bgra8,
+            width,
+            height: 4,
+            handle: texture.into_handle(),
+            color_space: ColorSpace::SRGB,
+            pts: Timestamp::from_nanos(0),
+        }
+    }
+
+    #[test]
+    fn textures_of_a_size_no_longer_filtered_are_released_on_warp() {
+        let device = D3d11Device::create(AdapterPreference::Warp).expect("WARP");
+        let mut filters = D3d11SourceFilters::new(Arc::clone(&device)).expect("filters");
+        let bright = ColorCorrection {
+            brightness: 0.2,
+            ..ColorCorrection::default()
+        };
+        let pixels = |frame: &VideoFrame| {
+            let texture = gpu_source(frame, &device).unwrap();
+            let guard = device.lock_context();
+            read_texture(&guard, texture.texture()).unwrap().data
+        };
+        // A window dragged through ten sizes.
+        let sources: Vec<_> = (1..=10).map(|n| source(&device, n * 4)).collect();
+        for source in &sources {
+            filters.next_call();
+            filters.color_correct(&bright, source).unwrap();
+        }
+        assert_eq!(filters.pools.len(), 10);
+        let held = filters.color_correct(&bright, &sources[0]).unwrap();
+        let before = pixels(&held);
+        // Then it stays at the last one.
+        for _ in 0..KEPT_POOL_CALLS {
+            filters.next_call();
+            filters.color_correct(&bright, &sources[9]).unwrap();
+        }
+        assert!(filters.pools.len() > 1, "not before a while");
+        filters.next_call();
+        filters.color_correct(&bright, &sources[9]).unwrap();
+        assert_eq!(filters.pools.len(), 1);
+        // A frame still held keeps its picture, and its size comes back.
+        assert_eq!(pixels(&held), before);
+        let again = filters.color_correct(&bright, &sources[0]).unwrap();
+        assert_eq!(pixels(&again), before);
     }
 }

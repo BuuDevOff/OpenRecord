@@ -341,8 +341,8 @@ pub trait SceneFilterer: Send + Sync {
         sources: &[VideoFrame],
     ) -> Result<(Scene, Vec<VideoFrame>), CompositorError>;
 
-    /// Nothing is drawn until further notice, as when the preview is
-    /// hidden: let go of what is held on the graphics card. The next draw
+    /// Nothing is filtered until further notice, as when the preview is
+    /// hidden or no layer has a filter any more: let go of what is held on the graphics card. The next draw
     /// makes it again.
     fn rest(&self) {}
 }
