@@ -3,7 +3,9 @@
 //! with the system: switched on, saved, registered on the keys bound now,
 //! pressed, and refused in words.
 
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -358,6 +360,39 @@ fn a_background_press_acts_on_the_recorder_as_it_is_now_without_a_frame() {
     assert!(opened.hotkeys.press(HotkeyId(0)));
     undrawn(&mut opened.cx, 6);
     assert_eq!(opened.starts(), 2, "started again, still undrawn");
+}
+
+#[test]
+fn a_press_acts_at_once_and_none_of_a_burst_is_lost_while_a_change_is_at_work() {
+    let mut opened = open();
+    let shortcuts = opened.shortcuts();
+    let heard = Rc::new(Cell::new(0));
+    let count = Rc::clone(&heard);
+    opened
+        .cx
+        .update(|_, cx| cx.subscribe(&shortcuts, move |_, _, _| count.set(count.get() + 1)))
+        .detach();
+    opened.switch(record_id(), true);
+
+    // No timer: the clock stands still.
+    assert!(opened.hotkeys.press(HotkeyId(0)));
+    opened.cx.run_until_parked();
+    assert_eq!(heard.get(), 1);
+    assert_eq!(opened.starts(), 1);
+
+    let held = shortcuts.read_with(&opened.cx, |shortcuts, _| shortcuts.held());
+    let at_work = held.lock().unwrap();
+    // As many as the queue takes.
+    let mut queued = 0;
+    while opened.hotkeys.press(HotkeyId(0)) {
+        queued += 1;
+    }
+    assert!(queued > 1);
+    undrawn(&mut opened.cx, 6);
+    assert_eq!(heard.get(), 1, "the registration cannot be read");
+    drop(at_work);
+    undrawn(&mut opened.cx, 6);
+    assert_eq!(heard.get(), 1 + queued);
 }
 
 #[test]

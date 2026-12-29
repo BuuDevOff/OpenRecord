@@ -14,8 +14,8 @@
 //! at a time). A change of a switch or of the keys drops it and registers
 //! the new set on the background executor, under a lock that makes
 //! changes in a row take their turns; a change that a newer one overtook
-//! registers nothing. Presses are read from the registration's queue on
-//! a timer while it is alive.
+//! registers nothing. A press wakes the one that reads the registration's
+//! queue; without a press nothing runs (ADR-0431).
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -24,7 +24,7 @@ use std::time::Duration;
 use gpui::{Action, App, AppContext, Context, Entity, EventEmitter, Global};
 use openrecord_application::ports::global_hotkeys::{
     Chord, ChordKey, GlobalHotkeys, HotkeyBinding, HotkeyError, HotkeyId, HotkeyRegistration,
-    HotkeyState, Modifiers,
+    HotkeyState, Modifiers, PressWake,
 };
 use openrecord_application::ports::preferences::ClipLength;
 use openrecord_application::ports::preferences::{BackgroundHotkeys, PreferencesStore};
@@ -45,8 +45,18 @@ use crate::views::production::studio::StudioBar;
 use crate::views::production::{scene_shortcuts, ProductionView};
 use crate::views::settings::telemetry_consent::access_closed;
 
-/// How often the presses are read while shortcuts are registered.
-const POLL: Duration = Duration::from_millis(40);
+/// How soon the presses are read again when the registration was at work.
+const RETRY: Duration = Duration::from_millis(40);
+
+/// What became of a read of the presses.
+enum Read {
+    /// Every press queued was handed on.
+    Done,
+    /// The registration is being replaced: read again.
+    Busy,
+    /// The registration read is gone.
+    Over,
+}
 
 /// The shortcuts the tab can run in the background: they act without
 /// the window (Record, Save clip, the studio commands, the Instant Delay shortcuts
@@ -285,7 +295,7 @@ pub struct BackgroundShortcuts {
 /// and registers the new one, so the port never sees two at once and
 /// changes made in a row take their turns.
 #[derive(Default)]
-struct Held {
+pub(super) struct Held {
     generation: u64,
     registration: Option<HotkeyRegistration>,
 }
@@ -294,8 +304,9 @@ struct Held {
 enum Outcome {
     /// A newer change came first; this one asked nothing.
     Overtaken,
-    /// Registered: what became of each chord.
-    Registered(Vec<(HotkeyId, HotkeyState)>),
+    /// Registered: what became of each chord, and what wakes the reader of
+    /// their presses.
+    Registered(Vec<(HotkeyId, HotkeyState)>, Option<PressWake>),
     /// Nothing could be registered.
     Failed(HotkeyError),
 }
@@ -444,6 +455,12 @@ impl BackgroundShortcuts {
         .detach();
     }
 
+    /// The registration, for a test to hold as a change at work does.
+    #[cfg(test)]
+    pub(super) fn held(&self) -> Arc<Mutex<Held>> {
+        Arc::clone(&self.held)
+    }
+
     /// While `hold` is true, give every key back to the window: the system
     /// hands a registered chord to its registration alone, so the Hotkeys
     /// page would never see it, and its shortcut would run instead. The
@@ -535,9 +552,9 @@ impl BackgroundShortcuts {
             // where things stand.
             return;
         }
-        let states = match outcome {
+        let (states, wake) = match outcome {
             Outcome::Overtaken => return,
-            Outcome::Registered(states) => states,
+            Outcome::Registered(states, wake) => (states, wake),
             Outcome::Failed(error) => {
                 for (id, _) in &self.asked {
                     self.standing.insert(id, Standing::Failed(error));
@@ -562,14 +579,18 @@ impl BackgroundShortcuts {
         let any_active = states
             .iter()
             .any(|(_, state)| matches!(state, HotkeyState::Active { .. }));
-        if any_active {
+        if let Some(mut wake) = wake.filter(|_| any_active) {
             // Reads the presses until a newer change replaces the
-            // registration.
+            // registration, first those that came before this.
             cx.spawn(async move |this, cx| loop {
-                cx.background_executor().timer(POLL).await;
-                let reading = this.update(cx, |this, cx| this.read_presses(generation, cx));
-                if !matches!(reading, Ok(true)) {
-                    break;
+                match this.update(cx, |this, cx| this.read_presses(generation, cx)) {
+                    Ok(Read::Done) => {
+                        if !wake.next().await {
+                            break;
+                        }
+                    }
+                    Ok(Read::Busy) => cx.background_executor().timer(RETRY).await,
+                    Ok(Read::Over) | Err(_) => break,
                 }
             })
             .detach();
@@ -579,21 +600,21 @@ impl BackgroundShortcuts {
 
     /// Hand every press queued since the last read to the Production view.
     /// While the background executor replaces the registration, the
-    /// presses wait for the next read. `false` once the registration of
+    /// presses wait for the next read. Over once the registration of
     /// change `generation` is replaced: nothing more to read.
-    fn read_presses(&mut self, generation: u64, cx: &mut Context<'_, Self>) -> bool {
+    fn read_presses(&mut self, generation: u64, cx: &mut Context<'_, Self>) -> Read {
         if generation != self.generation {
-            return false;
+            return Read::Over;
         }
         let Ok(held) = self.held.try_lock() else {
-            return true;
+            return Read::Busy;
         };
         let Some(registration) = held
             .registration
             .as_ref()
             .filter(|_| held.generation == generation)
         else {
-            return true;
+            return Read::Busy;
         };
         let pressed: Vec<&'static str> = registration
             .pressed
@@ -604,7 +625,7 @@ impl BackgroundShortcuts {
         for id in pressed {
             cx.emit(BackgroundPress(id));
         }
-        true
+        Read::Done
     }
 }
 
@@ -625,13 +646,14 @@ fn replace(
     // The port takes one registration at a time: the old one goes first.
     held.registration = None;
     if bindings.is_empty() {
-        return Outcome::Registered(Vec::new());
+        return Outcome::Registered(Vec::new(), None);
     }
     match hotkeys.register(bindings) {
-        Ok(registration) => {
+        Ok(mut registration) => {
             let states = registration.states.clone();
+            let wake = registration.pressed.take_wake();
             held.registration = Some(registration);
-            Outcome::Registered(states)
+            Outcome::Registered(states, wake)
         }
         Err(error) => Outcome::Failed(error),
     }

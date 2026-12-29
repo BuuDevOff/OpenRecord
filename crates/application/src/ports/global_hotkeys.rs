@@ -8,8 +8,12 @@
 //! never the UI thread.
 
 use std::fmt;
+use std::ops::Deref;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crossbeam_channel::{bounded, Receiver, Sender};
+use futures::channel::mpsc;
+use futures::StreamExt;
 use thiserror::Error;
 
 /// Identifies one binding in a registration.
@@ -102,7 +106,7 @@ pub struct HotkeyRegistration {
     pub states: Vec<(HotkeyId, HotkeyState)>,
     /// One message per press; bounded, presses past the bound are
     /// dropped.
-    pub pressed: Receiver<HotkeyId>,
+    pub pressed: PressedHotkeys,
     release: Option<Box<dyn FnOnce() + Send>>,
 }
 
@@ -110,7 +114,7 @@ impl HotkeyRegistration {
     /// A registration that runs `release` once, when dropped.
     pub fn new(
         states: Vec<(HotkeyId, HotkeyState)>,
-        pressed: Receiver<HotkeyId>,
+        pressed: PressedHotkeys,
         release: impl FnOnce() + Send + 'static,
     ) -> Self {
         Self {
@@ -142,13 +146,58 @@ impl fmt::Debug for HotkeyRegistration {
 #[derive(Debug, Clone)]
 pub struct HotkeyPresses {
     sender: Sender<HotkeyId>,
+    wake: Arc<Mutex<mpsc::Sender<()>>>,
 }
 
 impl HotkeyPresses {
     /// Queue a press of `id`. `false` when the queue is full, the press
     /// then being dropped, or when the registration is gone.
     pub fn press(&self, id: HotkeyId) -> bool {
-        self.sender.try_send(id).is_ok()
+        let queued = self.sender.try_send(id).is_ok();
+        if queued {
+            // After the press is queued, so that the reader finds it. Full:
+            // a wake is pending already, and its reader finds this one too.
+            let mut wake = self.wake.lock().unwrap_or_else(PoisonError::into_inner);
+            let _ = wake.try_send(());
+        }
+        queued
+    }
+}
+
+/// The receiving end of a registration's presses: the queue, and what
+/// tells that it holds one.
+#[derive(Debug)]
+pub struct PressedHotkeys {
+    queue: Receiver<HotkeyId>,
+    wake: Option<PressWake>,
+}
+
+impl PressedHotkeys {
+    /// What wakes the one reader of the queue; `None` once taken.
+    pub fn take_wake(&mut self) -> Option<PressWake> {
+        self.wake.take()
+    }
+}
+
+impl Deref for PressedHotkeys {
+    type Target = Receiver<HotkeyId>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.queue
+    }
+}
+
+/// Wakes the reader of the presses, without the registration at hand.
+#[derive(Debug)]
+pub struct PressWake {
+    receiver: mpsc::Receiver<()>,
+}
+
+impl PressWake {
+    /// Wait until a press was queued since the last call; presses close
+    /// together may share one wake. `false` once the adapter gives no more.
+    pub async fn next(&mut self) -> bool {
+        self.receiver.next().await.is_some()
     }
 }
 
@@ -156,9 +205,20 @@ impl HotkeyPresses {
 /// a [`HotkeyRegistration`] the receiving end. An adapter outside this
 /// crate makes its channel here.
 #[must_use]
-pub fn press_channel(bound: usize) -> (HotkeyPresses, Receiver<HotkeyId>) {
-    let (sender, pressed) = bounded(bound);
-    (HotkeyPresses { sender }, pressed)
+pub fn press_channel(bound: usize) -> (HotkeyPresses, PressedHotkeys) {
+    let (sender, queue) = bounded(bound);
+    // No buffer: the one sender has one slot, where wakes merge.
+    let (wake, receiver) = mpsc::channel(0);
+    (
+        HotkeyPresses {
+            sender,
+            wake: Arc::new(Mutex::new(wake)),
+        },
+        PressedHotkeys {
+            queue,
+            wake: Some(PressWake { receiver }),
+        },
+    )
 }
 
 /// Why hotkeys could not be registered at all.
@@ -255,13 +315,52 @@ mod tests {
     }
 
     #[test]
+    fn a_press_wakes_the_reader_and_every_press_is_there() {
+        use std::future::Future;
+        use std::pin::pin;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::task::{Context, Poll, Wake, Waker};
+
+        struct Woken(AtomicUsize);
+        impl Wake for Woken {
+            fn wake(self: Arc<Self>) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        let woken = Arc::new(Woken(AtomicUsize::new(0)));
+        let waker = Waker::from(Arc::clone(&woken));
+        let mut context = Context::from_waker(&waker);
+        let (sender, mut pressed) = press_channel(32);
+        let mut wake = pressed.take_wake().unwrap();
+        assert!(pressed.take_wake().is_none());
+        {
+            let mut next = pin!(wake.next());
+            assert!(next.as_mut().poll(&mut context).is_pending());
+            assert_eq!(woken.0.load(Ordering::SeqCst), 0);
+            let clone = sender.clone();
+            for id in 0..32 {
+                assert!(clone.press(HotkeyId(id)));
+            }
+            assert_eq!(woken.0.load(Ordering::SeqCst), 1);
+            assert_eq!(next.as_mut().poll(&mut context), Poll::Ready(true));
+        }
+        assert_eq!(pressed.try_iter().count(), 32);
+        // A press after the wake was taken wakes again.
+        sender.press(HotkeyId(7));
+        assert_eq!(pin!(wake.next()).poll(&mut context), Poll::Ready(true));
+        assert_eq!(pressed.try_recv(), Ok(HotkeyId(7)));
+        drop(sender);
+        assert_eq!(pin!(wake.next()).poll(&mut context), Poll::Ready(false));
+    }
+
+    #[test]
     fn dropping_a_registration_releases_it() {
         use std::sync::atomic::{AtomicBool, Ordering};
-        use std::sync::Arc;
 
         let released = Arc::new(AtomicBool::new(false));
         let flag = released.clone();
-        let (_sender, pressed) = crossbeam_channel::bounded(1);
+        let (_sender, pressed) = press_channel(1);
         let registration = HotkeyRegistration::new(
             vec![(HotkeyId(1), HotkeyState::Taken)],
             pressed,

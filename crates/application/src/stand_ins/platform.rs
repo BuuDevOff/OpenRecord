@@ -4,11 +4,9 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crossbeam_channel::{bounded, Sender};
-
 use crate::ports::global_hotkeys::{
-    Chord, ChordKey, GlobalHotkeys, HotkeyBinding, HotkeyError, HotkeyId, HotkeyRegistration,
-    HotkeyState,
+    press_channel, Chord, ChordKey, GlobalHotkeys, HotkeyBinding, HotkeyError, HotkeyId,
+    HotkeyPresses, HotkeyRegistration, HotkeyState,
 };
 use crate::ports::keep_awake::{AwakeHold, AwakeReason, KeepAwake, KeepAwakeError};
 use crate::ports::notifications::{Notice, NoticeTopic, NotifyError, SystemNotifier};
@@ -152,7 +150,7 @@ const PRESS_QUEUE: usize = 16;
 
 #[derive(Debug)]
 struct LiveHotkeys {
-    sender: Sender<HotkeyId>,
+    sender: HotkeyPresses,
     active: Vec<HotkeyId>,
 }
 
@@ -191,7 +189,7 @@ impl InMemoryGlobalHotkeys {
     pub fn press(&self, id: HotkeyId) -> bool {
         let live = self.live.lock().unwrap_or_else(PoisonError::into_inner);
         live.as_ref()
-            .is_some_and(|live| live.active.contains(&id) && live.sender.try_send(id).is_ok())
+            .is_some_and(|live| live.active.contains(&id) && live.sender.press(id))
     }
 
     /// Whether a registration is alive.
@@ -236,7 +234,7 @@ impl GlobalHotkeys for InMemoryGlobalHotkeys {
             .filter(|(_, state)| matches!(state, HotkeyState::Active { .. }))
             .map(|(id, _)| *id)
             .collect();
-        let (sender, pressed) = bounded(PRESS_QUEUE);
+        let (sender, pressed) = press_channel(PRESS_QUEUE);
         *live = Some(LiveHotkeys { sender, active });
         let shared = Arc::clone(&self.live);
         Ok(HotkeyRegistration::new(states, pressed, move || {
