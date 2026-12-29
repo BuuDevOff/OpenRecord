@@ -360,3 +360,32 @@ fn the_pool_is_reused_round_after_round() {
     assert_eq!(feed.dropped(), 0);
     assert_eq!(store.stats().packets, 1000);
 }
+
+#[test]
+fn the_pool_takes_what_is_queued_at_once_and_no_more() {
+    let (store, mut writer) = store(1024 * 1024, DEFAULT_SEGMENT);
+    let (mut feed, mut intake) = hand_off(HandOffSettings::default());
+    feed.begin_epoch(vec![video_track(), audio_track()]);
+    intake.pump(&mut writer, NO_WAIT).expect("pump");
+    let size = |index: i64| if index % 60 == 0 { 40_000 } else { 5_000 };
+    for index in 0..5_000 {
+        let queued = feed.offer(0, &frame(index, size(index)), captured(index));
+        assert_eq!(queued, Offer::Queued);
+        intake.pump(&mut writer, NO_WAIT).expect("pump");
+    }
+    // The chunks of the largest packet, in one queue entry.
+    assert_eq!(feed.used(), (40_000_usize.div_ceil(2 * 1024), 1));
+
+    // A writer that waits still leaves the whole pool to the feed.
+    let before = store.stats().packets;
+    let held = i64::try_from(HandOffSettings::DEFAULT_MAX_BYTES / 40_960).unwrap();
+    for index in 0..held {
+        let queued = feed.offer(0, &frame(index, 40_960), captured(5_000 + index));
+        assert_eq!(queued, Offer::Queued);
+    }
+    let over = feed.offer(0, &frame(0, 40_960), captured(5_000 + held));
+    assert_eq!(over, Offer::Dropped);
+    intake.pump(&mut writer, NO_WAIT).expect("pump");
+    let stored = store.stats().packets - before;
+    assert_eq!(stored, u64::try_from(held).unwrap());
+}

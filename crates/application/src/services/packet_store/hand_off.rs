@@ -11,11 +11,13 @@
 //! the wrong epoch.
 //!
 //! Memory is bounded by the pool: [`HandOffSettings::max_bytes`] of
-//! payload chunks, each taken whole the first time it is used, and
-//! [`HandOffSettings::slots`] queue entries with room for 32 chunks.
-//! Once every chunk has been used once, offering and pumping allocate
-//! nothing, except an epoch's track list and the first time a slot
-//! carries a packet of more than 32 chunks. Copying out of the packet
+//! payload chunks and [`HandOffSettings::slots`] queue entries with room
+//! for 32 chunks, each given its memory the first time it is used. What
+//! came back last is used first, so the pool takes what was queued at once
+//! at most rather than its bound, and the copies go to memory still in the
+//! processor's cache (ADR-0430). Offering and pumping no more than that at
+//! once allocate nothing, except an epoch's track list and the first time a
+//! slot carries a packet of more than 32 chunks. Copying out of the packet
 //! also means the queue never pins an encoder's arena.
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -29,7 +31,7 @@ use super::{PacketInfo, StoreWriter};
 use crate::ports::encoding::EncodedPacket;
 use crate::ports::muxing::{TrackConfig, TrackIndex};
 
-/// Chunks a slot has room for from the start: a packet of up to 64 KiB
+/// Chunks a slot has room for from its first use: a packet of up to 64 KiB
 /// in the default chunks.
 const SLOT_CHUNKS: usize = 32;
 
@@ -124,17 +126,46 @@ enum Item {
 struct Slot {
     item: Item,
     gap: Option<Gap>,
-    /// Chunks of the payload, in order. Room for
-    /// [`SLOT_CHUNKS`] from the start; a larger packet grows it once.
+    /// Chunks of the payload, in order. Room for [`SLOT_CHUNKS`] from its
+    /// first use; a larger packet grows it once.
     chunks: Vec<Vec<u8>>,
+}
+
+/// What the feed may take, and what the writer gives back. The feed is the
+/// only one to take, so it keeps the free ones to itself, the last to come
+/// back on top, and neither end ever waits for the other.
+#[derive(Debug)]
+struct Pool<T> {
+    free: Vec<T>,
+    back: Receiver<T>,
+}
+
+impl<T> Pool<T> {
+    /// `count` of what `make` gives, and where to give them back.
+    fn new(count: usize, make: impl FnMut() -> T) -> (Self, Sender<T>) {
+        let (give, back) = bounded(count);
+        let free = std::iter::repeat_with(make).take(count).collect();
+        (Self { free, back }, give)
+    }
+
+    /// How many are free, those given back meanwhile included.
+    fn free(&mut self) -> usize {
+        self.free.extend(self.back.try_iter());
+        self.free.len()
+    }
+
+    /// The last one [`Self::free`] counted.
+    fn take(&mut self) -> Option<T> {
+        self.free.pop()
+    }
 }
 
 /// The fan-out's end: see the module documentation.
 #[derive(Debug)]
 pub struct StoreFeed {
     chunk: usize,
-    free_slots: Receiver<Slot>,
-    free_chunks: Receiver<Vec<u8>>,
+    slots: Pool<Slot>,
+    chunks: Pool<Vec<u8>>,
     queue: Sender<Slot>,
     gap: Option<Gap>,
     epoch: Option<Vec<TrackConfig>>,
@@ -173,38 +204,27 @@ pub struct Closed;
 /// writer's thread.
 #[must_use]
 pub fn hand_off(settings: HandOffSettings) -> (StoreFeed, StoreIntake) {
-    let (free_slot_tx, free_slot_rx) = bounded(settings.slots);
-    let (free_chunk_tx, free_chunk_rx) = bounded(settings.chunks);
+    let (slots, free_slots) = Pool::new(settings.slots, || Slot {
+        item: Item::Epoch(Vec::new()),
+        gap: None,
+        chunks: Vec::new(),
+    });
+    let (chunks, free_chunks) = Pool::new(settings.chunks, Vec::new);
     let (queue_tx, queue_rx) = bounded(settings.slots);
-    for _ in 0..settings.slots {
-        let slot = Slot {
-            item: Item::Epoch(Vec::new()),
-            gap: None,
-            chunks: Vec::with_capacity(SLOT_CHUNKS),
-        };
-        free_slot_tx
-            .try_send(slot)
-            .expect("the pool holds every slot");
-    }
-    for _ in 0..settings.chunks {
-        free_chunk_tx
-            .try_send(Vec::new())
-            .expect("the pool holds every chunk");
-    }
     let dropped = Arc::new(AtomicU64::new(0));
     (
         StoreFeed {
             chunk: settings.chunk,
-            free_slots: free_slot_rx,
-            free_chunks: free_chunk_rx,
+            slots,
+            chunks,
             queue: queue_tx,
             gap: None,
             epoch: None,
             dropped: Arc::clone(&dropped),
         },
         StoreIntake {
-            free_slots: free_slot_tx,
-            free_chunks: free_chunk_tx,
+            free_slots,
+            free_chunks,
             queue: queue_rx,
             dropped,
             failed: 0,
@@ -227,16 +247,19 @@ impl StoreFeed {
         }
         let data = &packet.data[..];
         let needed = data.len().div_ceil(self.chunk);
-        if self.free_chunks.len() < needed {
+        if self.chunks.free() < needed {
             return self.drop_packet(capture);
         }
-        let Ok(mut slot) = self.free_slots.try_recv() else {
+        let Some(mut slot) = self.slot() else {
             return self.drop_packet(capture);
         };
+        if slot.chunks.capacity() == 0 {
+            slot.chunks.reserve_exact(needed.max(SLOT_CHUNKS));
+        }
         for piece in data.chunks(self.chunk) {
             // The feed is the only taker of free chunks, so the count
             // above holds.
-            let Ok(mut chunk) = self.free_chunks.try_recv() else {
+            let Some(mut chunk) = self.chunks.take() else {
                 break;
             };
             chunk.clear();
@@ -267,8 +290,28 @@ impl StoreFeed {
         self.dropped.load(Ordering::Relaxed)
     }
 
+    /// A free queue entry, if there is one.
+    fn slot(&mut self) -> Option<Slot> {
+        self.slots.free();
+        self.slots.take()
+    }
+
+    /// The chunks and the queue entries that were given memory so far, of
+    /// those that are free.
+    #[cfg(test)]
+    pub(super) fn used(&mut self) -> (usize, usize) {
+        self.chunks.free();
+        self.slots.free();
+        let chunks = self.chunks.free.iter().filter(|it| it.capacity() > 0);
+        let slots = self.slots.free.iter();
+        (
+            chunks.count(),
+            slots.filter(|slot| slot.chunks.capacity() > 0).count(),
+        )
+    }
+
     fn send_epoch(&mut self) -> Offer {
-        let Ok(mut slot) = self.free_slots.try_recv() else {
+        let Some(mut slot) = self.slot() else {
             return Offer::Dropped;
         };
         slot.item = Item::Epoch(self.epoch.take().unwrap_or_default());
