@@ -11,7 +11,8 @@ use super::pipelines::{CanvasOutputs, CanvasPipelines, CanvasRefusal};
 use crate::in_memory::InMemoryPreferencesStore;
 use crate::ports::encoding::VideoCodec;
 use crate::ports::muxing::{Container, MuxingPort};
-use crate::ports::preferences::PreferencesStore;
+use crate::ports::preferences::{ClipCanvases, PreferencesStore};
+use crate::services::clip_canvases::ClippedCanvases;
 use crate::services::mux_loop::SyncPolicy;
 use crate::services::program_output::fakes::{wait_until, FakeLauncher, KeepingMuxing};
 use crate::services::program_output::{ProgramOutputs, ProgramRate, RecordingTarget};
@@ -270,4 +271,22 @@ fn the_reports_of_the_canvases_beside_the_program_reach_one_hook() {
     assert_eq!(stops.load(Ordering::SeqCst), 1);
     // Only the first hook is kept.
     assert!(!rig.pipelines.on_pipelines_stopped(Arc::new(|_| {})));
+}
+
+/// Clips of the Mobile canvas are cut from the pipeline that composes it,
+/// the one its recordings and streams run, so they show its own items.
+#[test]
+fn the_clips_of_the_mobile_canvas_come_from_its_pipeline() {
+    let rig = rig();
+    let (_, mobile) = ids();
+    let made = Arc::clone(&rig.made);
+    let canvases: Arc<dyn CanvasOutputs> = Arc::new(rig.pipelines);
+    let clipped = ClippedCanvases::of(ClipCanvases::Both, Some(&canvases));
+    assert!(clipped.program && !clipped.no_mobile);
+    let outputs = clipped.mobile.expect("the Mobile canvas's outputs");
+    assert!(Arc::ptr_eq(&outputs, &canvases.outputs(mobile).unwrap()));
+    assert!(!Arc::ptr_eq(&outputs, &rig.primary_outputs));
+    let made = made.lock().unwrap();
+    assert_eq!(made.len(), 1);
+    assert_eq!(made[0].1, CanvasMode::Mobile);
 }

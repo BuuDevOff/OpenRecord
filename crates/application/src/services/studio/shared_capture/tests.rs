@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use openrecord_domain::canvas::Size;
-use openrecord_domain::ids::SceneId;
+use openrecord_domain::ids::{SceneId, SceneItemId};
 use openrecord_domain::source::{CaptureTarget, SourceKind};
 use openrecord_domain::studio::{CanvasTarget, StudioCanvas};
 use openrecord_media_core::{
@@ -16,8 +16,9 @@ use openrecord_media_core::{
 
 use super::*;
 use crate::ports::capture::{CaptureSourceId, VideoSourceKind};
-use crate::ports::compositor::{CompositorError, Scene};
+use crate::ports::compositor::{CanvasFormat, CompositorError, Scene, SceneComposer};
 use crate::ports::program::{PreviewRenderer, ProgramPreview, StillImageLoader};
+use crate::services::program_canvas::{CanvasConfig, CanvasPorts, FollowedProgram, ProgramCanvas};
 use crate::services::program_preview::{PreviewConfig, PreviewPorts, ProgramPreviewService};
 use crate::services::scene::SceneService;
 use crate::services::studio::StudioService;
@@ -78,6 +79,8 @@ struct Counting {
     opens: AtomicUsize,
     starts: AtomicUsize,
     stops: AtomicUsize,
+    /// The sources opened, in order.
+    keys: Mutex<Vec<String>>,
     /// How long an open takes.
     open_time: Mutex<Duration>,
     opened: Mutex<Vec<Opened>>,
@@ -172,6 +175,8 @@ impl VideoCapturePort for Port {
         let time = *self.0.open_time.lock().unwrap();
         std::thread::sleep(time);
         self.0.opens.fetch_add(1, Ordering::SeqCst);
+        let key = source.id.as_str().to_owned();
+        self.0.keys.lock().unwrap().push(key);
         let (frames_tx, frames) = bounded(config.frame_queue_capacity);
         let (events_tx, events) = bounded(config.event_queue_capacity);
         self.0.opened.lock().unwrap().push(Opened {
@@ -500,4 +505,163 @@ fn the_preview_and_the_program_views_open_each_capture_once() {
     assert_eq!(port.0.counts(), [2, 2, 0]);
     program_view.stop();
     assert_eq!(port.0.counts(), [2, 2, 2]);
+}
+
+/// Composes blank frames.
+#[derive(Debug)]
+struct Blank(CanvasFormat);
+
+impl SceneComposer for Blank {
+    fn canvas(&self) -> CanvasFormat {
+        self.0
+    }
+
+    fn compose(
+        &mut self,
+        _scene: &Scene,
+        _sources: &[VideoFrame],
+        pts: Timestamp,
+    ) -> Result<VideoFrame, CompositorError> {
+        let CanvasFormat { width, height, .. } = self.0;
+        Ok(VideoFrame::Cpu {
+            format: self.0.pixel_format,
+            width,
+            height,
+            stride: width,
+            data: Arc::from(vec![0; (width * height * 3 / 2) as usize].into_boxed_slice()),
+            color_space: self.0.color_space,
+            pts,
+        })
+    }
+}
+
+/// The items `canvas` shows of `scene`, in draw order.
+fn items_on(scenes: &SceneService, scene: SceneId, canvas: StudioCanvas) -> Vec<SceneItemId> {
+    let collection = scenes.snapshot();
+    let items = collection.scene(scene).unwrap().items_on(canvas);
+    items.iter().map(|item| item.id).collect()
+}
+
+/// Each canvas opens what its own items show (ADR-0419), and a source both
+/// show is captured once.
+#[test]
+fn a_source_is_captured_for_the_canvases_that_show_it() {
+    let (pc, mobile) = (StudioCanvas::Pc, StudioCanvas::Mobile);
+    let scenes = Arc::new(SceneService::in_memory());
+    let scene = scenes.add_scene(Some("Live")).unwrap();
+    scenes.set_active(scene).unwrap();
+    capture_source(&scenes, scene, DISPLAY);
+    capture_source(&scenes, scene, WINDOW);
+    // The Mobile canvas gets items of its own: the display alone.
+    let window = items_on(&scenes, scene, mobile)[1];
+    scenes.remove_items_on(scene, mobile, &[window]).unwrap();
+    assert_eq!(items_on(&scenes, scene, pc).len(), 2);
+    assert_eq!(items_on(&scenes, scene, mobile).len(), 1);
+    let studio = Arc::new(StudioService::new(Arc::clone(&scenes)));
+    let (port, shared) = shared();
+    let shared = Arc::new(shared);
+
+    // The window is only on the PC canvas: the Mobile one never opens it.
+    let tall = preview(&scenes, &shared)
+        .with_canvas(mobile.stage())
+        .with_prepared(Arc::clone(&studio), mobile);
+    tall.start(90, 160);
+    wait_for("the Mobile canvas", || drew_sources(&tall, 1));
+    assert_eq!(port.0.counts(), [1, 1, 0]);
+    let wide = preview(&scenes, &shared);
+    wide.start(160, 90);
+    wait_for("the PC canvas", || drew_sources(&wide, 2));
+    assert_eq!(port.0.counts(), [2, 2, 0], "the display once for both");
+
+    // Hidden on the PC canvas, the display stays open for the Mobile one.
+    let display = items_on(&scenes, scene, pc)[0];
+    scenes
+        .set_item_visible_on(scene, pc, display, false)
+        .unwrap();
+    wait_for("the display hidden on PC", || drew_sources(&wide, 1));
+    assert_eq!(port.0.counts(), [2, 2, 0]);
+    // Hidden there too, nothing shows it.
+    let display = items_on(&scenes, scene, mobile)[0];
+    scenes
+        .set_item_visible_on(scene, mobile, display, false)
+        .unwrap();
+    wait_for("the display closed", || port.0.counts() == [2, 2, 1]);
+    wide.stop();
+    tall.stop();
+    assert_eq!(port.0.counts(), [2, 2, 2]);
+}
+
+/// A recording or a stream of the Mobile canvas opens only what that canvas
+/// shows, through the port the program shares.
+#[test]
+fn a_mobile_pipeline_opens_only_what_the_mobile_canvas_shows() {
+    let mobile = StudioCanvas::Mobile;
+    let scenes = Arc::new(SceneService::in_memory());
+    let scene = scenes.add_scene(Some("Live")).unwrap();
+    scenes.set_active(scene).unwrap();
+    capture_source(&scenes, scene, DISPLAY);
+    let display = items_on(&scenes, scene, mobile);
+    scenes.remove_items_on(scene, mobile, &display).unwrap();
+    let target = CaptureTarget {
+        key: WINDOW.into(),
+        label: String::new(),
+    };
+    let window = SourceKind::Window {
+        target: Some(target),
+        cursor: false,
+    };
+    scenes
+        .add_source_to(scene, mobile.into(), window, None)
+        .unwrap();
+    let studio = Arc::new(StudioService::new(Arc::clone(&scenes)));
+    let (port, shared) = shared();
+    let shared: Arc<dyn VideoCapturePort> = Arc::new(shared);
+    let canvas = |canvas: StudioCanvas| {
+        let size = canvas.stage();
+        ProgramCanvas::new(
+            Arc::clone(&scenes),
+            CanvasPorts {
+                capture: Some(Arc::clone(&shared)),
+                capture_unavailable: String::new(),
+                images: Arc::new(NoImages),
+                composer: Arc::new(|canvas| Ok(Box::new(Blank(canvas)) as Box<dyn SceneComposer>)),
+            },
+            CanvasConfig {
+                canvas: CanvasFormat {
+                    width: size.width / 10,
+                    height: size.height / 10,
+                    pixel_format: PixelFormat::I420,
+                    color_space: ColorSpace::BT709_SDR,
+                },
+                background: [0, 0, 0],
+            },
+            Arc::new(SystemMediaClock::new()),
+        )
+        .laid_out_as_on_the_stage()
+        .with_program(FollowedProgram::new(Arc::clone(&studio), canvas))
+    };
+    let start = |canvas: &ProgramCanvas| {
+        let descriptor = canvas.descriptor();
+        let opening = canvas.open(&descriptor, config());
+        let mut opened = futures::executor::block_on(opening).unwrap();
+        opened.session.start().unwrap();
+        opened.frames.recv_timeout(WAIT).expect("a frame");
+        opened
+    };
+    let opened = || {
+        let opened = port.0.keys.lock().unwrap();
+        opened.clone()
+    };
+    let tall = canvas(mobile);
+    let mut recording = start(&tall);
+    wait_for("the window", || tall.shown().layers == 1);
+    assert_eq!(opened(), [WINDOW]);
+    // The program beside it opens the display, and not the window again.
+    let wide = canvas(StudioCanvas::Pc);
+    let mut program = start(&wide);
+    wait_for("the display", || wide.shown().layers == 1);
+    assert_eq!(opened(), [WINDOW, DISPLAY]);
+    recording.session.stop().unwrap();
+    program.session.stop().unwrap();
+    wait_for("both closed", || port.0.counts()[2] == 2);
 }
