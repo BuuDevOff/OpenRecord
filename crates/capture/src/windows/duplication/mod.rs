@@ -9,7 +9,8 @@
 //! Each session runs one thread that owns the DXGI factory, a Direct3D 11
 //! device on the adapter that drives the display, and the duplication.
 //! It waits for frames with a short timeout (a timeout is no new frame),
-//! copies each new desktop image to the CPU through a staging texture and
+//! copies each new desktop image, at most two a frame of the rate asked for,
+//! to the CPU through a staging texture and
 //! delivers it as `VideoFrame::Cpu` (BGRA, the GPU row pitch kept) with the
 //! drop-newest policy of every backend (ADR-0006). `DXGI_ERROR_ACCESS_LOST`
 //! (mode change, secure desktop, full-screen exclusive application)
@@ -47,7 +48,7 @@ use openrecord_gpu::{TransferCounters, TransferStats};
 use openrecord_media_core::{FrameRate, MediaClock};
 use tracing::info;
 
-use super::{displays, monitors, qpc_nanos, WindowsCapturePort, DISPLAY_ID_PREFIX};
+use super::{displays, monitors, qpc_nanos, shortest_wait, WindowsCapturePort, DISPLAY_ID_PREFIX};
 use crate::region::RegionTracker;
 use crate::shared::{require_queue_capacity, DropNewestProducer, Lifecycle};
 use output::DesktopDuplicator;
@@ -189,6 +190,11 @@ impl DxgiDuplicationPort {
         let thread_shared = Arc::clone(&shared);
         let thread_stats = Arc::clone(&stats);
         let draw_pointer = config.capture_cursor;
+        // As Windows.Graphics.Capture is asked to (ADR-0359).
+        let timing = Timing {
+            between_frames: shortest_wait(config.frame_rate).unwrap_or_default(),
+            ..Timing::DEFAULT
+        };
         let thread = std::thread::Builder::new()
             .name("openrecord-dxgi-duplication".into())
             .spawn(move || {
@@ -204,12 +210,7 @@ impl DxgiDuplicationPort {
                 if failed {
                     return;
                 }
-                let exit = pump::run(
-                    &mut duplicator,
-                    &control_rx,
-                    &thread_shared,
-                    &Timing::DEFAULT,
-                );
+                let exit = pump::run(&mut duplicator, &control_rx, &thread_shared, &timing);
                 info!(?exit, "desktop duplication thread ended");
             })
             .map_err(|error| CaptureError::InitializationFailed(error.to_string()))?;
