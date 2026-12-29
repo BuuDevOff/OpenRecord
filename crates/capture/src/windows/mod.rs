@@ -296,6 +296,7 @@ impl WindowsCapturePort {
         &self,
         config: &VideoCaptureConfig,
         sdr_white_nits: Option<f32>,
+        timed: bool,
     ) -> Result<(FrameSink, IDirect3DDevice), CaptureError> {
         let device = match &self.delivery {
             Delivery::Readback => None,
@@ -319,6 +320,13 @@ impl WindowsCapturePort {
                     config.frame_queue_capacity + TEXTURES_BEYOND_QUEUE,
                     sdr_white_nits,
                 )
+                .and_then(|delivery| {
+                    if timed {
+                        delivery.timed()
+                    } else {
+                        Ok(delivery)
+                    }
+                })
                 .map_err(|error| gpu_error(&error))?;
                 let winrt = delivery.winrt().map_err(|error| gpu_error(&error))?;
                 Ok((FrameSink::Gpu(delivery), winrt))
@@ -333,14 +341,15 @@ impl WindowsCapturePort {
         displays::layout(&monitors::enumerate())
     }
 
-    /// Open `source` and also return its per-frame statistics.
-    /// [`VideoCapturePort::open`] calls this and discards the statistics.
+    /// Open `source` and also return its per-frame statistics, the times
+    /// of its frames among them. Taking those costs GPU queries and memory
+    /// on every frame, so [`VideoCapturePort::open`] does not.
     pub fn open_with_stats(
         &self,
         source: &VideoCaptureSourceDescriptor,
         config: &VideoCaptureConfig,
     ) -> Result<(VideoCaptureOpenResult, Arc<WgcStats>), CaptureError> {
-        self.open_capture(source, config, None)
+        self.open_capture(source, config, None, true)
     }
 
     /// Open `source` to deliver only `region` of it, and also return its
@@ -355,7 +364,7 @@ impl WindowsCapturePort {
         config: &VideoCaptureConfig,
         region: CaptureRegion,
     ) -> Result<(VideoCaptureOpenResult, Arc<WgcStats>), CaptureError> {
-        self.open_capture(source, config, Some(region))
+        self.open_capture(source, config, Some(region), true)
     }
 
     /// Media-clock nanoseconds minus QPC nanoseconds, now.
@@ -370,6 +379,7 @@ impl WindowsCapturePort {
         source: &VideoCaptureSourceDescriptor,
         config: &VideoCaptureConfig,
         region: Option<CaptureRegion>,
+        timed: bool,
     ) -> Result<(VideoCaptureOpenResult, Arc<WgcStats>), CaptureError> {
         require_queue_capacity("frame", config.frame_queue_capacity)?;
         require_queue_capacity("event", config.event_queue_capacity)?;
@@ -384,7 +394,7 @@ impl WindowsCapturePort {
 
         let sdr_white_nits = hdr_display::sdr_white_nits(target.monitor());
         let pixel_format = pixel_format(sdr_white_nits.is_some());
-        let (sink, winrt) = self.open_sink(config, sdr_white_nits)?;
+        let (sink, winrt) = self.open_sink(config, sdr_white_nits, timed)?;
         let item = capture_item(target)?;
         let open = || -> windows::core::Result<_> {
             let size = item.Size()?;
@@ -412,7 +422,11 @@ impl WindowsCapturePort {
 
         let (frame_tx, frame_rx) = bounded(config.frame_queue_capacity);
         let (event_tx, event_rx) = bounded(config.event_queue_capacity);
-        let stats = Arc::new(WgcStats::default());
+        let stats = Arc::new(if timed {
+            WgcStats::timed()
+        } else {
+            WgcStats::default()
+        });
         let qpc_offset_nanos = self.qpc_offset_nanos()?;
         let shared = Arc::new(Shared {
             descriptor: source.clone(),
@@ -547,7 +561,7 @@ impl VideoCapturePort for WindowsCapturePort {
         if source.id.as_str() == GAME_SOURCE_ID {
             return game::open(self, config);
         }
-        self.open_with_stats(source, &config)
+        self.open_capture(source, &config, None, false)
             .map(|(opened, _stats)| opened)
     }
 }
@@ -564,7 +578,7 @@ impl RegionCapturePort for WindowsCapturePort {
         config: VideoCaptureConfig,
         region: CaptureRegion,
     ) -> Result<VideoCaptureOpenResult, CaptureError> {
-        self.open_region_with_stats(source, &config, region)
+        self.open_capture(source, &config, Some(region), false)
             .map(|(opened, _stats)| opened)
     }
 }

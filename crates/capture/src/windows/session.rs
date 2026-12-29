@@ -130,14 +130,30 @@ pub struct WgcStats {
     frames_read: AtomicU64,
     readback_nanos_total: AtomicU64,
     readback_nanos_max: AtomicU64,
-    callback: Samples,
-    gpu_copy: Samples,
+    /// The timing series, kept only for a session opened with its
+    /// statistics: they grow with every frame.
+    series: Option<Series>,
     gpu_copies_untimed: AtomicU64,
     pool_exhausted: AtomicU64,
     transfers: TransferCounters,
 }
 
+/// The times of a session's frames.
+#[derive(Debug, Default)]
+struct Series {
+    callback: Samples,
+    gpu_copy: Samples,
+}
+
 impl WgcStats {
+    /// Statistics that also keep the time of every frame.
+    pub(super) fn timed() -> Self {
+        Self {
+            series: Some(Series::default()),
+            ..Self::default()
+        }
+    }
+
     /// Frames copied to the CPU so far (readback path).
     pub fn frames_read(&self) -> u64 {
         self.frames_read.load(Ordering::Relaxed)
@@ -158,15 +174,17 @@ impl WgcStats {
     }
 
     /// Wall-clock time the frame callback spent on each captured frame,
-    /// from taking the frame to enqueuing it, on either path.
+    /// from taking the frame to enqueuing it, on either path. `None` for a
+    /// session opened without its statistics.
     pub fn callback_times(&self) -> Option<TimingSummary> {
-        self.callback.summary()
+        self.series.as_ref()?.callback.summary()
     }
 
     /// GPU time of each capture copy, from timestamp queries (zero-copy
-    /// path). Copies that could not be timed are not included.
+    /// path). Copies that could not be timed are not included. `None` for
+    /// a session opened without its statistics.
     pub fn gpu_copy_times(&self) -> Option<TimingSummary> {
-        self.gpu_copy.summary()
+        self.series.as_ref()?.gpu_copy.summary()
     }
 
     /// Copies the GPU could not time: every query set was still pending, or
@@ -201,9 +219,17 @@ impl WgcStats {
     }
 
     pub(super) fn record_gpu_copy(&self, interval: Option<Duration>) {
-        match interval {
-            Some(elapsed) => self.gpu_copy.record(elapsed),
-            None => self.record_untimed_gpu_copy(),
+        match (interval, &self.series) {
+            (Some(elapsed), Some(series)) => series.gpu_copy.record(elapsed),
+            (Some(_), None) => {}
+            (None, _) => self.record_untimed_gpu_copy(),
+        }
+    }
+
+    /// The time the frame callback spent on one frame.
+    fn record_callback(&self, elapsed: Duration) {
+        if let Some(series) = &self.series {
+            series.callback.record(elapsed);
         }
     }
 
@@ -331,7 +357,7 @@ impl Shared {
                     capture_pts: pts,
                     dropped_since_last,
                 });
-                self.stats.callback.record(started.elapsed());
+                self.stats.record_callback(started.elapsed());
             }
             Ok(None) => {}
             Err(error) => {

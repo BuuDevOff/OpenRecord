@@ -66,7 +66,7 @@ impl Front for FullScreenWindow {
         config: VideoCaptureConfig,
     ) -> Result<VideoCaptureOpenResult, CaptureError> {
         self.0
-            .open_with_stats(source, &config)
+            .open_capture(source, &config, None, false)
             .map(|(opened, _stats)| opened)
     }
 }

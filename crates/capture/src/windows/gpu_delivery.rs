@@ -30,7 +30,8 @@ pub(super) const TEXTURES_BEYOND_QUEUE: usize = 3;
 pub(super) struct GpuDelivery {
     device: Arc<D3d11Device>,
     pool: TexturePool,
-    timer: Mutex<GpuTimer>,
+    /// Times the copies, for a session opened with its statistics only.
+    timer: Option<Mutex<GpuTimer>>,
     /// Set for an HDR desktop, whose surfaces hold scRGB half floats: the
     /// pass that draws them in 8-bit SDR instead of copying them, and the
     /// display's SDR white in cd/m² (ADR-0303).
@@ -48,6 +49,7 @@ pub(super) enum Copied {
 impl GpuDelivery {
     /// A delivery on `device` whose pool keeps `capacity` textures and may
     /// grow to twice that. `sdr_white_nits` is set for an HDR desktop.
+    /// Its copies are not timed; see [`timed`](Self::timed).
     pub(super) fn new(
         device: Arc<D3d11Device>,
         capacity: usize,
@@ -58,16 +60,22 @@ impl GpuDelivery {
             config.bind_flags = filter_output_bind_flags();
         }
         let pool = TexturePool::new(Arc::clone(&device), config)?;
-        let timer = GpuTimer::new(&device, TIMER_DEPTH)?;
         let hdr = sdr_white_nits
             .map(|nits| ScrgbEngine::new(Arc::clone(&device)).map(|engine| (engine, nits)))
             .transpose()?;
         Ok(Self {
             device,
             pool,
-            timer: Mutex::new(timer),
+            timer: None,
             hdr,
         })
+    }
+
+    /// The same delivery, each copy timed with timestamp queries: a cost
+    /// on every frame, for measurements.
+    pub(super) fn timed(mut self) -> Result<Self, GpuError> {
+        self.timer = Some(Mutex::new(GpuTimer::new(&self.device, TIMER_DEPTH)?));
+        Ok(self)
     }
 
     /// The shared device.
@@ -83,8 +91,8 @@ impl GpuDelivery {
     /// Copy `region` of the WGC `surface` (the whole content, or the part a
     /// region capture keeps, ADR-0107) into a pooled texture of the
     /// region's size and submit the copy, so the surface can go back to
-    /// WGC right after. GPU copy times that finished meanwhile are recorded
-    /// in `stats`.
+    /// WGC right after. The GPU copy times of a [`timed`](Self::timed)
+    /// delivery that finished meanwhile are recorded in `stats`.
     pub(super) fn copy(
         &self,
         surface: &ID3D11Texture2D,
@@ -97,9 +105,15 @@ impl GpuDelivery {
             Err(error) => return Err(error),
         };
         let guard = self.device.lock_context();
-        let mut timer = self.timer.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut timer = self
+            .timer
+            .as_ref()
+            .map(|timer| timer.lock().unwrap_or_else(PoisonError::into_inner));
         // The timer and the pool belong to this device, whose guard is held.
-        let span = timer.begin(&guard)?;
+        let span = match &mut timer {
+            Some(timer) => timer.begin(&guard)?,
+            None => None,
+        };
         let copied = match &self.hdr {
             None => copy_rect(&guard, texture.texture(), surface, region),
             Some((engine, sdr_white_nits)) => {
@@ -107,15 +121,22 @@ impl GpuDelivery {
                 engine.draw(&guard, surface, origin, &texture, *sdr_white_nits)
             }
         };
-        match (span, &copied) {
-            (Some(span), Ok(())) => timer.end(&guard, span)?,
-            (Some(span), Err(_)) => timer.abandon(&guard, span)?,
-            (None, _) => stats.record_untimed_gpu_copy(),
+        if let Some(timer) = &mut timer {
+            match (span, &copied) {
+                (Some(span), Ok(())) => timer.end(&guard, span)?,
+                (Some(span), Err(_)) => timer.abandon(&guard, span)?,
+                (None, _) => stats.record_untimed_gpu_copy(),
+            }
         }
         copied?;
         stats.record_delivered_copy(texture_bytes(texture.format(), region.width, region.height));
         // Submit the copy before the surface is checked back in.
         guard.flush();
+        let Some(mut timer) = timer else {
+            // The copy itself never says that the device is gone.
+            self.device.removed_reason()?;
+            return Ok(Copied::Texture(texture));
+        };
         // Timing is diagnostics: a failed query costs the measurement, not
         // the frame, unless it says the device is gone.
         match timer.poll(&guard) {
@@ -278,6 +299,37 @@ mod tests {
         let control = device.transfers().since(&before);
         assert_eq!(control.readbacks, 1);
         assert!(!control.is_zero_copy());
+    }
+
+    #[test]
+    fn copies_are_timed_only_when_asked_and_are_the_same_on_warp() {
+        let device = D3d11Device::create(AdapterPreference::Warp).unwrap();
+        let surface = patterned(&device, 96, 64);
+        let region = CaptureRegion::new(8, 4, 64, 48);
+        // The pixels delivered, and the copies timed or said not to be.
+        let run = |delivery: GpuDelivery, stats: &WgcStats| {
+            let mut pixels = Vec::new();
+            for _ in 0..12 {
+                let Copied::Texture(texture) = delivery.copy(&surface, region, stats).unwrap()
+                else {
+                    panic!("the pool had a free texture");
+                };
+                // Reading waits for the copy, so its time is there next.
+                pixels = read_texture(&device.lock_context(), texture.texture())
+                    .unwrap()
+                    .data;
+            }
+            let timed = stats.gpu_copy_times().map_or(0, |times| times.count);
+            (pixels, timed + stats.gpu_copies_untimed())
+        };
+        let delivery = || GpuDelivery::new(Arc::clone(&device), 2, None).unwrap();
+        let (plain, timed) = (WgcStats::default(), WgcStats::timed());
+        let (pixels, counted) = run(delivery(), &plain);
+        assert_eq!(counted, 0, "nothing is timed");
+        let (same, counted) = run(delivery().timed().unwrap(), &timed);
+        assert!(counted > 0, "copies are timed");
+        assert_eq!(pixels, same);
+        assert_eq!(plain.transfers(), timed.transfers());
     }
 
     #[test]
