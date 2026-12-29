@@ -11,6 +11,23 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ## [Unreleased]
 
+### Added
+
+- **A delay for one channel, from Production.** The Instant Delay button opens a
+  panel where you choose the delay for all your channels or for one of them,
+  before you go live and while you stream. The other channels go on as they were
+  (ADR-0420). Checked by automated tests, not yet on a platform.
+
+### Changed
+
+- The Instant Delay panel replaces the menu of the button: the delay in large, a
+  field in seconds, a slider with more room for short delays, and Off, 15 s,
+  30 s, 60 s and 300 s. Your presets, the marks and the ways to finish are under
+  **More**.
+- Return to live, the delay shortcuts and a delay chosen for all the channels no
+  longer stop at separate delays: they replace them.
+- A delay in seconds reads "1 min 30 s" instead of "90 s".
+
 ### Fixed
 
 - Recordings and streams keep pictures that were composed and then replaced by

@@ -7,19 +7,19 @@ Instant Delay holds your stream back by a delay you choose, from 0 to
 positions or voice) and live productions.
 
 > **What the app does today.** A delay set before going live applies from
-> the first frame, to every channel or to each its own, and the quick
-> control raises it, lowers it or returns to live while the stream runs,
+> the first frame, to every channel or to each its own, and the panel
+> beside Go Live raises it, lowers it or returns to live while the stream runs,
 > on the same connections. A leak guard stands in front of every delayed
 > channel. What is still missing is listed at the end. The roadmap is
 > section 17 of [`TASK.md`](../../TASK.md); the design is
 > [`docs/architecture/instant-delay.md`](../architecture/instant-delay.md).
 
-![The delay menu, beside Go Live in the Production tab](../assets/screenshots/instant-delay.png)
+![The delay menu of an earlier version, beside Go Live in the Production tab: the panel described below has replaced it](../assets/screenshots/instant-delay.png)
 
 ## Settings > Instant Delay
 
 The delays saved here apply from the next Go Live; while the stream runs,
-the quick control changes the delay. The page keeps:
+the panel beside Go Live changes the delay. The page keeps:
 
 - **The delay**, in whole seconds from 0 to 1200, or in minutes and
   seconds from 00:00 to 20:00 (choose the unit under "Show delays in";
@@ -34,7 +34,8 @@ the quick control changes the delay. The page keeps:
   lowering of less than 10 s never asks.
 - **How a lower delay is reached**: at once, by skipping ahead, or little
   by little; and whether what a skip jumps over is saved as a clip in the
-  recordings folder. The quick control has the same two switches.
+  recordings folder. The panel has the same two switches while a stream
+  is delayed.
 - **When the delayed stream cannot be used** (a lost or damaged part, a
   full disk, a new encoder session): fill with what viewers saw already or
   a pause picture until it can go on, or stop the channel until the stream
@@ -50,8 +51,9 @@ the quick control changes the delay. The page keeps:
   left out and may stay at 0. Each channel's **Competitive Protection**
   switch changes that. **Allow below the minimum** lets a covered channel
   play less, and the page then warns about it in words. A change that lowers a channel's
-  delay a lot asks first. A delay chosen in the quick control is for all the
-  channels, and ends the separate delays.
+  delay a lot asks first. The delay panel in Production changes them too,
+  while the stream runs as well; one chosen there for all the channels ends
+  the separate delays.
 - **Storage**: the profile, where the delayed stream waits and how much
   room it may take. **Competitive**, the default, keeps it on disk with a
   few MB of memory. **Balanced** lets you choose: **On disk**, **On disk
@@ -101,27 +103,45 @@ the quick control changes the delay. The page keeps:
 The built-in delays are Off, 15 s, 30 s, 45 s, 1 min, 1 min 30 s, 2, 3,
 5, 10, 15 and 20 minutes.
 
-## The quick control
+## The delay panel
 
-When the app runs Instant Delay, a button beside **Go Live** says the
-delay in words, with an icon as well as a colour: for example **Delay
-off**, **Ready, 30 s**, **Building, 45 s left**, **Protected, 90 s**,
-**Degraded** or **Not protected**. A delay that is only asked for never
-reads as protected. Pressing it opens a menu with the delay now and
-where it goes, how many public channels play below the minimum and how
-many were suspended, the built-in **Presets** and yours, **Return to live** and
-**Emergency protection**.
+A button beside **Go Live** says the delay in words, with an icon as well as a
+colour: for example **Delay off**, **Delay, 1 min**, **Delay per channel**,
+**Building, 45 s left**, **Protected, 1 min 30 s**, **Degraded** or **Not
+protected**. A delay that is only asked for never reads as protected. Pressing
+the button opens a panel above it.
 
-While a stream is delayed, the menu also marks what you play now: **Menu**,
-**Matchmaking**, **Loading** or **Away** until you press it again, for the
-delay to jump over, and **Never replay** for moments that must not come
-back in a replay.
+- **The delay**: press **Off**, **15 s**, **30 s**, **60 s** or **300 s**, move
+  the slider, or type whole seconds from 0 to 1200. A press applies at once.
+  The slider applies where you release it, and the field when you press Enter.
+- **Apply to**: **All channels**, or **One channel at a time** to choose one in
+  the list. Each channel shows its platform and the delay it plays. Choosing a
+  channel only shows it: nothing changes until you choose a delay. The first
+  delay you give to one channel leaves the others at the delay they have.
+- **Return to live** takes the delay off every channel.
+- **Emergency protection** holds everything back, as described below.
+- **More** has your presets, for the channels chosen under **Apply to**. While
+  a stream is delayed it also has the marks, how a lower delay is reached, and
+  the ways to finish.
 
-Before you go live, choosing a preset there sets the delay for the next
-Go Live, after a check that the delay file folder has room for it. While
-the stream runs it changes the stream, as the next section says. The
-shortcuts of [Hotkeys](user/hotkeys.md#the-production-tab) do the same
-from the keyboard.
+The panel says in words what the delay does, which channels play below the
+minimum and which were suspended. A large drop is asked about there, and a
+delay that cannot be applied says why there too. Without a channel, the panel
+offers to add one, and the delay for all of them can already be set.
+
+With the keyboard, Tab goes from one part to the next. The arrow keys choose a
+delay on the slider or among the five buttons, and Enter applies it. Escape
+puts back the delay in force, then closes the panel.
+
+Under **More**, the marks say what you play now: **Menu**, **Matchmaking**,
+**Loading** or **Away** until you press it again, for the delay to jump over,
+and **Never replay** for moments that must not come back in a replay.
+
+Before you go live, a delay chosen there is for the next Go Live, after a check
+that the delay file folder has room for it. While the stream runs it changes the
+stream, as the next section says. The shortcuts of
+[Hotkeys](user/hotkeys.md#the-production-tab) do the same from the keyboard, for
+all the channels.
 
 **Emergency protection** holds everything back from the moment you press
 it, whatever the delay: nothing captured later leaves, however old it gets,
@@ -149,8 +169,8 @@ The connections, the encoder and the stream go on through every change.
   the stream goes on where it stopped: nothing is lost. Without either,
   the channel stays silent and its platform may close it; Open Record
   connects it again.
-- **Lowering it** skips ahead at once. With **Little by little** in the
-  menu, the end of each group of frames is dropped instead until the delay
+- **Lowering it** skips ahead at once. With **Little by little**, under
+  **More** in the panel, the end of each group of frames is dropped instead until the delay
   is reached, and the control says about how long that takes. A delay you
   choose on the way, still shorter than the one the stream is at, is
   reached the same way. With **Save
@@ -165,9 +185,12 @@ The connections, the encoder and the stream go on through every change.
   file only once it is made, the control reads **Degraded: no storage**:
   the longer delay cannot build. Choose it again to make another file, or
   go back to the delay you had.
-- The menu and the shortcuts change every channel. While each channel has its
-  own delay, a delay chosen there, or a return to live, is for all of them and
-  ends the separate delays. In Settings you set them for the next Go Live.
+- **One channel** changes on its own, from the panel: the others keep the
+  delay they play, and nothing is reconnected. A channel that is not in the
+  stream cannot change until the stream ends. With a relay, all the channels
+  have the same delay.
+- **All channels**, **Return to live** and the shortcuts change every
+  channel, and end the separate delays.
 - A stream whose channels stream other canvases, or an encode of their
   own, cannot be delayed once it runs.
 
@@ -178,11 +201,11 @@ The connections, the encoder and the stream go on through every change.
   Channels at 0 stop at once.
 - **End Live again** during the countdown asks whether to cut now. What viewers
   have not seen is then dropped.
-- **Play what waits, then stop**, in the menu, does the same as **End Live**
+- **Play what waits, then stop**, under **More** in the panel, does the same as **End Live**
   without asking.
 - **Stop now and save what waits** ends it at once and writes the rest to
   the recordings folder.
-- With several delayed channels, the menu has the last two for each of
+- With several delayed channels, **More** has the last two for each of
   them.
 
 ## What the app does today
@@ -199,7 +222,7 @@ The connections, the encoder and the stream go on through every change.
   nothing when that picture could not be made. The control reads
   **Protected** only once every channel is sending delayed content, and
   **Partly protected** while a channel you keep at 0 streams live beside
-  them; the menu says how many do.
+  them; the panel says how many do.
 - **A source kept live** is mixed into the delayed sound as it is
   captured, 50 ms behind at most plus the encoder's own time, and only over
   the delayed stream: while something else fills in, or a lower delay is

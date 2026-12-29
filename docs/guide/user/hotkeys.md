@@ -57,7 +57,7 @@ canvas choice), the nine scene shortcuts and the seven Instant Delay
 shortcuts have an **In background** switch on the Hotkeys page. When it is
 on, the shortcut works while Open Record is behind other windows. An Instant Delay
 shortcut that lowers the protection a lot, or that the delay refuses,
-changes nothing from the background: the delay menu waits open on the
+changes nothing from the background: the delay panel waits open on the
 question or the reason when you come back. If Windows or another program already holds those keys, the
 page says so and the shortcut works only while Open Record is in front;
 choose other keys then. The switches are saved. Not checked for this
