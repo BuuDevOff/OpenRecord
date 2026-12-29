@@ -22,9 +22,16 @@ use crate::NVENC_BACKEND_ID;
 /// The frames [`check`] takes.
 pub(super) const STORAGE: FrameStorage = FrameStorage::Gpu { backend: BACKEND };
 
-/// Registered textures kept before the oldest idle one is unregistered.
-/// The compositor's pool hands out a handful of textures again and again.
+/// Registered textures kept before the idle one encoded longest ago is
+/// unregistered. The compositor's pool hands out a handful of textures again
+/// and again.
 const MAX_REGISTRATIONS: usize = 32;
+
+/// Pictures after which a texture none of them used is unregistered: ten
+/// seconds at 60 a second. A registered texture keeps its memory, and an
+/// encoder that fell behind for a moment has seen more of them than it
+/// needs.
+const IDLE_PICTURES: u64 = 600;
 
 /// Encoder-owned NV12 textures for frames whose texture is still mapped,
 /// made on demand. On a still screen every picture is the same texture:
@@ -52,18 +59,86 @@ impl Held {
     }
 }
 
+/// Registered textures by address. The session holds a reference to each,
+/// so an address is never reused while it is listed.
+struct Registered<R> {
+    textures: Vec<Known<R>>,
+    /// Pictures submitted so far.
+    pictures: u64,
+}
+
+struct Known<R> {
+    key: usize,
+    registration: R,
+    /// The picture that last used it.
+    used: u64,
+}
+
+impl<R: Copy + PartialEq> Registered<R> {
+    fn new() -> Self {
+        Self {
+            textures: Vec::with_capacity(MAX_REGISTRATIONS),
+            pictures: 0,
+        }
+    }
+
+    fn get(&self, key: usize) -> Option<R> {
+        self.textures
+            .iter()
+            .find(|known| known.key == key)
+            .map(|known| known.registration)
+    }
+
+    /// The registration of `key`, used by the picture being submitted.
+    fn take_up(&mut self, key: usize) -> Option<R> {
+        let known = self.textures.iter_mut().find(|known| known.key == key)?;
+        known.used = self.pictures;
+        Some(known.registration)
+    }
+
+    fn add(&mut self, key: usize, registration: R) {
+        self.textures.push(Known {
+            key,
+            registration,
+            used: self.pictures,
+        });
+    }
+
+    /// Forget the texture used longest ago of those not `mapped`, and
+    /// return its registration.
+    fn forget_oldest(&mut self, mapped: impl Fn(R) -> bool) -> Option<R> {
+        let (oldest, _) = self
+            .textures
+            .iter()
+            .enumerate()
+            .filter(|(_, known)| !mapped(known.registration))
+            .min_by_key(|(_, known)| known.used)?;
+        Some(self.textures.remove(oldest).registration)
+    }
+
+    /// Count a picture submitted, and forget one texture not `mapped` that
+    /// none of the last [`IDLE_PICTURES`] used, if there is one.
+    fn submitted(&mut self, mapped: impl Fn(R) -> bool) -> Option<R> {
+        self.pictures += 1;
+        let pictures = self.pictures;
+        self.textures
+            .iter()
+            .any(|known| pictures - known.used > IDLE_PICTURES && !mapped(known.registration))
+            .then(|| self.forget_oldest(mapped))
+            .flatten()
+    }
+}
+
 /// The textures an encoder knows.
 pub(super) struct Inputs {
-    /// Registered textures by address. The session holds a reference to
-    /// each, so an address is never reused while it is listed.
-    registered: Vec<(usize, Registration)>,
+    registered: Registered<Registration>,
     copies: TexturePool,
 }
 
 impl fmt::Debug for Inputs {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Inputs")
-            .field("registered", &self.registered.len())
+            .field("registered", &self.registered.textures.len())
             .finish_non_exhaustive()
     }
 }
@@ -82,7 +157,7 @@ impl Inputs {
         )
         .map_err(|error| EncoderError::InitializationFailed(error.to_string()))?;
         Ok(Self {
-            registered: Vec::with_capacity(MAX_REGISTRATIONS),
+            registered: Registered::new(),
             copies,
         })
     }
@@ -141,15 +216,11 @@ fn gpu_error(error: &GpuError) -> EncoderError {
 
 impl NvencEncoder {
     fn is_mapped(&self, key: usize) -> bool {
-        self.inputs
-            .registered
-            .iter()
-            .find(|(known, _)| *known == key)
-            .is_some_and(|(_, registration)| {
-                self.pending
-                    .iter()
-                    .any(|pending| pending.input.registration == *registration)
-            })
+        self.inputs.registered.get(key).is_some_and(|registration| {
+            self.pending
+                .iter()
+                .any(|pending| pending.input.registration == registration)
+        })
     }
 
     /// The registration of `texture`, registering it if needed.
@@ -159,23 +230,17 @@ impl NvencEncoder {
         texture: &ID3D11Texture2D,
     ) -> Result<Registration, EncoderError> {
         let key = texture.as_raw() as usize;
-        if let Some((_, registration)) = self
-            .inputs
-            .registered
-            .iter()
-            .find(|(known, _)| *known == key)
-        {
-            return Ok(*registration);
+        if let Some(registration) = self.inputs.registered.take_up(key) {
+            return Ok(registration);
         }
-        if self.inputs.registered.len() >= MAX_REGISTRATIONS {
-            let idle = self.inputs.registered.iter().position(|(_, registration)| {
-                !self
-                    .pending
+        if self.inputs.registered.textures.len() >= MAX_REGISTRATIONS {
+            let pending = &self.pending;
+            let idle = self.inputs.registered.forget_oldest(|registration| {
+                pending
                     .iter()
-                    .any(|pending| pending.input.registration == *registration)
+                    .any(|pending| pending.input.registration == registration)
             });
-            if let Some(position) = idle {
-                let (_, registration) = self.inputs.registered.remove(position);
+            if let Some(registration) = idle {
                 self.session
                     .unregister(guard, registration)
                     .map_err(|failure| self.encode_error(&failure))?;
@@ -185,7 +250,7 @@ impl NvencEncoder {
             .session
             .register(guard, texture, self.settings.width, self.settings.height)
             .map_err(|failure| self.encode_error(&failure))?;
-        self.inputs.registered.push((key, registration));
+        self.inputs.registered.add(key, registration);
         Ok(registration)
     }
 
@@ -227,8 +292,27 @@ impl NvencEncoder {
             if let Err(unmap) = self.session.unmap(guard, mapping) {
                 tracing::warn!(error = %unmap.describe(), "unmapping a refused input failed");
             }
+            return submitted;
         }
+        self.unregister_idle(guard);
         submitted
+    }
+
+    /// Count the picture just submitted, and let go of a texture not
+    /// encoded for a while.
+    fn unregister_idle(&mut self, guard: &Guard<'_>) {
+        let pending = &self.pending;
+        let idle = self.inputs.registered.submitted(|registration| {
+            pending
+                .iter()
+                .any(|pending| pending.input.registration == registration)
+        });
+        if let Some(registration) = idle {
+            // The picture is submitted either way.
+            if let Err(failure) = self.session.unregister(guard, registration) {
+                tracing::warn!(error = %failure.describe(), "unregistering an idle texture failed");
+            }
+        }
     }
 
     /// Unmap the inputs of the pictures in `done`. Their textures stay
@@ -251,6 +335,53 @@ impl NvencEncoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Submit a picture of texture `key`, registered as itself, while the
+    /// textures `mapped` are in use; returns the one let go.
+    fn encode(known: &mut Registered<usize>, key: usize, mapped: &[usize]) -> Option<usize> {
+        if known.take_up(key).is_none() {
+            known.add(key, key);
+        }
+        known.submitted(|registration| registration == key || mapped.contains(&registration))
+    }
+
+    #[test]
+    fn textures_of_a_stall_are_unregistered_once_idle_and_those_in_use_never() {
+        let mut known = Registered::new();
+        // An encoder that fell behind saw twelve textures.
+        for key in 0..12 {
+            assert_eq!(encode(&mut known, key, &[]), None);
+        }
+        // Then five go round; one of the stall stays mapped.
+        let mut gone = Vec::new();
+        for picture in 0..2 * usize::try_from(IDLE_PICTURES).unwrap() {
+            let let_go = encode(&mut known, picture % 5, &[7]);
+            assert!(
+                let_go.is_none() || picture + 12 >= usize::try_from(IDLE_PICTURES).unwrap(),
+                "too early: {picture}"
+            );
+            gone.extend(let_go);
+        }
+        assert_eq!(gone, [5, 6, 8, 9, 10, 11]);
+        assert_eq!(known.get(7), Some(7));
+        // It goes once it is read.
+        assert_eq!(encode(&mut known, 0, &[]), Some(7));
+        assert_eq!(known.textures.len(), 5);
+    }
+
+    #[test]
+    fn a_full_table_lets_go_of_the_idle_texture_used_longest_ago() {
+        let mut known = Registered::new();
+        for key in 0..MAX_REGISTRATIONS {
+            encode(&mut known, key, &[]);
+        }
+        // The first one registered is the one in constant use.
+        encode(&mut known, 0, &[]);
+        assert_eq!(known.forget_oldest(|key| key == 1), Some(2));
+        assert_eq!(known.forget_oldest(|_| false), Some(1));
+        assert_eq!(known.forget_oldest(|_| true), None);
+        assert_eq!(known.get(0), Some(0));
+    }
 
     /// The most copies alive at once while one texture is encoded again
     /// and again: the bookkeeping of `feed`, `submit` and `drain`, without
