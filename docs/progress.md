@@ -54,6 +54,29 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-29 — Folders, journals, AAC on Linux and the licence decisions
+
+- Task / milestone: 2.4, 2.4c, 18.6b; parts of 6.1t, 6.10b and 7.9d; ADR-0421 to
+  ADR-0424.
+- Implementation: a folder for each kind of file; one plugins folder, the old
+  places moved at the first start; the journal of a whole recording removed; no
+  AAC encoder shipped, the installed FFmpeg run on Linux, Opus without it; 24
+  crates refused by name; the setup's window kept in front during its step.
+- Tests and actual results: clippy without a warning on Windows and in the Linux
+  container. The six tests of the FFmpeg encoder pass there with FFmpeg 5.1.9:
+  the sound comes back one frame late, at 24 to 31 dB. The tests of six crates,
+  run before the journal and AAC changes, had two failures, both of a test that
+  looked for the emergency reserve in the old folder: corrected. The whole set
+  was not run again on this computer: `ci` runs it on this push.
+- Reported by the owner, not measured here: full-screen and borderless clips
+  without a problem; six tracks in sync in DaVinci Resolve; a file that works in
+  Premiere Pro (a friend's test); the virtual camera in a browser; a microphone
+  unplugged and plugged back during a recording.
+- Platforms verified / not verified: the setup's window was not tried by hand;
+  no stream was sent from Linux.
+- Known limitations / blockers: a program opened before the virtual camera is
+  turned on has to be started again to see it (7.9h).
+
 ### 2026-12-29 — Real games, tried by the owner
 
 - **Read, with the owner's yes:** 11 clips of the owner's folder, nine of FiveM

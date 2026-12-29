@@ -14,7 +14,7 @@ the reason, before a single byte is written (ADR-0070, proposed).
 | HEVC | NVENC (Windows, Linux, NVIDIA), Media Foundation (Windows), VA-API (Linux), VideoToolbox (macOS) | yes | yes | yes | yes | no (format) |
 | VP8 | Media Foundation (Windows) | not written | not written | not written | yes | yes |
 | VP9 | Media Foundation (Windows) | not written | not written | not written | yes | yes |
-| AAC | Media Foundation (Windows), AudioToolbox (macOS), Open Record (Linux, mono and stereo) | yes | yes | yes | yes | no (format) |
+| AAC | Media Foundation (Windows), AudioToolbox (macOS), the FFmpeg installed on the computer (Linux, mono and stereo, ADR-0424) | yes | yes | yes | yes | no (format) |
 | Opus | libopus (software, every platform) | yes | yes | not written | yes | yes |
 | FLAC | Open Record (software, every platform) | not written | not written | not written | yes | no (format) |
 | PCM | Open Record (software, every platform) | not written | not written | not written | yes | no (format) |
@@ -33,13 +33,19 @@ the reason, before a single byte is written (ADR-0070, proposed).
   libopus, built into the program on every platform (ADR-0310, accepted).
   FLAC and PCM are encoded by Open Record itself on
   every platform (ADR-0080; FLAC with fixed and linear predictors,
-  ADR-0226). AAC is encoded by Windows (Media Foundation), so AAC audio is
-  recorded on Windows only; an AAC encoder for Linux and macOS is left for
-  after V1.
+  ADR-0226). Open Record ships no AAC encoder:
+  it uses that of the system, or on Linux that of an installed FFmpeg. Where
+  there is none, tracks set to AAC are recorded in Opus, and RTMP and SRT
+  streams, which carry AAC only, are refused with the reason (ADR-0424).
 
 A video codec and an audio codec go together in a format when both have
 "yes" in its column: H.264 with AAC in MP4, AV1 with Opus in WebM, HEVC
 with AAC in MKV.
+
+H.264, HEVC and AAC are covered by patents in some countries. Open Record ships
+no encoder for them and uses those of your computer; what you do with the
+files, above all commercially, may carry obligations of its own. AV1, VP9,
+Opus and FLAC are published as free to use.
 
 ## Which format to choose
 

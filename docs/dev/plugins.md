@@ -124,7 +124,7 @@ After a fault the plugin is started again after 1, 5 and 30 seconds; a
 fourth fault within 10 minutes turns it off.
 
 The plugin process starts with an empty environment in its data folder
-(`<config>/data/plugin-data/<id>/`). Its standard output carries the
+(`<config>/plugins/data/<id>/`). Its standard output carries the
 protocol, so it must never print there; its standard error is dropped.
 
 ## The SDK and the examples
@@ -164,7 +164,7 @@ cargo test -p openrecord-plugins --test fuzz_plugin_input # malformed frames and
 `apps/desktop/src/plugins.rs`:
 
 1. **Opening the host** (`with_plugins`, with `host_config`): a
-   `PackageHost` on `<config>/data` with the trust store `<config>/plugin-trust.json` (an
+   `PackageHost` on `<config>/plugins` (ADR-0422; what older versions kept elsewhere is moved there first) with its trust store `plugin-trust.json` (an
    unreadable store trusts no key), behind a `PluginRuntime`, handed to
    the Plugins page as a `PluginCatalog`. Opening reads `plugins.json`
    and creates the host's folders: no process, no network.

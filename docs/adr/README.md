@@ -329,6 +329,10 @@ supersede an earlier one; we never edit history.
 | [0418](0418-a-composed-picture-has-the-time-of-its-slot.md) | A composed picture has the time of its slot | Proposed |
 | [0419](0419-the-mobile-canvas-has-its-own-items.md) | The Mobile canvas has its own items | Proposed |
 | [0420](0420-an-instant-delay-panel-for-all-channels-or-one.md) | An Instant Delay panel, for all channels or one at a time | Proposed |
+| [0421](0421-one-folder-for-each-kind-of-file.md) | One folder for each kind of file | Accepted |
+| [0422](0422-one-folder-for-plugins.md) | Everything of plugins in one folder | Accepted |
+| [0423](0423-the-journal-of-a-whole-recording-is-removed.md) | The journal of a whole recording is removed | Accepted |
+| [0424](0424-aac-on-linux-from-the-installed-ffmpeg.md) | AAC on Linux from the installed FFmpeg | Accepted |
 
 ## Writing a new ADR
 

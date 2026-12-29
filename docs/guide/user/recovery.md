@@ -5,7 +5,8 @@ Part of the [Open Record user guide](../user-guide.md).
 ## Recordings cut short
 
 Every recording is written in a form that stays readable up to its last
-complete part, with a recovery journal next to it. When Open Record or
+complete part, with a recovery journal (`.orjournal`) next to it until it is
+finished. When Open Record or
 the computer stops in the middle of a recording, at most the last
 moments are lost.
 

@@ -19,8 +19,8 @@ To build it yourself, see the [README](../../README.md#build).
 1. In **Production**, add a scene, then press **Add** in **Sources** and pick
    **Display**. Choose the display in the menu that opens.
 2. Press **Record** (Ctrl+Shift+R) to start and again to stop.
-3. Find the file in the **Library** tab, or in `Open Record` in your Videos
-   folder.
+3. Find the file in the **Library** tab, or in `Open Record`, then `Record`, in
+   your Videos folder.
 
 ## Topics
 

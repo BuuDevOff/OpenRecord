@@ -1,7 +1,11 @@
 # Multitrack audio in editors and players
 
-Status: **the files are checked with ffprobe and ffmpeg only.** No editor
-or player named here was run for this document. `TASK.md` 6.1t asks for
+Status: **checked in DaVinci Resolve and Adobe Premiere Pro, by people, on
+2026-12-29.** In Resolve the owner reports six tracks named Audio 1 to Audio 6,
+all in sync. In Premiere Pro a friend of the owner reports that the file works;
+the version, the track names and the sync were not told. VLC and the others
+were not tried. Everything else rests on ffprobe and ffmpeg: no editor or
+player was run for this document. `TASK.md` 6.1t asks for
 compatibility with DaVinci Resolve, Adobe Premiere Pro, VLC and other
 applications; that check needs the applications, so it is the owner's
 (section 5). Related records: ADR-0022 (multitrack audio), ADR-0070

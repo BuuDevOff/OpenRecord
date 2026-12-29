@@ -257,7 +257,7 @@ An Intel card and an RTX 40 are in the
   `$env:OPENRECORD_DELAY_SOAK_HOURS='2'; cargo test --release -p openrecord-storage --test delay_long_session -- --ignored --nocapture`,
   and 30 minutes of recording and streaming,
   `$env:OPENRECORD_SOAK_MINUTES='30'; cargo test --release -p openrecord-streaming --test soak -- --ignored --nocapture recording_and_streaming_stay_bounded_for_minutes`
-- [ ] Multitrack files in DaVinci Resolve, Premiere Pro and VLC:
+- [ ] Multitrack files in VLC (DaVinci Resolve and Premiere Pro are done):
   `$env:OPENRECORD_KEEP_MEDIA='1'; cargo test -p openrecord-muxing --test multitrack_layouts -- --nocapture`,
   then section 5 of
   [multitrack compatibility](architecture/multitrack-compatibility.md).

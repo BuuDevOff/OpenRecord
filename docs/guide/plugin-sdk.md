@@ -92,7 +92,7 @@ has.
 
 Never print to standard output: it carries the protocol. Standard error
 is dropped. The process starts with an empty environment, in its data
-folder (`<data>/plugin-data/<id>/`).
+folder (`plugins/data/<id>/` in the settings folder).
 
 Write files in that folder only. On Windows the process has fewer rights
 than the user: it can read what the user can and use the network, but
@@ -304,7 +304,8 @@ signature covers the whole package. Keep the 32-byte secret seed that
 trust another if you lose it. Your users need the public key it printed.
 
 The user decides whom to trust in `plugin-trust.json`, in the
-configuration folder:
+`plugins` folder of the settings folder (**Open plugins folder**, in Settings >
+Plugins, opens it):
 
 ```json
 {

@@ -35,6 +35,16 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Changed
 
+- Recordings go in the `Record` folder of your recordings folder, clips in
+  `Replay` and pictures in `Screenshot`. Files made before stay where they are
+  and are still listed (ADR-0421).
+- The `.orjournal` file next to a recording is removed once the recording is
+  finished without a problem. It stays when one was cut short (ADR-0423).
+- Plugins, their data, the marketplace's list and the publishers you trust are
+  in one `plugins` folder, which **Open plugins folder** opens (ADR-0422).
+- On Linux, AAC sound comes from the FFmpeg installed on the computer; Open
+  Record no longer ships an encoder of its own. Without FFmpeg, recordings take
+  Opus, and RTMP and SRT streams are refused with what to do (ADR-0424).
 - The Instant Delay panel replaces the menu of the button: the delay in large, a
   field in seconds, a slider with more room for short delays, and Off, 15 s,
   30 s, 60 s and 300 s. Your presets, the marks and the ways to finish are under
@@ -45,6 +55,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Fixed
 
+- The setup's window stays in front while it installs, after Windows asked for
+  permission. So does Open Record's when it installs the camera.
 - Recordings and streams keep pictures that were composed and then replaced by
   the next one when the computer was a little late, which made a video less
   smooth, above all at 60 pictures a second or more (ADR-0418).

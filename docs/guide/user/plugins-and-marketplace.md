@@ -35,7 +35,8 @@ cannot add an audio effect or a destination to the app yet.
 
 Open Record accepts only plugins signed by a publisher you trust, and it
 trusts nobody by itself. The publishers you trust are listed, each with a
-name and a key, in `plugin-trust.json` in your settings folder; the
+name and a key, in `plugin-trust.json` in the plugins folder
+(**Open plugins folder**, in Settings > Plugins, opens it); the
 [plugin SDK guide](../plugin-sdk.md#signing-and-trust) shows its format.
 There is no page for it yet: you edit the file, then start Open Record
 again. Take a publisher's key from a place you know is theirs. While the
@@ -101,8 +102,8 @@ stops unexpectedly, a notice says so and Open Record starts it again in
 a moment; after 4 stops in 10 minutes it is turned off, and you can turn
 it on again on this page.
 
-The plugins and their data live in the `data` folder of your settings
-folder. When that folder or its `plugins.json` cannot be read, the page
+The plugins, their data, the marketplace's list and the publishers you trust
+are all in one folder, `plugins`, in your settings folder. When that folder or its `plugins.json` cannot be read, the page
 says so, no plugin runs, and Open Record leaves the files as they are.
 
 ## News from your registry

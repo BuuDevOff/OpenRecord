@@ -97,12 +97,12 @@ atomically, so a crash leaves the old or the new contents.
 | `usage-statistics.txt` | The totals being added up, only while that switch is on | How often Open Record was used, never when | Starts again once sent; deleted when the switch is turned off | No |
 | `statistics/` | The summaries not sent yet, 20 at most, and the last one written, only while their switch is on | The parts of the computer; the time each was written | Each goes once sent or after 14 days; all are deleted when the switch is turned off | No |
 | `reports-sent.txt` | The time up to which crash logs were sent, or the time the reports were turned on | None | Changed by each report | No |
-| `plugin-trust.json` | The signing keys the user trusts, and the address of a plugin registry | None, beyond the publishers' names written there | Written and removed by hand; Open Record only reads it | No |
-| `data/plugins.json` | The plugins installed: version, on or off, what each may do; the number and checksum of the last registry list accepted | Which plugins the user installed | A plugin leaves it when it is uninstalled | No |
-| `data/plugins/` | The files of each installed plugin, and of the version before it | None of the user's | The plugin is uninstalled, or a later version replaces them | No |
-| `data/plugin-data/` (one folder per plugin) | What each plugin keeps for itself | Whatever the plugin writes: Open Record does not know what it is | Deleted at uninstall only when the user ticks the box that says so; it stays otherwise | No |
-| `data/plugin-staging/` | Copies of plugins shown to the user and not installed yet | None of the user's | Emptied at the next start | No |
-| `data/plugin-registry/` | The last registry list accepted, and its signature | None | Replaced by the next one read | No |
+| `plugins/plugin-trust.json` | The signing keys the user trusts, and the address of a plugin registry | None, beyond the publishers' names written there | Written and removed by hand; Open Record only reads it | No |
+| `plugins/plugins.json` | The plugins installed: version, on or off, what each may do; the number and checksum of the last registry list accepted | Which plugins the user installed | A plugin leaves it when it is uninstalled | No |
+| `plugins/installed/` | The files of each installed plugin, and of the version before it | None of the user's | The plugin is uninstalled, or a later version replaces them | No |
+| `plugins/data/` (one folder per plugin) | What each plugin keeps for itself | Whatever the plugin writes: Open Record does not know what it is | Deleted at uninstall only when the user ticks the box that says so; it stays otherwise | No |
+| `plugins/staging/` | Copies of plugins shown to the user and not installed yet | None of the user's | Emptied at the next start | No |
+| `plugins/marketplace/` | The last registry list accepted, and its signature | None | Replaced by the next one read | No |
 | `browser-sources.json` | Whether browser sources are on | None | Changed by the switch, or reset with the preferences | Yes, with the preferences |
 | `<file>.tmp-<pid>-<n>` | A temporary file a crash left during a save | As the file it was replacing | Never read; not deleted, since another instance could still be writing it | No |
 

@@ -42,8 +42,10 @@ until you start Open Record again, and Record says so. AMD's encoder was
 tried on one chip, Intel's never was, and the software H.264 encoder uses
 the processor: if frames are lost, choose a smaller canvas or 30 fps in Settings > Video.
 
-Every recording is written with a recovery journal next to it, so a
-crash loses at most the last moments ([Recovery](recovery.md)).
+While it is written, a recording has a recovery journal next to it
+(`.orjournal`), so a crash loses at most the last moments
+([Recovery](recovery.md)). The journal goes once the recording is finished
+without a problem.
 
 Not checked by hand in the app's window for this guide: pause, file
 splitting, the disk space stop and the formats other than MP4 are
@@ -52,7 +54,9 @@ covered by tests.
 ## Settings > Recording
 
 - **Folder.** **Recordings folder**: `Open Record` in your Videos folder
-  by default. **Choose…** picks another one, **Use default** goes back,
+  by default. Recordings go in its `Record` folder, clips in `Replay` and
+  pictures in `Screenshot`; files made before that stay where they are and
+  are still listed. **Choose…** picks another folder, **Use default** goes back,
   **Open folder** opens it. If the chosen folder cannot be reached,
   recording does not start and nothing is written elsewhere. If it says
   that **Windows protects this folder**, Windows' controlled folder access
@@ -86,7 +90,8 @@ covered by tests.
 - **File splitting.** **New file after, in minutes** and **New file
   after, in MB**: once a file reaches a limit, the recording goes on in a
   new file from the next keyframe, named after the first with a part
-  number. Each part has its own recovery journal. Leave both empty to
+  number. Each part has its own recovery journal until the recording is
+  finished. Leave both empty to
   record one file.
 - **Disk space.** **Say space is low under** and **Stop under**, in GB.
   While recording, the app also holds an emergency reserve on the drive
@@ -202,7 +207,7 @@ Games, on Windows:
 
 - A clip takes the name of the game that fills the screen, as in
   `Replay 2026-12-22 14-03-05 Hades II.mp4`. **One folder per game** also puts
-  it in a folder of that name.
+  it in a folder of that name, inside `Replay`.
 - Open Record tells the game from the file name of its program. **Programs
   seen in full screen**, in Settings > Recording, lists them: correct a name,
   or turn off what is no game. The list stays on this computer.
