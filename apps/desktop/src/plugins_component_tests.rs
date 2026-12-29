@@ -99,7 +99,7 @@ fn a_component_plugin_runs_in_the_app_and_again_at_the_next_launch() {
         }],
     )
     .unwrap();
-    std::fs::write(config.join(TRUST_FILE_NAME), trust.encode()).unwrap();
+    crate::plugins::write_trust(&config, trust.encode());
 
     let (services, running) = with_plugins(UiServices::in_memory(), Some(&config), false);
     let catalog = services.plugins.clone().unwrap();

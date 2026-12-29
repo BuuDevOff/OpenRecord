@@ -24,6 +24,7 @@ use openrecord_plugins::signature::{sha256, Signed, SigningKey};
 use openrecord_plugins::trust::{Publisher, Registry};
 
 use super::*;
+use openrecord_plugins::host::layout::{INSTALLED_DIR, MARKETPLACE_DIR, PLUGINS_DIR};
 
 const PROGRAM: &str = "bin/plugin";
 
@@ -64,7 +65,7 @@ fn root(name: &str) -> (PathBuf, PathBuf) {
         }],
     )
     .unwrap();
-    std::fs::write(config.join(TRUST_FILE_NAME), trust.encode()).unwrap();
+    crate::plugins::write_trust(&config, trust.encode());
     (root, config)
 }
 
@@ -106,7 +107,7 @@ fn the_interface_installs_updates_and_goes_back_from_one_file() {
     let (services, running) = with_plugins(UiServices::in_memory(), Some(&config), false);
     let catalog = services.plugins.expect("the Plugins page gets a catalog");
     let first = package(&root, "notes", 0);
-    let plugins = config.join(DATA_DIR).join("plugins");
+    let plugins = config.join(PLUGINS_DIR).join(INSTALLED_DIR);
     let plan = catalog.plan_install(&first, None).unwrap();
     assert_eq!(plan.change, InstallChange::New);
     assert_eq!(plan.shown.signer.as_deref(), Some("Test key"));
@@ -190,7 +191,7 @@ fn the_interface_is_told_of_an_update_and_a_withdrawal_by_the_last_list_read() {
             listed("notes", vec![version(0, false), version(1, false)]),
         ],
     );
-    let kept = config.join(DATA_DIR).join("plugin-registry");
+    let kept = config.join(PLUGINS_DIR).join(MARKETPLACE_DIR);
     std::fs::write(kept.join(INDEX_FILE_NAME), &index).unwrap();
     std::fs::write(
         kept.join(INDEX_SIGNATURE_FILE_NAME),

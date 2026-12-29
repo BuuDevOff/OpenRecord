@@ -206,7 +206,7 @@ fn a_package_whose_component_asks_for_more_than_its_manifest_is_refused() {
         assert_eq!(host.review(&package).unwrap_err(), PluginHostError::Invalid);
         std::fs::remove_dir_all(package).unwrap();
     }
-    let staging = root.join("data").join("plugin-staging");
+    let staging = root.join("data").join("staging");
     assert_eq!(std::fs::read_dir(staging).unwrap().count(), 0);
     assert_eq!(host.installed().unwrap(), []);
     let _ = std::fs::remove_dir_all(&root);

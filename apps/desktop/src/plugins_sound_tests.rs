@@ -131,7 +131,7 @@ fn folders() -> (PathBuf, PathBuf) {
         }],
     )
     .unwrap();
-    std::fs::write(config.join(TRUST_FILE_NAME), trust.encode()).unwrap();
+    crate::plugins::write_trust(&config, trust.encode());
     (root, config)
 }
 

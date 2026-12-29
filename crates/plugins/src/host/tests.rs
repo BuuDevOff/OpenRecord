@@ -147,11 +147,14 @@ impl Rig {
     }
 
     fn version_folder(&self, folder: &str) -> PathBuf {
-        self.data().join("plugins").join(id().as_str()).join(folder)
+        self.data()
+            .join("installed")
+            .join(id().as_str())
+            .join(folder)
     }
 
     fn staging_is_empty(&self) -> bool {
-        fs::read_dir(self.data().join("plugin-staging"))
+        fs::read_dir(self.data().join("staging"))
             .unwrap()
             .next()
             .is_none()
@@ -335,11 +338,11 @@ fn uninstall_keeps_the_data_unless_asked() {
     let rig = Rig::new("host-uninstall");
     rig.install(0);
     rig.host.set_enabled(&id(), true).unwrap();
-    let data = rig.data().join("plugin-data").join(id().as_str());
+    let data = rig.data().join("data").join(id().as_str());
     fs::write(data.join("notes.txt"), b"mine").unwrap();
     rig.host.uninstall(&id(), false).unwrap();
     assert_eq!(rig.host.installed().unwrap(), []);
-    assert!(!rig.data().join("plugins").join(id().as_str()).exists());
+    assert!(!rig.data().join("installed").join(id().as_str()).exists());
     assert_eq!(fs::read(data.join("notes.txt")).unwrap(), b"mine");
     assert_eq!(
         rig.host.uninstall(&id(), false),

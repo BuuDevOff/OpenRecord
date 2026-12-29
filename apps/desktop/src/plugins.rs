@@ -1,8 +1,8 @@
 //! The plugins of Open Record (ADR-0215, ADR-0233, ADR-0256).
 //!
-//! [`with_plugins`] opens the plugin host on the data folder beside the
-//! settings (`<config>/data`, ADR-0063) with the user's trust store
-//! (`<config>/plugin-trust.json`), and hands the Plugins page of Settings
+//! [`with_plugins`] opens the plugin host on the folder of the plugins
+//! beside the settings (`<config>/plugins`, ADR-0422), which holds the
+//! user's trust store too (`plugin-trust.json`), and hands the Plugins page of Settings
 //! a catalog over a [`PluginRuntime`], which polls the host on a thread of
 //! its own only while a plugin runs.
 //!
@@ -31,6 +31,7 @@ use openrecord_application::ports::plugin_registry::PluginRegistryPort;
 use openrecord_application::services::plugin_catalog::{PluginCatalog, PluginEvents};
 use openrecord_application::services::safe_mode::StartupMode;
 use openrecord_plugins::compatibility::HOST_API_VERSION;
+use openrecord_plugins::host::layout::bring_over;
 use openrecord_plugins::host::{HostConfig, HostRegistry, PackageHost};
 use openrecord_plugins::registry::{RegistryError, RegistryFiles, WebRegistry};
 use openrecord_plugins::runtime::PluginRuntime;
@@ -38,10 +39,6 @@ use openrecord_plugins::trust::{TrustStore, TRUST_FILE_NAME};
 use openrecord_ui::UiServices;
 use openrecord_updates::{FolderError, HttpsFolder};
 use tracing::{info, warn};
-
-/// The folder inside the config directory that holds the installed
-/// plugins and their data (ADR-0063's data folder).
-pub const DATA_DIR: &str = "data";
 
 /// The plugin runtime of the run, if the host opened: dropped at exit,
 /// it stops every running plugin.
@@ -67,7 +64,7 @@ impl Drop for RunningPlugins {
 }
 
 /// `services` with the plugin catalog over a runtime on `config_dir`'s
-/// data folder, and that runtime, which stops the plugins when it is
+/// folder of plugins, and that runtime, which stops the plugins when it is
 /// dropped. The plugins the user
 /// turned on before are started unless `safe_mode`. Without a config
 /// directory, or when the host cannot be opened, the services keep no
@@ -80,7 +77,15 @@ pub fn with_plugins(
     let Some(config_dir) = config_dir else {
         return (services, RunningPlugins::default());
     };
-    let (trust, unreadable) = match TrustStore::load(&config_dir.join(TRUST_FILE_NAME)) {
+    let folder = match bring_over(config_dir) {
+        Ok(folder) => folder,
+        Err(error) => {
+            // No path: it holds the account name.
+            warn!(kind = ?error.kind(), "the folder of the plugins is not ready; none is opened");
+            return (services, RunningPlugins::default());
+        }
+    };
+    let (trust, unreadable) = match TrustStore::load(&folder.join(TRUST_FILE_NAME)) {
         Ok(trust) => (trust, false),
         Err(error) => {
             warn!(%error, "plugin trust store not read; no key is trusted");
@@ -89,7 +94,7 @@ pub fn with_plugins(
         }
     };
     let registry = trust.registry().map(|registry| registry.url.clone());
-    let mut config = host_config(config_dir.join(DATA_DIR), trust);
+    let mut config = host_config(folder.clone(), trust);
     config.trust_unreadable = unreadable;
     let host = match PackageHost::open(config) {
         Ok(host) => Arc::new(host),
@@ -98,6 +103,7 @@ pub fn with_plugins(
             return (services, RunningPlugins::default());
         }
     };
+    services.plugins_folder = Some(folder);
     services.plugin_registry = registry.map(|address| browsed(Arc::clone(&host), &address));
     let events = Arc::new(PluginEvents::default());
     let runtime = Arc::new(PluginRuntime::new(host, Arc::clone(&events)));
@@ -118,6 +124,14 @@ pub fn with_plugins(
             runtime: Some(runtime),
         },
     )
+}
+
+/// Write `text` as the trust file of the plugins of `config`.
+#[cfg(test)]
+pub(crate) fn write_trust(config: &Path, text: impl AsRef<[u8]>) {
+    let folder = config.join(openrecord_plugins::host::layout::PLUGINS_DIR);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join(TRUST_FILE_NAME), text).unwrap();
 }
 
 /// The files of the registry at an `https` address.

@@ -21,6 +21,7 @@ use openrecord_plugins::signature::SigningKey;
 use openrecord_plugins::trust::Publisher;
 
 use super::*;
+use openrecord_plugins::host::layout::{INSTALLED_DIR, PLUGINS_DIR};
 
 const PROGRAM: &str = "bin/notes";
 
@@ -111,7 +112,7 @@ fn the_interface_installs_updates_goes_back_and_uninstalls_from_files() {
         }],
     )
     .unwrap();
-    std::fs::write(config.join(TRUST_FILE_NAME), trust.encode()).unwrap();
+    crate::plugins::write_trust(&config, trust.encode());
     let (services, running) = with_plugins(UiServices::in_memory(), Some(&config), false);
     let catalog = services.plugins.expect("the Plugins page gets a catalog");
     assert_eq!(
@@ -135,8 +136,8 @@ fn the_interface_installs_updates_goes_back_and_uninstalls_from_files() {
     assert_eq!(installed.status, PluginStatus::Disabled);
     let program = |version: &str| {
         config
-            .join(DATA_DIR)
-            .join("plugins")
+            .join(PLUGINS_DIR)
+            .join(INSTALLED_DIR)
             .join(id().as_str())
             .join(version)
             .join(PROGRAM)
@@ -195,7 +196,7 @@ fn a_trust_file_with_a_mistake_is_told_and_trusts_nobody() {
     let root = root("bad-trust");
     let config = root.join("config");
     let open = |text: &str| {
-        std::fs::write(config.join(TRUST_FILE_NAME), text).unwrap();
+        crate::plugins::write_trust(&config, text);
         with_plugins(UiServices::in_memory(), Some(&config), false)
     };
     // A comma too many, as an edit by hand leaves.
@@ -227,7 +228,7 @@ fn the_marketplace_browses_the_registry_the_trust_file_names_and_nothing_connect
     let config = root.join("config");
     let open = |registry| {
         let trust = TrustStore::new(registry, Vec::new()).unwrap();
-        std::fs::write(config.join(TRUST_FILE_NAME), trust.encode()).unwrap();
+        crate::plugins::write_trust(&config, trust.encode());
         with_plugins(UiServices::in_memory(), Some(&config), false)
     };
     let (services, running) = open(None);

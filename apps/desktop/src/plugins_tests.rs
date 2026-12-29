@@ -12,6 +12,7 @@ use openrecord_application::services::plugin_catalog::{PluginEvent, PluginEventK
 use openrecord_domain::plugin::PluginId;
 
 use super::*;
+use openrecord_plugins::host::layout::PLUGINS_DIR;
 
 /// How long a test waits for the launch thread before it fails: long, so
 /// a loaded machine does not fail it.
@@ -35,7 +36,7 @@ fn id() -> PluginId {
 /// earlier run. Its files are missing, so starting it fails before any
 /// process is spawned.
 fn turned_on_before(config: &std::path::Path) {
-    let data = config.join(DATA_DIR);
+    let data = config.join(PLUGINS_DIR);
     std::fs::create_dir_all(&data).unwrap();
     std::fs::write(
         data.join("plugins.json"),
@@ -54,8 +55,8 @@ fn without_a_config_directory_there_is_no_plugin_catalog() {
 #[test]
 fn a_damaged_plugin_list_is_left_as_it_is_and_opens_no_catalog() {
     let config = config_dir("damaged");
-    let list = config.join(DATA_DIR).join("plugins.json");
-    std::fs::create_dir_all(config.join(DATA_DIR)).unwrap();
+    let list = config.join(PLUGINS_DIR).join("plugins.json");
+    std::fs::create_dir_all(config.join(PLUGINS_DIR)).unwrap();
     // Cut short, and one a later version wrote.
     for damaged in [
         r#"{"format":"openrecord.plugins","version":1,"plu"#,

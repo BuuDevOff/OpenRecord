@@ -2,15 +2,16 @@
 //! plugin packages (ADR-0064, ADR-0233), behind the application's
 //! [`PluginHostPort`].
 //!
-//! Everything lives in one data folder:
+//! Everything lives in one folder, which holds the user's trust file too
+//! ([`layout`]):
 //!
 //! ```text
 //! <data>/plugins.json                  the state (`state.rs`)
-//! <data>/plugins/<id>/<version>/       each installed version, as checked
-//! <data>/plugin-data/<id>/             a plugin's own data, its working folder
-//! <data>/plugin-staging/<n>/           packages reviewed and not installed yet
-//! <data>/plugin-registry/index.json    the last registry index accepted,
-//! <data>/plugin-registry/index.sig     and its signature
+//! <data>/installed/<id>/<version>/     each installed version, as checked
+//! <data>/data/<id>/                    a plugin's own data, its working folder
+//! <data>/staging/<n>/                  packages reviewed and not installed yet
+//! <data>/marketplace/index.json        the last registry index accepted,
+//! <data>/marketplace/index.sig         and its signature
 //! ```
 //!
 //! - **Inspect** checks a package, a folder or one file, where it is,
@@ -47,6 +48,7 @@
 //! user enabled before. Errors carry no path and no plugin text; log
 //! lines name the plugin's identifier at most.
 
+pub mod layout;
 mod marketplace;
 mod state;
 
@@ -65,6 +67,7 @@ use openrecord_application::ports::plugin_process::PluginLauncher;
 use openrecord_domain::plugin::{Capability, PluginId, PluginManifest, PluginVersion};
 use thiserror::Error;
 
+use self::layout::{INSTALLED_DIR, MARKETPLACE_DIR, PLUGIN_DATA_DIR, STAGING_DIR};
 use self::state::{Entry, Installed, State, STATE_FILE_NAME};
 use crate::compatibility::HOST_API_VERSION;
 use crate::durable;
@@ -201,18 +204,13 @@ impl PackageHost {
     /// cannot be made or the state cannot be read.
     pub fn open(config: HostConfig) -> Result<Self, PluginHostError> {
         let data = &config.data_dir;
-        let staging = data.join("plugin-staging");
+        let staging = data.join(STAGING_DIR);
         let _ = fs::remove_dir_all(&staging);
-        for folder in [
-            "plugins",
-            "plugin-data",
-            "plugin-staging",
-            "plugin-registry",
-        ] {
+        for folder in [INSTALLED_DIR, PLUGIN_DATA_DIR, STAGING_DIR, MARKETPLACE_DIR] {
             fs::create_dir_all(data.join(folder)).map_err(|_| PluginHostError::Storage)?;
         }
         let state = State::load(&data.join(STATE_FILE_NAME)).ok_or(PluginHostError::Storage)?;
-        let cache = data.join("plugin-registry");
+        let cache = data.join(MARKETPLACE_DIR);
         let index = match (
             fs::read(cache.join(INDEX_FILE_NAME)),
             fs::read(cache.join(INDEX_SIGNATURE_FILE_NAME)),
@@ -346,7 +344,7 @@ impl PackageHost {
     /// The folder that holds `id`'s own data, its working folder.
     #[must_use]
     pub fn data_folder(&self, id: &PluginId) -> PathBuf {
-        self.config.data_dir.join("plugin-data").join(id.as_str())
+        self.config.data_dir.join(PLUGIN_DATA_DIR).join(id.as_str())
     }
 
     /// The pictures, sound and streams of the plugin `id` (ADR-0306): the
@@ -379,7 +377,7 @@ impl PackageHost {
             (self.config.clock)(),
             inner.state.registry,
         )?;
-        let cache = self.config.data_dir.join("plugin-registry");
+        let cache = self.config.data_dir.join(MARKETPLACE_DIR);
         write_atomic(&cache.join(INDEX_SIGNATURE_FILE_NAME), &signature)
             .and_then(|()| write_atomic(&cache.join(INDEX_FILE_NAME), &bytes))
             .map_err(|_| RegistryError::Storage)?;
@@ -421,7 +419,7 @@ impl PackageHost {
             inner.next_staged += 1;
             self.config
                 .data_dir
-                .join("plugin-staging")
+                .join(STAGING_DIR)
                 .join(format!("download-{n}"))
         };
         let fetched = source.package(id, version, &download);
@@ -474,7 +472,7 @@ impl PackageHost {
     }
 
     fn plugin_folder(&self, id: &PluginId) -> PathBuf {
-        self.config.data_dir.join("plugins").join(id.as_str())
+        self.config.data_dir.join(INSTALLED_DIR).join(id.as_str())
     }
 
     fn version_folder(&self, id: &PluginId, installed: &Installed) -> PathBuf {
@@ -682,11 +680,7 @@ impl PluginHostPort for PackageHost {
             inner.next_staged += 1;
             n
         };
-        let folder = self
-            .config
-            .data_dir
-            .join("plugin-staging")
-            .join(n.to_string());
+        let folder = self.config.data_dir.join(STAGING_DIR).join(n.to_string());
         let checks = self.checks_with(index.as_ref());
         let checked = package::read(package, &checks, Some(&folder))?;
         let review = PackageReview {

@@ -47,7 +47,11 @@ impl PackageHost {
         version: PluginVersion,
     ) -> Result<PathBuf, RegistryError> {
         self.offered(id, version)?;
-        let folder = self.config.data_dir.join("plugin-staging").join(DOWNLOAD);
+        let folder = self
+            .config
+            .data_dir
+            .join(super::layout::STAGING_DIR)
+            .join(DOWNLOAD);
         if folder.exists() {
             fs::remove_dir_all(&folder).map_err(|_| RegistryError::Storage)?;
         }

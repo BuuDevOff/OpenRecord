@@ -10,8 +10,10 @@
 //! a question and changes nothing.
 
 use crate::views::settings::page::{section_title, settings_panel};
+use std::path::PathBuf;
+
 use gpui::{
-    div, prelude::*, AnyElement, Context, Div, FontWeight, KeyDownEvent, Role, SharedString,
+    div, prelude::*, AnyElement, App, Context, Div, FontWeight, KeyDownEvent, Role, SharedString,
     Toggled,
 };
 use openrecord_application::ports::plugin_host::{InstalledPlugin, PluginTrust, SignatureState};
@@ -22,6 +24,7 @@ use super::manage::{may_confirm, prompt_of, Question, Row, Task};
 use super::permission_text;
 use crate::components::{button, ButtonKind};
 use crate::locale::{fill, text, Key, Language};
+use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 use crate::views::settings::page::{error_note, note};
@@ -29,6 +32,8 @@ use crate::views::settings::SettingsView;
 
 /// The focus name of Install from a file.
 pub(super) const INSTALL_FOCUS: &str = "plugin-install";
+/// The focus name of Open plugins folder.
+const FOLDER_FOCUS: &str = "plugins-open-folder";
 /// The focus name of a row's Update from a file.
 pub(super) const UPDATE_FOCUS: &str = "plugin-update";
 /// The focus name of a row's Go back.
@@ -159,6 +164,20 @@ pub(super) fn review_lines(
     (facts, permissions)
 }
 
+/// The folder of the plugins, if the services name one.
+fn plugins_folder(cx: &App) -> Option<PathBuf> {
+    cx.try_global::<UiServices>()
+        .and_then(|services| services.plugins_folder.clone())
+}
+
+/// Open the folder of the plugins in the file manager. The host made it at
+/// the start.
+fn open_plugins_folder(cx: &App) {
+    if let Some(folder) = plugins_folder(cx) {
+        cx.open_with_system(&folder);
+    }
+}
+
 impl SettingsView {
     /// The Install a plugin panel: what to pick, its button, and the
     /// question or the outcome of an install that started here.
@@ -213,10 +232,22 @@ impl SettingsView {
                 enabled: !self.plugins.occupied(),
                 focus: (INSTALL_FOCUS, 0),
             };
+            let folder = plugins_folder(cx).map(|_| Spec {
+                id: "plugins-open-folder".into(),
+                label: text(Key::PluginsOpenFolder, language).into(),
+                kind: ButtonKind::Secondary,
+                enabled: true,
+                focus: (FOLDER_FOCUS, 0),
+            });
             div()
                 .flex()
+                .flex_wrap()
+                .gap(px(spacing::S))
                 .child(self.manage_button(spec, palette, cx, |view, cx| {
                     view.pick_plugin(None, cx);
+                }))
+                .children(folder.map(|spec| {
+                    self.manage_button(spec, palette, cx, |_, cx| open_plugins_folder(cx))
                 }))
                 .into_any_element()
         };

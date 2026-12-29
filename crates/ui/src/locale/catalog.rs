@@ -743,7 +743,6 @@ keys! {
     ServiceRecordingWithoutSoundAudioDidNot = "service.recording_without_sound_audio_did_not",
     ServiceRecordingWithoutSoundAudioIsStill = "service.recording_without_sound_audio_is_still",
     ServiceRecordingWithoutSoundAudioHasStopped = "service.recording_without_sound_audio_has_stopped",
-    ServiceRecordingWithoutSoundNoAacEncoder = "service.recording_without_sound_no_aac_encoder",
     ServiceRecordingWithoutSoundTheRoutingIs = "service.recording_without_sound_the_routing_is",
     ServiceRecordingWithoutSoundTheTracksFailed = "service.recording_without_sound_the_tracks_failed",
     ServiceARecordingIsAlreadyStartingRunning = "service.a_recording_is_already_starting_running",
@@ -1755,6 +1754,8 @@ keys! {
     MarketplaceTrustUnreadable = "marketplace.trust_unreadable",
     /// The button that opens the system's file dialog.
     PluginsInstallButton = "settings.plugins.install.button",
+    /// The button that opens the folder of the plugins in the file manager.
+    PluginsOpenFolder = "settings.plugins.open_folder",
     /// The file dialog's confirm button.
     PluginsInstallPick = "settings.plugins.install.pick",
     /// A package being checked.
@@ -2374,6 +2375,7 @@ keys! {
     StreamNoServer = "production.stream.reason.not_configured",
     StreamNoProtocol = "production.stream.reason.unsupported_protocol",
     StreamNoCodec = "production.stream.reason.unsupported_codec",
+    StreamNoAac = "production.stream.reason.no_aac_encoder",
     StreamBadUrl = "production.stream.reason.invalid_server_url",
     StreamNoHost = "production.stream.reason.host_not_found",
     StreamRefused = "production.stream.reason.connection_refused",
@@ -2389,6 +2391,7 @@ keys! {
     StreamWhyNotConfigured = "production.stream.why.not_configured",
     StreamWhyUnsupportedProtocol = "production.stream.why.unsupported_protocol",
     StreamWhyUnsupportedCodec = "production.stream.why.unsupported_codec",
+    StreamWhyNoAac = "production.stream.why.no_aac_encoder",
     StreamWhyInvalidServerUrl = "production.stream.why.invalid_server_url",
     StreamWhyHostNotFound = "production.stream.why.host_not_found",
     StreamWhyConnectionRefused = "production.stream.why.connection_refused",
@@ -2406,6 +2409,7 @@ keys! {
     StreamDoKey = "production.stream.do.key",
     StreamDoSetup = "production.stream.do.setup",
     StreamDoCodec = "production.stream.do.codec",
+    StreamDoAac = "production.stream.do.aac",
     StreamDoAddress = "production.stream.do.address",
     StreamDoServer = "production.stream.do.server",
     StreamDoNetwork = "production.stream.do.network",
@@ -6268,6 +6272,7 @@ mod tests {
         Key::StreamWhyNotConfigured,
         Key::StreamWhyUnsupportedProtocol,
         Key::StreamWhyUnsupportedCodec,
+        Key::StreamWhyNoAac,
         Key::StreamWhyInvalidServerUrl,
         Key::StreamWhyHostNotFound,
         Key::StreamWhyConnectionRefused,

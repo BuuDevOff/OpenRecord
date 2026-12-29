@@ -256,7 +256,7 @@ fn a_plugin_that_cannot_start_at_launch_is_turned_off_and_told() {
     host.stop_all();
     drop(host);
     // Its program was changed since it was installed.
-    let versions = root.join("data").join("plugins").join(id().as_str());
+    let versions = root.join("data").join("installed").join(id().as_str());
     let version = std::fs::read_dir(&versions)
         .unwrap()
         .next()

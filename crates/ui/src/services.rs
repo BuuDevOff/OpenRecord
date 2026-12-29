@@ -4,6 +4,7 @@
 //! The UI only sees application ports (ADR-0002): which adapter stands
 //! behind each one is decided in `apps/desktop`.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::Global;
@@ -498,6 +499,10 @@ pub struct UiServices {
     /// available. Its calls touch the disk, so the page makes them on
     /// the background executor.
     pub plugins: Option<Arc<PluginCatalog>>,
+    /// The folder of the plugins: those installed, their data, the last
+    /// list of the marketplace and the trust file (ADR-0422). The Plugins
+    /// page opens it in the file manager; `None` without a plugin host.
+    pub plugins_folder: Option<PathBuf>,
     /// The plugin registry the user's trust file names, browsed in the
     /// Marketplace (ADR-0320); `None` without one.
     pub plugin_registry: Option<Arc<dyn PluginRegistryPort>>,
@@ -635,6 +640,7 @@ impl UiServices {
             notifications: None,
             instant_delay: None,
             plugins: None,
+            plugins_folder: None,
             plugin_registry: None,
             system_notifier: None,
             system_permissions: Arc::new(InMemorySystemPermissions::default()),

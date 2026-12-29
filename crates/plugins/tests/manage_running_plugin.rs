@@ -119,7 +119,7 @@ fn a_running_plugin_is_stopped_first_and_the_version_in_its_place_runs() {
         Arc::clone(&runtime) as Arc<dyn PluginHostPort>,
         HOST_API_VERSION,
     );
-    let versions = data.join("plugins").join(id().as_str());
+    let versions = data.join("installed").join(id().as_str());
     let program = |version: &str| versions.join(version).join(PROGRAM);
 
     // Installed off, from the manifest file the system's dialog gave.
@@ -155,7 +155,7 @@ fn a_running_plugin_is_stopped_first_and_the_version_in_its_place_runs() {
     wait_running(&catalog, v(1));
 
     // Uninstalled while it runs, its data with it.
-    let kept = data.join("plugin-data").join(id().as_str());
+    let kept = data.join("data").join(id().as_str());
     assert!(kept.exists());
     catalog.uninstall(&id(), true).unwrap();
     assert_eq!(catalog.installed(), Ok(vec![]));

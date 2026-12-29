@@ -171,7 +171,7 @@ fn a_plugin_whose_manifest_is_lost_is_named_repaired_and_uninstalled() {
     lose("1.0.0~2");
     rig.host.uninstall(&id(), true).unwrap();
     assert_eq!(rig.host.unreadable(), []);
-    assert!(!rig.data().join("plugins").join(id().as_str()).exists());
+    assert!(!rig.data().join("installed").join(id().as_str()).exists());
 }
 
 #[cfg(windows)]
@@ -182,7 +182,7 @@ fn files_an_uninstall_could_not_remove_are_told_and_the_data_still_goes() {
     let rig = Rig::new("inspect-held");
     rig.install(0);
     rig.host.set_enabled(&id(), true).unwrap();
-    let data = rig.data().join("plugin-data").join(id().as_str());
+    let data = rig.data().join("data").join(id().as_str());
     assert!(data.exists());
     // Another program holds one of its files and shares it with nobody.
     let held = fs::File::options()
@@ -201,5 +201,5 @@ fn files_an_uninstall_could_not_remove_are_told_and_the_data_still_goes() {
     // goes with the next uninstall.
     assert_eq!(rig.install(0).status, PluginStatus::Disabled);
     rig.host.uninstall(&id(), false).unwrap();
-    assert!(!rig.data().join("plugins").join(id().as_str()).exists());
+    assert!(!rig.data().join("installed").join(id().as_str()).exists());
 }
