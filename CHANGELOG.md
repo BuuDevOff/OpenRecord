@@ -55,6 +55,10 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - Less processor time and memory while audio tracks are silent, the microphone is
   mono, or panels and windows are covered or not in focus.
 - Background shortcuts act at once instead of at the next look of a timer.
+- Clips and Instant Delay give back memory they no longer need, and saving a clip
+  no longer copies the whole buffer.
+- Fewer system calls when recording to MKV and streaming over RTMPS.
+- Software encoders no longer hold the graphics card while a picture is read.
 - Pictures of a video file reuse their memory. Converting one of 1080p takes 3.2 ms
   instead of 4.5 ms (Ryzen 7 7800X3D, one short run).
 - Recordings go in the `Record` folder of your recordings folder, clips in
