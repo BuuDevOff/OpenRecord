@@ -585,6 +585,9 @@ impl Targets {
             let canvas = Canvas::new(device, passes, self.size, &self.constants);
             let group = passes.incoming_group(device.device(), &canvas.buffer);
             self.incoming = Some((canvas, group));
+        } else if !transition {
+            // Let go by the first frame after a transition (ADR-0429).
+            self.incoming = None;
         }
         self.staging.take().unwrap_or_else(|| {
             buffer(
