@@ -18,6 +18,13 @@
 //! neither `Cues` nor `Duration`. [`ContainerWriter::checkpoint`] moves
 //! forward with every complete cluster.
 //!
+//! **Small blocks are written together.** On a sink that can rewrite, a file,
+//! block headers and payloads under 4 KiB, audio mostly, wait in memory for
+//! the next large payload, the end of the cluster or 64 KiB: a call for each
+//! costs more than the bytes. What waits is never part of the checkpoint, so
+//! a recording cut by a crash is recovered as before. A sink that cannot
+//! rewrite may have a reader at its other end and gets each block at once.
+//!
 //! Clusters start at video keyframes. A cluster that has lasted the
 //! maximum cluster duration is also cut at the next video packet, so a
 //! long GOP does not hold back the checkpoint (such a cluster has no cue
@@ -59,7 +66,7 @@ use openrecord_application::ports::muxing::{
 use openrecord_media_core::{ColorRange, Timestamp};
 use tracing::warn;
 
-use crate::boxes::write_fragment;
+use crate::boxes::COALESCE_BELOW;
 use crate::ebml::{
     binary, date_utc, float, master, put_id, put_size, size_field_8, size_len, string, uint, uint8,
     void, AUDIO, BIT_DEPTH, BLOCK, BLOCK_GROUP, CHANNELS, CLUSTER, CODEC_DELAY, CODEC_ID,
@@ -92,6 +99,9 @@ const APP: &str = "Open Record";
 /// Bytes of a `Duration` element with its 8-byte float: kept as a `Void`
 /// until the end.
 const DURATION_ROOM: usize = 11;
+
+/// Most bytes of small blocks that wait to be written together.
+const MAX_WAITING: usize = 64 << 10;
 
 /// Which file a [`MatroskaWriter`] writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -203,7 +213,7 @@ pub struct MatroskaWriter<W: SyncWrite> {
     cluster: Option<Cluster>,
     /// Cue points: cluster time (ms) and cluster position in the segment.
     cues: Vec<(i64, u64)>,
-    /// Block headers, and small payloads joined to them; reused.
+    /// Block headers and small payloads not written yet; reused.
     head: Vec<u8>,
     bytes_written: u64,
     samples: u64,
@@ -443,9 +453,21 @@ impl<W: SyncWrite> MatroskaWriter<W> {
     }
 
     fn write_all(&mut self, bytes: &[u8]) -> Result<(), MuxError> {
+        self.write_waiting()?;
         self.sink.write_all(bytes)?;
         self.bytes_written += bytes.len() as u64;
         Ok(())
+    }
+
+    /// Hand what waits in `head` to the sink. A sink that fails gets it only
+    /// once.
+    fn write_waiting(&mut self) -> Result<(), MuxError> {
+        if self.head.is_empty() {
+            return Ok(());
+        }
+        let written = self.sink.write_all(&self.head);
+        self.head.clear();
+        Ok(written?)
     }
 
     /// The block payload of `packet` on track `index`.
@@ -550,6 +572,7 @@ impl<W: SyncWrite> MatroskaWriter<W> {
         let Some(cluster) = self.cluster.take() else {
             return Ok(());
         };
+        self.write_waiting()?;
         if self.rewrite {
             let size = self.bytes_written - (cluster.size_at + 8);
             self.sink
@@ -568,14 +591,11 @@ impl<W: SyncWrite> MatroskaWriter<W> {
     fn open_cluster(&mut self, timestamp: i64, cue: bool) -> Result<(), MuxError> {
         self.close_cluster(cue)?;
         let at = self.bytes_written;
-        let mut head = std::mem::take(&mut self.head);
-        head.clear();
-        put_id(&mut head, CLUSTER);
-        head.extend_from_slice(&UNKNOWN_SIZE);
-        uint(&mut head, TIMESTAMP, timestamp.unsigned_abs());
-        let written = self.write_all(&head);
-        self.head = head;
-        written?;
+        // Written with the first block; nothing waits before it.
+        put_id(&mut self.head, CLUSTER);
+        self.head.extend_from_slice(&UNKNOWN_SIZE);
+        uint(&mut self.head, TIMESTAMP, timestamp.unsigned_abs());
+        self.bytes_written += self.head.len() as u64;
         self.cluster = Some(Cluster {
             size_at: at + 4,
             timestamp,
@@ -671,7 +691,7 @@ impl<W: SyncWrite> MatroskaWriter<W> {
             .map(|end| dts + track.last_ns - end)
             .filter(|padding| (1..track.last_ns).contains(padding));
         let block = 4 + payload.len() as u64;
-        self.head.clear();
+        let waiting = self.head.len();
         if let Some(padding) = padding {
             // The last packet: a block in a group, which says how much of
             // it is not sound.
@@ -691,12 +711,16 @@ impl<W: SyncWrite> MatroskaWriter<W> {
         // A `Block` has no keyframe flag: its group says what it needs.
         let keyframe = keyframe && padding.is_none();
         self.head.push(if keyframe { 0x80 } else { 0 });
-        write_fragment(
-            &mut self.sink,
-            &mut self.head,
-            [&payload[..]],
-            &mut self.bytes_written,
-        )?;
+        self.bytes_written += (self.head.len() - waiting) as u64;
+        if payload.len() < COALESCE_BELOW {
+            self.head.extend_from_slice(&payload);
+            self.bytes_written += payload.len() as u64;
+            if !self.rewrite || self.head.len() >= MAX_WAITING {
+                self.write_waiting()?;
+            }
+        } else {
+            self.write_all(&payload)?;
+        }
         let track = &mut self.tracks[index];
         track.last_dts = Some(dts);
         // A PCM packet lasts as many sample frames as it holds, a FLAC
@@ -904,6 +928,7 @@ impl<W: SyncWrite> ContainerWriter for MatroskaWriter<W> {
             return Ok(MuxSummary::default());
         };
         self.close_cluster(true)?;
+        self.write_waiting()?;
         if self.rewrite {
             self.write_index(layout)?;
         }
@@ -928,6 +953,7 @@ impl<W: SyncWrite> ContainerWriter for MatroskaWriter<W> {
     }
 
     fn sync(&mut self) -> Result<(), MuxError> {
+        self.write_waiting()?;
         Ok(self.sink.sync_data()?)
     }
 
@@ -1083,6 +1109,129 @@ mod tests {
             writer.write_packet(0, &frame(1, true)),
             Err(MuxError::InvalidState(_))
         ));
+    }
+
+    /// A sink that counts the calls it takes, and fails from one on.
+    #[derive(Debug, Default)]
+    struct Calls {
+        bytes: Vec<u8>,
+        writes: usize,
+        rewrites: bool,
+        fails_from: Option<usize>,
+    }
+
+    impl std::io::Write for Calls {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if self.fails_from.is_some_and(|call| self.writes >= call) {
+                return Err(std::io::ErrorKind::StorageFull.into());
+            }
+            self.writes += 1;
+            self.bytes.write(bytes)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl SyncWrite for Calls {
+        fn sync_data(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn can_rewrite(&self) -> bool {
+            self.rewrites
+        }
+
+        fn rewrite_behind(&mut self, distance: u64, bytes: &[u8]) -> std::io::Result<()> {
+            self.bytes.rewrite_behind(distance, bytes)
+        }
+    }
+
+    /// Five seconds of large and small pictures, and of two audio tracks:
+    /// the writer after them.
+    fn five_seconds(sink: Calls) -> (MatroskaWriter<Calls>, Result<(), MuxError>) {
+        let tracks = vec![
+            vp9(),
+            TrackConfig::Audio(aac(true)),
+            TrackConfig::Audio(aac(false)),
+        ];
+        let flavor = MatroskaFlavor::Matroska;
+        let mut writer = MatroskaWriter::new(sink, flavor, tracks, Duration::from_secs(2)).unwrap();
+        let mut samples = 0;
+        let mut write = || {
+            for index in 0..150_i64 {
+                let mut picture = frame(index, index % 60 == 0);
+                // Every third one is small, as those of a still picture.
+                let length = if index % 3 == 0 { 700 } else { 9_000 + index };
+                let length = usize::try_from(length).unwrap();
+                picture.data = Bytes::from(vec![index.to_le_bytes()[0]; length]);
+                writer.write_packet(0, &picture)?;
+                while samples * 1_024 < (index + 1) * 1_600 {
+                    for track in [1, 2] {
+                        let mut packet = sound(samples * 1_024);
+                        packet.data = Bytes::from(vec![track; 300]);
+                        writer.write_packet(usize::from(track), &packet)?;
+                    }
+                    samples += 1;
+                }
+            }
+            Ok(())
+        };
+        let written = write();
+        (writer, written)
+    }
+
+    fn fnv(bytes: &[u8]) -> u64 {
+        bytes.iter().fold(0xCBF2_9CE4_8422_2325, |hash, byte| {
+            (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01B3)
+        })
+    }
+
+    /// The sizes, hashes and calls are those of the writer that wrote each
+    /// block by itself: 100 large pictures of two calls, 50 small ones, 470
+    /// audio packets, the header and the cues.
+    #[test]
+    fn small_blocks_are_written_together_and_the_file_is_the_same() {
+        let files = [true, false].map(|rewrites| {
+            let (mut writer, written) = five_seconds(Calls {
+                rewrites,
+                ..Calls::default()
+            });
+            written.unwrap();
+            let summary = writer.finish().unwrap();
+            assert_eq!(summary.bytes_written, writer.sink.bytes.len() as u64);
+            let sink = &writer.sink;
+            (sink.bytes.len(), fnv(&sink.bytes), sink.writes)
+        });
+        // 725 calls before for the first one; the cluster's header goes with
+        // its first block in both.
+        assert_eq!(files[0], (1_088_298, 3_760_579_124_402_417_659, 205));
+        assert_eq!(files[1], (1_088_247, 288_603_603_736_719_500, 721));
+    }
+
+    #[test]
+    fn the_checkpoint_never_counts_what_still_waits() {
+        for call in 0..203 {
+            let (writer, written) = five_seconds(Calls {
+                rewrites: true,
+                fails_from: Some(call),
+                ..Calls::default()
+            });
+            let sink = &writer.sink;
+            let committed = writer.checkpoint().committed.bytes_written;
+            assert!(committed <= sink.bytes.len() as u64, "call {call}");
+            assert_eq!(sink.writes, call);
+            assert!(written.is_err());
+        }
+        // A block that waits is on the disk once synced.
+        let (mut writer, _) = five_seconds(Calls {
+            rewrites: true,
+            ..Calls::default()
+        });
+        assert!(!writer.head.is_empty());
+        writer.sync().unwrap();
+        assert_eq!(writer.sink.bytes.len() as u64, writer.bytes_written);
     }
 
     #[test]

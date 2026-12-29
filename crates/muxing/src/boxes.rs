@@ -77,7 +77,7 @@ pub(crate) fn put_mdat_header(out: &mut Vec<u8>, payload_len: u64) {
 /// Samples shorter than this are copied behind the fragment header and
 /// written with it; longer ones are written from their own buffers. A
 /// write call costs more than copying a few kilobytes.
-const COALESCE_BELOW: usize = 4 << 10;
+pub(crate) const COALESCE_BELOW: usize = 4 << 10;
 
 /// Write a fragment: `head` (its `moof` and `mdat` header), then the
 /// payload of its `mdat`, `samples` in order. Small samples join the
