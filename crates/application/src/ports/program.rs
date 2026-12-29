@@ -172,6 +172,15 @@ pub trait ProgramPreview: Send + Sync {
         let _ = refresh;
     }
 
+    /// The window the preview is shown in presents no more than `limit`
+    /// pictures a second for now, or as many as its display (ADR-0431): no
+    /// more than that are drawn, while the captures keep their rate, so
+    /// that the change opens none again. Cheap, as
+    /// [`ProgramPreview::shown_at`]. Ignored by default.
+    fn presented_at(&self, limit: Option<FrameRate>) {
+        let _ = limit;
+    }
+
     /// Stop drawing and close every capture the preview opened. Returns
     /// once they are closed.
     fn stop(&self);

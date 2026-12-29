@@ -327,6 +327,23 @@ fn a_running_preview_follows_its_window_to_another_display() {
 }
 
 #[test]
+fn a_window_that_presents_less_draws_less_and_opens_no_capture_again() {
+    let rated = Rated::new(Some(PreviewRates::both(fps(60))));
+    rated.preview.start(16, 8);
+    wait_for("the capture", || rated.capture.opened() == 1);
+    let drawn = |rate| rated.intervals().last() == Some(&frame_interval(fps(rate)));
+    rated.preview.presented_at(Some(fps(30)));
+    wait_for("the slower window", || drawn(30));
+    rated.preview.presented_at(None);
+    wait_for("the display's rate", || drawn(60));
+    assert_eq!(rated.captured(), [fps(60)]);
+    rated.preview.stop();
+    // A canvas slower than the window keeps its rate.
+    let slow = PreviewRates::both(fps(24));
+    assert_eq!(slow.presented_at(Some(fps(30))), slow);
+}
+
+#[test]
 fn two_previews_on_two_displays_have_a_limit_each() {
     let canvas = PreviewRates::both(fps(144));
     let (slow, fast) = (Rated::new(Some(canvas)), Rated::new(Some(canvas)));

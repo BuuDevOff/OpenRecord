@@ -42,6 +42,8 @@
 //! let visible = self.exposed.read(cx).shows(window);
 //! ```
 
+use std::time::Duration;
+
 use gpui::{canvas, prelude::*, Bounds, Context, Entity, Pixels, Task, Window};
 use openrecord_application::ports::exposure::{
     ClientRect, Exposure, ExposureChanges, ExposureTracker, ExposureWatch, NativeWindow,
@@ -50,6 +52,25 @@ use openrecord_domain::canvas::FrameRate;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use crate::services::UiServices;
+
+/// Pictures a second a window presents while another has the focus.
+const INACTIVE_FPS: u32 = 30;
+
+/// The shortest time between two frames of such a window, for its
+/// [`gpui::WindowOptions::inactive_frame_interval`]: GPUI's own default,
+/// named so that [`presented_at`] goes with it.
+pub const INACTIVE_FRAME_INTERVAL: Duration =
+    Duration::from_micros(1_000_000 / INACTIVE_FPS as u64);
+
+/// Pictures a second `window` presents now, when that is less than its
+/// display shows: a preview need not draw more (ADR-0431). Not while the
+/// pointer is over it, whose moves lift GPUI's limit.
+pub fn presented_at(window: &Window) -> Option<FrameRate> {
+    (!window.is_window_active() && !window.is_window_hovered()).then_some(FrameRate {
+        num: INACTIVE_FPS,
+        den: 1,
+    })
+}
 
 /// Whether one element of a window can be seen. See the module
 /// documentation.

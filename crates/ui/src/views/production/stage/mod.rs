@@ -95,7 +95,7 @@ use super::scenes::{ItemShortcut, ScenesRail};
 use super::studio::program_view::{ProgramView, Redrawn};
 use super::studio::StudioBar;
 use crate::components::{glass_panel, GHOST_HEIGHT};
-use crate::exposure::Exposed;
+use crate::exposure::{presented_at, Exposed};
 use crate::locale::{say, say_with, service_words, Key};
 use crate::preview_quality::PreviewQuality;
 use crate::services::UiServices;
@@ -362,21 +362,22 @@ impl PreviewStage {
             }
             loop {
                 let tick = cx.update(|window, cx| {
-                    this.update(cx, |stage, cx| {
+                    let ticked = this.update(cx, |stage, cx| {
                         let visible = stage.shows(window, cx);
                         stage.gate.tick(Instant::now(), visible)
-                    })
+                    });
+                    (ticked, presented_at(window))
                 });
-                match tick {
-                    Ok(Ok(Tick::Sample)) => {}
-                    Ok(Ok(Tick::Stop)) => {
+                let presented = match tick {
+                    Ok((Ok(Tick::Sample), presented)) => presented,
+                    Ok((Ok(Tick::Stop), _)) => {
                         let _ = cx.update(|window, cx| {
                             this.update(cx, |stage, cx| stage.stop(window, cx))
                         });
                         break;
                     }
                     _ => break,
-                }
+                };
                 let Ok((started, shown, refresh)) = this.read_with(cx, |stage, cx| {
                     (
                         stage.started,
@@ -392,6 +393,7 @@ impl PreviewStage {
                     .background_executor()
                     .spawn(async move {
                         preview.shown_at(refresh);
+                        preview.presented_at(presented);
                         poll(&*preview, wanted, started, shown)
                     })
                     .await;

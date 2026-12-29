@@ -8,6 +8,8 @@
 //!
 //! The display the preview's own window is on limits it
 //! ([`PreviewRates::shown_at`]): a picture it cannot show is not drawn.
+//! So does the window itself while it presents fewer
+//! ([`PreviewRates::presented_at`], ADR-0431).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -46,21 +48,28 @@ impl PreviewRates {
     /// rate is not known, these rates alone count.
     #[must_use]
     pub fn shown_at(self, refresh: Option<FrameRate>) -> Self {
-        let Some(refresh) = refresh.filter(|refresh| refresh.is_valid()) else {
-            return self;
-        };
-        let limited = |rate| {
-            if outruns(rate, refresh) {
-                refresh
-            } else {
-                rate
-            }
-        };
         Self {
-            drawn: limited(self.drawn),
-            captured: limited(self.captured),
+            drawn: limited(self.drawn, refresh),
+            captured: limited(self.captured, refresh),
         }
     }
+
+    /// The same, in a window that presents no more than `limit` pictures a
+    /// second for now: no more are drawn, and the captures keep their rate.
+    #[must_use]
+    pub fn presented_at(self, limit: Option<FrameRate>) -> Self {
+        Self {
+            drawn: limited(self.drawn, limit),
+            ..self
+        }
+    }
+}
+
+/// `rate`, or `limit` where that is known and slower.
+fn limited(rate: FrameRate, limit: Option<FrameRate>) -> FrameRate {
+    limit
+        .filter(|limit| limit.is_valid() && outruns(rate, *limit))
+        .unwrap_or(rate)
 }
 
 /// Whether `rate` is faster than a display of `refresh`, and not its nearly

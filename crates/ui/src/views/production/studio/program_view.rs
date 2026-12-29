@@ -53,7 +53,7 @@ use super::super::measures::Sizes;
 use super::super::stage::{canvas_chip, fit_canvas_height, Drawn, GAP as CANVAS_GAP};
 use super::preview_switch::preview_switch;
 use crate::components::glass_panel;
-use crate::exposure::Exposed;
+use crate::exposure::{presented_at, Exposed};
 use crate::locale::{say, say_with, service_words, Key};
 use crate::preview_quality::PreviewQuality;
 use crate::theme::{Appearance, Palette};
@@ -289,17 +289,18 @@ impl ProgramView {
             }
             loop {
                 let goes_on = cx.update(|window, cx| {
-                    this.update(cx, |view, cx| {
+                    let goes_on = this.update(cx, |view, cx| {
                         let goes_on = view.keeps_running(Instant::now(), window, cx);
                         if !goes_on {
                             view.stop(window, cx);
                         }
                         goes_on
-                    })
+                    });
+                    (goes_on, presented_at(window))
                 });
-                if !matches!(goes_on, Ok(Ok(true))) {
+                let Ok((Ok(true), presented)) = goes_on else {
                     break;
-                }
+                };
                 let Ok((started, shown, refresh)) = this.read_with(cx, |view, cx| {
                     (
                         view.started,
@@ -322,6 +323,7 @@ impl ProgramView {
                             return rest(&*preview, started);
                         }
                         preview.shown_at(refresh);
+                        preview.presented_at(presented);
                         poll(&*preview, wanted, started, shown, arranged)
                     })
                     .await;

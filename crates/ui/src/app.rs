@@ -10,6 +10,7 @@ use gpui::{
 use gpui_platform::application;
 
 use crate::assets::Assets;
+use crate::exposure::INACTIVE_FRAME_INTERVAL;
 use crate::native::{background, opened_size};
 use crate::services::UiServices;
 use crate::theme::ThemeSettings;
@@ -67,6 +68,7 @@ pub fn run(services: UiServices) -> bool {
             show: !hidden,
             focus: !hidden,
             app_id: Some(APP_ID.into()),
+            inactive_frame_interval: Some(INACTIVE_FRAME_INTERVAL),
             ..Default::default()
         };
 

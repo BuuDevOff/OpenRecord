@@ -140,6 +140,8 @@ struct Shared {
     size: Size,
     /// The refresh rate of the display the preview is shown on, when known.
     refresh: Option<FrameRate>,
+    /// Pictures a second its window presents for now, when fewer.
+    presented: Option<FrameRate>,
     sequence: u64,
     /// Woken with every frame published.
     subscribers: Vec<mpsc::Sender<()>>,
@@ -295,6 +297,7 @@ impl ProgramPreviewService {
                     other_formats: HashMap::new(),
                     size: Size::new(0, 0),
                     refresh: None,
+                    presented: None,
                     sequence: 0,
                     subscribers: Vec::new(),
                     pictures: Vec::new(),
@@ -567,6 +570,10 @@ impl ProgramPreview for ProgramPreviewService {
         self.inner.shared().refresh = refresh;
     }
 
+    fn presented_at(&self, limit: Option<FrameRate>) {
+        self.inner.shared().presented = limit;
+    }
+
     fn stop(&self) {
         // The worker lock is held until the thread is joined and the state
         // reset, so a start that comes meanwhile waits and is not undone.
@@ -795,12 +802,15 @@ impl Inner {
 
     /// The rates to run at now, `canvas` being those of the canvas shown
     /// when they were last read: as the canvas has them, and no faster than
-    /// the display the preview's window is on.
+    /// the display the preview's window is on, or than the window presents.
     fn rates(&self, canvas: &mut PreviewRates) -> PreviewRates {
         if let Some(read) = self.rates.as_ref().and_then(|rates| rates()) {
             *canvas = read;
         }
-        canvas.shown_at(self.shared().refresh)
+        let shared = self.shared();
+        canvas
+            .shown_at(shared.refresh)
+            .presented_at(shared.presented)
     }
 
     /// The pace of a preview starting, its first tick now.

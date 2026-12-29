@@ -43,6 +43,8 @@ struct FakePreview {
     stops: AtomicU64,
     /// The refresh rate it was last told.
     refresh: Mutex<Option<FrameRate>>,
+    /// The most its window presents, as it was last told.
+    presented: Mutex<Option<FrameRate>>,
 }
 
 impl FakePreview {
@@ -62,6 +64,13 @@ impl FakePreview {
 impl ProgramPreview for FakePreview {
     fn shown_at(&self, refresh: Option<FrameRate>) {
         *self.refresh.lock().unwrap_or_else(PoisonError::into_inner) = refresh;
+    }
+
+    fn presented_at(&self, limit: Option<FrameRate>) {
+        *self
+            .presented
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = limit;
     }
 
     fn status(&self) -> PreviewStatus {
@@ -334,5 +343,28 @@ fn the_preview_is_told_the_refresh_rate_of_its_window_s_display() {
         opened.tracker.canvas.set_refresh_rate(WINDOW, rate);
         assert!(frames_until(&mut opened.cx, || told() == rate), "{num}");
     }
+    assert_eq!((preview.starts(), preview.stops()), (1, 0));
+}
+
+#[test]
+fn the_preview_is_told_when_its_window_presents_less() {
+    let mut opened = open();
+    let preview = Arc::clone(&opened.preview);
+    opened.cx.update(|window, _| window.activate_window());
+    assert!(frames_until(&mut opened.cx, || preview.is_running()));
+    let told = || {
+        *preview
+            .presented
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    };
+    frames(&mut opened.cx, 10);
+    assert_eq!(told(), None);
+    opened.cx.deactivate_window();
+    let thirty = Some(FrameRate { num: 30, den: 1 });
+    assert!(frames_until(&mut opened.cx, || told() == thirty));
+    // The focus again: every picture the display shows.
+    opened.cx.update(|window, _| window.activate_window());
+    assert!(frames_until(&mut opened.cx, || told().is_none()));
     assert_eq!((preview.starts(), preview.stops()), (1, 0));
 }
