@@ -1,13 +1,22 @@
-//! The English table of the Instant Delay quick control of the transport
-//! bar (ADR-0236, `TASK.md` 17.10a). Same rules as `english.rs`.
+//! The English table of the Instant Delay control of the transport bar and
+//! its panel (ADR-0236, ADR-0420; `TASK.md` 17.10a, 17.12b). Same
+//! rules as `english.rs`.
 
 use super::Key;
+
+/// What stands beside a value or a name, and starts small.
+#[cfg(test)]
+pub(super) const FRAGMENTS: &[Key] = &[
+    Key::DelayPanelSeconds,
+    Key::DelayPanelNoDelay,
+    Key::DelayPanelChannelOff,
+];
 
 /// The keys of the quick control with their English text.
 pub(super) const TABLE: &[(Key, &str)] = &[
     // The state on the button, in words.
     (Key::DelayQuickOff, "Delay off"),
-    (Key::DelayQuickReady, "Ready, {delay}"),
+    (Key::DelayQuickReady, "Delay, {delay}"),
     (Key::DelayQuickBuilding, "Building, {left} left"),
     (Key::DelayQuickBuildingUntimed, "Building"),
     (Key::DelayQuickProtected, "Protected, {delay}"),
@@ -49,9 +58,69 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::DelayQuickSentence,
         "{name}: {state}. {detail}. {protection}.",
     ),
-    // The menu.
-    (Key::DelayQuickMenu, "Instant Delay presets and commands"),
-    (Key::DelayQuickPresets, "Presets"),
+    // The panel.
+    (Key::DelayQuickEach, "Delay per channel"),
+    (Key::DelayQuickMinutes, "{minutes} min"),
+    (Key::DelayQuickMinutesSeconds, "{minutes} min {seconds} s"),
+    (Key::DelayPanelClose, "Close Instant Delay"),
+    (Key::DelayPanelField, "Delay in seconds"),
+    (Key::DelayPanelSeconds, "seconds"),
+    (Key::DelayPanelSlider, "Delay"),
+    (Key::DelayPanelCommon, "Common delays"),
+    (Key::DelayPanelApplyTo, "Apply to"),
+    (Key::DelayPanelAll, "All channels"),
+    (Key::DelayPanelOne, "One channel at a time"),
+    (Key::DelayPanelNoDelay, "no delay"),
+    (Key::DelayPanelChannelOff, "off"),
+    (
+        Key::DelayPanelRelay,
+        "All channels: the relay gives them the same delay.",
+    ),
+    (
+        Key::DelayPanelNoChannel,
+        "No channel yet. The delay will apply to the ones you add.",
+    ),
+    (Key::DelayPanelAllDelay, "All channels go out {delay} late."),
+    (
+        Key::DelayPanelAllLive,
+        "All channels go out without a delay.",
+    ),
+    (
+        Key::DelayPanelEach,
+        "Each channel has its own delay. A delay chosen here is for all of them.",
+    ),
+    (Key::DelayPanelOneDelay, "{name} goes out {delay} late."),
+    (Key::DelayPanelOneLive, "{name} goes out without a delay."),
+    (Key::DelayPanelPlays, "{name} is {delay} behind."),
+    (
+        Key::DelayPanelGoing,
+        "{name} is {current} behind, going to {delay}.",
+    ),
+    (Key::DelayPanelLiveNow, "{name} is live without a delay."),
+    (
+        Key::DelayPanelSuspended,
+        "{name} is suspended until the stream ends.",
+    ),
+    (
+        Key::DelayPanelNotInStream,
+        "{name} is not in this stream: its delay cannot change now.",
+    ),
+    (
+        Key::DelayPanelRaised,
+        "Competitive Protection keeps at least {delay}.",
+    ),
+    (
+        Key::DelayPanelBelow,
+        "This is below the Competitive Protection minimum of {delay}.",
+    ),
+    (Key::DelayPanelEnter, "Press Enter to apply {delay}."),
+    (Key::DelayPanelRelease, "Release to apply."),
+    (Key::DelayPanelSending, "Applying the delay…"),
+    (
+        Key::DelayPanelQuestion,
+        "Lower the delay of {name} to {delay}? This is a large drop in protection.",
+    ),
+    (Key::DelayPanelMore, "More"),
     (Key::DelayQuickPresetOff, "Off"),
     (Key::DelayQuickLowerSection, "When the delay goes down"),
     (Key::DelayQuickGradual, "Little by little"),

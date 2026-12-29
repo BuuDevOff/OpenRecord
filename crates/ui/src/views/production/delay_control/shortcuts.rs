@@ -85,16 +85,14 @@ fn handler<A: Action>(
     shortcut: DelayShortcut,
 ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
     let delay = delay.clone();
-    move |_, window, cx| delay.update(cx, |control, cx| control.shortcut(shortcut, window, cx))
+    move |_, _, cx| delay.update(cx, |control, cx| control.shortcut(shortcut, cx))
 }
 
 /// `root` with the handlers of the Instant Delay shortcuts.
 pub(in crate::views::production) fn on_actions(root: Div, delay: &Entity<QuickDelay>) -> Div {
     let preset = delay.clone();
-    let root = root.on_action(move |action: &ApplyDelayPreset, window, cx| {
-        preset.update(cx, |control, cx| {
-            control.apply_preset(action.seconds, window, cx);
-        });
+    let root = root.on_action(move |action: &ApplyDelayPreset, _, cx| {
+        preset.update(cx, |control, cx| control.apply_preset(action.seconds, cx));
     });
     root.on_action(handler::<DelayOn>(delay, DelayShortcut::On))
         .on_action(handler::<DelayOff>(delay, DelayShortcut::Off))

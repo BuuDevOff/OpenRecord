@@ -88,7 +88,8 @@ fn thumb_bounds(at: f32, options: &[Bounds<Pixels>]) -> Option<Bounds<Pixels>> {
     Some(bounds)
 }
 
-/// A segmented control over `options`, with `selected` highlighted.
+/// A segmented control over `options`, with `selected` highlighted, or none
+/// of them when it is past the last.
 /// Picking another option, with the pointer or the keys, calls
 /// `on_select` with its index once. `focus` makes the control a Tab stop;
 /// `ringed` draws the focus ring, when the keyboard moved the focus there.
@@ -215,6 +216,9 @@ fn thumb(
         SpringAnimation::new(motion::GLIDE).to(position(selected)),
         move |layer, at: f32| {
             let paint = move |_, (), window: &mut gpui::Window, _: &mut gpui::App| {
+                if selected >= count {
+                    return;
+                }
                 let children = laid_out.borrow();
                 let Some(bounds) = children
                     .get(1..=count)
@@ -413,6 +417,20 @@ mod tests {
         cx.simulate_keystrokes("end");
         frames(&mut cx, 1);
         assert_eq!(read(&mut cx).as_deref(), Some("Opaque"));
+    }
+
+    #[test]
+    fn a_choice_past_the_last_option_selects_none() {
+        let (mut cx, host) = open();
+        host.update(&mut cx, |host, cx| {
+            host.state.selected = 3;
+            cx.notify();
+        });
+        frames(&mut cx, 2);
+        assert!(cx.debug_bounds("segment-selected").is_none());
+        cx.simulate_keystrokes("left");
+        assert_eq!(changes(&cx, &host), [2]);
+        assert!(cx.debug_bounds("segment-selected").is_some());
     }
 
     #[test]

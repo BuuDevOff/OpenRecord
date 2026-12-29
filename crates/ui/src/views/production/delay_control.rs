@@ -1,48 +1,41 @@
-//! The Instant Delay quick control of the transport bar (`TASK.md`
-//! 17.10a) and its shortcuts (17.10d; ADR-0236).
+//! The Instant Delay control of the transport bar (`TASK.md` 17.10a,
+//! 17.12b) and its shortcuts (17.10d; ADR-0236, ADR-0420).
 //!
 //! One button beside Go Live says the delay in words, with an icon as
-//! well as a colour: "Delay off", "Building, 45 s left", "Protected,
-//! 90 s", "Degraded", "Not protected". A delay that is only asked for
-//! never reads as protected, and one some channels stream without reads as
-//! protected in part. Its accessible name is the whole sentence:
-//! the state, the current and the target delay, and the protection. A
-//! press opens a menu above it: what the delay is now and where it goes,
-//! the built-in presets and the user's, Return to live and Emergency
-//! protection.
+//! well as a colour: "Delay off", "Delay, 1 min", "Delay per channel",
+//! "Building, 45 s left", "Protected, 1 min 30 s", "Degraded", "Not
+//! protected". A delay that is only asked for never reads as protected,
+//! and one some channels stream without reads as protected in part. Its
+//! accessible name is the whole sentence: the state, the current and the
+//! target delay, and the protection (`words.rs`).
 //!
-//! While a stream is delayed the menu also says how a lower delay is
-//! reached (at once, or little by little; with what a skip jumps over
-//! saved or not) and how the stream, or one of its delayed channels,
-//! stops: play out what waits first, with the time left on the button, or
-//! stop now and save it (ADR-0300). The transport bar's End stream stops
-//! at once, a stream that plays out included.
+//! A press opens a panel above it (`panel.rs`, drawn by `draw.rs`): the
+//! delay in large, a field in seconds, a slider that gives most of its room
+//! to the short delays, five common delays, whether they are for all the
+//! channels or for one of them (`channels.rs`), Return to live and
+//! Emergency protection. What it is for is a stream channel, never a source. Its last part, More
+//! (`more.rs`), has the user's presets and, while a stream is delayed, the
+//! marks, the way down and the ways to stop.
 //!
-//! While a stream is delayed the menu also marks what is played now
-//! (TASK.md 17.7a, 17.7c; ADR-0301): a menu, matchmaking, a loading screen
-//! or an absence may be jumped over when the delay goes down little by
-//! little, and what is marked Never replay does not come back in a replay.
-//!
-//! The shortcuts of the Production tab turn the last delay on, turn the
-//! delay off, raise or lower it to the next built-in preset, apply the
-//! next of the user's presets (the built-in ones when there are none),
-//! ask for emergency protection and return to live. A command that
-//! lowers the protection by a large drop is never confirmed for the
-//! user: the controller refuses it, and the menu opens on the question,
-//! Keep first.
+//! The shortcuts of the Production tab (`shortcuts.rs`) turn the last delay
+//! on, turn the delay off, raise or lower it to the next built-in preset,
+//! apply the next of the user's presets (the built-in ones when there are
+//! none), ask for emergency protection and return to live. They are for all
+//! the channels. A command that lowers the protection by a large drop is
+//! never confirmed for the user: it is refused, and the panel opens on the
+//! question, Keep first.
 //!
 //! A command may wait for the disk the delay is kept on: commands go to the
 //! background executor, one after the other, and the window goes on.
-//!
-//! Return to live and Emergency protection name, in the menu and to
-//! screen readers, the keys their shortcuts are bound to now (ADR-0248),
-//! and so does each of the user's presets that has a shortcut of its own
-//! (TASK.md 17.10c, ADR-0302).
 //!
 //! The control is drawn only when the composition root gives the
 //! interface an Instant Delay ([`UiServices::instant_delay`]); without
 //! one the bar is as before and the shortcuts do nothing.
 
+mod channels;
+mod draw;
+mod more;
+mod panel;
 mod shortcuts;
 #[cfg(test)]
 mod tests;
@@ -53,131 +46,71 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    anchored, deferred, div, point, prelude::*, Anchor, ClickEvent, Context, Div, FocusHandle,
-    KeyDownEvent, MouseDownEvent, Role, SharedString, Stateful, Subscription, Task, Toggled,
-    Window,
+    div, prelude::*, ClickEvent, Context, EventEmitter, FocusHandle, Role, SharedString,
+    Subscription, Task, Window,
 };
 use openrecord_application::ports::instant_delay::{
-    DelayCommand, DelayCommandError, DelayMark, DelayReadout, DelayedStop, DestinationDelayReadout,
+    ChannelDelays, DelayCommand, DelayCommandError, DelayReadout, DestinationDelayReadout,
     InstantDelayControl, LoweringChoice, OpenMarks,
 };
 use openrecord_application::ports::preferences::DelayPreferences;
-use openrecord_application::services::delay_flashback::spans::MarkKind;
 use openrecord_domain::ids::DestinationId;
-use openrecord_domain::stream::delay::state::OutputState;
-use openrecord_domain::stream::delay::{DelayPreset, StreamDelay};
+use openrecord_domain::platform::PlatformInfo;
+use openrecord_domain::stream::delay::StreamDelay;
 
+use self::panel::Panel;
 use self::shortcuts::command_for;
 pub(super) use self::shortcuts::{on_actions, DelayShortcut};
-use self::words::{
-    delay_text, destination_notes, held_back, runs_delayed, shown, streaming_live, Shown,
-};
-use super::actions::{Shortcut, DELAY_EMERGENCY, DELAY_RETURN};
-use super::hotkeys::{shown_preset, shown_shortcut};
+use self::words::{held_back, shown, streaming_live, Shown};
 use super::transport::reachable;
-use crate::components::{
-    button, icon, menu_caption, menu_item, menu_panel, menu_section, menu_separator, tooltip,
-    ButtonKind, MenuItemLook,
-};
-use crate::locale::{self, fill, text, Key, Language};
+use crate::components::{button, icon, tooltip, ButtonKind};
+use crate::locale::{self, fill, text, Key, Language, Locale};
 use crate::services::UiServices;
-use crate::theme::{Appearance, Palette};
+use crate::theme::Appearance;
 use crate::tokens::{control, icon_size, px, radius, spacing};
 use crate::views::settings::DelaySettingsSaved;
 
 /// How often the readout is read while the control is shown.
 const POLL: Duration = Duration::from_millis(250);
 
-/// Gap between the button and the menu above it.
-const MENU_OFFSET: f32 = 4.0;
+/// The delays of the channels are read again once in this many polls, while
+/// the panel is open: they come from the disk.
+const CHANNELS_EVERY: u32 = 8;
 
-/// Room kept between the menu and the window's edges.
-const MENU_MARGIN: f32 = 8.0;
-
-/// The menu's height at most: above the bar of a 540 px window, the
-/// smallest, with room to spare.
-const MENU_MAX_HEIGHT: f32 = 400.0;
-/// An entry of the menu.
+/// What is asked of the delay: of every channel, or of one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Entry {
-    /// Reach this delay.
-    Preset(StreamDelay),
-    /// One of the user's presets, by its place in the list.
-    UserPreset(usize),
-    /// Reach lower delays little by little, or at once.
-    Gradual,
-    /// Save what a skip jumps over, or not.
-    SaveSkipped,
-    /// Mark what is captured from now on, or end the mark (ADR-0301).
-    Mark(DelayMark),
-    /// Play out what waits, then stop the stream.
-    Finish,
-    /// Stop the stream now and save what waits.
-    SaveAndStop,
-    /// As [`Self::Finish`], for one delayed channel, by its place in the
-    /// destinations.
-    FinishChannel(usize),
-    /// As [`Self::SaveAndStop`], for one delayed channel.
-    SaveChannel(usize),
-    ReturnToLive,
-    Emergency,
-    /// Keep the delay, in the question.
-    Keep,
-    /// Lower it, in the question.
-    Lower,
+enum Ask {
+    /// All the channels: it ends their separate delays.
+    All(DelayCommand),
+    /// This channel alone.
+    Channel(DestinationId, StreamDelay),
 }
 
-/// The shortcut that does what `entry` does, for the entries that have
-/// one.
-fn entry_shortcut(entry: Entry) -> Option<Shortcut> {
-    match entry {
-        Entry::ReturnToLive => Some(DELAY_RETURN),
-        Entry::Emergency => Some(DELAY_EMERGENCY),
-        Entry::Preset(_)
-        | Entry::UserPreset(_)
-        | Entry::Gradual
-        | Entry::SaveSkipped
-        | Entry::Mark(_)
-        | Entry::Finish
-        | Entry::SaveAndStop
-        | Entry::FinishChannel(_)
-        | Entry::SaveChannel(_)
-        | Entry::Keep
-        | Entry::Lower => None,
-    }
+/// A lowering the controller wants confirmed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Question {
+    ask: Ask,
+    /// The delay it would play.
+    to: StreamDelay,
 }
 
-/// The marks the menu offers, in order.
-const MARKS: [DelayMark; 5] = [
-    DelayMark::Skip(MarkKind::Menu),
-    DelayMark::Skip(MarkKind::Matchmaking),
-    DelayMark::Skip(MarkKind::Loading),
-    DelayMark::Skip(MarkKind::Brb),
-    DelayMark::NeverReplay,
-];
-
-/// What `mark` is called.
-const fn mark_key(mark: DelayMark) -> Key {
-    match mark {
-        DelayMark::Skip(MarkKind::Menu) => Key::DelayMarkMenu,
-        DelayMark::Skip(MarkKind::Matchmaking) => Key::DelayMarkMatchmaking,
-        DelayMark::Skip(MarkKind::Loading) => Key::DelayMarkLoading,
-        DelayMark::Skip(MarkKind::Brb) => Key::DelayMarkBrb,
-        DelayMark::NeverReplay => Key::DelayMarkNeverReplay,
-    }
+/// A channel as the panel names it.
+#[derive(Debug, Clone)]
+struct Channel {
+    id: DestinationId,
+    name: String,
+    platform: Option<&'static PlatformInfo>,
 }
 
-/// Whether `mark` is open in `open`.
-fn is_marked(open: OpenMarks, mark: DelayMark) -> bool {
-    match mark {
-        DelayMark::Skip(kind) => open.skip == Some(kind),
-        DelayMark::NeverReplay => open.never_replay,
-    }
-}
+/// The user asked for the page where channels are added.
+pub(super) struct AddChannel;
+
+impl EventEmitter<AddChannel> for QuickDelay {}
+
 /// A command on its way to the delay.
 #[derive(Debug, Clone, Copy)]
 struct Sent {
-    command: DelayCommand,
+    ask: Ask,
     confirmed: bool,
     /// Asked while the window is behind others.
     background: bool,
@@ -197,8 +130,13 @@ pub(super) struct QuickDelay {
     destinations: Vec<DestinationDelayReadout>,
     /// How many of them stream live beside delayed ones.
     live: usize,
-    /// The names of the channels, for the ways one of them stops.
-    names: Vec<(DestinationId, String)>,
+    /// The user's channels; `None` until they are read.
+    channels: Option<Vec<Channel>>,
+    /// The delay of each channel, as last read.
+    delays: ChannelDelays,
+    /// Bumped when `delays` is set, so that an older read never replaces
+    /// what a command answered.
+    delays_read: u64,
     /// How a lower delay is reached.
     lowering: LoweringChoice,
     /// The marks open on what is captured now.
@@ -207,10 +145,9 @@ pub(super) struct QuickDelay {
     settings: DelayPreferences,
     /// The last delay other than off, for the shortcut that turns it on.
     last: StreamDelay,
-    open: bool,
-    highlighted: usize,
+    panel: Panel,
     /// A lowering the controller wants confirmed.
-    question: Option<DelayCommand>,
+    question: Option<Question>,
     /// Why the last command was not taken.
     notice: Option<String>,
     button: FocusHandle,
@@ -218,10 +155,9 @@ pub(super) struct QuickDelay {
     pending_focus: Option<FocusHandle>,
     /// The pointer is over the button.
     button_hovered: bool,
-    menu: FocusHandle,
     _poll: Option<Task<()>>,
-    /// Reads the settings again after each save of the Instant Delay page.
-    _saves: Option<Subscription>,
+    /// The saves of the Instant Delay page, the language and the field.
+    _subscriptions: Vec<Subscription>,
 }
 
 impl QuickDelay {
@@ -238,9 +174,12 @@ impl QuickDelay {
                 }
             })
         });
-        let saves = service
-            .is_some()
-            .then(|| cx.observe_global::<DelaySettingsSaved>(Self::load_settings));
+        let mut subscriptions = vec![cx.observe_global::<Locale>(Self::relabel)];
+        if service.is_some() {
+            subscriptions.push(cx.observe_global::<DelaySettingsSaved>(Self::load_settings));
+        }
+        let (panel, typed) = Panel::new(cx);
+        subscriptions.push(typed);
         let mut control = Self {
             readout: service
                 .as_ref()
@@ -252,7 +191,9 @@ impl QuickDelay {
             live: 0,
             doing: None,
             waiting: VecDeque::new(),
-            names: Vec::new(),
+            channels: None,
+            delays: ChannelDelays::default(),
+            delays_read: 0,
             lowering: service
                 .as_ref()
                 .map_or_else(LoweringChoice::default, |service| service.lowering()),
@@ -262,16 +203,14 @@ impl QuickDelay {
             service,
             settings: DelayPreferences::default(),
             last: StreamDelay::OFF,
-            open: false,
-            highlighted: 0,
+            panel,
             question: None,
             notice: None,
             button: cx.focus_handle().tab_stop(true),
             pending_focus: None,
             button_hovered: false,
-            menu: cx.focus_handle(),
             _poll: poll,
-            _saves: saves,
+            _subscriptions: subscriptions,
         };
         control.remember(control.readout.target);
         control.load_settings(cx);
@@ -285,7 +224,13 @@ impl QuickDelay {
 
     /// What the control shows now.
     pub(super) fn shown(&self, language: Language) -> Shown {
-        let shown = shown(&self.readout, self.live, self.settings.unit, language);
+        let shown = shown(
+            &self.readout,
+            self.live,
+            self.delays.separate,
+            self.settings.unit,
+            language,
+        );
         if self.holding {
             held_back(shown, language)
         } else {
@@ -293,16 +238,19 @@ impl QuickDelay {
         }
     }
 
-    /// Whether the menu is open.
+    /// Whether the panel is open.
     #[cfg(test)]
     pub(super) fn is_open(&self) -> bool {
-        self.open
+        self.panel.is_open()
     }
 
-    /// The lowering waiting for the user's answer.
+    /// The lowering of every channel waiting for the user's answer.
     #[cfg(test)]
     pub(super) fn question(&self) -> Option<DelayCommand> {
-        self.question
+        match self.question?.ask {
+            Ask::All(command) => Some(command),
+            Ask::Channel(..) => None,
+        }
     }
 
     /// Why the last command was not taken.
@@ -317,11 +265,12 @@ impl QuickDelay {
         }
     }
 
-    /// Read the saved settings off the UI thread.
+    /// Read the saved settings, the channels and their delays off the UI
+    /// thread.
     pub(super) fn load_settings(&mut self, cx: &mut Context<'_, Self>) {
-        if self.service.is_none() {
+        let Some(service) = self.service.clone() else {
             return;
-        }
+        };
         let Some((preferences, channels)) = cx.try_global::<UiServices>().map(|services| {
             (
                 Arc::clone(&services.preferences),
@@ -330,30 +279,46 @@ impl QuickDelay {
         }) else {
             return;
         };
+        let read_from = self.delays_read;
         cx.spawn(async move |this, cx| {
-            let (read, names) = cx
+            let (read, listed, delays) = cx
                 .background_executor()
                 .spawn(async move {
-                    let names = channels.list().unwrap_or_default();
-                    let names = names
-                        .into_iter()
-                        .map(|channel| (channel.id, channel.channel))
-                        .collect();
-                    (preferences.delay_preferences(), names)
+                    (
+                        preferences.delay_preferences(),
+                        channels.list(),
+                        service.channels(),
+                    )
                 })
                 .await;
             let settings = read.ok().flatten().unwrap_or_default();
             let _ = this.update(cx, |control, cx| {
                 control.remember(settings.target);
-                control.names = names;
                 control.settings = settings;
+                if let Ok(listed) = listed {
+                    let unnamed = text(Key::ChannelUnnamed, locale::language(cx));
+                    control.channels = Some(
+                        listed
+                            .into_iter()
+                            .map(|channel| Channel::of(&channel, unnamed))
+                            .collect(),
+                    );
+                }
+                if control.delays_read == read_from {
+                    control.set_delays(delays);
+                }
                 if let Some(service) = &control.service {
                     control.lowering = service.lowering();
                 }
-                cx.notify();
+                control.sync(cx);
             });
         })
         .detach();
+    }
+
+    fn set_delays(&mut self, delays: ChannelDelays) {
+        self.delays = delays;
+        self.delays_read = self.delays_read.wrapping_add(1);
     }
 
     /// Read the readout again; redraw when it changed.
@@ -380,40 +345,42 @@ impl QuickDelay {
             self.readout = readout;
             self.destinations = destinations;
             self.live = live;
-            cx.notify();
+            self.sync(cx);
+        }
+        // The delays of the channels are read from the disk: now and then,
+        // and only for a panel that shows them.
+        if self.panel.is_open() {
+            self.panel.polls = self.panel.polls.wrapping_add(1);
+            if self.panel.polls.is_multiple_of(CHANNELS_EVERY) {
+                self.load_settings(cx);
+            }
         }
     }
 
-    /// Run `shortcut`.
-    pub(super) fn shortcut(
-        &mut self,
-        shortcut: DelayShortcut,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
+    /// Run `shortcut`: for all the channels.
+    pub(super) fn shortcut(&mut self, shortcut: DelayShortcut, cx: &mut Context<'_, Self>) {
         if let Some(command) = self.shortcut_command(shortcut, cx) {
-            self.send(command, false, window, cx);
+            self.send(Ask::All(command), false, cx);
         }
     }
 
     /// Reach the delay of a preset whose own shortcut was pressed
-    /// (TASK.md 17.10c): as choosing it in the menu does, a large drop
-    /// asked first.
-    fn apply_preset(&mut self, seconds: u32, window: &mut Window, cx: &mut Context<'_, Self>) {
+    /// (TASK.md 17.10c), for all the channels, a large drop asked first.
+    fn apply_preset(&mut self, seconds: u32, cx: &mut Context<'_, Self>) {
         if self.service.is_none() {
             return;
         }
         if let Ok(delay) = StreamDelay::from_seconds(seconds) {
-            self.send(DelayCommand::Target(delay), false, window, cx);
+            self.send(Ask::All(DelayCommand::Target(delay)), false, cx);
         }
     }
 
     /// Run `shortcut`, pressed while Open Record is in the background
     /// (ADR-0248): the command goes to the delay as from the window, from
     /// the delay read now (a window behind others may not have read it
-    /// for a while). A command taken closes the menu without moving the
+    /// for a while). A command taken closes the panel without moving the
     /// focus of a window that is behind; a refusal or a large drop opens
-    /// the menu on what to do, where the user finds it on coming back. A
+    /// the panel on what to do, where the user finds it on coming back. A
     /// large drop is never confirmed for the user.
     pub(super) fn background_shortcut(
         &mut self,
@@ -426,7 +393,7 @@ impl QuickDelay {
         };
         self.ask(
             Sent {
-                command,
+                ask: Ask::All(command),
                 confirmed: false,
                 background: true,
             },
@@ -434,18 +401,23 @@ impl QuickDelay {
         );
     }
 
-    /// The delay in force once every command on its way is done.
+    /// The delay of all the channels once every command on its way is done.
     fn heading(&self) -> StreamDelay {
-        let last = self.waiting.back().or(self.doing.as_ref());
-        match last.map(|sent| sent.command) {
-            Some(DelayCommand::Target(delay)) => delay,
-            Some(DelayCommand::ReturnToLive) => StreamDelay::OFF,
-            Some(DelayCommand::EmergencyProtection) | None => self.readout.target,
-        }
+        let last = self
+            .waiting
+            .iter()
+            .rev()
+            .chain(self.doing.as_ref())
+            .find_map(|sent| match sent.ask {
+                Ask::All(DelayCommand::Target(delay)) => Some(delay),
+                Ask::All(DelayCommand::ReturnToLive) => Some(StreamDelay::OFF),
+                Ask::All(DelayCommand::EmergencyProtection) | Ask::Channel(..) => None,
+            });
+        last.unwrap_or(self.readout.target)
     }
 
     /// What `shortcut` sends now; `None` when no delay runs here, or when
-    /// there is nothing to send, which opens the menu on why.
+    /// there is nothing to send, which opens the panel on why.
     fn shortcut_command(
         &mut self,
         shortcut: DelayShortcut,
@@ -461,29 +433,25 @@ impl QuickDelay {
         let command = command_for(shortcut, self.heading(), self.last, &presets);
         if command.is_none() {
             self.notice = Some(text(Key::DelayQuickNoDelay, locale::language(cx)).to_owned());
-            self.open_menu(cx);
+            self.open_on_answer(cx);
         }
         command
     }
 
-    /// Send `command` and close the menu; a refusal opens it again on what
-    /// to do.
-    fn send(
-        &mut self,
-        command: DelayCommand,
-        confirmed: bool,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        self.close_menu(window, cx);
+    /// Send `ask`; a refusal, or a question, is shown in the panel.
+    fn send(&mut self, ask: Ask, confirmed: bool, cx: &mut Context<'_, Self>) {
+        self.question = None;
+        self.notice = None;
+        let background = false;
         self.ask(
             Sent {
-                command,
+                ask,
                 confirmed,
-                background: false,
+                background,
             },
             cx,
         );
+        cx.notify();
     }
 
     /// Send `sent` once the commands before it are done, on the background
@@ -500,12 +468,16 @@ impl QuickDelay {
         cx.spawn(async move |this, cx| {
             while let Ok(Some(sent)) = this.read_with(cx, |control, _| control.doing) {
                 let service = Arc::clone(&service);
-                let answer = cx
+                let (answer, delays) = cx
                     .background_executor()
-                    .spawn(async move { service.command(sent.command, sent.confirmed) })
+                    .spawn(async move {
+                        let answer = asked(service.as_ref(), sent);
+                        (answer, service.channels())
+                    })
                     .await;
                 let heard = this.update(cx, |control, cx| {
                     control.doing = control.waiting.pop_front();
+                    control.set_delays(delays);
                     control.answered(sent, answer, cx);
                 });
                 if heard.is_err() {
@@ -517,494 +489,83 @@ impl QuickDelay {
     }
 
     /// Show what the delay answered to `sent`: one taken in the background
-    /// closes the menu without moving the focus, a refusal opens it on what
-    /// to do.
-    fn answered(
-        &mut self,
-        sent: Sent,
-        answer: Result<(), DelayCommandError>,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let command = sent.command;
+    /// closes the panel without moving the focus, a refusal or a question
+    /// opens it.
+    fn answered(&mut self, sent: Sent, answer: Answer, cx: &mut Context<'_, Self>) {
         let language = locale::language(cx);
-        let refusal = match answer {
-            Ok(()) => {
-                if let DelayCommand::Target(delay) = command {
+        if self.doing.is_none() {
+            self.panel.answered();
+        }
+        match answer {
+            Answer::Taken => {
+                if let Ask::All(DelayCommand::Target(delay)) | Ask::Channel(_, delay) = sent.ask {
                     self.remember(delay);
                 }
                 self.question = None;
                 self.notice = None;
-                if sent.background && self.open {
-                    self.open = false;
+                if sent.background && self.panel.is_open() {
+                    self.panel.shut();
                     self.pending_focus = None;
+                } else if self.panel.is_raised() {
+                    // What it opened on is over; it had taken the focus.
+                    self.panel.shut();
+                    self.pending_focus = Some(self.button.clone());
                 }
                 self.refresh(cx);
-                cx.notify();
+                self.sync(cx);
                 return;
             }
-            Err(error) => error,
-        };
-        match refusal {
-            DelayCommandError::NeedsConfirmation => {
-                self.question = Some(command);
+            Answer::Asks(to) => {
+                self.question = Some(Question { ask: sent.ask, to });
                 self.notice = None;
             }
-            DelayCommandError::Unavailable => {
-                self.notice = Some(text(Key::DelayQuickUnavailable, language).to_owned());
-            }
-            DelayCommandError::Refused(reason) => {
+            Answer::Refused(DelayCommandError::Refused(reason)) => {
                 self.notice = Some(fill(
                     Key::DelayQuickRefused,
                     language,
                     &[("reason", &reason)],
                 ));
             }
-        }
-        self.open_menu(cx);
-    }
-
-    fn open_menu(&mut self, cx: &mut Context<'_, Self>) {
-        self.open = true;
-        self.highlighted = 0;
-        // The menu is drawn at the next frame: it takes the keys then.
-        self.pending_focus = Some(self.menu.clone());
-        cx.notify();
-    }
-
-    fn close_menu(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if !self.open {
-            return;
-        }
-        self.open = false;
-        self.question = None;
-        if self.menu.contains_focused(window, cx) || self.pending_focus.take().is_some() {
-            self.button.focus(window, cx);
-        }
-        cx.notify();
-    }
-
-    fn toggle_menu(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if self.open {
-            self.close_menu(window, cx);
-        } else {
-            self.notice = None;
-            self.load_settings(cx);
-            self.open_menu(cx);
-        }
-    }
-
-    /// The entries of the menu, in order.
-    fn entries(&self) -> Vec<Entry> {
-        if self.question.is_some() {
-            return vec![Entry::Keep, Entry::Lower];
-        }
-        DelayPreset::ALL
-            .into_iter()
-            .map(|preset| Entry::Preset(preset.delay()))
-            .chain((0..self.settings.presets.len()).map(Entry::UserPreset))
-            .chain(self.running_entries())
-            .chain([Entry::ReturnToLive, Entry::Emergency])
-            .collect()
-    }
-
-    /// The entries only a delayed stream has: how its delay goes down and
-    /// how it stops, for all its channels, and for each one when several
-    /// are delayed.
-    fn running_entries(&self) -> Vec<Entry> {
-        if !runs_delayed(self.readout.state.output) {
-            return Vec::new();
-        }
-        let mut entries: Vec<Entry> = MARKS.into_iter().map(Entry::Mark).collect();
-        entries.extend([Entry::Gradual, Entry::SaveSkipped]);
-        if self.readout.countdown.is_none() {
-            entries.push(Entry::Finish);
-        }
-        entries.push(Entry::SaveAndStop);
-        let delayed: Vec<usize> = self
-            .destinations
-            .iter()
-            .enumerate()
-            .filter(|(_, readout)| runs_delayed(readout.output))
-            .map(|(at, _)| at)
-            .collect();
-        if delayed.len() > 1 {
-            for at in delayed {
-                if self.destinations[at].output != OutputState::Stopping {
-                    entries.push(Entry::FinishChannel(at));
-                }
-                entries.push(Entry::SaveChannel(at));
-            }
-        }
-        entries
-    }
-
-    /// Reach lower delays as `choice` says from now on.
-    fn set_lowering(&mut self, choice: LoweringChoice, cx: &mut Context<'_, Self>) {
-        if let Some(service) = &self.service {
-            service.set_lowering(choice);
-            self.lowering = service.lowering();
-            cx.notify();
-        }
-    }
-
-    /// Begin `mark` on what is captured from now on, or end it: the menu
-    /// stays open, its state beside it.
-    fn toggle_mark(&mut self, mark: DelayMark, cx: &mut Context<'_, Self>) {
-        let Some(service) = &self.service else {
-            return;
-        };
-        match service.mark(mark) {
-            Ok(open) => {
-                self.marks = open;
-                self.notice = None;
-            }
-            Err(DelayCommandError::Refused(reason)) => {
-                self.notice = Some(fill(
-                    Key::DelayQuickRefused,
-                    locale::language(cx),
-                    &[("reason", &reason)],
-                ));
-            }
-            Err(DelayCommandError::NeedsConfirmation | DelayCommandError::Unavailable) => {
-                let language = locale::language(cx);
+            Answer::Refused(
+                DelayCommandError::Unavailable | DelayCommandError::NeedsConfirmation,
+            ) => {
                 self.notice = Some(text(Key::DelayQuickUnavailable, language).to_owned());
             }
         }
-        cx.notify();
+        self.sync(cx);
+        self.open_on_answer(cx);
     }
+}
 
-    /// Stop the stream, or the channel at `channel` of its destinations, as
-    /// `stop` says, on the background executor: a stop waits for the
-    /// channels to close.
-    fn stop_stream(
-        &mut self,
-        stop: DelayedStop,
-        channel: Option<usize>,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let channel = match channel {
-            None => None,
-            Some(at) => match self.destinations.get(at) {
-                Some(readout) => Some(readout.destination),
-                None => return,
-            },
-        };
-        self.close_menu(window, cx);
-        let live = Arc::clone(&cx.global::<UiServices>().live);
-        let language = locale::language(cx);
-        cx.spawn(async move |this, cx| {
-            let stopped = cx
-                .background_executor()
-                .spawn(async move { live.stop_delayed(stop, channel) })
-                .await;
-            let _ = this.update(cx, |control, cx| {
-                if let Err(error) = stopped {
-                    control.notice = Some(fill(
-                        Key::DelayQuickRefused,
-                        language,
-                        &[("reason", &error.to_string())],
-                    ));
-                    control.open_menu(cx);
-                }
-                control.refresh(cx);
-            });
-        })
-        .detach();
-    }
+/// What the delay answered.
+enum Answer {
+    Taken,
+    /// It lowers the protection a lot, to this delay: confirm it first.
+    Asks(StreamDelay),
+    Refused(DelayCommandError),
+}
 
-    /// The name of the channel at `at` of the stream's destinations.
-    fn channel_name(&self, at: usize) -> &str {
-        self.destinations
-            .get(at)
-            .and_then(|readout| {
-                self.names
-                    .iter()
-                    .find(|(id, _)| *id == readout.destination)
-                    .map(|(_, name)| name.as_str())
-            })
-            .unwrap_or_default()
-    }
-
-    fn choose(&mut self, entry: Entry, window: &mut Window, cx: &mut Context<'_, Self>) {
-        match entry {
-            Entry::Preset(delay) => self.send(DelayCommand::Target(delay), false, window, cx),
-            Entry::UserPreset(index) => {
-                if let Some(preset) = self.settings.presets.get(index) {
-                    self.send(DelayCommand::Target(preset.delay), false, window, cx);
-                }
-            }
-            Entry::Gradual => self.set_lowering(
-                LoweringChoice {
-                    gradual: !self.lowering.gradual,
-                    ..self.lowering
-                },
-                cx,
-            ),
-            Entry::SaveSkipped => self.set_lowering(
-                LoweringChoice {
-                    save_skipped: !self.lowering.save_skipped,
-                    ..self.lowering
-                },
-                cx,
-            ),
-            Entry::Mark(mark) => self.toggle_mark(mark, cx),
-            Entry::Finish => self.stop_stream(DelayedStop::Finish, None, window, cx),
-            Entry::SaveAndStop => self.stop_stream(DelayedStop::SaveRemaining, None, window, cx),
-            Entry::FinishChannel(at) => {
-                self.stop_stream(DelayedStop::Finish, Some(at), window, cx);
-            }
-            Entry::SaveChannel(at) => {
-                self.stop_stream(DelayedStop::SaveRemaining, Some(at), window, cx);
-            }
-            Entry::ReturnToLive => self.send(DelayCommand::ReturnToLive, false, window, cx),
-            Entry::Emergency => self.send(DelayCommand::EmergencyProtection, false, window, cx),
-            Entry::Keep => self.close_menu(window, cx),
-            Entry::Lower => {
-                if let Some(command) = self.question.take() {
-                    self.send(command, true, window, cx);
-                }
-            }
-        }
-    }
-
-    /// A key on the open menu; `true` when it was used.
-    fn menu_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<'_, Self>) -> bool {
-        let entries = self.entries();
-        let last = entries.len().saturating_sub(1);
-        match key {
-            "down" => self.highlighted = (self.highlighted + 1).min(last),
-            "up" => self.highlighted = self.highlighted.saturating_sub(1),
-            "home" => self.highlighted = 0,
-            "end" => self.highlighted = last,
-            "enter" | "space" => {
-                if let Some(entry) = entries.get(self.highlighted).copied() {
-                    self.choose(entry, window, cx);
-                }
-                return true;
-            }
-            "escape" | "tab" => {
-                self.close_menu(window, cx);
-                return true;
-            }
-            _ => return false,
-        }
-        cx.notify();
-        true
-    }
-
-    fn entry_label(&self, entry: Entry, language: Language) -> String {
-        let unit = self.settings.unit;
-        match entry {
-            Entry::Preset(delay) if delay.is_off() => {
-                text(Key::DelayQuickPresetOff, language).to_owned()
-            }
-            Entry::Preset(delay) => delay_text(delay, unit, language),
-            Entry::UserPreset(index) => {
-                self.settings
-                    .presets
-                    .get(index)
-                    .map_or_else(String::new, |preset| {
-                        format!(
-                            "{} · {}",
-                            preset.name,
-                            delay_text(preset.delay, unit, language)
-                        )
-                    })
-            }
-            Entry::Gradual => text(Key::DelayQuickGradual, language).to_owned(),
-            Entry::SaveSkipped => text(Key::DelayQuickSaveSkipped, language).to_owned(),
-            Entry::Mark(mark) => text(mark_key(mark), language).to_owned(),
-            Entry::Finish => text(Key::DelayQuickFinish, language).to_owned(),
-            Entry::SaveAndStop => text(Key::DelayQuickSaveAndStop, language).to_owned(),
-            Entry::FinishChannel(at) => fill(
-                Key::DelayQuickFinishChannel,
-                language,
-                &[("name", self.channel_name(at))],
-            ),
-            Entry::SaveChannel(at) => fill(
-                Key::DelayQuickSaveChannel,
-                language,
-                &[("name", self.channel_name(at))],
-            ),
-            Entry::ReturnToLive => text(Key::DelayQuickReturnToLive, language).to_owned(),
-            Entry::Emergency => text(Key::DelayQuickEmergency, language).to_owned(),
-            Entry::Keep => text(Key::DelayQuickKeep, language).to_owned(),
-            Entry::Lower => text(Key::DelayQuickLower, language).to_owned(),
-        }
-    }
-
-    /// `panel` with the menu's entries, under their headings.
-    fn with_entries(
-        &self,
-        mut panel: Stateful<Div>,
-        palette: &Palette,
-        language: Language,
-        cx: &mut Context<'_, Self>,
-    ) -> Stateful<Div> {
-        let target = self.readout.target;
-        let entries = self.entries();
-        let mut section = None;
-        for (index, entry) in entries.into_iter().enumerate() {
-            let heading = match entry {
-                Entry::Preset(_) => Some(Key::DelayQuickPresets),
-                Entry::UserPreset(_) => Some(Key::DelayPresetsSection),
-                Entry::Mark(_) => Some(Key::DelayMarksSection),
-                Entry::Gradual | Entry::SaveSkipped => Some(Key::DelayQuickLowerSection),
-                Entry::Finish
-                | Entry::SaveAndStop
-                | Entry::FinishChannel(_)
-                | Entry::SaveChannel(_) => Some(Key::DelayQuickStopSection),
-                _ => None,
-            };
-            if heading != section {
-                if heading.is_none() || section.is_some() {
-                    panel = panel.child(menu_separator(palette));
-                }
-                if let Some(heading) = heading {
-                    panel = panel.child(menu_section(text(heading, language), palette));
-                }
-                section = heading;
-            }
-            // The keys bound now, not the defaults.
-            let keys = match entry {
-                Entry::UserPreset(at) => shown_preset(cx, at),
-                _ => entry_shortcut(entry).map(|shortcut| shown_shortcut(cx, shortcut)),
-            };
-            let switched = match entry {
-                Entry::Gradual => Some(self.lowering.gradual),
-                Entry::SaveSkipped => Some(self.lowering.save_skipped),
-                Entry::Mark(mark) => Some(is_marked(self.marks, mark)),
-                _ => None,
-            };
-            // Its state in words, never by a mark alone.
-            let state = switched.map(|on| {
-                let key = if on { Key::WidgetOn } else { Key::WidgetOff };
-                SharedString::from(text(key, language))
-            });
-            let look = MenuItemLook {
-                label: self.entry_label(entry, language).into(),
-                shortcut: keys.as_ref().map(|keys| keys.label.clone()).or(state),
-                disabled: None,
-                highlighted: self.highlighted == index,
-            };
-            let mut item = menu_item(("delay-entry", index), &look, palette)
-                .on_hover(cx.listener(move |control, hovering: &bool, _, cx| {
-                    if *hovering {
-                        control.highlighted = index;
-                        cx.notify();
-                    }
-                }))
-                .on_click(cx.listener(move |control, _: &ClickEvent, window, cx| {
-                    control.choose(entry, window, cx);
-                }));
-            let chosen = match entry {
-                Entry::Preset(delay) => Some(delay == target),
-                Entry::UserPreset(at) => {
-                    Some(self.settings.presets.get(at).map(|p| p.delay) == Some(target))
-                }
-                _ => None,
-            };
-            if let Some(keys) = keys {
-                item = item.aria_keyshortcuts(keys.aria);
-            }
-            if let Some(on) = switched {
-                item = item.role(Role::MenuItemCheckBox).aria_toggled(if on {
-                    Toggled::True
-                } else {
-                    Toggled::False
-                });
-            }
-            if let Some(chosen) = chosen {
-                item = item.role(Role::MenuItemRadio).aria_toggled(if chosen {
-                    Toggled::True
-                } else {
-                    Toggled::False
-                });
-            }
-            #[cfg(test)]
-            let item = item.debug_selector(move || format!("delay-entry-{index}"));
-            panel = panel.child(item);
-        }
-        panel
-    }
-
-    fn render_menu(
-        &self,
-        palette: &Palette,
-        language: Language,
-        cx: &mut Context<'_, Self>,
-    ) -> Div {
-        let shown = self.shown(language);
-        let mut panel = menu_panel("delay-menu", text(Key::DelayQuickMenu, language), palette)
-            // Every preset does not fit a short window: the menu scrolls.
-            .max_h(px(MENU_MAX_HEIGHT))
-            .overflow_y_scroll()
-            .track_focus(&self.menu)
-            .on_key_down(cx.listener(|control, event: &KeyDownEvent, window, cx| {
-                let modifiers = event.keystroke.modifiers;
-                if modifiers.control || modifiers.alt || modifiers.platform {
-                    return;
-                }
-                if control.menu_key(event.keystroke.key.as_str(), window, cx) {
-                    cx.stop_propagation();
-                }
-            }))
-            .on_mouse_down_out(cx.listener(
-                |control, _: &MouseDownEvent, window: &mut Window, cx| {
-                    // A press on the button is left to its click, which
-                    // closes the menu.
-                    if !control.button_hovered {
-                        control.close_menu(window, cx);
-                    }
-                },
-            ))
-            .child(menu_section(shown.words.clone(), palette))
-            .child(menu_caption(shown.detail.clone(), palette));
-        for (index, said) in destination_notes(&self.destinations, self.live, language)
-            .into_iter()
-            .enumerate()
-        {
-            panel = panel.child(
-                menu_caption(said, palette)
-                    .id(("delay-destinations", index))
-                    .role(Role::Alert),
-            );
-        }
-        if let Some(command) = self.question {
-            let to = match command {
+/// Ask `service` what `sent` asks. May wait for a disk.
+fn asked(service: &dyn InstantDelayControl, sent: Sent) -> Answer {
+    let (answer, to) = match sent.ask {
+        Ask::All(command) => (
+            service.command(command, sent.confirmed),
+            match command {
                 DelayCommand::Target(delay) => delay,
                 DelayCommand::ReturnToLive | DelayCommand::EmergencyProtection => StreamDelay::OFF,
-            };
-            panel = panel.child(menu_caption(
-                fill(
-                    Key::DelayQuickQuestion,
-                    language,
-                    &[("delay", &delay_text(to, self.settings.unit, language))],
-                ),
-                palette,
-            ));
+            },
+        ),
+        Ask::Channel(channel, delay) => {
+            (service.set_channel(channel, delay, sent.confirmed), delay)
         }
-        if let Some(notice) = &self.notice {
-            panel = panel.child(
-                menu_caption(notice.clone(), palette)
-                    .id("delay-notice")
-                    .role(Role::Alert),
-            );
+    };
+    match (answer, sent.ask) {
+        (Ok(()), _) => Answer::Taken,
+        (Err(DelayCommandError::NeedsConfirmation), Ask::Channel(channel, delay)) => {
+            Answer::Asks(service.would_play(channel, delay))
         }
-        let panel = self.with_entries(panel, palette, language, cx);
-        #[cfg(test)]
-        let panel = panel.debug_selector(|| "delay-menu".to_owned());
-        div().absolute().top_0().left_0().child(
-            deferred(
-                anchored()
-                    .anchor(Anchor::BottomLeft)
-                    .offset(point(px(0.0), px(-MENU_OFFSET)))
-                    .snap_to_window_with_margin(px(MENU_MARGIN))
-                    .child(panel),
-            )
-            .with_priority(2),
-        )
+        (Err(DelayCommandError::NeedsConfirmation), Ask::All(_)) => Answer::Asks(to),
+        (Err(error), _) => Answer::Refused(error),
     }
 }
 
@@ -1013,6 +574,7 @@ impl Render for QuickDelay {
         if let Some(focus) = self.pending_focus.take() {
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
         }
+        self.wire_panel(window, cx);
         let palette = cx.global::<Appearance>().settings.palette();
         let language = locale::language(cx);
         let shown = self.shown(language);
@@ -1035,9 +597,9 @@ impl Render for QuickDelay {
         .child(words)
         .role(Role::Button)
         .aria_label(shown.sentence.clone())
-        .aria_expanded(self.open)
+        .aria_expanded(self.panel.is_open())
         .on_click(cx.listener(|control, _: &ClickEvent, window, cx| {
-            control.toggle_menu(window, cx);
+            control.toggle_panel(window, cx);
         }));
         #[cfg(test)]
         let element = element.debug_selector(|| "delay-control".to_owned());
@@ -1053,9 +615,12 @@ impl Render for QuickDelay {
             cx,
         );
         let element = reachable(element, &self.button, radius::MD, &palette, window);
-        let menu = self.open.then(|| self.render_menu(&palette, language, cx));
+        let panel = self
+            .panel
+            .is_open()
+            .then(|| self.render_panel(&palette, language, window, cx));
         // The button's own hover is its tooltip's: the area around it
-        // tells the menu a press there is the button's.
+        // tells the panel a press there is the button's.
         div()
             .id("delay-control-area")
             .relative()
@@ -1066,6 +631,6 @@ impl Render for QuickDelay {
                 control.button_hovered = *hovering;
             }))
             .child(element)
-            .children(menu)
+            .children(panel)
     }
 }

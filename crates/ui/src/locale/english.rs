@@ -87,6 +87,7 @@ pub(super) const MORE_FRAGMENTS: &[&[Key]] = &[
     super::english_service::FRAGMENTS,
     super::english_refusals::FRAGMENTS,
     super::english_studio::FRAGMENTS,
+    super::english_delay_control::FRAGMENTS,
 ];
 
 /// The keys of the first areas with their English text: the Language section

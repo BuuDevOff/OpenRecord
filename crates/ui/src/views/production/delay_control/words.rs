@@ -11,14 +11,24 @@ use openrecord_domain::stream::delay::{DelayUnit, StreamDelay};
 use crate::components::{IconName, StatusTone};
 use crate::locale::{fill, text, Key, Language};
 
-/// `delay` in `unit`: `90 s` or `01:30`.
+/// `delay` as the user reads delays: `1 min 30 s`, or `01:30` when they
+/// chose minutes and seconds.
 pub(super) fn delay_text(delay: StreamDelay, unit: DelayUnit, language: Language) -> String {
     match unit {
-        DelayUnit::Seconds => fill(
-            Key::DelaySecondsValue,
-            language,
-            &[("seconds", &delay.seconds_text())],
-        ),
+        DelayUnit::Seconds => {
+            let (minutes, seconds) = (delay.seconds() / 60, delay.seconds() % 60);
+            let key = match (minutes, seconds) {
+                (0, _) => Key::DelaySecondsValue,
+                (_, 0) => Key::DelayQuickMinutes,
+                _ => Key::DelayQuickMinutesSeconds,
+            };
+            let (minutes, seconds) = (minutes.to_string(), seconds.to_string());
+            fill(
+                key,
+                language,
+                &[("minutes", &minutes), ("seconds", &seconds)],
+            )
+        }
         DelayUnit::MinutesSeconds => delay.minutes_seconds_text(),
     }
 }
@@ -51,11 +61,12 @@ pub(in crate::views::production) struct Shown {
 }
 
 /// The words, icon and tone of `readout` while `live` channels stream
-/// without a delay; `current` and `target` are the delays written in
-/// `unit`.
+/// without a delay, each channel with its own delay when `separate`;
+/// `current` and `target` are the delays written in `unit`.
 fn look(
     readout: &DelayReadout,
     live: usize,
+    separate: bool,
     unit: DelayUnit,
     language: Language,
     current: &str,
@@ -85,6 +96,7 @@ fn look(
     }
     match state.output {
         O::Disabled => said(Key::DelayQuickOff, LockOpen, Neutral),
+        O::Armed if separate => said(Key::DelayQuickEach, LockOpen, Neutral),
         O::Armed => slot(Key::DelayQuickReady, "delay", target, LockOpen, Neutral),
         O::Priming | O::IncreasingDelay => match readout.build_left {
             Some(left) => {
@@ -96,6 +108,8 @@ fn look(
         O::Delayed if active && live > 0 => {
             slot(Key::DelayQuickPartly, "delay", current, lock, Watch)
         }
+        // One number would not tell what each of them plays.
+        O::Delayed if active && separate => said(Key::DelayQuickEach, Lock, Accent),
         O::Delayed if active && floor(readout.current) == readout.target => {
             slot(Key::DelayQuickProtected, "delay", current, Lock, Accent)
         }
@@ -142,17 +156,19 @@ fn look(
 }
 
 /// What the control shows for `readout` while `live` channels stream
-/// without a delay, delays in `unit`.
+/// without a delay, each channel with its own delay when `separate`, delays
+/// in `unit`.
 pub(super) fn shown(
     readout: &DelayReadout,
     live: usize,
+    separate: bool,
     unit: DelayUnit,
     language: Language,
 ) -> Shown {
     let state = readout.state;
     let current = delay_text(floor(readout.current), unit, language);
     let target = delay_text(readout.target, unit, language);
-    let (words, glyph, tone) = look(readout, live, unit, language, &current, &target);
+    let (words, glyph, tone) = look(readout, live, separate, unit, language, &current, &target);
     let protection = text(
         match state.protection {
             ProtectionState::Off => Key::DelayQuickProtectionOff,
@@ -230,7 +246,7 @@ pub(super) fn held_back(shown: Shown, language: Language) -> Shown {
     }
 }
 
-/// What the menu says of the stream's destinations (ADR-0282): how many
+/// What the panel says of the stream's destinations (ADR-0282): how many
 /// stream live beside the delayed ones, how many public ones play below the
 /// Competitive Protection minimum, and how many were suspended rather than
 /// sent anything early. Nothing when none.

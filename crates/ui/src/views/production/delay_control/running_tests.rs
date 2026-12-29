@@ -1,4 +1,4 @@
-//! The menu while a stream is delayed (ADR-0300): how a lower delay is
+//! The last part of the panel while a stream is delayed (ADR-0300): how a lower delay is
 //! reached, and the ways the stream or one channel stops with content its
 //! viewers did not see.
 
@@ -107,7 +107,7 @@ impl GoLive for Stream {
 }
 
 /// The view over `stream`, its menu open.
-fn open_menu(stream: &Arc<Stream>) -> (VisualTestContext, Entity<QuickDelay>) {
+fn open_panel(stream: &Arc<Stream>) -> (VisualTestContext, Entity<QuickDelay>) {
     let mut app = TestAppContext::single();
     app.set_global(UiServices {
         instant_delay: Some(Arc::clone(stream) as Arc<dyn InstantDelayControl>),
@@ -124,7 +124,7 @@ fn open_menu(stream: &Arc<Stream>) -> (VisualTestContext, Entity<QuickDelay>) {
     cx.run_until_parked();
     frames(&mut cx, 5);
     let quick = control(&view, &mut cx);
-    cx.update(|window, cx| quick.update(cx, |control, cx| control.toggle_menu(window, cx)));
+    cx.update(|window, cx| quick.update(cx, |control, cx| control.toggle_panel(window, cx)));
     frames(&mut cx, 2);
     (cx, quick)
 }
@@ -157,15 +157,18 @@ fn a_delay_lowered_little_by_little_says_the_time_it_still_takes() {
     let mut lowering = readout(OutputState::CatchingUp, ProtectionState::Active);
     let words =
         |readout: &DelayReadout, language| shown(readout, DelayUnit::Seconds, language).words;
-    assert_eq!(words(&lowering, Language::English), "Lowering to 90 s");
+    assert_eq!(
+        words(&lowering, Language::English),
+        "Lowering to 1 min 30 s"
+    );
     lowering.catch_up_left = Some(Duration::from_secs(270));
     assert_eq!(
         words(&lowering, Language::English),
-        "Lowering to 90 s, about 270 s left"
+        "Lowering to 1 min 30 s, about 4 min 30 s left"
     );
     assert_eq!(
         words(&lowering, Language::French),
-        "Baisse à 90\u{a0}s, encore 270\u{a0}s environ"
+        "Baisse à 1\u{a0}min 30\u{a0}s, encore 4\u{a0}min 30\u{a0}s environ"
     );
 }
 
@@ -173,13 +176,13 @@ fn a_delay_lowered_little_by_little_says_the_time_it_still_takes() {
 fn only_a_delayed_stream_offers_how_the_delay_goes_down_and_how_it_stops() {
     for output in [OutputState::Disabled, OutputState::Armed] {
         let stream = Stream::new(readout(output, ProtectionState::Off), 1, false);
-        let (cx, quick) = open_menu(&stream);
+        let (cx, quick) = open_panel(&stream);
         let entries = entries(&cx, &quick);
         assert!(!entries.contains(&Entry::Finish), "{output:?}");
         assert!(!entries.contains(&Entry::Gradual), "{output:?}");
     }
     let delayed = readout(OutputState::Delayed, ProtectionState::Active);
-    let (cx, quick) = open_menu(&Stream::new(delayed, 1, false));
+    let (cx, quick) = open_panel(&Stream::new(delayed, 1, false));
     let one = entries(&cx, &quick);
     for entry in [
         Entry::Gradual,
@@ -190,10 +193,10 @@ fn only_a_delayed_stream_offers_how_the_delay_goes_down_and_how_it_stops() {
         assert!(one.contains(&entry), "{entry:?}");
     }
     assert!(!one.contains(&Entry::FinishChannel(0)), "one channel alone");
-    assert_eq!(one.last(), Some(&Entry::Emergency));
+    assert_eq!(one.last(), Some(&Entry::SaveAndStop));
 
     // Each of several channels stops alone too.
-    let (cx, quick) = open_menu(&Stream::new(delayed, 2, false));
+    let (cx, quick) = open_panel(&Stream::new(delayed, 2, false));
     let two = entries(&cx, &quick);
     assert!(two.contains(&Entry::FinishChannel(1)));
     assert!(two.contains(&Entry::SaveChannel(1)));
@@ -201,7 +204,7 @@ fn only_a_delayed_stream_offers_how_the_delay_goes_down_and_how_it_stops() {
     // While it plays out, it is stopped sooner or saved, not finished again.
     let mut finishing = readout(OutputState::Stopping, ProtectionState::Active);
     finishing.countdown = Some(Duration::from_secs(9));
-    let (cx, quick) = open_menu(&Stream::new(finishing, 1, false));
+    let (cx, quick) = open_panel(&Stream::new(finishing, 1, false));
     let left = entries(&cx, &quick);
     assert!(!left.contains(&Entry::Finish));
     assert!(left.contains(&Entry::SaveAndStop));
@@ -218,7 +221,7 @@ fn a_stream_one_channel_of_which_is_live_reads_as_protected_in_part() {
     stream.channels[1].output = OutputState::Disabled;
     stream.channels[1].current = Duration::ZERO;
     let stream = Arc::new(stream);
-    let (mut cx, quick) = open_menu(&stream);
+    let (mut cx, quick) = open_panel(&stream);
     cx.executor().advance_clock(POLL * 2);
     frames(&mut cx, 2);
     let says = |cx: &VisualTestContext, language| {
@@ -229,13 +232,13 @@ fn a_stream_one_channel_of_which_is_live_reads_as_protected_in_part() {
         })
     };
     let (words, glyph, sentence, notes) = says(&cx, Language::English);
-    assert_eq!(words, "Partly protected, 90 s");
+    assert_eq!(words, "Partly protected, 1 min 30 s");
     assert_eq!(glyph, IconName::LockOpen);
     assert!(sentence.ends_with("Protection active on the delayed channels only."));
     assert_eq!(notes, ["Channels that stream live, without a delay: 1."]);
     assert_eq!(
         says(&cx, Language::French).0,
-        "Protégé en partie, 90\u{a0}s"
+        "Protégé en partie, 1\u{a0}min 30\u{a0}s"
     );
 
     // Stopped alone, it sends nothing any more: every channel that streams
@@ -244,7 +247,7 @@ fn a_stream_one_channel_of_which_is_live_reads_as_protected_in_part() {
     cx.executor().advance_clock(POLL * 2);
     frames(&mut cx, 2);
     let (words, glyph, _, notes) = says(&cx, Language::English);
-    assert_eq!(words, "Protected, 90 s");
+    assert_eq!(words, "Protected, 1 min 30 s");
     assert_eq!(glyph, IconName::Lock);
     assert_eq!(notes, Vec::<String>::new());
 }
@@ -256,7 +259,7 @@ fn the_switches_of_a_lower_delay_reach_the_delay_and_the_menu_stays_open() {
         1,
         false,
     );
-    let (mut cx, quick) = open_menu(&stream);
+    let (mut cx, quick) = open_panel(&stream);
     choose(&mut cx, &quick, Entry::Gradual);
     assert!(stream.lowering().gradual);
     choose(&mut cx, &quick, Entry::SaveSkipped);
@@ -279,7 +282,7 @@ fn the_stops_reach_the_stream_or_the_channel_asked() {
         2,
         false,
     );
-    let (mut cx, quick) = open_menu(&stream);
+    let (mut cx, quick) = open_panel(&stream);
     for entry in [
         Entry::Finish,
         Entry::SaveAndStop,
@@ -309,7 +312,7 @@ fn a_stop_the_stream_refuses_opens_the_menu_on_why() {
         1,
         true,
     );
-    let (mut cx, quick) = open_menu(&stream);
+    let (mut cx, quick) = open_panel(&stream);
     choose(&mut cx, &quick, Entry::Finish);
     cx.run_until_parked();
     frames(&mut cx, 2);

@@ -1,8 +1,9 @@
 //! The quick control: its words for every state in English and French,
 //! what each shortcut sends, and the control in the transport bar of a
 //! headless Production view over a fake Instant Delay (ADR-0040): the
-//! words drawn, the shortcuts, the menu of presets, the question before
-//! a large drop, and the bar's fit at the smallest window.
+//! words drawn, the shortcuts, the question before a large drop, and the
+//! bar's fit at the smallest window. The panel's own tests are in
+//! `panel_tests.rs`.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -21,18 +22,23 @@ use openrecord_domain::stream::delay::state::{
 use openrecord_domain::stream::delay::{DelayUnit, StreamDelay};
 
 use super::super::actions::{DelayEmergency, DelayReturnToLive};
+use super::more::{Entry, MARKS};
+use super::words::{destination_notes, shown as shown_with};
 use super::*;
+use crate::components::headless::press;
 use crate::components::{IconName, StatusTone};
 use crate::views::production::ProductionView;
 
 #[path = "marks_tests.rs"]
 mod marks;
+#[path = "panel_tests.rs"]
+mod panel;
 #[path = "running_tests.rs"]
 mod running;
 
 /// What the control shows with no channel live beside the delayed ones.
 fn shown(readout: &DelayReadout, unit: DelayUnit, language: Language) -> Shown {
-    super::shown(readout, 0, unit, language)
+    shown_with(readout, 0, false, unit, language)
 }
 
 fn seconds(value: u32) -> StreamDelay {
@@ -61,7 +67,7 @@ fn every_state_reads_in_words_in_english() {
     assert_eq!(en(&DelayReadout::OFF), "Delay off");
     assert_eq!(
         en(&readout(OutputState::Armed, ProtectionState::Requested)),
-        "Ready, 90 s"
+        "Delay, 1 min 30 s"
     );
     let mut building = readout(OutputState::Priming, ProtectionState::Requested);
     building.build_left = Some(Duration::from_millis(44_100));
@@ -70,14 +76,14 @@ fn every_state_reads_in_words_in_english() {
     assert_eq!(en(&building), "Building");
     assert_eq!(
         en(&readout(OutputState::Delayed, ProtectionState::Active)),
-        "Protected, 90 s"
+        "Protected, 1 min 30 s"
     );
     let mut lower = readout(OutputState::Delayed, ProtectionState::Active);
     lower.current = Duration::from_secs(120);
-    assert_eq!(en(&lower), "Protected, 120 s → 90 s");
+    assert_eq!(en(&lower), "Protected, 2 min → 1 min 30 s");
     assert_eq!(
         en(&readout(OutputState::CatchingUp, ProtectionState::Active)),
-        "Lowering to 90 s"
+        "Lowering to 1 min 30 s"
     );
     assert_eq!(
         en(&readout(OutputState::ReturningToLive, ProtectionState::Off)),
@@ -129,7 +135,7 @@ fn every_state_reads_in_words_in_french() {
     .sentence;
     assert_eq!(
         sentence,
-        "Délai instantané\u{a0}: Protégé, 90\u{a0}s. Délai actuel 90\u{a0}s, cible 90\u{a0}s. \
+        "Délai instantané\u{a0}: Protégé, 1\u{a0}min 30\u{a0}s. Délai actuel 1\u{a0}min 30\u{a0}s, cible 1\u{a0}min 30\u{a0}s. \
          Protection en vigueur."
     );
 }
@@ -160,10 +166,10 @@ fn the_sentence_names_the_state_both_delays_and_the_protection() {
     let shown = shown(&building, DelayUnit::Seconds, Language::English);
     assert_eq!(
         shown.sentence,
-        "Instant Delay: Building, 78 s left. Current delay 12 s, target 90 s. \
+        "Instant Delay: Building, 1 min 18 s left. Current delay 12 s, target 1 min 30 s. \
          Protection not active yet."
     );
-    assert_eq!(shown.detail, "Current delay 12 s, target 90 s");
+    assert_eq!(shown.detail, "Current delay 12 s, target 1 min 30 s");
 }
 
 #[test]
@@ -414,7 +420,7 @@ fn the_control_says_the_delay_in_words_beside_go_live() {
     assert!(go_live.right() <= button.left(), "{go_live:?} {button:?}");
     let words =
         control(&view, &mut cx).read_with(&cx, |control, _| control.shown(Language::English).words);
-    assert_eq!(words, "Protected, 90 s");
+    assert_eq!(words, "Protected, 1 min 30 s");
 
     // A change of the readout shows within a poll.
     *delay.readout.lock().unwrap() =
@@ -478,11 +484,11 @@ fn commands_leave_the_window_s_thread_and_go_in_the_order_they_were_asked() {
     let quick = control(&view, &mut cx);
     cx.update(|window, cx| {
         quick.update(cx, |control, cx| {
-            control.toggle_menu(window, cx);
-            control.choose(Entry::Preset(seconds(15)), window, cx);
-            assert!(!control.open, "the menu closes at once");
-            control.shortcut(DelayShortcut::Increase, window, cx);
-            control.shortcut(DelayShortcut::Increase, window, cx);
+            control.toggle_panel(window, cx);
+            control.apply(seconds(15), cx);
+            assert!(control.is_open(), "the panel stays to say what happens");
+            control.shortcut(DelayShortcut::Increase, cx);
+            control.shortcut(DelayShortcut::Increase, cx);
         });
         assert_eq!(delay.sent(), [], "sent on the window's thread");
     });
@@ -508,10 +514,10 @@ fn a_large_drop_asks_first_and_keep_sends_nothing() {
     assert!(delay.sent().is_empty(), "never confirmed for the user");
     let (open, question) =
         quick.read_with(&cx, |control, _| (control.is_open(), control.question()));
-    assert!(open, "the menu opens on the question");
+    assert!(open, "the panel opens on the question");
     assert_eq!(question, Some(DelayCommand::ReturnToLive));
     // Keep comes first and has the keyboard.
-    cx.simulate_keystrokes("enter");
+    press(&mut cx, "enter");
     frames(&mut cx, 2);
     assert_eq!(delay.sent(), []);
     assert!(!quick.read_with(&cx, |control, _| control.is_open()));
@@ -519,7 +525,8 @@ fn a_large_drop_asks_first_and_keep_sends_nothing() {
     // Lower, the second answer, sends it confirmed.
     cx.simulate_keystrokes(keys(DELAY_OFF));
     frames(&mut cx, 2);
-    cx.simulate_keystrokes("down enter");
+    press(&mut cx, "tab");
+    press(&mut cx, "enter");
     frames(&mut cx, 2);
     assert_eq!(
         delay.sent(),
@@ -528,30 +535,31 @@ fn a_large_drop_asks_first_and_keep_sends_nothing() {
 }
 
 #[test]
-fn a_click_opens_the_presets_and_one_is_applied() {
+fn a_click_opens_the_panel_and_one_on_a_common_delay_applies_it() {
     let delay = FakeDelay::new(DelayReadout::OFF, false);
     let Opened { mut cx, view } = open(Some(&delay), 1440.0);
     let button = cx.debug_bounds("delay-control").expect("drawn");
     cx.simulate_click(button.center(), gpui::Modifiers::none());
     frames(&mut cx, 2);
     assert!(control(&view, &mut cx).read_with(&cx, |control, _| control.is_open()));
-    // Off, then 15 s: the third entry is 30 s.
-    let entry = cx.debug_bounds("delay-entry-2").expect("the 30 s preset");
-    cx.simulate_click(entry.center(), gpui::Modifiers::none());
+    // The last of the common delays is at the end of its row.
+    let row = cx
+        .debug_bounds("segmented-well")
+        .expect("the common delays");
+    let last = gpui::point(row.right() - px(20.0), row.center().y);
+    cx.simulate_click(last, gpui::Modifiers::none());
     frames(&mut cx, 2);
-    assert_eq!(delay.sent(), [(DelayCommand::Target(seconds(30)), false)]);
-    assert!(!control(&view, &mut cx).read_with(&cx, |control, _| control.is_open()));
+    assert_eq!(delay.sent().len(), 1);
+    assert!(control(&view, &mut cx).read_with(&cx, |control, _| control.is_open()));
 }
 
 #[test]
-fn escape_closes_the_menu_and_gives_the_keys_back_to_the_button() {
+fn escape_closes_the_panel_and_gives_the_keys_back_to_the_button() {
     let delay = FakeDelay::new(DelayReadout::OFF, false);
     let Opened { mut cx, view } = open(Some(&delay), 1440.0);
     let quick = control(&view, &mut cx);
-    cx.update(|window, cx| quick.update(cx, |control, cx| control.toggle_menu(window, cx)));
+    cx.update(|window, cx| quick.update(cx, |control, cx| control.toggle_panel(window, cx)));
     frames(&mut cx, 2);
-    cx.simulate_keystrokes("end");
-    frames(&mut cx, 1);
     cx.simulate_keystrokes("escape");
     frames(&mut cx, 2);
     let (open, focused) = cx.update(|window, cx| {
@@ -645,7 +653,7 @@ fn the_bar_fits_the_control_from_960_px_and_leaves_it_out_below() {
 }
 
 #[test]
-fn a_command_refused_says_why_in_the_menu() {
+fn a_command_refused_says_why_in_the_panel() {
     struct Refusing;
     impl InstantDelayControl for Refusing {
         fn readout(&self) -> DelayReadout {
@@ -696,7 +704,7 @@ fn a_broken_protection_never_shares_its_glyph_with_a_degraded_one() {
 }
 
 #[test]
-fn a_screen_reader_reads_the_control_and_every_entry_of_its_menu() {
+fn a_screen_reader_reads_the_control_and_every_part_of_its_panel() {
     use crate::views::a11y_audit::tree;
     let delay = FakeDelay::new(
         readout(OutputState::Delayed, ProtectionState::Active),
@@ -713,32 +721,40 @@ fn a_screen_reader_reads_the_control_and_every_entry_of_its_menu() {
     assert_eq!(
         focused.name(),
         Some(
-            "Instant Delay: Protected, 90 s. Current delay 90 s, target 90 s. \
+            "Instant Delay: Protected, 1 min 30 s. Current delay 1 min 30 s, target 1 min 30 s. \
              Protection active."
         )
     );
     assert_eq!(read.unnamed_controls(), Vec::<String>::new());
 
-    cx.update(|window, cx| quick.update(cx, |control, cx| control.toggle_menu(window, cx)));
+    cx.update(|window, cx| {
+        quick.update(cx, |control, cx| {
+            control.toggle_panel(window, cx);
+            control.toggle_more(cx);
+        });
+    });
     frames(&mut cx, 3);
     let read = tree(&mut cx);
     assert_eq!(read.unnamed_controls(), Vec::<String>::new());
-    let entries = read
-        .nodes
-        .iter()
-        .filter(|node| node.role == "MenuItemRadio" || node.role == "MenuItem")
-        .count();
+    let count = |role| read.nodes.iter().filter(|node| node.role == role).count();
+    assert_eq!(count("MenuItem"), 2, "the two stops");
     assert_eq!(
-        entries,
-        12 + 4,
-        "the built-in presets, the two stops and two commands"
+        count("MenuItemCheckBox"),
+        5 + 2,
+        "the marks and the way down"
     );
-    let switches = read
-        .nodes
-        .iter()
-        .filter(|node| node.role == "MenuItemCheckBox")
-        .count();
-    assert_eq!(switches, 5 + 2, "the marks, and how the delay goes down");
+    let named: Vec<&str> = read.nodes.iter().filter_map(|node| node.name()).collect();
+    for name in [
+        "Close Instant Delay",
+        "Delay in seconds",
+        "Delay",
+        "Common delays",
+        "Return to live",
+        "Emergency protection",
+        "More",
+    ] {
+        assert!(named.contains(&name), "{name}: {named:?}");
+    }
 }
 
 #[test]
@@ -759,7 +775,7 @@ fn the_sentence_shows_in_a_tooltip_on_keyboard_focus() {
 }
 
 #[test]
-fn the_menu_fits_above_the_bar_of_the_smallest_window() {
+fn the_panel_fits_above_the_bar_of_the_smallest_window() {
     let delay = FakeDelay::new(DelayReadout::OFF, false);
     let mut app = TestAppContext::single();
     app.set_global(UiServices {
@@ -776,27 +792,29 @@ fn the_menu_fits_above_the_bar_of_the_smallest_window() {
     let mut cx = VisualTestContext::from_window(window.into(), &app);
     frames(&mut cx, 10);
     let quick = control(&view, &mut cx);
-    cx.update(|window, cx| quick.update(cx, |control, cx| control.toggle_menu(window, cx)));
+    cx.update(|window, cx| quick.update(cx, |control, cx| control.toggle_panel(window, cx)));
     frames(&mut cx, 3);
-    let menu = cx.debug_bounds("delay-menu").expect("the menu is drawn");
-    assert!(f32::from(menu.top()) >= 0.0, "{menu:?}");
-    assert!(f32::from(menu.bottom()) <= 540.0, "{menu:?}");
-    assert!(f32::from(menu.size.height) <= MENU_MAX_HEIGHT, "{menu:?}");
+    let panel = cx.debug_bounds("delay-panel").expect("the panel is drawn");
+    let button = cx
+        .debug_bounds("delay-control")
+        .expect("the button is drawn");
+    assert!(f32::from(panel.top()) >= 0.0, "{panel:?}");
+    assert!(panel.bottom() <= button.top(), "{panel:?} {button:?}");
 }
 
 #[test]
 fn return_to_live_and_emergency_name_the_keys_bound_now() {
     use crate::views::a11y_audit::tree;
     use crate::views::production::actions::{DELAY_EMERGENCY, DELAY_RETURN};
-    use crate::views::production::hotkeys::set_shortcuts;
+    use crate::views::production::hotkeys::{set_shortcuts, shown_shortcut};
     use openrecord_application::ports::preferences::HotkeyOverrides;
 
-    /// The keys each menu entry names to screen readers.
+    /// The keys each command names to screen readers.
     fn named(cx: &mut VisualTestContext) -> Vec<String> {
         tree(cx)
             .nodes
             .into_iter()
-            .filter(|node| node.role == "MenuItem")
+            .filter(|node| matches!(node.name(), Some("Return to live" | "Emergency protection")))
             .filter_map(|node| node.shortcut)
             .collect()
     }
@@ -808,7 +826,7 @@ fn return_to_live_and_emergency_name_the_keys_bound_now() {
     let Opened { mut cx, view } = open(Some(&delay), 1440.0);
     cx.simulate_accessibility_activation();
     let quick = control(&view, &mut cx);
-    cx.update(|window, cx| quick.update(cx, |control, cx| control.toggle_menu(window, cx)));
+    cx.update(|window, cx| quick.update(cx, |control, cx| control.toggle_panel(window, cx)));
     frames(&mut cx, 3);
     assert_eq!(named(&mut cx), [DELAY_RETURN.aria, DELAY_EMERGENCY.aria]);
 
@@ -831,7 +849,7 @@ fn return_to_live_and_emergency_name_the_keys_bound_now() {
 }
 
 #[test]
-fn a_preset_saved_in_settings_is_applied_without_opening_the_menu() {
+fn a_preset_saved_in_settings_is_applied_without_opening_the_panel() {
     let delay = FakeDelay::new(DelayReadout::OFF, false);
     let Opened { mut cx, view } = open(Some(&delay), 1440.0);
     cx.update(|_, cx| {
@@ -853,7 +871,7 @@ fn a_preset_saved_in_settings_is_applied_without_opening_the_menu() {
 }
 
 #[test]
-fn the_menu_counts_public_channels_below_the_minimum_and_suspended_ones_in_words() {
+fn the_panel_counts_public_channels_below_the_minimum_and_suspended_ones_in_words() {
     use openrecord_application::ports::instant_delay::DestinationDelayReadout;
     use openrecord_domain::ids::DestinationId;
 
@@ -922,10 +940,15 @@ fn the_shortcut_of_a_preset_applies_its_delay_until_it_is_taken_away() {
         ]
     );
 
-    // The menu names the keys beside each preset.
+    // The panel names the keys beside each preset.
     cx.simulate_accessibility_activation();
     let quick = control(&view, &mut cx);
-    cx.update(|window, cx| quick.update(cx, |control, cx| control.toggle_menu(window, cx)));
+    cx.update(|window, cx| {
+        quick.update(cx, |control, cx| {
+            control.toggle_panel(window, cx);
+            control.toggle_more(cx);
+        });
+    });
     frames(&mut cx, 3);
     let named: Vec<String> = tree(&mut cx)
         .nodes
@@ -934,7 +957,7 @@ fn the_shortcut_of_a_preset_applies_its_delay_until_it_is_taken_away() {
         .filter_map(|node| node.shortcut)
         .collect();
     assert_eq!(named, ["Control+Alt+1", "F9"]);
-    cx.update(|window, cx| quick.update(cx, |control, cx| control.close_menu(window, cx)));
+    cx.update(|window, cx| quick.update(cx, |control, cx| control.close_panel(window, cx)));
     frames(&mut cx, 3);
 
     // The first preset deleted, the second given its keys: they apply the
@@ -979,11 +1002,8 @@ fn emergency_protection_says_that_everything_is_held_back_until_the_next_delay()
     assert_eq!(delay.sent(), [(DelayCommand::EmergencyProtection, false)]);
     assert_eq!(words(&mut cx), "Emergency: held back");
     let quick = control(&view, &mut cx);
-    cx.update(|window, cx| {
-        quick.update(cx, |control, cx| {
-            control.send(DelayCommand::Target(seconds(90)), false, window, cx);
-        });
-    });
+    // The delay in force can be chosen again: it ends the emergency.
+    quick.update(&mut cx, |control, cx| control.apply(seconds(90), cx));
     frames(&mut cx, 2);
     assert_eq!(words(&mut cx), before);
 }

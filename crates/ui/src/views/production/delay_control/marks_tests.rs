@@ -39,7 +39,7 @@ impl InstantDelayControl for Marked {
     }
 }
 
-fn open_menu(service: &Arc<Marked>) -> (VisualTestContext, Entity<QuickDelay>) {
+fn open_panel(service: &Arc<Marked>) -> (VisualTestContext, Entity<QuickDelay>) {
     let mut app = TestAppContext::single();
     app.set_global(UiServices {
         instant_delay: Some(Arc::clone(service) as Arc<dyn InstantDelayControl>),
@@ -54,7 +54,7 @@ fn open_menu(service: &Arc<Marked>) -> (VisualTestContext, Entity<QuickDelay>) {
     cx.run_until_parked();
     frames(&mut cx, 5);
     let quick = control(&view, &mut cx);
-    cx.update(|window, cx| quick.update(cx, |control, cx| control.toggle_menu(window, cx)));
+    cx.update(|window, cx| quick.update(cx, |control, cx| control.toggle_panel(window, cx)));
     frames(&mut cx, 2);
     (cx, quick)
 }
@@ -78,7 +78,7 @@ fn a_mark_opens_and_ends_from_the_menu_which_stays_open() {
     let loading = Entry::Mark(DelayMark::Skip(MarkKind::Loading));
     let never = Entry::Mark(DelayMark::NeverReplay);
     let stream = service(OutputState::Delayed, false);
-    let (mut cx, quick) = open_menu(&stream);
+    let (mut cx, quick) = open_panel(&stream);
     let entries = quick.read_with(&cx, |control, _| control.entries());
     for mark in MARKS {
         assert!(entries.contains(&Entry::Mark(mark)), "{mark:?}");
@@ -106,14 +106,14 @@ fn a_mark_opens_and_ends_from_the_menu_which_stays_open() {
 
 #[test]
 fn a_stream_that_is_not_delayed_has_no_marks_and_a_refusal_says_why() {
-    let (cx, quick) = open_menu(&service(OutputState::Armed, false));
+    let (cx, quick) = open_panel(&service(OutputState::Armed, false));
     quick.read_with(&cx, |control, _| {
         assert!(!control
             .entries()
             .iter()
             .any(|entry| matches!(entry, Entry::Mark(_))));
     });
-    let (mut cx, quick) = open_menu(&service(OutputState::Delayed, true));
+    let (mut cx, quick) = open_panel(&service(OutputState::Delayed, true));
     choose(&mut cx, &quick, Entry::Mark(DelayMark::NeverReplay));
     quick.read_with(&cx, |control, _| {
         let notice = control.notice().expect("why");
