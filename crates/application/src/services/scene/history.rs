@@ -35,8 +35,10 @@ pub enum CoalesceTarget {
         /// The item.
         item: SceneItemId,
     },
-    /// A scene.
+    /// A scene, or several items of its PC canvas together.
     Scene(SceneId),
+    /// Several items of the Mobile canvas of a scene together (ADR-0419).
+    Mobile(SceneId),
     /// A source.
     Source(SourceId),
 }
@@ -118,9 +120,29 @@ pub enum EditLabel {
     PasteItems,
     /// The filters of an item were copied to others.
     PasteFilters,
+    /// Items of one canvas were put on the other (ADR-0419).
+    PutOnCanvas,
 }
 
 impl EditLabel {
+    /// The label of an item shown or hidden.
+    pub(super) const fn of_visibility(visible: bool) -> Self {
+        if visible {
+            Self::ShowItem
+        } else {
+            Self::HideItem
+        }
+    }
+
+    /// The label of an item locked or unlocked.
+    pub(super) const fn of_lock(locked: bool) -> Self {
+        if locked {
+            Self::LockItem
+        } else {
+            Self::UnlockItem
+        }
+    }
+
     /// The label, sentence case, to follow "Undo " or "Redo ".
     #[must_use]
     pub const fn text(self) -> &'static str {
@@ -157,6 +179,7 @@ impl EditLabel {
             Self::ScaleItem => "Change scale filter",
             Self::PasteItems => "Paste item",
             Self::PasteFilters => "Paste filters",
+            Self::PutOnCanvas => "Put on the other canvas",
         }
     }
 }

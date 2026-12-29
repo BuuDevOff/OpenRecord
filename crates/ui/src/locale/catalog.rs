@@ -3952,6 +3952,7 @@ keys! {
     RailEditScaleItem = "production.rail.edit_scale_item",
     RailEditPasteItems = "production.rail.edit_paste_items",
     RailEditPasteFilters = "production.rail.edit_paste_filters",
+    RailEditPutOnCanvas = "production.rail.edit_put_on_canvas",
     // Copy and paste between scenes.
     RailCopy = "production.rail.copy",
     RailCopyItems = "production.rail.copy_items",

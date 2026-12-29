@@ -37,6 +37,7 @@ pub(super) const FRAGMENTS: &[Key] = &[
     Key::RailEditScaleItem,
     Key::RailEditPasteItems,
     Key::RailEditPasteFilters,
+    Key::RailEditPutOnCanvas,
 ];
 
 /// The keys of the scenes rail's menus, rows and source settings with their English text.
@@ -123,6 +124,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::RailEditScaleItem, "change scale filter"),
     (Key::RailEditPasteItems, "paste item"),
     (Key::RailEditPasteFilters, "paste filters"),
+    (Key::RailEditPutOnCanvas, "put on the other canvas"),
     // Copy and paste between scenes.
     (Key::RailCopy, "Copy"),
     (Key::RailCopyItems, "Copy {count} items"),

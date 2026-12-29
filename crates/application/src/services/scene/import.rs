@@ -102,13 +102,20 @@ pub(super) fn plan(
         });
     }
     for scene in incoming.scenes() {
-        if scene.items.is_empty() {
-            continue;
+        let host = remap.scenes[&scene.id];
+        if !scene.items.is_empty() {
+            edits.push(Edit::ReplaceItems {
+                scene: host,
+                items: remap.items(&scene.items, ids)?,
+            });
         }
-        edits.push(Edit::ReplaceItems {
-            scene: remap.scenes[&scene.id],
-            items: remap.items(&scene.items, ids)?,
-        });
+        // A list of the Mobile canvas's own is kept even when it is empty.
+        if let Some(own) = &scene.mobile_items {
+            edits.push(Edit::ReplaceMobileItems {
+                scene: host,
+                items: Some(remap.items(own, ids)?),
+            });
+        }
     }
     Ok((Edit::Batch(edits), created))
 }

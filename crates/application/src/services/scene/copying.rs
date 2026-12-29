@@ -10,60 +10,79 @@
 use std::collections::HashSet;
 
 use openrecord_domain::ids::{SceneId, SceneItemId};
-use openrecord_domain::scene::{
-    walk, ItemContent, SceneCollection, SceneError, SceneItem, Transform,
-};
+use openrecord_domain::scene::{find, SceneError, SceneItem, Transform};
+use openrecord_domain::studio::StudioCanvas;
 
 use super::edit::Edit;
 use super::history::EditLabel;
-use super::items;
 use super::service::SceneService;
 
-/// The items of `scene` whose identifiers are in `wanted`, in draw order,
-/// each as it would be out of its group. A member whose group is wanted too
-/// comes with the group only.
-fn out_of_groups(
-    scene: &[SceneItem],
-    wanted: &HashSet<SceneItemId>,
-) -> Result<Vec<SceneItem>, SceneError> {
+/// The items of `items` whose identifiers are in `wanted`, in draw order,
+/// each with the transform of its group when it is in one. A member whose
+/// group is wanted too comes with the group only.
+///
+/// # Errors
+///
+/// [`SceneError::UnknownItem`] when one is not in `items`, and
+/// [`SceneError::NothingSelected`] without any.
+pub(super) fn selected<'a>(
+    items: &'a [SceneItem],
+    wanted: &[SceneItemId],
+) -> Result<Vec<(&'a SceneItem, Option<&'a Transform>)>, SceneError> {
+    if wanted.is_empty() {
+        return Err(SceneError::NothingSelected);
+    }
+    if let Some(gone) = wanted.iter().find(|id| find(items, **id).is_none()) {
+        return Err(SceneError::UnknownItem(*gone));
+    }
+    let wanted: HashSet<SceneItemId> = wanted.iter().copied().collect();
     let mut found = Vec::new();
-    for item in scene {
+    for item in items {
         if wanted.contains(&item.id) {
-            found.push(item.clone());
+            found.push((item, None));
             continue;
         }
-        let ItemContent::Group(members) = &item.content else {
-            continue;
-        };
-        for member in members.iter().filter(|member| wanted.contains(&member.id)) {
-            let frame: &Transform = &item.transform;
-            let transform = member
-                .transform
-                .leave_group(frame)
-                .ok_or(SceneError::GroupNotUniform)?;
-            found.push(SceneItem {
-                transform,
-                ..member.clone()
-            });
-        }
+        let members = item.members().iter();
+        found.extend(
+            members
+                .filter(|member| wanted.contains(&member.id))
+                .map(|member| (member, Some(&item.transform))),
+        );
     }
     Ok(found)
 }
 
-/// The items of `scene`.
-fn items_of(collection: &SceneCollection, scene: SceneId) -> Result<&[SceneItem], SceneError> {
-    collection
-        .scene(scene)
-        .map(|found| found.items.as_slice())
-        .ok_or(SceneError::UnknownScene(scene))
+/// Each of `items` as it would be out of its group, at the same place on
+/// the canvas.
+pub(super) fn out_of_groups(
+    items: &[(&SceneItem, Option<&Transform>)],
+) -> Result<Vec<SceneItem>, SceneError> {
+    items
+        .iter()
+        .map(|&(item, group)| {
+            let transform = match group {
+                Some(frame) => item
+                    .transform
+                    .leave_group(frame)
+                    .ok_or(SceneError::GroupNotUniform)?,
+                None => item.transform,
+            };
+            Ok(SceneItem {
+                transform,
+                ..item.clone()
+            })
+        })
+        .collect()
 }
 
 impl SceneService {
-    /// Copy `copied` of the scene `from` in front of everything in the
-    /// scene `to`, which may be the same one, and return the copies in
-    /// draw order. They show the same sources and scenes, at the place they
-    /// had on the canvas. Refused, changing nothing, when an item is gone or
-    /// when `to` would contain itself.
+    /// Copy `copied` of the scene `from` in front of everything on the PC
+    /// canvas of the scene `to`, which may be the same one, and return the
+    /// copies in draw order. They show the same sources and scenes, at the
+    /// place they had on the canvas; what comes from a Mobile canvas's own
+    /// list starts as [`SceneService::paste_items_on`] says. Refused,
+    /// changing nothing, when an item is gone, when they are not of one
+    /// canvas or when `to` would contain itself.
     ///
     /// # Errors
     ///
@@ -74,39 +93,7 @@ impl SceneService {
         copied: &[SceneItemId],
         to: SceneId,
     ) -> Result<Vec<SceneItemId>, SceneError> {
-        self.run(EditLabel::PasteItems, None, |collection, ids| {
-            if copied.is_empty() {
-                return Err(SceneError::NothingSelected);
-            }
-            let source = items_of(collection, from)?;
-            let wanted: HashSet<SceneItemId> = copied.iter().copied().collect();
-            if let Some(gone) = copied
-                .iter()
-                .find(|id| !walk(source).any(|item| item.id == **id))
-            {
-                return Err(SceneError::UnknownItem(*gone));
-            }
-            let originals = out_of_groups(source, &wanted)?;
-            for nested in walk(&originals) {
-                if let ItemContent::Scene(nested) = nested.content {
-                    collection.can_nest(to, nested)?;
-                }
-            }
-            let mut placed = items_of(collection, to)?.to_vec();
-            let pasted: Vec<SceneItem> = originals
-                .iter()
-                .map(|item| items::with_fresh_ids(item, ids))
-                .collect();
-            let new = pasted.iter().map(|item| item.id).collect();
-            placed.extend(pasted);
-            Ok((
-                Edit::ReplaceItems {
-                    scene: to,
-                    items: placed,
-                },
-                new,
-            ))
-        })
+        self.paste_items_on(from, copied, to, StudioCanvas::Pc)
     }
 
     /// Give each item of `to`, all in the scene `scene`, the filters of

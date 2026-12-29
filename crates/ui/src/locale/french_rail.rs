@@ -96,6 +96,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::RailEditScaleItem, "le changement de filtre d’échelle"),
     (Key::RailEditPasteItems, "le collage de l’élément"),
     (Key::RailEditPasteFilters, "le collage des filtres"),
+    (Key::RailEditPutOnCanvas, "l’ajout sur l’autre canevas"),
     // Copy and paste between scenes.
     (Key::RailCopy, "Copier"),
     (Key::RailCopyItems, "Copier {count} éléments"),

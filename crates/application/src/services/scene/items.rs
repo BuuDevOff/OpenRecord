@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::scene::limits::MAX_NAME_CHARS;
-use openrecord_domain::scene::{ItemContent, ItemLocation, SceneError, SceneItem};
+use openrecord_domain::scene::{walk, ItemContent, ItemLocation, SceneError, SceneItem, Transform};
 
 /// Hands out identifiers. Only grows; the service commits it only when an
 /// edit succeeds.
@@ -118,6 +118,138 @@ pub(super) fn remove(items: &mut Vec<SceneItem>, ids: &HashSet<SceneItemId>) -> 
     }
     *items = kept;
     removed
+}
+
+/// Move the item `id` to `to`, counted after it was taken out. Entering or
+/// leaving a group keeps its place on the canvas.
+pub(super) fn relocate(
+    items: &mut Vec<SceneItem>,
+    id: SceneItemId,
+    to: ItemLocation,
+) -> Result<(), SceneError> {
+    let (mut moving, from) = take(items, id)?;
+    if from.group != to.group {
+        if let Some(group) = from.group {
+            let frame = group_transform(items, group)?;
+            moving.transform = moving
+                .transform
+                .leave_group(&frame)
+                .ok_or(SceneError::GroupNotUniform)?;
+        }
+        if let Some(group) = to.group {
+            if moving.is_group() {
+                return Err(SceneError::GroupInGroup);
+            }
+            let frame = group_transform(items, group)?;
+            moving.transform = moving
+                .transform
+                .enter_group(&frame)
+                .ok_or(SceneError::GroupNotUniform)?;
+        }
+    }
+    insert(items, to, moving)
+}
+
+/// Copy the item `id` right in front of it; returns the copy.
+pub(super) fn duplicate(
+    items: &mut Vec<SceneItem>,
+    id: SceneItemId,
+    ids: &mut Ids,
+) -> Result<SceneItemId, SceneError> {
+    let unknown = SceneError::UnknownItem(id);
+    let location = openrecord_domain::scene::locate(items, id).ok_or(unknown.clone())?;
+    let original = openrecord_domain::scene::find(items, id).ok_or(unknown)?;
+    let copy = with_fresh_ids(original, ids);
+    let new = copy.id;
+    insert(
+        items,
+        ItemLocation {
+            index: location.index + 1,
+            ..location
+        },
+        copy,
+    )?;
+    Ok(new)
+}
+
+/// Put the items `grouped`, at the root and not groups, into a new group
+/// where the front-most of them was; returns the group.
+pub(super) fn group(
+    items: &mut Vec<SceneItem>,
+    grouped: &[SceneItemId],
+    ids: &mut Ids,
+) -> Result<SceneItemId, SceneError> {
+    let selected: HashSet<SceneItemId> = grouped.iter().copied().collect();
+    if selected.is_empty() {
+        return Err(SceneError::NothingSelected);
+    }
+    for id in &selected {
+        let item =
+            openrecord_domain::scene::find(items, *id).ok_or(SceneError::UnknownItem(*id))?;
+        if item.is_group() || !items.iter().any(|root| root.id == *id) {
+            return Err(SceneError::GroupInGroup);
+        }
+    }
+    let front = items
+        .iter()
+        .rposition(|item| selected.contains(&item.id))
+        .unwrap_or_default();
+    let name = unique_name("Group", |candidate| {
+        walk(items).any(|item| item.name.as_deref() == Some(candidate))
+    });
+    let members = remove(items, &selected);
+    let index = front + 1 - members.len();
+    let id = ids.item();
+    let mut group = SceneItem::new(id, ItemContent::Group(members));
+    group.name = Some(name);
+    items.insert(index, group);
+    Ok(id)
+}
+
+/// Replace the group `group` by its members, in order, where it was, at
+/// their place on the canvas. A hidden group leaves them hidden.
+pub(super) fn ungroup(items: &mut Vec<SceneItem>, group: SceneItemId) -> Result<(), SceneError> {
+    let target =
+        openrecord_domain::scene::find(items, group).ok_or(SceneError::UnknownItem(group))?;
+    let ItemContent::Group(members) = &target.content else {
+        return Err(SceneError::NotAGroup);
+    };
+    let mut freed = Vec::with_capacity(members.len());
+    for member in members {
+        let transform = member
+            .transform
+            .leave_group(&target.transform)
+            .ok_or(SceneError::GroupNotUniform)?;
+        freed.push(SceneItem {
+            transform,
+            visible: member.visible && target.visible,
+            ..member.clone()
+        });
+    }
+    let index = items
+        .iter()
+        .position(|item| item.id == group)
+        .ok_or(SceneError::UnknownItem(group))?;
+    items.splice(index..=index, freed);
+    Ok(())
+}
+
+/// The transform of the group `group` at the root of `items`.
+fn group_transform(items: &[SceneItem], group: SceneItemId) -> Result<Transform, SceneError> {
+    let item = items
+        .iter()
+        .find(|item| item.id == group)
+        .ok_or(SceneError::UnknownItem(group))?;
+    if item.is_group() {
+        Ok(item.transform)
+    } else {
+        Err(SceneError::NotAGroup)
+    }
+}
+
+/// Whether `items` place the scene `scene`, at the root or in a group.
+pub(super) fn places_scene(items: &[SceneItem], scene: SceneId) -> bool {
+    walk(items).any(|item| item.content == ItemContent::Scene(scene))
 }
 
 /// Remove every item that places the scene `scene`, at the root or in a

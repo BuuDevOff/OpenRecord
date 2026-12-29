@@ -82,12 +82,20 @@ pub enum Edit {
         /// The region, or `None` for the whole display.
         region: Option<SourceRegion>,
     },
-    /// Replace every item of a scene.
+    /// Replace every item of the PC canvas of a scene.
     ReplaceItems {
         /// The scene.
         scene: SceneId,
         /// The new items, back to front.
         items: Vec<SceneItem>,
+    },
+    /// Replace the items of the Mobile canvas of a scene, or make it follow
+    /// the PC canvas (ADR-0419).
+    ReplaceMobileItems {
+        /// The scene.
+        scene: SceneId,
+        /// Its own items, back to front, or `None` to follow.
+        items: Option<Vec<SceneItem>>,
     },
     /// Name an item, or clear its name.
     SetItemName {
@@ -211,6 +219,10 @@ impl Edit {
             Self::ReplaceItems { scene, items } => {
                 let items = collection.replace_items(scene, items)?;
                 Self::ReplaceItems { scene, items }
+            }
+            Self::ReplaceMobileItems { scene, items } => {
+                let items = collection.replace_mobile_items(scene, items)?;
+                Self::ReplaceMobileItems { scene, items }
             }
             Self::SetItemName { scene, item, name } => {
                 let name = collection.set_item_name(scene, item, name.as_deref())?;
@@ -374,6 +386,32 @@ mod tests {
         let redo = inverse.apply(&mut collection).unwrap();
         assert_eq!(collection, original);
         assert_eq!(redo, edit);
+    }
+
+    #[test]
+    fn a_mobile_list_edit_gives_back_what_the_canvas_had() {
+        let mut collection = collection();
+        let original = collection.clone();
+        let scene = SceneId::from_raw(2);
+        // Following, an empty list and a list are three states.
+        for items in [
+            Some(Vec::new()),
+            Some(vec![SceneItem::new(
+                SceneItemId::from_raw(9),
+                ItemContent::Source(SourceId::from_raw(1)),
+            )]),
+            None,
+        ] {
+            let before = collection.clone();
+            let had = before.scene(scene).unwrap().mobile_items.clone();
+            let edit = Edit::ReplaceMobileItems { scene, items };
+            let inverse = edit.clone().apply(&mut collection).unwrap();
+            assert_eq!(inverse, Edit::ReplaceMobileItems { scene, items: had });
+            let mut undone = collection.clone();
+            assert_eq!(inverse.apply(&mut undone).unwrap(), edit);
+            assert_eq!(undone, before);
+        }
+        assert_eq!(collection, original);
     }
 
     #[test]

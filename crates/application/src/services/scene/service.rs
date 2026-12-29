@@ -1,6 +1,5 @@
 //! The scene service (ADR-0026).
 
-use std::collections::HashSet;
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -12,7 +11,9 @@ use openrecord_domain::scene::{
     SceneError, SceneItem, Transform,
 };
 use openrecord_domain::source::{Source, SourceKind, SourceRegion};
+use openrecord_domain::studio::StudioCanvas;
 
+use super::canvases::{removal, replace, twin, List};
 use super::edit::Edit;
 use super::history::{
     CoalesceKey, CoalesceTarget, EditLabel, Entry, GestureId, History, HISTORY_CAPACITY,
@@ -99,7 +100,7 @@ impl fmt::Debug for SceneService {
     }
 }
 
-fn unchanged(before: &SceneCollection, after: &SceneCollection) -> bool {
+pub(super) fn unchanged(before: &SceneCollection, after: &SceneCollection) -> bool {
     before.name() == after.name()
         && before.sources() == after.sources()
         && before.scenes().len() == after.scenes().len()
@@ -110,12 +111,30 @@ fn unchanged(before: &SceneCollection, after: &SceneCollection) -> bool {
             .all(|(old, new)| Arc::ptr_eq(old, new) || old == new)
 }
 
-fn scene_of(collection: &SceneCollection, id: SceneId) -> Result<&Scene, SceneError> {
+pub(super) fn scene_of(collection: &SceneCollection, id: SceneId) -> Result<&Scene, SceneError> {
     collection.scene(id).ok_or(SceneError::UnknownScene(id))
 }
 
 fn item_of(scene: &Scene, id: SceneItemId) -> Result<&SceneItem, SceneError> {
     scene.item(id).ok_or(SceneError::UnknownItem(id))
+}
+
+/// The name of a new source of `kind`: `name` once checked, or its kind's
+/// with the first free number.
+pub(super) fn new_source_name(
+    collection: &SceneCollection,
+    kind: &SourceKind,
+    name: Option<&str>,
+) -> Result<String, SceneError> {
+    match name {
+        Some(raw) => normalize_name(raw).map_err(SceneError::InvalidName),
+        None => Ok(items::unique_name(kind.tag().label(), |candidate| {
+            collection
+                .sources()
+                .iter()
+                .any(|source| source.name == candidate)
+        })),
+    }
 }
 
 impl SceneService {
@@ -377,9 +396,24 @@ impl SceneService {
         key: Option<CoalesceKey>,
         plan: impl FnOnce(&SceneCollection, &mut Ids) -> Result<(Edit, T), SceneError>,
     ) -> Result<T, SceneError> {
+        self.run_keyed(label, |collection, ids| {
+            plan(collection, ids).map(|(edit, output)| (edit, key, output))
+        })
+    }
+
+    /// [`SceneService::run`] for an intent whose key depends on what it
+    /// read.
+    pub(super) fn run_keyed<T>(
+        &self,
+        label: EditLabel,
+        plan: impl FnOnce(
+            &SceneCollection,
+            &mut Ids,
+        ) -> Result<(Edit, Option<CoalesceKey>, T), SceneError>,
+    ) -> Result<T, SceneError> {
         let mut state = self.state();
         let mut ids = state.ids;
-        let (edit, output) = plan(&state.collection, &mut ids)?;
+        let (edit, key, output) = plan(&state.collection, &mut ids)?;
         let changed = self.commit(&mut state, label, key, edit)?;
         state.ids = ids;
         drop(state);
@@ -537,15 +571,17 @@ impl SceneService {
                 collection.scene_name_taken(candidate, None)
             });
             let id = ids.scene();
+            let mut copied = |items: &[SceneItem]| -> Vec<SceneItem> {
+                items
+                    .iter()
+                    .map(|item| items::with_fresh_ids(item, ids))
+                    .collect()
+            };
             let copy = Scene {
                 id,
                 name,
-                items: original
-                    .items
-                    .iter()
-                    .map(|item| items::with_fresh_ids(item, ids))
-                    .collect(),
-                mobile_items: None,
+                items: copied(&original.items),
+                mobile_items: original.mobile_items.as_deref().map(copied),
             };
             Ok((
                 Edit::InsertScene {
@@ -564,15 +600,29 @@ impl SceneService {
             let target = scene_of(collection, scene)?;
             let mut edits = Vec::new();
             for host in collection.scenes() {
-                if host.id != scene && host.nested_scenes().any(|nested| nested == scene) {
-                    edits.push(Edit::ReplaceItems {
-                        scene: host.id,
-                        items: items::remove_scene_placements(&host.items, scene),
-                    });
+                if host.id == scene || !host.nested_scenes().any(|nested| nested == scene) {
+                    continue;
+                }
+                let pc = host.items.as_slice();
+                let mobile = host.mobile_items.as_deref();
+                for (canvas, items) in
+                    [(StudioCanvas::Pc, Some(pc)), (StudioCanvas::Mobile, mobile)]
+                {
+                    if let Some(items) = items.filter(|items| items::places_scene(items, scene)) {
+                        let left = items::remove_scene_placements(items, scene);
+                        edits.push(replace(host.id, canvas, left));
+                    }
                 }
             }
             edits.push(Edit::RemoveScene { scene });
-            for source in items::placed_sources(&target.items) {
+            let mut left = items::placed_sources(&target.items);
+            for source in items::placed_sources(target.mobile_items.as_deref().unwrap_or_default())
+            {
+                if !left.contains(&source) {
+                    left.push(source);
+                }
+            }
+            for source in left {
                 let elsewhere = collection.scenes().iter().any(|other| {
                     other.id != scene && other.placed_sources().any(|placed| placed == source)
                 });
@@ -614,7 +664,8 @@ impl SceneService {
     // Items
     // ----------------------------------------------------------------
 
-    /// Add a new source of `kind` to `scene`, in front of every item.
+    /// Add a new source of `kind` to the PC canvas of `scene`, in front of
+    /// every item; [`SceneService::add_source_to`] says on which canvases.
     /// Without a name it is named after its kind (`Display`, then
     /// `Display 2`…). Returns the source and its item.
     pub fn add_source(
@@ -625,15 +676,7 @@ impl SceneService {
     ) -> Result<(SourceId, SceneItemId), SceneError> {
         self.run(EditLabel::AddSource, None, |collection, ids| {
             let host = scene_of(collection, scene)?;
-            let name = match name {
-                Some(raw) => normalize_name(raw).map_err(SceneError::InvalidName)?,
-                None => items::unique_name(kind.tag().label(), |candidate| {
-                    collection
-                        .sources()
-                        .iter()
-                        .any(|source| source.name == candidate)
-                }),
-            };
+            let name = new_source_name(collection, &kind, name)?;
             let source = ids.source();
             let item = ids.item();
             let mut placed = host.items.clone();
@@ -654,8 +697,8 @@ impl SceneService {
         })
     }
 
-    /// Place the scene `nested` in `host`, in front of every item. Refused
-    /// when it would form a cycle or nest too deep.
+    /// Place the scene `nested` on the PC canvas of `host`, in front of every
+    /// item. Refused when it would form a cycle or nest too deep.
     pub fn add_nested_scene(
         &self,
         host: SceneId,
@@ -676,51 +719,40 @@ impl SceneService {
         })
     }
 
-    /// Remove `items` from `scene` (a group takes its members), and the
-    /// sources no item places any more. A source placed elsewhere stays.
+    /// Remove `items`, of either canvas, from `scene` (a group takes its
+    /// members), and the sources no item places any more. A source placed
+    /// elsewhere stays. A Mobile canvas that follows shows them no more
+    /// either; [`SceneService::remove_items_on`] removes from one canvas.
     pub fn remove_items(&self, scene: SceneId, items: &[SceneItemId]) -> Result<(), SceneError> {
         self.run(EditLabel::RemoveItems, None, |collection, _| {
-            if items.is_empty() {
-                return Err(SceneError::NothingSelected);
-            }
-            let host = scene_of(collection, scene)?;
-            for id in items {
-                item_of(host, *id)?;
-            }
-            let selected: HashSet<SceneItemId> = items.iter().copied().collect();
-            let mut kept = host.items.clone();
-            let removed = items::remove(&mut kept, &selected);
-            let mut edits = vec![Edit::ReplaceItems {
-                scene,
-                items: kept.clone(),
-            }];
-            let still_here = items::placed_sources(&kept);
-            for source in items::placed_sources(&removed) {
-                let elsewhere = still_here.contains(&source)
-                    || collection.scenes().iter().any(|other| {
-                        other.id != scene && other.placed_sources().any(|placed| placed == source)
-                    });
-                if !elsewhere {
-                    edits.push(Edit::RemoveSource { source });
-                }
-            }
-            Ok((Edit::Batch(edits), ()))
+            Ok((Edit::Batch(removal(collection, scene, items)?), ()))
         })
     }
 
-    /// Name `item`, or clear its name with `None` or a blank name.
+    /// Name `item`, or clear its name with `None` or a blank name. The item
+    /// of the other canvas that shows the same source or scene and had the
+    /// same name is renamed with it.
     pub fn rename_item(
         &self,
         scene: SceneId,
         item: SceneItemId,
         name: Option<&str>,
     ) -> Result<(), SceneError> {
-        self.run(EditLabel::RenameItem, None, |_, _| {
+        self.run(EditLabel::RenameItem, None, |collection, _| {
             let name = match name.map(str::trim) {
                 None | Some("") => None,
                 Some(raw) => Some(normalize_name(raw).map_err(SceneError::InvalidName)?),
             };
-            Ok((Edit::SetItemName { scene, item, name }, ()))
+            let twin = twin(scene_of(collection, scene)?, item);
+            let edits = std::iter::once(item)
+                .chain(twin)
+                .map(|item| Edit::SetItemName {
+                    scene,
+                    item,
+                    name: name.clone(),
+                })
+                .collect();
+            Ok((Edit::Batch(edits), ()))
         })
     }
 
@@ -732,35 +764,15 @@ impl SceneService {
         item: SceneItemId,
     ) -> Result<SceneItemId, SceneError> {
         self.run(EditLabel::DuplicateItem, None, |collection, ids| {
-            let host = scene_of(collection, scene)?;
-            let original = item_of(host, item)?;
-            let location = host.locate(item).ok_or(SceneError::UnknownItem(item))?;
-            let copy = items::with_fresh_ids(original, ids);
-            let id = copy.id;
-            let mut placed = host.items.clone();
-            items::insert(
-                &mut placed,
-                ItemLocation {
-                    index: location.index + 1,
-                    ..location
-                },
-                copy,
-            )?;
-            Ok((
-                Edit::ReplaceItems {
-                    scene,
-                    items: placed,
-                },
-                id,
-            ))
+            List::holding(scene_of(collection, scene)?, item)?.duplicated(item, ids)
         })
     }
 
-    /// Move `item` to `to`: another position in its list, into a group or
-    /// out of one. The index counts after the item was taken out. An item
-    /// that enters or leaves a group keeps its place on the canvas, which
-    /// needs the group to be scaled evenly. Repeated moves with one
-    /// gesture merge.
+    /// Move `item` to `to`: another position in the list of its canvas,
+    /// into a group or out of one. The index counts after the item was
+    /// taken out. An item that enters or leaves a group keeps its place on
+    /// the canvas, which needs the group to be scaled evenly. Repeated
+    /// moves with one gesture merge.
     pub fn move_item(
         &self,
         scene: SceneId,
@@ -770,35 +782,8 @@ impl SceneService {
     ) -> Result<(), SceneError> {
         let key = Self::key(CoalesceTarget::Item { scene, item }, gesture);
         self.run(EditLabel::MoveItem, key, |collection, _| {
-            let mut placed = scene_of(collection, scene)?.items.clone();
-            let (mut moving, from) = items::take(&mut placed, item)?;
-            if from.group != to.group {
-                if let Some(group) = from.group {
-                    let frame = group_transform(&placed, group)?;
-                    moving.transform = moving
-                        .transform
-                        .leave_group(&frame)
-                        .ok_or(SceneError::GroupNotUniform)?;
-                }
-                if let Some(group) = to.group {
-                    if moving.is_group() {
-                        return Err(SceneError::GroupInGroup);
-                    }
-                    let frame = group_transform(&placed, group)?;
-                    moving.transform = moving
-                        .transform
-                        .enter_group(&frame)
-                        .ok_or(SceneError::GroupNotUniform)?;
-                }
-            }
-            items::insert(&mut placed, to, moving)?;
-            Ok((
-                Edit::ReplaceItems {
-                    scene,
-                    items: placed,
-                },
-                (),
-            ))
+            let (edit, _) = List::holding(scene_of(collection, scene)?, item)?.moved(item, to)?;
+            Ok((edit, ()))
         })
     }
 
@@ -809,12 +794,7 @@ impl SceneService {
         item: SceneItemId,
         visible: bool,
     ) -> Result<(), SceneError> {
-        let label = if visible {
-            EditLabel::ShowItem
-        } else {
-            EditLabel::HideItem
-        };
-        self.run(label, None, |_, _| {
+        self.run(EditLabel::of_visibility(visible), None, |_, _| {
             Ok((
                 Edit::SetItemVisible {
                     scene,
@@ -833,12 +813,7 @@ impl SceneService {
         item: SceneItemId,
         locked: bool,
     ) -> Result<(), SceneError> {
-        let label = if locked {
-            EditLabel::LockItem
-        } else {
-            EditLabel::UnlockItem
-        };
-        self.run(label, None, |_, _| {
+        self.run(EditLabel::of_lock(locked), None, |_, _| {
             Ok((
                 Edit::SetItemLocked {
                     scene,
@@ -875,10 +850,10 @@ impl SceneService {
         })
     }
 
-    /// Put `items`, which must be at the root of `scene` and not groups,
+    /// Put `items`, which must be of one canvas, at its root and not groups,
     /// into a new group placed where the front-most of them was. They
     /// keep their order and their place on the canvas. The group is named
-    /// `Group`, or the first free `Group 2`, `Group 3`… in the scene.
+    /// `Group`, or the first free `Group 2`, `Group 3`… on that canvas.
     pub fn group_items(
         &self,
         scene: SceneId,
@@ -886,39 +861,8 @@ impl SceneService {
     ) -> Result<SceneItemId, SceneError> {
         self.run(EditLabel::Group, None, |collection, ids| {
             let host = scene_of(collection, scene)?;
-            let selected: HashSet<SceneItemId> = items.iter().copied().collect();
-            if selected.is_empty() {
-                return Err(SceneError::NothingSelected);
-            }
-            for id in &selected {
-                let location = host.locate(*id).ok_or(SceneError::UnknownItem(*id))?;
-                if location.group.is_some() || item_of(host, *id)?.is_group() {
-                    return Err(SceneError::GroupInGroup);
-                }
-            }
-            let front = host
-                .items
-                .iter()
-                .rposition(|item| selected.contains(&item.id))
-                .unwrap_or_default();
-            let mut placed = host.items.clone();
-            let members = items::remove(&mut placed, &selected);
-            let index = front + 1 - members.len();
-            let name = items::unique_name("Group", |candidate| {
-                host.walk()
-                    .any(|item| item.name.as_deref() == Some(candidate))
-            });
-            let id = ids.item();
-            let mut group = SceneItem::new(id, ItemContent::Group(members));
-            group.name = Some(name);
-            placed.insert(index, group);
-            Ok((
-                Edit::ReplaceItems {
-                    scene,
-                    items: placed,
-                },
-                id,
-            ))
+            let first = *items.first().ok_or(SceneError::NothingSelected)?;
+            List::holding(host, first)?.grouped(items, ids)
         })
     }
 
@@ -927,36 +871,7 @@ impl SceneService {
     /// evenly) and a hidden group leaves them hidden.
     pub fn ungroup(&self, scene: SceneId, group: SceneItemId) -> Result<(), SceneError> {
         self.run(EditLabel::Ungroup, None, |collection, _| {
-            let host = scene_of(collection, scene)?;
-            let target = item_of(host, group)?;
-            let ItemContent::Group(members) = &target.content else {
-                return Err(SceneError::NotAGroup);
-            };
-            let mut freed = Vec::with_capacity(members.len());
-            for member in members {
-                let transform = member
-                    .transform
-                    .leave_group(&target.transform)
-                    .ok_or(SceneError::GroupNotUniform)?;
-                freed.push(SceneItem {
-                    transform,
-                    visible: member.visible && target.visible,
-                    ..member.clone()
-                });
-            }
-            let mut placed = host.items.clone();
-            let index = placed
-                .iter()
-                .position(|item| item.id == group)
-                .ok_or(SceneError::UnknownItem(group))?;
-            placed.splice(index..=index, freed);
-            Ok((
-                Edit::ReplaceItems {
-                    scene,
-                    items: placed,
-                },
-                (),
-            ))
+            List::holding(scene_of(collection, scene)?, group)?.ungrouped(group)
         })
     }
 
@@ -1150,18 +1065,5 @@ impl SceneService {
         } else {
             SaveState::Pending
         }
-    }
-}
-
-/// The transform of the group `group` at the root of `items`.
-fn group_transform(items: &[SceneItem], group: SceneItemId) -> Result<Transform, SceneError> {
-    let item = items
-        .iter()
-        .find(|item| item.id == group)
-        .ok_or(SceneError::UnknownItem(group))?;
-    if item.is_group() {
-        Ok(item.transform)
-    } else {
-        Err(SceneError::NotAGroup)
     }
 }

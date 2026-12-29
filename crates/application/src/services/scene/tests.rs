@@ -18,6 +18,7 @@ use crate::errors::ApplicationError;
 use crate::in_memory::InMemorySceneRepository;
 use crate::ports::scenes::{SceneCollectionRepository, SceneDocument};
 
+mod canvases;
 mod copying;
 mod effects;
 mod files;

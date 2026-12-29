@@ -1,8 +1,9 @@
 //! Seeded random edit sequences (ADR-0026, verification).
 //!
-//! Each of 300 fixed seeds drives up to 48 random intents, valid or not,
+//! Each of 500 fixed seeds drives up to 48 random intents, valid or not,
 //! with undos and redos mixed in, over a seeded collection with nested
-//! scenes, a group, a shared source, a hidden and a locked item. After
+//! scenes, a group, a shared source, a hidden and a locked item. Some of
+//! them edit what one canvas shows (ADR-0419). After
 //! every step the test checks that:
 //!
 //! - a refused intent changed nothing (collection, history, revision);
@@ -24,18 +25,20 @@ use std::sync::Arc;
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::scene::{
-    Alignment, BlendMode, Bounds, BoundsFit, ChromaKey, ColorCorrection, Crop, ImageMask,
+    walk, Alignment, BlendMode, Bounds, BoundsFit, ChromaKey, ColorCorrection, Crop, ImageMask,
     ItemLocation, MaskChannel, SceneCollection, SceneItem, SourceFilter, Transform, Vec2,
 };
 use openrecord_domain::source::{CaptureTarget, SourceKind, SourceKindTag, TextAlign, TextOutline};
+
+use openrecord_domain::studio::{CanvasTarget, StudioCanvas};
 
 use super::super::{GestureId, SceneService};
 use crate::in_memory::InMemorySceneRepository;
 use crate::ports::scenes::SceneDocument;
 
-const SEEDS: u64 = 300;
+const SEEDS: u64 = 500;
 const MAX_STEPS: usize = 48;
-const ACTIONS: usize = 30;
+const ACTIONS: usize = 40;
 
 /// xorshift64* (Vigna, "An experimental exploration of Marsaglia's
 /// xorshift generators, scrambled", 2016).
@@ -192,6 +195,83 @@ fn some_items(rng: &mut Rng, collection: &SceneCollection, scene: SceneId) -> Ve
         .collect()
 }
 
+fn canvas(rng: &mut Rng) -> StudioCanvas {
+    // The Mobile canvas has the most to go wrong.
+    if rng.chance(65) {
+        StudioCanvas::Mobile
+    } else {
+        StudioCanvas::Pc
+    }
+}
+
+fn target(rng: &mut Rng) -> CanvasTarget {
+    if rng.chance(35) {
+        CanvasTarget::Both
+    } else {
+        canvas(rng).into()
+    }
+}
+
+/// A scene, a canvas and a random item it shows; one time in ten, an item
+/// of either canvas.
+fn shown_item(rng: &mut Rng, collection: &SceneCollection) -> (SceneId, StudioCanvas, SceneItemId) {
+    let canvas = canvas(rng);
+    let (scene, any) = any_item(rng, collection);
+    let shown: Vec<SceneItemId> = collection.scene(scene).map_or_else(Vec::new, |found| {
+        walk(found.items_on(canvas)).map(|item| item.id).collect()
+    });
+    let item = if rng.chance(90) {
+        rng.pick(&shown).unwrap_or(any)
+    } else {
+        any
+    };
+    (scene, canvas, item)
+}
+
+/// Some items `canvas` shows in `scene`, at its root when `root`.
+fn some_shown(
+    rng: &mut Rng,
+    collection: &SceneCollection,
+    scene: SceneId,
+    canvas: StudioCanvas,
+    root: bool,
+) -> Vec<SceneItemId> {
+    let Some(found) = collection.scene(scene) else {
+        return Vec::new();
+    };
+    let shown = found.items_on(canvas);
+    let all: Vec<SceneItemId> = if root {
+        shown.iter().map(|item| item.id).collect()
+    } else {
+        walk(shown).map(|item| item.id).collect()
+    };
+    all.into_iter().filter(|_| rng.chance(35)).collect()
+}
+
+/// Where an item could go in a list of `canvas` in `scene`, sometimes past
+/// its end.
+fn somewhere(
+    rng: &mut Rng,
+    collection: &SceneCollection,
+    scene: SceneId,
+    canvas: StudioCanvas,
+) -> ItemLocation {
+    let shown = collection
+        .scene(scene)
+        .map_or(&[][..], |found| found.items_on(canvas));
+    let groups: Vec<&SceneItem> = shown.iter().filter(|item| item.is_group()).collect();
+    let group = if rng.chance(50) {
+        rng.pick(&groups)
+    } else {
+        None
+    };
+    let len = group.map_or(shown.len(), |group| group.members().len());
+    ItemLocation {
+        group: group.map(|group| group.id),
+        index: rng.below(len + 2),
+    }
+}
+
 /// A filter, out of its ranges one time in ten.
 fn filter(rng: &mut Rng) -> SourceFilter {
     let shares = [0.0, 0.25, 0.5, 1.0, 1.5, f32::NAN];
@@ -343,8 +423,11 @@ struct Stats {
     undone: usize,
     redone: usize,
     unwound: usize,
-    actions: [usize; ACTIONS],
-    succeeded: [usize; ACTIONS],
+    /// Entries that gave a Mobile canvas its list.
+    split: usize,
+    /// One count for each action.
+    actions: Vec<usize>,
+    succeeded: Vec<usize>,
 }
 
 /// Run one edit of a burst; count it when it merged into the last entry.
@@ -575,6 +658,98 @@ fn act(
             }
             any
         }
+        30 => {
+            let kind = kind(rng, None);
+            service
+                .add_source_to(any_scene(rng, c), target(rng), kind, None)
+                .is_ok()
+        }
+        31 => service
+            .add_nested_scene_to(any_scene(rng, c), target(rng), any_scene(rng, c))
+            .is_ok(),
+        32 => {
+            let (scene, to) = (any_scene(rng, c), canvas(rng));
+            let items = some_shown(rng, c, scene, to.other(), false);
+            service.put_items_on(scene, &items, to).is_ok()
+        }
+        33 => {
+            let (scene, canvas) = (any_scene(rng, c), canvas(rng));
+            let items = some_shown(rng, c, scene, canvas, false);
+            service.remove_items_on(scene, canvas, &items).is_ok()
+        }
+        34 => {
+            // A drag of one or two items on one canvas, with a gesture of
+            // its own: each step names what the one before returned.
+            let (scene, canvas, item) = shown_item(rng, c);
+            let mut items = vec![item];
+            items.extend(
+                some_shown(rng, c, scene, canvas, false)
+                    .into_iter()
+                    .find(|other| *other != item && rng.chance(50)),
+            );
+            let groups: Vec<bool> = items
+                .iter()
+                .map(|item| c.item(scene, *item).is_some_and(SceneItem::is_group))
+                .collect();
+            let gesture = service.begin_gesture();
+            let mut any = false;
+            for _ in 0..2 + rng.below(4) {
+                let changes: Vec<(SceneItemId, Transform)> = items
+                    .iter()
+                    .zip(&groups)
+                    .map(|(item, group)| (*item, transform(rng, *group)))
+                    .collect();
+                any |= counting_merges(service, stats, || {
+                    items =
+                        service.set_item_transforms_on(scene, canvas, &changes, Some(gesture))?;
+                    Ok(())
+                });
+            }
+            any
+        }
+        35 => {
+            let (scene, canvas, item) = shown_item(rng, c);
+            let value = rng.chance(50);
+            if rng.chance(50) {
+                service
+                    .set_item_visible_on(scene, canvas, item, value)
+                    .is_ok()
+            } else {
+                service
+                    .set_item_locked_on(scene, canvas, item, value)
+                    .is_ok()
+            }
+        }
+        36 => {
+            let (scene, canvas, item) = shown_item(rng, c);
+            let to = somewhere(rng, c, scene, canvas);
+            let key = keyed(rng);
+            service.move_item_on(scene, canvas, item, to, key).is_ok()
+        }
+        37 => {
+            let (scene, canvas, item) = shown_item(rng, c);
+            service.duplicate_item_on(scene, canvas, item).is_ok()
+        }
+        38 => {
+            let (scene, canvas, item) = shown_item(rng, c);
+            if rng.chance(60) {
+                let items = some_shown(rng, c, scene, canvas, true);
+                service.group_items_on(scene, canvas, &items).is_ok()
+            } else {
+                let group = c.scene(scene).and_then(|found| {
+                    let mut shown = found.items_on(canvas).iter();
+                    shown.find(|item| item.is_group())
+                });
+                let group = group.map_or(item, |group| group.id);
+                service.ungroup_on(scene, canvas, group).is_ok()
+            }
+        }
+        39 => {
+            let (from, canvas) = (any_scene(rng, c), canvas(rng));
+            let items = some_shown(rng, c, from, canvas, false);
+            let (to, on) = (any_scene(rng, c), self::canvas(rng));
+            service.paste_items_on(from, &items, to, on).is_ok()
+        }
         _ => {
             // Alt+Up or Alt+Down held: several moves of one scene.
             let scene = any_scene(rng, c);
@@ -644,6 +819,12 @@ fn run(seed: u64, stats: &mut Stats) {
                 let new_depth = service.undo_depth();
                 if new_depth == depth + 1 {
                     stats.recorded += 1;
+                    stats.split += usize::from(after.scenes().iter().any(|scene| {
+                        scene.has_own_mobile_items()
+                            && before
+                                .scene(scene.id)
+                                .is_some_and(|old| !old.has_own_mobile_items())
+                    }));
                     undo_states.push(Arc::clone(&after));
                     redo_states.clear();
                 } else {
@@ -757,7 +938,11 @@ fn run(seed: u64, stats: &mut Stats) {
 
 #[test]
 fn any_sequence_of_edits_undoes_and_redoes_exactly() {
-    let mut stats = Stats::default();
+    let mut stats = Stats {
+        actions: vec![0; ACTIONS],
+        succeeded: vec![0; ACTIONS],
+        ..Stats::default()
+    };
     for seed in 1..=SEEDS {
         run(seed, &mut stats);
     }
@@ -770,6 +955,7 @@ fn any_sequence_of_edits_undoes_and_redoes_exactly() {
     assert!(stats.refused > 500, "{stats:?}");
     assert!(stats.undone > 100 && stats.redone > 100, "{stats:?}");
     assert!(stats.unwound > 1000, "{stats:?}");
+    assert!(stats.split > 100, "{stats:?}");
     assert!(stats.actions.iter().all(|&count| count > 50), "{stats:?}");
     // Every intent but `set_active` (19 without an import) succeeds often.
     for (action, &count) in stats.succeeded.iter().enumerate() {
