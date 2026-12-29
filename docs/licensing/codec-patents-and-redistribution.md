@@ -349,20 +349,25 @@ opinion that no patent applies: that stays with a lawyer, to be asked before
 Open Record is sold or handed out on a large scale. The MIT licence grants no
 patent rights, and whoever distributes the program carries that risk.
 
-1. **H.264 and HEVC:** kept. Open Record drives the encoder of the graphics
-   card, the system or its driver, and ships none.
-2. **AAC:** no encoder is shipped. Windows and macOS use the system's; on Linux
-   the FFmpeg the user installed is run as a program of its own, or Opus is
-   recorded ([ADR-0424](../adr/0424-aac-on-linux-from-the-installed-ffmpeg.md)).
-3. **openh264:** not used, and blocked in `deny.toml`. Cisco's patent licence
-   covers only the binary it hands out itself.
-4. **AOMedia:** its patent licence is reproduced in every package's notices.
-5. **Users are told:** [the formats page](../formats.md) says that H.264, HEVC
-   and AAC content may carry obligations of its own.
-6. **Windows N editions:** they work without the Media Feature Pack, with sound
-   in Opus and without RTMP or SRT streams.
-7. **GPL components:** none enters Open Record, and no code of OBS Studio is
-   copied.
+1. **H.264 and HEVC:** kept, with a note for users. Open Record drives the
+   encoder of the graphics card, the system or its driver, and ships none.
+   [The formats page](../formats.md) says that H.264, HEVC and AAC content may
+   carry obligations of its own.
+2. **AAC:** Open Record's own encoder is removed on Linux. An encoder the
+   computer already has, such as FFmpeg's, may be used. Windows and macOS use
+   the system's.
+3. **Libraries:** openh264 is not used, x264, x265, FFmpeg and fdk-aac are
+   blocked by name in `deny.toml`, `option-ext` (MPL-2.0, unmodified) and CC0
+   crates are accepted, and no code of OBS Studio is copied.
+
+**Done to carry these out, and open to the owner's objection:**
+
+- On Linux, FFmpeg is run as a program of its own, never linked. Without it,
+  recordings take Opus, and RTMP and SRT streams are refused with the reason
+  ([ADR-0424](../adr/0424-aac-on-linux-from-the-installed-ffmpeg.md)).
+- Windows N editions without the Media Feature Pack get the same: sound in
+  Opus, no RTMP or SRT stream.
+- AOMedia's patent licence is reproduced in every package's notices.
 
 **Left to a lawyer:** the AAC decoder used on Linux (`oxideav-aac`, MIT) is
 shipped. It reads back the stream's own sound for Instant Delay and the sound of

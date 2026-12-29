@@ -890,8 +890,9 @@ Decided by the owner on 2026-12-29:
 4. **The project's licence stays MIT.** No code of OBS Studio, or of any GPL
    program, is copied.
 
-Settled since these questions were written: each package holds the full
-`THIRD-PARTY-NOTICES.html`, so `NOTICE` points to it.
+Done since these questions were written, and not yet answered by the owner:
+each package holds the full `THIRD-PARTY-NOTICES.html`, and `NOTICE` points to
+it.
 
 The patent questions (H.264, HEVC, AAC, openh264) are in the
 [codec analysis](codec-patents-and-redistribution.md#owner-decisions).

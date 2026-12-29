@@ -138,9 +138,14 @@ fn a_whip_destination_gets_an_offer_with_its_token() {
 
 #[test]
 fn codecs_a_protocol_cannot_carry_are_refused_before_any_call() {
-    for (protocol, audio) in [
-        (Protocol::Srt, AudioCodec::Opus),
-        (Protocol::Whip, AudioCodec::Aac),
+    for (protocol, audio, reason) in [
+        // The app streams in AAC: Opus means that nothing encodes it here.
+        (Protocol::Srt, AudioCodec::Opus, StreamFailure::NoAacEncoder),
+        (
+            Protocol::Whip,
+            AudioCodec::Aac,
+            StreamFailure::UnsupportedCodec,
+        ),
     ] {
         let url = match protocol {
             Protocol::Srt => "srt://127.0.0.1:9",
@@ -148,12 +153,7 @@ fn codecs_a_protocol_cannot_carry_are_refused_before_any_call() {
         };
         let service = stream_service();
         let session = live_on(&service, protocol, url.to_owned(), audio);
-        assert_eq!(
-            session.statuses()[0].status,
-            LinkStatus::Failed {
-                reason: StreamFailure::UnsupportedCodec
-            }
-        );
+        assert_eq!(session.statuses()[0].status, LinkStatus::Failed { reason });
     }
 }
 

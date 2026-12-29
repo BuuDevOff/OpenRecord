@@ -110,6 +110,8 @@ pub use conditions::follow_conditions_awake;
 pub use conditions::{
     follow_conditions, sound_watch, ArmedLive, ArmedRecorder, ConditionWatch, CONDITIONS_POLL,
 };
+#[cfg(test)]
+pub(crate) use finish::tests::record as record_for_tests;
 pub use links::SceneLinks;
 
 /// How often a stop at exit asks again while a start or stop is in flight.

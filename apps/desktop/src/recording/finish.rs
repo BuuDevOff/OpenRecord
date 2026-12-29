@@ -270,4 +270,4 @@ impl LaunchedRecording for Finishing {
 
 #[cfg(test)]
 #[path = "finish_tests.rs"]
-mod tests;
+pub(super) mod tests;

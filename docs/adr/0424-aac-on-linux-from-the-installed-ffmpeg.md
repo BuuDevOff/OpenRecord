@@ -1,6 +1,6 @@
 # ADR-0424: AAC on Linux from the installed FFmpeg
 
-- **Status:** Accepted (owner, 2026-12-29)
+- **Status:** Proposed
 - **Date:** 2026-12-29
 - **Authors:** BuuDevOff
 - **Related:** ADR-0022 (AAC), ADR-0310 (Opus), ADR-0386 (AAC on macOS),

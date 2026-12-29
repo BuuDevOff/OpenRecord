@@ -177,26 +177,20 @@ fn classic_recordings_with_their_tracks_are_finished_in_place_and_read_back() {
         assert_eq!(top_level(&data), ["ftyp", "mdat", "moov"], "{container}");
         assert_eq!(&data[8..12], &brand, "{container}");
         assert_eq!(file.bytes, data.len() as u64, "{container}");
-        let journal = read_journal(&std::fs::read(journal_path_for(&path)).unwrap()).unwrap();
-        assert_eq!(
-            journal.header.container,
-            journal_container(container.journaled())
-        );
-        assert!(journal.finalized.is_some(), "{container}");
+        // One that ended well leaves no journal (ADR-0423).
+        assert!(!journal_path_for(&path).exists(), "{container}");
 
-        // The recovery finds nothing to do.
+        // The recovery has nothing to say of a classic file without a
+        // journal: the library lists it.
         let recovery = FileRecovery::new(RecoveryConfig {
             recent_window: Duration::ZERO,
             ..RecoveryConfig::default()
         });
         let scan = recovery.scan(&scratch.0.join("Open Record"), &[]).unwrap();
-        let session = scan
-            .sessions
-            .iter()
-            .find(|session| session.media == path)
-            .expect("the recording is scanned");
-        assert_eq!(session.status, SessionStatus::Clean, "{container}");
-        assert!(session.problems.is_empty(), "{:?}", session.problems);
+        for session in scan.sessions.iter().filter(|scan| scan.media == path) {
+            assert_eq!(session.status, SessionStatus::NotARecording, "{container}");
+            assert!(session.problems.is_empty(), "{:?}", session.problems);
+        }
 
         if !tools_present() {
             println!("SKIPPED the ffprobe checks: ffprobe or ffmpeg is not on PATH");

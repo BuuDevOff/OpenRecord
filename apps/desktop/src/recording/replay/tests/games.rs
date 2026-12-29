@@ -20,10 +20,10 @@ fn saver_of(
     );
     let preferences = Arc::new(InMemoryPreferencesStore::default());
     let saver = ReplaySaver::new(
-        outputs_with(Some(filled(VideoCodec::H264))),
+        outputs_with(Some(real_clip())),
         folder(dir, RecordingContainer::Matroska),
         space(PLENTY),
-        Arc::new(LineMuxer::default()),
+        Arc::new(openrecord_muxing::Muxer::default()),
     )
     .with_clip_choices(Arc::clone(&preferences) as _)
     .with_games(Some(Arc::new(games)));

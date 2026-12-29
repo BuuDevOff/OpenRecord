@@ -885,7 +885,7 @@ mod tests {
         );
         assert_eq!(
             plan(&layout(VideoCodec::H264, AVCC, Some(AudioCodec::Opus))).unwrap_err(),
-            PublishError::fatal(StreamFailure::UnsupportedCodec)
+            PublishError::fatal(StreamFailure::NoAacEncoder)
         );
         assert_eq!(
             plan(&layout(VideoCodec::H264, &[1, 2], None)).unwrap_err(),
@@ -930,7 +930,7 @@ mod tests {
         stream.audio[1].codec = AudioCodec::Opus;
         assert_eq!(
             MediaPlan::new(&stream, &two).unwrap_err(),
-            PublishError::fatal(StreamFailure::UnsupportedCodec)
+            PublishError::fatal(StreamFailure::NoAacEncoder)
         );
         assert!(plan(&stream).is_ok(), "a track not carried is not checked");
         stream.audio[1].codec = AudioCodec::Aac;

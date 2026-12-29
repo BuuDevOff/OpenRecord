@@ -119,7 +119,7 @@ impl Codec {
             }
             Self::Video(VideoCodec::Vp8 | VideoCodec::Vp9) => Some("Media Foundation (Windows)"),
             Self::Audio(AudioCodec::Aac) => {
-                Some("Media Foundation (Windows), AudioToolbox (macOS), Open Record (Linux, mono and stereo)")
+                Some("Media Foundation (Windows), AudioToolbox (macOS), the FFmpeg installed on the computer (Linux, mono and stereo)")
             }
             Self::Audio(AudioCodec::Flac | AudioCodec::Pcm) => {
                 Some("Open Record (software, every platform)")

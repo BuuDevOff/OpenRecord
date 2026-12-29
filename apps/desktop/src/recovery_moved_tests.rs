@@ -2,26 +2,26 @@
 //! recordings in the file manager, over real files in a temporary folder:
 //! their journals stay behind, and nothing is said of them.
 
-use std::io::Write;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use openrecord_application::in_memory::InMemoryPreferencesStore;
-use openrecord_application::ports::muxing::MuxSummary;
 use openrecord_application::ports::recording_library::RecordingLibrary;
-use openrecord_application::ports::recovery::RecoveryJournal;
 use openrecord_application::ports::startup_recovery::RecoveryStatus;
-use openrecord_recovery::{
-    create_journal_file, create_recording_file, journal_path_for, FileRecordingLibrary,
-    JournalHeader,
-};
+use openrecord_recovery::{journal_path_for, FileRecordingLibrary};
 
 use super::*;
+use crate::recording::record_for_tests as record;
 
 struct Folder(PathBuf);
 
 impl Folder {
     fn new() -> Self {
-        let path =
-            std::env::temp_dir().join(format!("openrecord-recovery-moved-{}", std::process::id()));
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "openrecord-recovery-moved-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).unwrap();
         Self(path)
@@ -30,24 +30,7 @@ impl Folder {
     /// Record `name` with its journal, stopped cleanly when `finished`.
     fn record(&self, name: &str, finished: bool) -> PathBuf {
         let path = self.0.join(name);
-        let bytes = b"a recording";
-        let mut file = create_recording_file(&path).unwrap();
-        let header = JournalHeader {
-            session: 1,
-            media: path.file_name().unwrap().to_string_lossy().into_owned(),
-            container: "fmp4".to_owned(),
-        };
-        let mut journal = create_journal_file(&path, &header).unwrap();
-        file.write_all(bytes).unwrap();
-        if finished {
-            let summary = MuxSummary {
-                bytes_written: bytes.len() as u64,
-                fragments: 1,
-                samples: 30,
-                duration: Duration::from_secs(1),
-            };
-            journal.finalize(&summary, true).unwrap();
-        }
+        record(&path, RecordingContainer::FragmentedMp4, finished);
         path
     }
 
@@ -112,7 +95,12 @@ fn files_of_the_old_and_the_new_folders_are_listed_and_recovered_alike() {
         ("old cut.mp4", false),
         ("Record/new cut.mp4", false),
     ] {
-        names.push(folder.record(name, finished));
+        let path = folder.record(name, finished);
+        // A recording that ended well leaves no journal now (ADR-0423).
+        if finished && name.contains("new") {
+            std::fs::remove_file(journal_path_for(&path)).unwrap();
+        }
+        names.push(path);
     }
     let mut told = folder.next_launch();
     told.sort();

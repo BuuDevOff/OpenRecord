@@ -1,6 +1,6 @@
 # ADR-0422: Everything of plugins in one folder
 
-- **Status:** Accepted (owner, 2026-12-29)
+- **Status:** Proposed
 - **Date:** 2026-12-29
 - **Authors:** BuuDevOff
 - **Related:** ADR-0320 (the marketplace), `docs/dev/plugins.md`,

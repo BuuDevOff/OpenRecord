@@ -87,7 +87,7 @@ fn track() -> TrackConfig {
 /// Write a recording at `path` as the app's launchers do: `container`'s
 /// bytes under a journal naming what it is finished in, finalized when
 /// `complete`.
-fn record(path: &Path, container: RecordingContainer, complete: bool) {
+pub(crate) fn record(path: &Path, container: RecordingContainer, complete: bool) {
     let header = JournalHeader {
         session: 1,
         media: path.file_name().unwrap().to_string_lossy().into_owned(),

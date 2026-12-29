@@ -1,6 +1,6 @@
 # ADR-0423: The journal of a whole recording is removed
 
-- **Status:** Accepted (owner, 2026-12-29)
+- **Status:** Proposed
 - **Date:** 2026-12-29
 - **Authors:** BuuDevOff
 - **Related:** ADR-0070 (containers), ADR-0176 (file splitting),

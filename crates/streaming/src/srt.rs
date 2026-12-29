@@ -190,7 +190,7 @@ mod tests {
             (
                 target(Protocol::Srt, server),
                 layout(VideoCodec::H264, AudioCodec::Opus),
-                StreamFailure::UnsupportedCodec,
+                StreamFailure::NoAacEncoder,
             ),
             (
                 target(Protocol::Srt, "srt://127.0.0.1:9?mode=listener"),

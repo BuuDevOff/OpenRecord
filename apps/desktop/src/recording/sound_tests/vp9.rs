@@ -111,8 +111,9 @@ impl App {
     }
 
     /// Record until `wanted` was recorded, however busy the machine is.
-    fn record(&self, wanted: Duration) -> RecordedFile {
-        self.recorder.start().expect("the recording starts");
+    /// The journal is read just before the stop, which removes it (ADR-0423).
+    fn record(&self, wanted: Duration) -> (RecordedFile, Vec<u8>) {
+        let path = self.recorder.start().expect("the recording starts");
         let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             match self.recorder.status() {
@@ -135,9 +136,11 @@ impl App {
         }
         // Go Live's encoder never started for it.
         assert!(!self.program.outputs.is_recording());
+        let journal = std::fs::read(journal_path_for(&path)).expect("a journal while it runs");
         let file = self.recorder.stop().expect("the recording stops");
         assert!(file.complete && file.frames > 0, "{file:?}");
-        file
+        assert!(!journal_path_for(&file.path).exists());
+        (file, journal)
     }
 
     /// The application's exit, its audio engine closed.
@@ -212,19 +215,18 @@ fn vp9_is_recorded_with_opus_in_webm_and_matroska_through_the_apps_launcher() {
         // A stream is offered what it was: never VP9.
         let streamed = app.program.system.stream_codecs();
         assert!(!streamed.contains(&VideoCodec::Vp9), "{streamed:?}");
-        let file = app.record(Duration::from_millis(1_500));
+        let (file, journal) = app.record(Duration::from_millis(1_500));
         let scratch = app.exit();
 
         assert_eq!(
             file.path.extension().and_then(|e| e.to_str()),
             Some(container.extension())
         );
-        let journal = read_journal(&std::fs::read(journal_path_for(&file.path)).unwrap()).unwrap();
+        let journal = read_journal(&journal).unwrap();
         assert_eq!(
             journal.header.container,
             journal_container(container.journaled())
         );
-        assert!(journal.finalized.is_some(), "the journal is complete");
         let read = mkv::read(&std::fs::read(&file.path).unwrap()).expect("readable");
         assert_eq!(read.doc_type, doc_type);
         let codecs: Vec<&str> = read
@@ -274,20 +276,17 @@ fn a_vp9_recording_cut_by_a_crash_is_repaired_and_its_copy_decodes() {
         return;
     }
     let app = App::choosing_vp9("cut", RecordingContainer::WebM);
-    let file = app.record(Duration::from_millis(4_500));
+    let (file, journal) = app.record(Duration::from_millis(4_500));
     let scratch = app.exit();
 
-    // The crash: the file cut in its last cluster, the journal without
-    // its final record.
+    // The crash: the file cut in its last cluster, the journal as it was
+    // while the recording ran.
     let data = std::fs::read(&file.path).unwrap();
     let read = mkv::read(&data).unwrap();
     assert!(read.clusters.len() >= 2, "{} clusters", read.clusters.len());
     let last = read.segment_start + read.clusters.last().unwrap().position + 64;
     std::fs::write(&file.path, &data[..usize::try_from(last).unwrap()]).unwrap();
-    let journal_path = journal_path_for(&file.path);
-    let journal = std::fs::read(&journal_path).unwrap();
-    let records: Vec<&[u8]> = journal.split_inclusive(|byte| *byte == b'\n').collect();
-    std::fs::write(&journal_path, records[..records.len() - 1].concat()).unwrap();
+    std::fs::write(journal_path_for(&file.path), &journal).unwrap();
 
     let recovery = FileRecovery::new(RecoveryConfig {
         recent_window: Duration::ZERO,

@@ -1,6 +1,6 @@
 # ADR-0421: One folder for each kind of file
 
-- **Status:** Accepted (owner, 2026-12-29)
+- **Status:** Proposed
 - **Date:** 2026-12-29
 - **Authors:** BuuDevOff
 - **Related:** ADR-0027 (the recordings folder), ADR-0084 (the emergency

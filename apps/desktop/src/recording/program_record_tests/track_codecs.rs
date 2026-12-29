@@ -5,6 +5,7 @@
 
 use openrecord_application::in_memory::InMemoryAudioRoutingRepository;
 use openrecord_application::ports::audio::NoRealtimeThreads;
+use openrecord_application::ports::encoding::BackendId;
 use openrecord_application::ports::recorder::RecordingChoice;
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_audio::testing::fake_backend::FakeDeviceBackend;
@@ -55,7 +56,7 @@ fn audio(document: RoutingDocument, clock: &Arc<dyn MediaClock>) -> Arc<AppAudio
         Some(Arc::new(routing)),
         AudioEncoders {
             port: Arc::new(AudioCodecRegistry::new()),
-            aac: None,
+            aac: Some(BackendId::new("test.aac")),
         },
     ))
 }

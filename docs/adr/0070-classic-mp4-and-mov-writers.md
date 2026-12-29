@@ -292,7 +292,7 @@ table in this ADR and in `docs/formats.md`):
 | HEVC | NVENC (Windows, Linux, NVIDIA), Media Foundation (Windows), VA-API (Linux), VideoToolbox (macOS) | yes | yes | yes | yes | no (format) |
 | VP8 | Media Foundation (Windows) | not written | not written | not written | yes | yes |
 | VP9 | Media Foundation (Windows) | not written | not written | not written | yes | yes |
-| AAC | Media Foundation (Windows), AudioToolbox (macOS), Open Record (Linux, mono and stereo) | yes | yes | yes | yes | no (format) |
+| AAC | Media Foundation (Windows), AudioToolbox (macOS), the FFmpeg installed on the computer (Linux, mono and stereo) | yes | yes | yes | yes | no (format) |
 | Opus | libopus (software, every platform) | yes | yes | not written | yes | yes |
 | FLAC | Open Record (software, every platform) | not written | not written | not written | yes | no (format) |
 | PCM | Open Record (software, every platform) | not written | not written | not written | yes | no (format) |
