@@ -10,8 +10,10 @@
   a tall canvas).
 - **Code:** `crates/domain/src/scene`,
   `crates/application/src/services/scene/canvases.rs`,
-  `crates/storage/src/scenes/schema/mobile_items.rs`. The interface does not
-  use it yet, and the sound is not built.
+  `crates/storage/src/scenes/schema/mobile_items.rs`,
+  `crates/application/src/services/{source_status,audio_routing/scene_files}.rs`,
+  `apps/desktop/src/scene_audio.rs`. The interface does not arrange with it
+  yet.
 - **Supersedes / superseded by:** once built, amends ADR-0026 (a scene has one
   list of items), ADR-0029 (only the PC canvas is arranged), ADR-0304 (only
   the PC Program is heard) and ADR-0305 (a chat widget's own place wins over
@@ -65,9 +67,14 @@ source itself, its settings, its name and its capture, is shared.
   the item of the other list that shows the same source and had the same name.
   Its blend mode, filters and scale filter are separate once the lists are.
 - **The sound** of a video or an audio file is heard when the PC Program shows
-  it, as today, or when the Mobile Program shows it from a list of its own.
-  There is one mix: what only the Mobile canvas shows is heard in the PC
-  recording and stream too.
+  it, as today, or when the Mobile Program shows it, once its scene, or one
+  visible in it, has a list of its own, and while a Mobile canvas is on in
+  Settings > Video. In studio mode each canvas is read from its own copy of the
+  scenes. There is one mix: what only the Mobile canvas shows is heard in the
+  PC recording and stream too. Of a video both canvases show, the PC view is
+  followed rather than the Mobile one beside it.
+- **The state** of a source is what the PC preview says of it, and what the
+  Mobile canvas's preview says for a source only that canvas shows.
 - **The scene file** goes to version 18. The step from 17 gives each scene
   `mobile_items: null`. An older build refuses the file instead of losing the
   Mobile arrangement; the file of version 17 is kept beside it, as for every
@@ -115,6 +122,16 @@ The two lists, their edits with undo and the scene file are built (`TASK.md`
 model and the drawing, `scene/tests/canvases.rs` and the random sequences of
 `scene/tests/random.rs` in the application for the edits, and
 `schema/mobile_items.rs` with the file `v17.json` of `tests/upgrade.rs` in the
-storage. Not built: the outputs' own tests, the state and the sound of a source
-only the Mobile canvas shows (5.9b), and the interface (5.9c, 5.9d). Nothing was
-looked at on screen.
+storage.
+
+The outputs, the captures, the state and the sound are built (5.9b), tested
+over fakes and the CPU compositor. In the application:
+`program_preview/tests/only.rs` (the views and studio mode),
+`program_canvas/stage_tests.rs` (9:16 of any size, a fade),
+`multi_canvas/pipelines_tests.rs` (clips), `studio/shared_capture/tests.rs` (one
+capture for both canvases), `delay_fillers/tests.rs`, `source_status/tests.rs`
+and `audio_routing/scene_files_tests.rs`. In the app: `recording/system/camera.rs`
+and `canvases/tests.rs`, `scene_audio_tests.rs`, `video_sound_tests.rs`.
+
+Not built: the interface (5.9c, 5.9d). Nothing was looked at on screen, recorded,
+streamed or heard on a device.

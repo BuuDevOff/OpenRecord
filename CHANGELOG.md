@@ -16,6 +16,10 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - Recordings and streams keep pictures that were composed and then replaced by
   the next one when the computer was a little late, which made a video less
   smooth, above all at 60 pictures a second or more (ADR-0418).
+- A scene chosen to fill a delay is shown whole, as you arranged it, on a stream
+  of another size than 1920 × 1080 or 1080 × 1920.
+- A chat widget with a place of its own on the Mobile canvas is drawn at the size
+  of that place in the previews of that canvas, as in recordings and streams.
 
 ## [0.9.0-alpha.4] - 2026-12-28
 
