@@ -21,8 +21,8 @@ use bytes::Bytes;
 use openrecord_domain::stream::delay::StreamDelay;
 use openrecord_media_core::Timestamp;
 
-use super::clip::InOrder;
-use super::{lock, ReplayError, ReplaySettings};
+use super::clip::{InOrder, APART};
+use super::{lock, plays_from, rebased, shifted, ReplayError, ReplaySettings};
 use crate::ports::clips::ClipStorage;
 use crate::ports::encoding::EncodedPacket;
 use crate::ports::muxing::{ContainerWriter, TrackConfig, TrackIndex};
@@ -222,6 +222,7 @@ impl Session {
             head: self.head,
             end: self.newest.map(|newest| newest.saturating_add(frame)),
             length: nanos(settings.duration()),
+            last: None,
             tracks: None,
         }
     }
@@ -269,14 +270,14 @@ pub(super) struct Stored {
 impl Stored {
     /// How long the window is; `None` when nothing is held.
     pub(super) fn span(&self) -> Option<Duration> {
-        self.view.window().map(|(_, span)| span)
+        self.view.begin().map(|start| start.span)
     }
 
     /// The bytes of the store from the window's start.
     pub(super) fn bytes(&self) -> u64 {
         self.view
-            .start()
-            .map_or(0, |key| self.view.head.saturating_sub(key.position))
+            .begin()
+            .map_or(0, |start| self.view.head.saturating_sub(start.key.position))
     }
 
     /// Keep the last `length` alone.
@@ -481,6 +482,7 @@ impl Shared {
             head,
             end: Some(newest.saturating_add(frame)),
             length: nanos(settings.duration()),
+            last: None,
             tracks: Some(Arc::clone(&self.tracks)),
         })
     }
@@ -496,11 +498,52 @@ pub(super) struct Visited<'a> {
     pub payload: Option<Bytes>,
 }
 
+/// How the times of a clip start at zero: its window's do, then those of
+/// its last seconds.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Origin {
+    /// The decoding time of the window's keyframe.
+    window: Timestamp,
+    /// The decoding time of the clip's, from the window's.
+    cut: Option<Timestamp>,
+}
+
+impl Origin {
+    /// Whether audio `packet` plays in the clip.
+    pub(super) fn plays(self, packet: &EncodedPacket) -> bool {
+        self.takes(packet.pts)
+    }
+
+    fn takes(self, pts: Timestamp) -> bool {
+        plays_from(pts, self.window)
+            && self
+                .cut
+                .is_none_or(|cut| plays_from(shifted(pts, self.window), cut))
+    }
+
+    /// `packet` with the clip's times.
+    pub(super) fn rebase(self, packet: EncodedPacket) -> EncodedPacket {
+        let packet = rebased(packet, self.window);
+        match self.cut {
+            Some(cut) => rebased(packet, cut),
+            None => packet,
+        }
+    }
+}
+
+/// Where a clip starts in the store, and how long it is.
+#[derive(Debug, Clone, Copy)]
+struct Start {
+    key: KeyframeEntry,
+    origin: Origin,
+    span: Duration,
+}
+
 /// A window read from the store.
 pub(super) struct Window<T> {
-    /// The keyframe it starts at.
-    pub key: KeyframeEntry,
-    /// From that keyframe to the end of the newest video frame.
+    /// Its times.
+    pub origin: Origin,
+    /// From its keyframe to the end of the newest video frame.
     pub span: Duration,
     /// What the visitor gathered.
     pub gathered: T,
@@ -519,6 +562,9 @@ pub(super) struct View {
     end: Option<i64>,
     /// The replay length in ns.
     length: i64,
+    /// Only the last nanoseconds of the window, as a clip of it cut by
+    /// [`ReplayClip::last`](super::ReplayClip::last) has them.
+    last: Option<i64>,
     /// The store's track of each track of the replay; the same when
     /// `None`.
     tracks: Option<Arc<[TrackIndex]>>,
@@ -555,6 +601,55 @@ impl View {
         (entry.position < self.head).then_some(entry)
     }
 
+    /// The window's last `length` alone.
+    pub(super) fn last(mut self, length: Option<Duration>) -> Self {
+        self.last = length.map(nanos);
+        self
+    }
+
+    /// Where the clip starts. Its last seconds are counted in decoding time
+    /// from the window's keyframe, as the times of a file are: a capture
+    /// time holds how late its packet reached the store as well.
+    fn begin(&self) -> Option<Start> {
+        let window = self.start()?;
+        let end = self.end.unwrap_or(window.capture.ticks);
+        let span = end.saturating_sub(window.capture.ticks).max(0);
+        let whole = Start {
+            key: window,
+            origin: Origin {
+                window: window.dts,
+                cut: None,
+            },
+            span: Duration::from_nanos(span.unsigned_abs()),
+        };
+        let Some(from) = self.last.map(|last| span - last).filter(|from| *from > 0) else {
+            return Some(whole);
+        };
+        let mut keys = Vec::new();
+        self.store.held_keyframes(&mut keys);
+        let cut = keys
+            .into_iter()
+            .rev()
+            .filter(|key| {
+                key.epoch == self.epoch && (window.position..self.head).contains(&key.position)
+            })
+            .map(|key| (key, shifted(key.dts, window.dts)))
+            .find(|(_, at)| at.as_nanos().is_ok_and(|at| at <= from));
+        Some(match cut {
+            Some((key, at)) if key.position > window.position => Start {
+                key,
+                origin: Origin {
+                    cut: Some(at),
+                    ..whole.origin
+                },
+                span: whole.span.saturating_sub(Duration::from_nanos(
+                    at.as_nanos().unwrap_or(0).unsigned_abs(),
+                )),
+            },
+            _ => whole,
+        })
+    }
+
     /// Visit every packet of the window in stored order, with its payload
     /// when `payloads` is set: the video from the window's keyframe on,
     /// and the audio that plays at or after that keyframe, including
@@ -576,17 +671,15 @@ impl View {
         };
         let mut last = None;
         for _ in 0..ATTEMPTS {
-            let Some(key) = self.start() else {
+            let Some(start) = self.begin() else {
                 return Ok(None);
             };
             let mut gathered = T::default();
-            match self.read_from(&mut cursor, key, payloads, &mut gathered, &mut visit) {
+            match self.read_from(&mut cursor, &start, payloads, &mut gathered, &mut visit) {
                 Ok(true) => {
-                    let end = self.end.unwrap_or(key.capture.ticks);
-                    let span = u64::try_from(end.saturating_sub(key.capture.ticks)).unwrap_or(0);
                     return Ok(Some(Window {
-                        key,
-                        span: Duration::from_nanos(span),
+                        origin: start.origin,
+                        span: start.span,
                         gathered,
                     }));
                 }
@@ -609,13 +702,13 @@ impl View {
     fn write(&self, writer: &mut dyn ContainerWriter) -> Result<Duration, ReplayError> {
         let mut cursor = lock(&self.cursor);
         for _ in 0..ATTEMPTS {
-            let Some((key, span)) = self.window() else {
+            let Some(start) = self.begin() else {
                 break;
             };
-            let mut order = InOrder::new(&mut *writer, key.dts);
+            let mut order = InOrder::new(&mut *writer, start.origin);
             let read = self.read_from(
                 &mut cursor,
-                key,
+                &start,
                 true,
                 &mut order,
                 &mut |order: &mut InOrder<'_>, visited: Visited<'_>| match visited.payload {
@@ -626,7 +719,7 @@ impl View {
             match read {
                 Ok(true) => {
                     order.write_until(i64::MAX)?;
-                    return Ok(span);
+                    return Ok(start.span);
                 }
                 Ok(false) => {}
                 Err(ReplayError::Store(StoreError::Overrun { .. })) if !order.wrote => {}
@@ -636,30 +729,26 @@ impl View {
         Err(ReplayError::Empty)
     }
 
-    /// The keyframe the window starts at, and how long it is.
-    fn window(&self) -> Option<(KeyframeEntry, Duration)> {
-        let key = self.start()?;
-        let span = self.end?.saturating_sub(key.capture.ticks);
-        Some((key, Duration::from_nanos(u64::try_from(span).unwrap_or(0))))
-    }
-
-    /// One read of the window from `key`; `false` when `key` was let go
-    /// before the cursor reached it.
+    /// One read of the window from `start`; `false` when its keyframe was
+    /// let go before the cursor reached it.
     fn read_from<T, E: From<StoreError>>(
         &self,
         cursor: &mut Cursor,
-        key: KeyframeEntry,
+        start: &Start,
         payloads: bool,
         gathered: &mut T,
         visit: &mut impl FnMut(&mut T, Visited<'_>) -> Result<(), E>,
     ) -> Result<bool, E> {
-        let Ok(key_dts) = key.dts.as_nanos() else {
+        let key = start.key;
+        if key.dts.as_nanos().is_err() {
             return Ok(false);
-        };
+        }
         // Audio that plays after the keyframe may be stored a little
         // before it: start at the keyframe before, or at the oldest record
-        // when there is none after the floor.
-        let before = Timestamp::from_nanos(key.capture.ticks.saturating_sub(1));
+        // when there is none after the floor. Inside the window, as far
+        // before as audio may wait for its video.
+        let ahead = if start.origin.cut.is_some() { APART } else { 1 };
+        let before = Timestamp::from_nanos(key.capture.ticks.saturating_sub(ahead));
         match self.store.keyframe_at_or_before(before, Some(self.epoch)) {
             Some(entry) if entry.position >= self.floor => {
                 cursor.seek_keyframe_from(entry.position, Some(self.epoch));
@@ -698,7 +787,7 @@ impl View {
                 wait_for_key &= !packet.is_keyframe;
                 packet.position >= key.position && !wait_for_key
             } else {
-                packet.pts.as_nanos().is_ok_and(|pts| pts >= key_dts)
+                start.origin.takes(packet.pts)
             };
             if !wanted {
                 continue;

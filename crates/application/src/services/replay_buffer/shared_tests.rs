@@ -2,6 +2,7 @@
 //! 17.2d): the same window as with a store of its own, nothing copied, and
 //! the store shared with a delay.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -50,6 +51,8 @@ pub(super) struct Rig {
     audio: i64,
     /// Packets offered to the store.
     offered: u64,
+    /// How late the packets of a frame reach the store, in 90 kHz ticks.
+    late: fn(i64) -> i64,
 }
 
 impl Rig {
@@ -68,6 +71,7 @@ impl Rig {
             frame: 0,
             audio: 0,
             offered: 0,
+            late: |_| 0,
         }
     }
 
@@ -84,7 +88,9 @@ impl Rig {
     pub(super) fn run(&mut self, frames: i64) {
         for _ in 0..frames {
             let at = Timestamp::new(self.frame * 3_000, 90_000);
-            self.clock.set(at).unwrap();
+            let late = (self.late)(self.frame);
+            let now = Timestamp::new(at.ticks + late, 90_000);
+            self.clock.set(now).unwrap();
             while self.audio * 1_024 * 90_000 <= self.frame * 3_000 * 48_000 {
                 let at = Timestamp::new(self.audio * 1_024, 48_000);
                 let packet = EncodedPacket {
@@ -341,4 +347,75 @@ fn a_shorter_clip_is_the_end_of_the_buffer_from_a_keyframe() {
 
     let longer = whole.clone().last(Duration::from_secs(60));
     assert_eq!(counts(&longer), long, "never more than is held");
+}
+
+/// Memory that is read as a file is, and counts what was read.
+#[derive(Debug, Clone, Default)]
+struct Counting(Arc<AtomicU64>);
+
+#[derive(Debug)]
+struct Counted(MemoryMedium, Arc<AtomicU64>);
+
+impl PacketMediumSource for Counting {
+    fn open(&self) -> Result<Box<dyn PacketMedium>, MediumError> {
+        let medium = MemoryMedium::new(8 * MIB);
+        Ok(Box::new(Counted(medium, Arc::clone(&self.0))))
+    }
+}
+
+impl PacketMedium for Counted {
+    fn capacity(&self) -> u64 {
+        self.0.capacity()
+    }
+
+    fn allocated(&self) -> u64 {
+        self.0.allocated()
+    }
+
+    fn write_at(&self, position: u64, bytes: &[u8]) -> Result<(), MediumError> {
+        self.0.write_at(position, bytes)
+    }
+
+    fn read_at(&self, position: u64, out: &mut [u8]) -> Result<(), MediumError> {
+        self.1.fetch_add(out.len() as u64, Ordering::Relaxed);
+        self.0.read_at(position, out)
+    }
+}
+
+/// Every packet of `clip`: its track, times and bytes.
+fn plain(clip: &ReplayClip) -> Vec<(TrackIndex, Timestamp, Timestamp, bool, Bytes)> {
+    clip.packets()
+        .iter()
+        .map(|(track, it)| (*track, it.pts, it.dts, it.is_keyframe, it.data.clone()))
+        .collect()
+}
+
+/// A key's clip is read alone, not cut out of a copy of the whole buffer.
+#[test]
+fn the_last_seconds_are_those_of_the_whole_buffer_and_nothing_else_is_read() {
+    let media = Counting::default();
+    let mut rig = Rig::over(Arc::new(media.clone()));
+    // Up to a frame late, as an encoder and a busy computer are: capture
+    // times do not follow the times of the packets.
+    rig.late = |frame| frame * 7_919 % 2_990;
+    let replay = replay(&rig, 12);
+    rig.run(17 * GOP + 11);
+    let whole = replay.take().expect("held");
+    assert!(whole.duration() >= Duration::from_secs(12));
+    let lengths = (0..=140).map(|tenths| Duration::from_millis(tenths * 100));
+    for length in lengths.chain([whole.duration(), Duration::from_nanos(1)]) {
+        let expected = whole.clone().last(length);
+        let clip = replay.take_last(Some(length)).expect("held");
+        assert_eq!(clip.duration(), expected.duration(), "{length:?}");
+        assert!(plain(&clip) == plain(&expected), "{length:?}");
+    }
+
+    let read = |length| {
+        let before = media.0.load(Ordering::Relaxed);
+        replay.take_last(length).expect("held");
+        media.0.load(Ordering::Relaxed) - before
+    };
+    let (all, short) = (read(None), read(Some(Duration::from_secs(1))));
+    // Up to two seconds of it, and those before that may hold its audio.
+    assert!(short * 2 < all, "{short} of {all} bytes");
 }

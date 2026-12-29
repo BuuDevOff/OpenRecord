@@ -496,9 +496,10 @@ fn passed(video: i64, frame: i64) -> i64 {
     video.saturating_add(frame).saturating_sub(ROUNDING)
 }
 
-/// Whether `packet` plays at or after `key`, a window's keyframe.
-fn plays_from(packet: &EncodedPacket, key: Timestamp) -> bool {
-    match (packet.pts.as_nanos(), key.as_nanos()) {
+/// Whether what is presented at `pts` plays at or after `key`, a window's
+/// keyframe.
+fn plays_from(pts: Timestamp, key: Timestamp) -> bool {
+    match (pts.as_nanos(), key.as_nanos()) {
         (Ok(at), Ok(key)) => at >= key,
         _ => false,
     }
@@ -708,7 +709,7 @@ impl ReplayBuffer {
         match measured {
             Ok(Some(mut window)) => {
                 for (_, packet) in &ahead {
-                    if plays_from(packet, window.key.dts) {
+                    if window.origin.plays(packet) {
                         window.gathered.bytes += PACKET_OVERHEAD + packet.data.len() as u64;
                         window.gathered.packets += 1;
                     }
@@ -735,6 +736,16 @@ impl ReplayBuffer {
     ///
     /// As [`Self::snapshot`].
     pub fn take(&self) -> Result<ReplayClip, ReplayError> {
+        self.take_last(None)
+    }
+
+    /// [`Self::take`], then the last `length` of it alone when one is given,
+    /// as [`ReplayClip::last`] cuts it; what comes before is not read.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::snapshot`].
+    pub fn take_last(&self, length: Option<Duration>) -> Result<ReplayClip, ReplayError> {
         {
             let feed = lock(&self.feed);
             if let (Some(tracks), Some(shared)) = (&feed.tracks, &feed.shared) {
@@ -742,11 +753,15 @@ impl ReplayBuffer {
                     let stored = shared
                         .stored(feed.settings, feed.frame)?
                         .ok_or(ReplayError::Empty)?;
-                    return ReplayClip::stored(tracks.clone(), feed.taps.clone(), stored);
+                    let clip = ReplayClip::stored(tracks.clone(), feed.taps.clone(), stored)?;
+                    return Ok(match length {
+                        Some(length) => clip.last(length),
+                        None => clip,
+                    });
                 }
             }
         }
-        self.snapshot()
+        self.copied(length)
     }
 
     /// Everything held now, ready to write: from the window's keyframe,
@@ -758,6 +773,11 @@ impl ReplayBuffer {
     /// [`ReplayError::Empty`] while nothing is held;
     /// [`ReplayError::Store`] when the window could not be read.
     pub fn snapshot(&self) -> Result<ReplayClip, ReplayError> {
+        self.copied(None)
+    }
+
+    /// [`Self::snapshot`] of the last `length`.
+    fn copied(&self, length: Option<Duration>) -> Result<ReplayClip, ReplayError> {
         let (tracks, taps, view, ahead) = {
             let feed = lock(&self.feed);
             match (feed.tracks.clone(), feed.view()) {
@@ -766,6 +786,7 @@ impl ReplayBuffer {
             }
         };
         let window = view
+            .last(length)
             .read(true, |held: &mut Gathered, visited: Visited<'_>| {
                 let stored = visited.packet;
                 if let (Some(payload), Ok(at)) = (visited.payload, stored.dts.as_nanos()) {
@@ -773,10 +794,10 @@ impl ReplayBuffer {
                 }
             })?
             .ok_or(ReplayError::Empty)?;
-        let origin = window.key.dts;
+        let origin = window.origin;
         let mut held = window.gathered;
         for (track, packet) in ahead {
-            if let (true, Ok(at)) = (plays_from(&packet, origin), packet.dts.as_nanos()) {
+            if let (true, Ok(at)) = (origin.plays(&packet), packet.dts.as_nanos()) {
                 held.push((at, track, packet));
             }
         }
@@ -785,7 +806,7 @@ impl ReplayBuffer {
         held.sort_by_key(|(at, track, _)| (*at, *track != 0));
         let packets = held
             .into_iter()
-            .map(|(_, track, packet)| (track, rebased(packet, origin)))
+            .map(|(_, track, packet)| (track, origin.rebase(packet)))
             .collect();
         Ok(ReplayClip::held(tracks, taps, packets, window.span))
     }
@@ -830,23 +851,25 @@ fn frame_of(tracks: &[TrackConfig]) -> Result<i64, ReplayError> {
         .map_or(0, |frame| i64::try_from(frame.as_nanos()).unwrap_or(0)))
 }
 
+/// `at` with `origin` taken off, never below zero.
+fn shifted(at: Timestamp, origin: Timestamp) -> Timestamp {
+    let origin = if origin.time_base_hz == at.time_base_hz {
+        Some(origin)
+    } else {
+        origin.rescale(at.time_base_hz).ok()
+    };
+    origin.map_or(at, |origin| {
+        Timestamp::new(
+            at.ticks.saturating_sub(origin.ticks).max(0),
+            at.time_base_hz,
+        )
+    })
+}
+
 /// `packet` with `origin` taken off both timestamps, never below zero.
 fn rebased(mut packet: EncodedPacket, origin: Timestamp) -> EncodedPacket {
-    let shift = |at: Timestamp| {
-        let origin = if origin.time_base_hz == at.time_base_hz {
-            Some(origin)
-        } else {
-            origin.rescale(at.time_base_hz).ok()
-        };
-        origin.map_or(at, |origin| {
-            Timestamp::new(
-                at.ticks.saturating_sub(origin.ticks).max(0),
-                at.time_base_hz,
-            )
-        })
-    };
-    packet.pts = shift(packet.pts);
-    packet.dts = shift(packet.dts);
+    packet.pts = shifted(packet.pts, origin);
+    packet.dts = shifted(packet.dts, origin);
     packet
 }
 

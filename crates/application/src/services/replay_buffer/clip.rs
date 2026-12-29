@@ -5,9 +5,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
-use openrecord_media_core::Timestamp;
-
-use super::session::Stored;
+use super::session::{Origin, Stored};
 use super::{plays_from, rebased, ReplayError, PACKET_OVERHEAD};
 use crate::ports::audio_engine::TapId;
 use crate::ports::encoding::EncodedPacket;
@@ -18,13 +16,13 @@ use crate::ports::recorder::RecordedTracks;
 
 /// How far apart, in decoding time, the packets of two tracks may be
 /// stored: the audio waits for its video at most two seconds.
-const APART: i64 = 2_000_000_000;
+pub(super) const APART: i64 = 2_000_000_000;
 
 /// Packets put back in decoding time order while a stored window is read:
 /// a couple of seconds of it, never more.
 pub(super) struct InOrder<'a> {
     writer: &'a mut dyn ContainerWriter,
-    origin: Timestamp,
+    origin: Origin,
     waiting: BTreeMap<(i64, bool, u64), (TrackIndex, EncodedPacket)>,
     read: u64,
     newest: i64,
@@ -32,7 +30,7 @@ pub(super) struct InOrder<'a> {
 }
 
 impl<'a> InOrder<'a> {
-    pub(super) fn new(writer: &'a mut dyn ContainerWriter, origin: Timestamp) -> Self {
+    pub(super) fn new(writer: &'a mut dyn ContainerWriter, origin: Origin) -> Self {
         Self {
             writer,
             origin,
@@ -68,7 +66,7 @@ impl<'a> InOrder<'a> {
             let (track, packet) = first.remove();
             self.wrote = true;
             self.writer
-                .write_packet(track, &rebased(packet, self.origin))?;
+                .write_packet(track, &self.origin.rebase(packet))?;
         }
         Ok(())
     }
@@ -248,7 +246,7 @@ impl ReplayClip {
                 if *track == 0 {
                     packet.dts.as_nanos().is_ok_and(|at| at >= cut)
                 } else {
-                    plays_from(packet, key)
+                    plays_from(packet.pts, key)
                 }
             })
             .map(|(track, packet)| (track, rebased(packet, key)))

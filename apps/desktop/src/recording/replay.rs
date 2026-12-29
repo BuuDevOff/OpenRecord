@@ -367,8 +367,11 @@ impl ReplaySaver {
     ///
     /// As [`Self::save`].
     pub fn save_length(&self, length: ClipLength) -> Result<SavedReplay, ReplaySaveError> {
-        let held = self.held_by_program()?;
-        self.write_clip(held, length, &self.clip_choices()?, None)
+        let choices = self.clip_choices();
+        // Why nothing is held comes before choices that cannot be read.
+        let last = choices.as_ref().ok().and_then(|it| last_of(it, length));
+        let held = self.held_by_program(last)?;
+        self.write_clip(held, &choices?, None)
     }
 
     /// Save each canvas the user has clips kept of, as [`Self::save_length`]
@@ -384,19 +387,20 @@ impl ReplaySaver {
         if !clipped.program && clipped.no_mobile {
             return Err(ReplaySaveError::NoMobile);
         }
+        let last = last_of(&choices, length);
         // Both are taken before either is written: the same moment.
         let mut held = Vec::new();
         if clipped.program {
-            held.push((self.held_by_program(), None));
+            held.push((self.held_by_program(last), None));
         }
         if let Some(mobile) = &clipped.mobile {
             let empty = || ReplaySaveError::Empty;
-            held.push((Self::held_by(mobile, empty), Some(MOBILE_CLIP)));
+            held.push((Self::held_by(mobile, last, empty), Some(MOBILE_CLIP)));
         }
         let mut clips = Vec::new();
         let mut missed = None;
         for (held, tag) in held {
-            match held.and_then(|held| self.write_clip(held, length, &choices, tag)) {
+            match held.and_then(|held| self.write_clip(held, &choices, tag)) {
                 Ok(saved) => clips.push(saved),
                 // The first canvas, or a precise reason, is what is told.
                 Err(error) if missed.is_none() || missed == Some(ReplaySaveError::Empty) => {
@@ -422,18 +426,19 @@ impl ReplaySaver {
         }
     }
 
-    fn held_by_program(&self) -> Result<ReplayClip, ReplaySaveError> {
-        Self::held_by(&self.outputs, || self.nothing_held())
+    fn held_by_program(&self, last: Option<Duration>) -> Result<ReplayClip, ReplaySaveError> {
+        Self::held_by(&self.outputs, last, || self.nothing_held())
     }
 
-    /// What the buffer of `outputs` holds now; `empty` says why it holds
-    /// nothing.
+    /// What the buffer of `outputs` holds now, or the `last` of it; `empty`
+    /// says why it holds nothing.
     fn held_by(
         outputs: &ProgramOutputs,
+        last: Option<Duration>,
         empty: impl FnOnce() -> ReplaySaveError,
     ) -> Result<ReplayClip, ReplaySaveError> {
         let replay = outputs.replay().ok_or(ReplaySaveError::Off)?;
-        replay.take().map_err(|error| match error {
+        replay.take_last(last).map_err(|error| match error {
             ReplayError::Empty => empty(),
             other => {
                 if matches!(
@@ -451,20 +456,15 @@ impl ReplaySaver {
         })
     }
 
-    /// Write what `length` asks of `held`, with `tag` at the end of its
-    /// name.
+    /// Write `held` with the audio tracks of `choices`, and `tag` at the end
+    /// of its name.
     fn write_clip(
         &self,
         held: ReplayClip,
-        length: ClipLength,
         choices: &ClipPreferences,
         tag: Option<&'static str>,
     ) -> Result<SavedReplay, ReplaySaveError> {
-        let clip = match choices.seconds(length) {
-            Some(seconds) => held.last(Duration::from_secs(u64::from(seconds))),
-            None => held,
-        }
-        .keeping(&choices.tracks);
+        let clip = held.keeping(&choices.tracks);
         let container = self.folder.recording_container();
         check_container(container, clip.tracks())?;
         let named = Named {
@@ -663,6 +663,12 @@ struct Unwritten {
     full: bool,
     /// The muxer's or the store's words, for the logs.
     error: String,
+}
+
+/// How much of what is held `length` asks for by `choices`; `None` for all.
+fn last_of(choices: &ClipPreferences, length: ClipLength) -> Option<Duration> {
+    let seconds = choices.seconds(length)?;
+    Some(Duration::from_secs(u64::from(seconds)))
 }
 
 /// `Delayed 2026-12-22 14-03-05`, as [`replay_stem`].
