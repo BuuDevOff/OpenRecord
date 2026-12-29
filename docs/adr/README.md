@@ -334,10 +334,6 @@ supersede an earlier one; we never edit history.
 | [0423](0423-the-journal-of-a-whole-recording-is-removed.md) | The journal of a whole recording is removed | Proposed |
 | [0424](0424-aac-on-linux-from-the-installed-ffmpeg.md) | AAC on Linux from the installed FFmpeg | Proposed |
 | [0425](0425-scenes-of-obs-and-streamlabs.md) | Scenes of OBS Studio and Streamlabs | Proposed |
-| [0421](0421-one-folder-for-each-kind-of-file.md) | One folder for each kind of file | Accepted |
-| [0422](0422-one-folder-for-plugins.md) | Everything of plugins in one folder | Accepted |
-| [0423](0423-the-journal-of-a-whole-recording-is-removed.md) | The journal of a whole recording is removed | Accepted |
-| [0424](0424-aac-on-linux-from-the-installed-ffmpeg.md) | AAC on Linux from the installed FFmpeg | Accepted |
 | [0426](0426-the-virtual-camera-is-listed-before-it-is-turned-on.md) | The virtual camera is listed before it is turned on | Proposed |
 
 ## Writing a new ADR
