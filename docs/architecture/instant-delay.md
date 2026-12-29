@@ -692,11 +692,11 @@ checked.
 - **Storage that grows.** A raise past the ring file makes a larger one
   and the store's writer moves what is held between two packets, at the
   same positions; the first file goes with its last reader.
-- **Going down.** At once or little by little, as the menu's switch says;
+- **Going down.** At once or little by little, as the panel's switch says;
   what a skip jumps over is saved when the other switch is on.
 - **Stopping.** End Live asks first, then plays out what waits with a
   countdown on its button; pressed again and confirmed, it cuts the stream
-  at once (ADR-0413). The menu's stops play out what waits, or save it, for
+  at once (ADR-0413). The panel's stops play out what waits, or save it, for
   the stream or for one channel.
 - **Clips.** `Delayed <date> <time>` in the recordings folder, written on
   a thread of its own from a cursor that keeps the span in the store.
@@ -740,7 +740,7 @@ Code: `delay_flashback/director.rs`, `delay_protection/clip.rs`,
   Instant Delay, bounded by the profile: Competitive replays the last
   moments and jumps over marks; Balanced adds a clip and chosen replays;
   Cinematic adds the REPLAY sign, slow motion and a faster catch-up.
-- **Marks** are toggled in the quick control's menu while a stream is
+- **Marks** are toggled in the panel of the quick control while a stream is
   delayed, on the media clock: one span to jump over at a time, and
   "Never replay", which holds in every profile. They are forgotten when
   the stream ends.
@@ -982,9 +982,26 @@ feed once the first stored keyframe is its own delay old, and sizes the
 storage for the longest delay. The relay is public and plays the
 longest delay asked. A plan that delays none of the starting channels
 leaves each on its own canvas. The Channels section of the Instant Delay
-page sets the plan and warns in words; the quick control's menu counts
-the public channels below the minimum and the suspended ones. Exposure
-cannot be overridden per destination.
+page sets the plan and warns in words; the panel of the quick control counts
+the public channels below the minimum and the suspended ones. The user can
+say for each channel whether the minimum covers it (ADR-0314).
+
+As built (17.12a, ADR-0420, proposed): `InstantDelayControl::set_channel`
+changes the delay of one channel, before a stream (`live/delay/next.rs`) and
+while it runs (`live/delay/change/channel.rs`). Then only that channel is
+resolved again, and only its controller is told or its lane taken over; the
+storage is made longer first when it needs to be. The first separate delay
+seeds every channel with the one it is asked, in the same save
+(`plan::with_own_delay`). A command for all ends the separate delays.
+
+As built (17.12b, ADR-0420, proposed): the panel of the quick control
+(`crates/ui/src/views/production/delay_control/`) sets the delay of all the
+channels with `command`, or of the one chosen with `set_channel`, before and
+during a stream. It reads `channels` on the background executor when it opens,
+after each command and every few seconds while it is open, and overlays what
+`destinations` says of the running stream. Commands leave one after the other,
+in the order they were made. The question before a large drop names the channel
+and the delay `would_play` gives.
 
 ## 10. Audio
 
@@ -1060,9 +1077,13 @@ engine is dormant: no thread, no memory, no file.
 
 - **Quick control** in the transport bar, next to Go Live: one button
   with the current and target delay, time left to build, the protection
-  state in words ("Protected, 90 s", "Building, 45 s left",
-  "Degraded", "Off"), an icon as well as a colour, Return to live, and
-  the presets in a popover. No permanent panel over the preview.
+  state in words ("Protected, 1 min 30 s", "Building, 45 s left",
+  "Delay per channel", "Degraded", "Delay off") and an icon as well as a
+  colour. It opens a panel (ADR-0420): a field, a slider that gives most of
+  its room to the short delays, five common delays, all channels or one,
+  Return to live, Emergency protection, and the rest folded under More. No
+  permanent panel over the preview. A press and the release of the slider
+  send at once; what the keyboard chooses waits for Enter.
 - **Settings:** a page beside the Recovery page's replay buffer
   settings: global or per-destination delay, unit, storage mode and
   folder, RAM and disk budgets with the size estimate, filler,

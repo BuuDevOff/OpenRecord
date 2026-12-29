@@ -14,7 +14,7 @@ use openrecord_domain::stream::Protocol;
 use openrecord_media_core::{FrameRate, ManualMediaClock};
 
 use super::delay::clip::{ClipSaver, ClipSpan};
-use super::delay::{InstantDelay, PER_DESTINATION};
+use super::delay::{InstantDelay, CHANNEL_FINISHING};
 use super::*;
 use crate::in_memory::{
     InMemoryCredentialStore, InMemoryDestinationRepository, InMemoryPreferencesStore,
@@ -650,6 +650,17 @@ fn one_channel_finishes_alone_while_the_others_stream_on() {
         Ok(())
     );
     assert_eq!(rig.delay.finishing(), None, "the stream itself goes on");
+    // What it holds plays out as it was: its delay stays, in words.
+    wait_until("the channel to say that it finishes", || {
+        let shown = rig.delay.destinations();
+        shown
+            .iter()
+            .any(|d| d.destination == public && d.output == OutputState::Stopping)
+    });
+    assert_eq!(
+        rig.delay.set_channel(public, StreamDelay::OFF, true),
+        Err(DelayCommandError::Refused(CHANNEL_FINISHING.to_owned()))
+    );
     let status_of = |destination| {
         // The interface polls the status.
         let _ = rig.live.status();
@@ -823,14 +834,6 @@ fn each_destination_plays_its_own_delay_and_one_allowed_below_the_minimum_is_war
         protected: None,
     });
     rig.preferences.save_delay_plan(&plan).unwrap();
-    // The quick control does not set one delay for all now.
-    assert_eq!(
-        rig.delay.command(
-            DelayCommand::Target(StreamDelay::from_seconds(60).unwrap()),
-            false
-        ),
-        Err(DelayCommandError::Refused(PER_DESTINATION.to_owned()))
-    );
     assert_eq!(rig.live.start(), Ok(2));
     rig.wait_live();
     for _ in 0..4 {
@@ -867,6 +870,20 @@ fn each_destination_plays_its_own_delay_and_one_allowed_below_the_minimum_is_war
         .unwrap();
     assert_eq!(custom.target, StreamDelay::from_seconds(1).unwrap());
     assert_eq!(custom.below_minimum, None, "the custom server is exempt");
+
+    // A return to live is for all of them, and ends the separate delays.
+    let returned = rig.delay.command(DelayCommand::ReturnToLive, true);
+    assert_eq!(returned, Ok(()));
+    assert!(
+        !rig.preferences
+            .delay_plan()
+            .unwrap()
+            .unwrap()
+            .per_destination
+    );
+    rig.feed_until("no delay on the channel allowed below", || {
+        rig.delay.destinations().iter().all(|d| d.target.is_off())
+    });
     assert_eq!(rig.live.stop(), Ok(()));
 }
 
@@ -1120,10 +1137,6 @@ fn a_delay_ends_the_hold_of_channels_with_their_own_delays_never_below_them() {
     assert_eq!(rig.live.start(), Ok(2));
     rig.wait_live();
     assert_eq!(
-        rig.command(2),
-        Err(DelayCommandError::Refused(PER_DESTINATION.to_owned()))
-    );
-    assert_eq!(
         rig.delay.command(DelayCommand::EmergencyProtection, false),
         Ok(())
     );
@@ -1145,6 +1158,18 @@ fn a_delay_ends_the_hold_of_channels_with_their_own_delays_never_below_them() {
         rig.preferences.delay_plan().unwrap(),
         Some(plan),
         "the settings stay"
+    );
+    // The hold over, the next one is for all of them.
+    assert_eq!(rig.command(2), Ok(()));
+    rig.feed_until("one delay for both channels", || {
+        target(rig.destination) == seconds(2) && target(public) == seconds(2)
+    });
+    assert!(
+        !rig.preferences
+            .delay_plan()
+            .unwrap()
+            .unwrap()
+            .per_destination
     );
     assert_eq!(rig.live.stop(), Ok(()));
 }

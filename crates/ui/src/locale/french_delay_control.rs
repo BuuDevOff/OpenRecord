@@ -1,5 +1,5 @@
-//! The French table of the Instant Delay quick control of the transport
-//! bar (ADR-0236). Same rules as `french.rs`.
+//! The French table of the Instant Delay control of the transport bar and
+//! its panel (ADR-0236, ADR-0420). Same rules as `french.rs`.
 
 use super::Key;
 
@@ -7,7 +7,7 @@ use super::Key;
 pub(super) const TABLE: &[(Key, &str)] = &[
     // The state on the button, in words.
     (Key::DelayQuickOff, "Délai désactivé"),
-    (Key::DelayQuickReady, "Prêt, {delay}"),
+    (Key::DelayQuickReady, "Délai, {delay}"),
     (Key::DelayQuickBuilding, "Mise en place, encore {left}"),
     (Key::DelayQuickBuildingUntimed, "Mise en place"),
     (Key::DelayQuickProtected, "Protégé, {delay}"),
@@ -49,12 +49,81 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::DelayQuickSentence,
         "{name}\u{a0}: {state}. {detail}. {protection}.",
     ),
-    // The menu.
+    // The panel.
+    (Key::DelayQuickEach, "Délai par chaîne"),
+    (Key::DelayQuickMinutes, "{minutes}\u{a0}min"),
     (
-        Key::DelayQuickMenu,
-        "Préréglages et commandes du délai instantané",
+        Key::DelayQuickMinutesSeconds,
+        "{minutes}\u{a0}min {seconds}\u{a0}s",
     ),
-    (Key::DelayQuickPresets, "Préréglages"),
+    (Key::DelayPanelClose, "Fermer le délai instantané"),
+    (Key::DelayPanelField, "Délai en secondes"),
+    (Key::DelayPanelSeconds, "secondes"),
+    (Key::DelayPanelSlider, "Délai"),
+    (Key::DelayPanelCommon, "Délais courants"),
+    (Key::DelayPanelApplyTo, "Appliquer à"),
+    (Key::DelayPanelAll, "Toutes les chaînes"),
+    (Key::DelayPanelOne, "Une chaîne à la fois"),
+    (Key::DelayPanelNoDelay, "sans délai"),
+    (Key::DelayPanelChannelOff, "désactivée"),
+    (
+        Key::DelayPanelRelay,
+        "Toutes les chaînes\u{a0}: le relais leur donne le même délai.",
+    ),
+    (
+        Key::DelayPanelNoChannel,
+        "Aucune chaîne pour l’instant. Le délai vaudra pour celles que vous ajouterez.",
+    ),
+    (
+        Key::DelayPanelAllDelay,
+        "Toutes les chaînes partent avec {delay} de retard.",
+    ),
+    (
+        Key::DelayPanelAllLive,
+        "Toutes les chaînes partent sans délai.",
+    ),
+    (
+        Key::DelayPanelEach,
+        "Chaque chaîne a son propre délai. Un délai choisi ici vaut pour toutes.",
+    ),
+    (
+        Key::DelayPanelOneDelay,
+        "{name} part avec {delay} de retard.",
+    ),
+    (Key::DelayPanelOneLive, "{name} part sans délai."),
+    (Key::DelayPanelPlays, "{name} a {delay} de retard."),
+    (
+        Key::DelayPanelGoing,
+        "{name} a {current} de retard, bientôt {delay}.",
+    ),
+    (Key::DelayPanelLiveNow, "{name} est en direct sans délai."),
+    (
+        Key::DelayPanelSuspended,
+        "{name} est suspendue jusqu’à la fin du direct.",
+    ),
+    (
+        Key::DelayPanelNotInStream,
+        "{name} n’est pas dans ce direct\u{a0}: son délai ne peut pas changer maintenant.",
+    ),
+    (
+        Key::DelayPanelRaised,
+        "La protection compétitive garde au moins {delay}.",
+    ),
+    (
+        Key::DelayPanelBelow,
+        "C’est moins que le minimum de la protection compétitive, {delay}.",
+    ),
+    (
+        Key::DelayPanelEnter,
+        "Appuyez sur Entrée pour appliquer {delay}.",
+    ),
+    (Key::DelayPanelRelease, "Relâchez pour appliquer."),
+    (Key::DelayPanelSending, "Application du délai…"),
+    (
+        Key::DelayPanelQuestion,
+        "Baisser le délai de {name} à {delay}\u{a0}? La protection baisse beaucoup.",
+    ),
+    (Key::DelayPanelMore, "Plus"),
     (Key::DelayQuickPresetOff, "Désactivé"),
     (Key::DelayQuickLowerSection, "Quand le délai baisse"),
     (Key::DelayQuickGradual, "Petit à petit"),

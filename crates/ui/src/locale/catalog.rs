@@ -799,7 +799,12 @@ keys! {
     ServiceTheRecordingIsPaused = "service.the_recording_is_paused",
     ServiceTheDelayIsFixedWhileThe = "service.the_delay_is_fixed_while_the",
     ServiceTheStreamStartedWithoutADelay = "service.the_stream_started_without_a_delay",
-    ServiceEachDestinationHasItsOwnDelay = "service.each_destination_has_its_own_delay",
+    ServiceEmergencyProtectionHoldsEveryChannelBack =
+        "service.emergency_protection_holds_every_channel_back",
+    ServiceYourRelayGivesAllItsChannels = "service.your_relay_gives_all_its_channels",
+    ServiceThisChannelIsFinishingWhatIt = "service.this_channel_is_finishing_what_it",
+    ServiceThisChannelIsNoLongerIn = "service.this_channel_is_no_longer_in",
+    ServiceTooManyChannelsToGiveEach = "service.too_many_channels_to_give_each",
     ServiceTheDelaySettingCouldNotBe = "service.the_delay_setting_could_not_be",
     ServiceTheStorageSettingsOfTheDelay = "service.the_storage_settings_of_the_delay",
     ServiceTheStreamEndedBecauseEveryChannel = "service.the_stream_ended_because_every_channel",
@@ -4907,10 +4912,70 @@ keys! {
     DelayQuickDetail = "production.delay.detail",
     /// The control's accessible name: `{name}`, `{state}`, `{detail}`, `{protection}`.
     DelayQuickSentence = "production.delay.sentence",
-    /// The menu's accessible name.
-    DelayQuickMenu = "production.delay.menu",
-    /// The built-in presets' heading.
-    DelayQuickPresets = "production.delay.presets",
+    /// Each channel has a delay of its own.
+    DelayQuickEach = "production.delay.each",
+    /// A delay of whole `{minutes}`.
+    DelayQuickMinutes = "production.delay.minutes",
+    /// A delay of `{minutes}` and `{seconds}`.
+    DelayQuickMinutesSeconds = "production.delay.minutes_seconds",
+    /// Closes the panel.
+    DelayPanelClose = "production.delay.panel.close",
+    /// The accessible name of the field.
+    DelayPanelField = "production.delay.panel.field",
+    /// The unit beside the field.
+    DelayPanelSeconds = "production.delay.panel.seconds",
+    /// The accessible name of the slider.
+    DelayPanelSlider = "production.delay.panel.slider",
+    /// The accessible name of the common delays.
+    DelayPanelCommon = "production.delay.panel.common",
+    /// Which channels the delay is for.
+    DelayPanelApplyTo = "production.delay.panel.apply_to",
+    /// The delay is for all the channels.
+    DelayPanelAll = "production.delay.panel.all",
+    /// The delay is for one channel.
+    DelayPanelOne = "production.delay.panel.one",
+    /// A channel without a delay, in the list.
+    DelayPanelNoDelay = "production.delay.panel.no_delay",
+    /// A channel that is switched off, in the list.
+    DelayPanelChannelOff = "production.delay.panel.channel_off",
+    /// Why one channel cannot be chosen: the relay.
+    DelayPanelRelay = "production.delay.panel.relay",
+    /// The user has no channel.
+    DelayPanelNoChannel = "production.delay.panel.no_channel",
+    /// What all the channels do with `{delay}`.
+    DelayPanelAllDelay = "production.delay.panel.all_delay",
+    /// What all the channels do without a delay.
+    DelayPanelAllLive = "production.delay.panel.all_live",
+    /// All the channels are chosen while each has its own delay.
+    DelayPanelEach = "production.delay.panel.each",
+    /// What the channel `{name}` will do with `{delay}`.
+    DelayPanelOneDelay = "production.delay.panel.one_delay",
+    /// What the channel `{name}` will do without a delay.
+    DelayPanelOneLive = "production.delay.panel.one_live",
+    /// The channel `{name}` streams `{delay}` behind.
+    DelayPanelPlays = "production.delay.panel.plays",
+    /// The channel `{name}` is `{current}` behind and goes to `{delay}`.
+    DelayPanelGoing = "production.delay.panel.going",
+    /// The channel `{name}` streams without a delay.
+    DelayPanelLiveNow = "production.delay.panel.live_now",
+    /// The channel `{name}` was suspended.
+    DelayPanelSuspended = "production.delay.panel.suspended",
+    /// The channel `{name}` is not in the running stream.
+    DelayPanelNotInStream = "production.delay.panel.not_in_stream",
+    /// The Competitive Protection minimum, `{delay}`, raised it.
+    DelayPanelRaised = "production.delay.panel.raised",
+    /// Below the Competitive Protection minimum, `{delay}`.
+    DelayPanelBelow = "production.delay.panel.below",
+    /// A `{delay}` chosen with the keyboard waits for Enter.
+    DelayPanelEnter = "production.delay.panel.enter",
+    /// The slider is held.
+    DelayPanelRelease = "production.delay.panel.release",
+    /// The delay was sent and is not in force yet.
+    DelayPanelSending = "production.delay.panel.sending",
+    /// Asks before a large drop of the channel `{name}` to `{delay}`.
+    DelayPanelQuestion = "production.delay.panel.question",
+    /// Unfolds the last part of the panel.
+    DelayPanelMore = "production.delay.panel.more",
     /// The preset with no delay.
     DelayQuickPresetOff = "production.delay.preset_off",
     /// Return to live.
@@ -4929,13 +4994,13 @@ keys! {
     DelayQuickCatchingUp = "production.delay.catching_up",
     /// The delayed stream plays out what it holds, with the time left.
     DelayQuickFinishing = "production.delay.finishing",
-    /// The menu's section on how a lower delay is reached.
+    /// The section on how a lower delay is reached.
     DelayQuickLowerSection = "production.delay.lower_section",
     /// Reach a lower delay little by little.
     DelayQuickGradual = "production.delay.gradual",
     /// Save what a skip to a lower delay jumps over.
     DelayQuickSaveSkipped = "production.delay.save_skipped",
-    /// The menu's section on how a delayed stream stops.
+    /// The section on how a delayed stream stops.
     DelayQuickStopSection = "production.delay.stop_section",
     /// Play out what waits, then stop.
     DelayQuickFinish = "production.delay.finish",
@@ -4949,12 +5014,12 @@ keys! {
     DelayQuickRefused = "production.delay.refused",
     /// The last delay shortcut with no delay used yet.
     DelayQuickNoDelay = "production.delay.no_delay",
-    /// Channels at 0 beside delayed ones, in the quick control's menu;
+    /// Channels at 0 beside delayed ones, in the panel of the quick control;
     /// `{count}`.
     DelayQuickLiveChannels = "production.delay.live_channels",
     /// Emergency protection holds everything back.
     DelayQuickHeldBack = "production.delay.held_back",
-    /// Public channels below the minimum, in the quick control's menu;
+    /// Public channels below the minimum, in the panel of the quick control;
     /// `{count}` (ADR-0282).
     DelayQuickBelowMinimum = "production.delay.below_minimum",
     /// Channels suspended rather than sent anything early; `{count}`.

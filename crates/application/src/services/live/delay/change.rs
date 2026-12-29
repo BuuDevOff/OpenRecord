@@ -1,11 +1,14 @@
 //! The delay changed, taken on or let go while the stream runs, and the
-//! ways a delayed stream stops (TASK.md 17.5b to 17.5e; ADR-0300).
+//! ways a delayed stream stops (TASK.md 17.5b to 17.5e; ADR-0300). The
+//! delay of one channel is in [`channel`].
 //!
 //! A command is judged here, on the caller's thread: the confirmation, the
 //! free space, the plan of the destinations (ADR-0282). It then reaches each
 //! destination's controller through its mailbox, which never waits. Making
 //! storage waits for its disk, seconds for one that slept: the readouts and
 //! the stops do not wait with it, so the stream may end meanwhile.
+
+mod channel;
 
 use std::sync::atomic::Ordering;
 
@@ -16,8 +19,7 @@ use tracing::{info, warn};
 use super::pumps::{PlannedLane, Start};
 use super::{
     in_words, lock, plan, DelayedLane, InstantDelay, Joining, Phase, Running, StreamShape,
-    CHANGE_WHILE_FINISHING, EMERGENCY_DELAY_SECONDS, NOTHING_TO_HOLD, NOT_SAVED, PER_DESTINATION,
-    SET_BEFORE_LIVE,
+    CHANGE_WHILE_FINISHING, EMERGENCY_DELAY_SECONDS, NOTHING_TO_HOLD, SET_BEFORE_LIVE,
 };
 use crate::ports::instant_delay::{
     DelayCommand, DelayCommandError, DelayedStop, InstantDelayControl, LoweringChoice,
@@ -202,9 +204,10 @@ impl InstantDelay {
     }
 
     /// Do `command` on the running stream: reach a delay on every
-    /// destination, or take the delay off, each destination's own delay
-    /// included. The caller holds the commands' lock, which a start waits
-    /// for: a stream that still runs once the storage is made is the same.
+    /// destination, or take the delay off. It ends the separate delays,
+    /// except a delay that ends an emergency (ADR-0302, ADR-0420). The
+    /// caller holds the commands' lock, which a start waits for: a stream
+    /// that still runs once the storage is made is the same.
     pub(super) fn change(
         &self,
         command: DelayCommand,
@@ -216,14 +219,10 @@ impl InstantDelay {
         }
         let mut settings = self.settings().map_err(DelayCommandError::Refused)?;
         let mut plan = self.plan_settings().map_err(DelayCommandError::Refused)?;
-        let each = plan.per_destination;
         let target = match command {
             DelayCommand::Target(target) => target,
             // Judged above.
-            DelayCommand::EmergencyProtection | DelayCommand::ReturnToLive => {
-                plan.per_destination = false;
-                StreamDelay::OFF
-            }
+            DelayCommand::EmergencyProtection | DelayCommand::ReturnToLive => StreamDelay::OFF,
         };
         let mut phase = lock(&self.phase);
         let Phase::Live(stream) = &mut *phase else {
@@ -231,17 +230,17 @@ impl InstantDelay {
             drop(phase);
             return self.set_target(target, confirmed);
         };
-        // Held back, a delay ends the hold instead of changing what each
-        // destination was set to.
-        if plan.per_destination && !stream.holding {
-            return refused(PER_DESTINATION);
-        }
         if stream.finishing {
             return refused(CHANGE_WHILE_FINISHING);
         }
-        let saved = std::mem::replace(&mut settings.target, target);
+        // Held back, a delay ends the hold instead of changing what each
+        // destination was set to.
+        let resumes =
+            plan.per_destination && stream.holding && command != DelayCommand::ReturnToLive;
+        plan.per_destination = resumes;
+        settings.target = target;
         let mut resolved = plan::resolve(&settings, &plan, &lock(&self.streamed));
-        if plan.per_destination {
+        if resumes {
             // Every channel resumes at its own delay, or at the one asked
             // for when that is longer: never earlier than it was set to.
             for planned in &mut resolved.delays {
@@ -249,11 +248,7 @@ impl InstantDelay {
             }
         }
         let longest = plan::longest(&resolved);
-        let reached = if plan.per_destination {
-            longest
-        } else {
-            target
-        };
+        let reached = if resumes { longest } else { target };
         if settings.confirm_large_drop && !confirmed && is_large_drop(stream.target, reached) {
             return Err(DelayCommandError::NeedsConfirmation);
         }
@@ -268,14 +263,8 @@ impl InstantDelay {
         if stream.as_ref().is_some_and(|stream| stream.finishing) {
             return refused(CHANGE_WHILE_FINISHING);
         }
-        if !each && saved != target {
-            self.preferences
-                .save_delay_preferences(&settings)
-                .map_err(|_| {
-                    // The error may name the preferences file: never logged.
-                    warn!("the delay could not be saved");
-                    DelayCommandError::Refused(NOT_SAVED.to_owned())
-                })?;
+        if !resumes {
+            self.save_for_all(target)?;
         }
         let Some(stream) = stream else {
             // The next stream starts with the delay.

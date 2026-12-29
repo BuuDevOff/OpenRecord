@@ -96,7 +96,7 @@ use self::capture::CaptureState;
 use self::channels::ChannelList;
 use self::chat::ChatPanel;
 use self::controls::{CameraAction, Hint};
-use self::delay_control::QuickDelay;
+use self::delay_control::{AddChannel, QuickDelay};
 use self::held_shortcut::HeldShortcut;
 use self::indicators::{IndicatorState, Sampling};
 use self::inspector::SourceInspector;
@@ -353,6 +353,22 @@ fn outputs(scene: bool) -> (LiveState, RecordState) {
 }
 
 impl ProductionView {
+    /// A change that has not been saved yet is saved as the view goes away
+    /// and as the application quits.
+    fn save_as_it_goes(cx: &mut Context<'_, Self>) {
+        cx.on_release(|view, cx| {
+            view.save_workspace_now(cx);
+            view.save_panels_now(cx);
+        })
+        .detach();
+        cx.on_app_quit(|view, cx| {
+            view.save_workspace_now(cx);
+            view.save_panels_now(cx);
+            async {}
+        })
+        .detach();
+    }
+
     /// A Production view that redraws when the appearance changes. Window
     /// observers are installed by the first render.
     pub fn new(cx: &mut Context<'_, Self>) -> Self {
@@ -397,24 +413,15 @@ impl ProductionView {
         let (live, record) = outputs(has_scene(cx));
         let library = cx.new(LibraryView::new);
         let delay = cx.new(QuickDelay::new);
+        let adds_channel = cx.subscribe(&delay, |_, _, _: &AddChannel, cx| {
+            cx.emit(ProductionEvent::OpenDestinationSettings);
+        });
         let chat = cx.new(ChatPanel::new);
         let stats = cx.new(StatsPanel::new);
         stage.update(cx, |stage, _| stage.set_studio_bar(studio.clone()));
         let stage_host = cx.new(|_| StageHost::new(stage.clone(), studio.clone()));
         let workspace = Workspace::new(stage_host, cx);
-        // A change that has not been saved yet is saved as the view goes
-        // away and as the application quits.
-        cx.on_release(|view, cx| {
-            view.save_workspace_now(cx);
-            view.save_panels_now(cx);
-        })
-        .detach();
-        cx.on_app_quit(|view, cx| {
-            view.save_workspace_now(cx);
-            view.save_panels_now(cx);
-            async {}
-        })
-        .detach();
+        Self::save_as_it_goes(cx);
         // A change redraws the tab, which restarts sampling if it is seen.
         let exposed = cx.new(Exposed::new);
         let exposure = cx.observe(&exposed, |view: &mut Self, _, cx| view.request_redraw(cx));
@@ -460,7 +467,15 @@ impl ProductionView {
             end_live: None,
             light: PointerLight::default(),
             window_wired: false,
-            subscriptions: vec![appearance, language, exposure, picks, asks, first_scene],
+            subscriptions: vec![
+                appearance,
+                language,
+                exposure,
+                picks,
+                asks,
+                first_scene,
+                adds_channel,
+            ],
             outside_stops: Vec::new(),
             outside_views: Vec::new(),
             #[cfg(debug_assertions)]

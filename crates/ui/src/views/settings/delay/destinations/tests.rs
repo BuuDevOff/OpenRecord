@@ -352,6 +352,26 @@ fn the_section_lists_the_channels_and_saves_each_change_at_once() {
     );
 }
 
+/// A shortcut set one delay for all while the page was open: a change made
+/// on the page does not bring the separate delays back.
+#[test]
+fn a_change_of_the_page_keeps_what_was_saved_since_it_was_read() {
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let mut plan = DelayPlanPreferences {
+        per_destination: true,
+        ..DelayPlanPreferences::DEFAULT
+    };
+    preferences.save_delay_plan(&plan).unwrap();
+    let (mut cx, view) = open(&preferences);
+    plan.per_destination = false;
+    preferences.save_delay_plan(&plan).unwrap();
+    submit(&view, &mut cx, Which::Minimum, "120");
+    let after = saved(&preferences);
+    assert_eq!((after.per_destination, after.minimum), (false, delay(120)));
+    let shown = view.read_with(&cx, |view, _| view.delay.plan.shown.clone());
+    assert_eq!(shown.map(|(plan, _)| plan), Some(after));
+}
+
 #[test]
 fn each_channel_can_be_covered_or_left_out_by_the_user() {
     let preferences = Arc::new(InMemoryPreferencesStore::default());

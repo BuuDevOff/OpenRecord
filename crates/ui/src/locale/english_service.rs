@@ -632,8 +632,25 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "The stream started without a delay: stop it, set the delay, then go live again.",
     ),
     (
-        Key::ServiceEachDestinationHasItsOwnDelay,
-        "Each destination has its own delay: change them in Settings, Instant Delay.",
+        Key::ServiceEmergencyProtectionHoldsEveryChannelBack,
+        "Emergency protection holds every channel back: return to live or set a delay for all \
+         of them first.",
+    ),
+    (
+        Key::ServiceYourRelayGivesAllItsChannels,
+        "Your relay gives all its channels the same delay: set it for all of them.",
+    ),
+    (
+        Key::ServiceThisChannelIsFinishingWhatIt,
+        "This channel is finishing what it holds: its delay cannot change any more.",
+    ),
+    (
+        Key::ServiceThisChannelIsNoLongerIn,
+        "This channel is no longer in your list.",
+    ),
+    (
+        Key::ServiceTooManyChannelsToGiveEach,
+        "Too many channels to give each its own delay.",
     ),
     (
         Key::ServiceTheDelaySettingCouldNotBe,

@@ -23,6 +23,7 @@ use openrecord_domain::stream::delay::StreamDelay;
 use thiserror::Error;
 
 use crate::services::delay_flashback::spans::MarkKind;
+use crate::services::delay_multistream::MinimumNote;
 
 /// What the quick control shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -121,6 +122,46 @@ pub struct DestinationDelayReadout {
     pub below_minimum: Option<StreamDelay>,
 }
 
+/// The delay of one channel, as the Instant Delay panel lists it
+/// (`TASK.md` 17.12a, ADR-0420). Its name and platform are read from the
+/// channels by its identifier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChannelDelayReadout {
+    /// The channel.
+    pub destination: DestinationId,
+    /// It is on: Go Live starts it.
+    pub enabled: bool,
+    /// The running stream goes to it. The rest is then about that stream,
+    /// and about the next one otherwise.
+    pub in_stream: bool,
+    /// The delay it was asked.
+    pub asked: StreamDelay,
+    /// The delay it plays: another than [`Self::asked`] when
+    /// [`Self::minimum`] says so, to stay in step with the others, and
+    /// during an emergency.
+    pub played: StreamDelay,
+    /// As [`DestinationDelayReadout::current`].
+    pub current: Duration,
+    /// As [`DestinationDelayReadout::output`];
+    /// [`OutputState::Disabled`] outside a stream.
+    pub output: OutputState,
+    /// Whether the Competitive Protection minimum raises it, or it plays
+    /// below because the user allowed it.
+    pub minimum: Option<MinimumNote>,
+}
+
+/// The delay of every channel.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ChannelDelays {
+    /// Each channel has its own delay, rather than one for all.
+    pub separate: bool,
+    /// The stream goes through a relay, or the next one would: one delay
+    /// for all its channels.
+    pub relayed: bool,
+    /// Every channel, on or off, in the user's order.
+    pub channels: Vec<ChannelDelayReadout>,
+}
+
 /// What the user asks of Instant Delay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DelayCommand {
@@ -167,6 +208,24 @@ pub trait InstantDelayControl: Send + Sync {
     ///
     /// [`DelayCommandError`]: nothing changed.
     fn command(&self, command: DelayCommand, confirmed: bool) -> Result<(), DelayCommandError>;
+
+    /// Give `destination` alone the delay `delay`, before or during a
+    /// stream (ADR-0420); the others keep theirs. The first one gives every
+    /// channel its own; [`Self::command`] gives them one again. `confirmed`,
+    /// and the wait, as for [`Self::command`].
+    ///
+    /// # Errors
+    ///
+    /// [`DelayCommandError`]: nothing changed.
+    fn set_channel(
+        &self,
+        destination: DestinationId,
+        delay: StreamDelay,
+        confirmed: bool,
+    ) -> Result<(), DelayCommandError> {
+        let _ = (destination, delay, confirmed);
+        Err(DelayCommandError::Unavailable)
+    }
 
     /// How a lower delay is reached.
     fn lowering(&self) -> LoweringChoice {
@@ -215,6 +274,21 @@ pub trait InstantDelayControl: Send + Sync {
     /// Delay does not tell.
     fn destinations(&self) -> Vec<DestinationDelayReadout> {
         Vec::new()
+    }
+
+    /// The delay of every channel, on or off, in the stream or not; none
+    /// when this Instant Delay does not tell. Reads the settings and the
+    /// channels: for a panel that is open.
+    fn channels(&self) -> ChannelDelays {
+        ChannelDelays::default()
+    }
+
+    /// The delay `destination` would play if [`Self::set_channel`] gave it
+    /// `delay`: more under Competitive Protection. What the question of a
+    /// large drop names.
+    fn would_play(&self, destination: DestinationId, delay: StreamDelay) -> StreamDelay {
+        let _ = destination;
+        delay
     }
 
     /// What holding `delay` would take on the disk and in memory, by the

@@ -592,6 +592,14 @@ fn one_channel_beside_the_program_keeps_the_whole_stream_from_a_delay() {
     ] {
         assert_eq!(rig.delay.command(command, false), refused);
     }
+    // Nor can one of its channels alone, on whichever canvas.
+    for channel in [pc, beside] {
+        let half_a_minute = StreamDelay::from_seconds(30).unwrap();
+        assert_eq!(
+            rig.delay.set_channel(channel, half_a_minute, false),
+            refused
+        );
+    }
     assert_eq!(rig.delay.readout(), DelayReadout::OFF);
     assert_eq!(rig.live.stop(), Ok(()));
 }

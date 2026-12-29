@@ -477,6 +477,7 @@ pub fn compose_with(
     let delay = Arc::new(
         InstantDelay::with_threads(storage, preferences, clock, writers, schedulers)
             .with_clips(clips)
+            .with_channels(Arc::clone(&services.destinations))
             .with_slates(Arc::clone(outputs) as _)
             .with_effects(effects::ports(Arc::clone(&services.scenes.service))),
     );

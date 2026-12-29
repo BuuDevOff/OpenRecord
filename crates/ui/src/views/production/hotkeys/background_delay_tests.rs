@@ -146,7 +146,7 @@ impl Opened {
         self.view.read_with(&self.cx, |view, _| view.delay.clone())
     }
 
-    /// Whether the quick control's menu is open, the question it asks and
+    /// Whether the quick control's panel is open, the question it asks and
     /// its notice.
     #[cfg(not(target_os = "macos"))]
     fn menu(&mut self) -> (bool, Option<DelayCommand>, Option<String>) {

@@ -33,7 +33,7 @@ mod kept_live;
 mod moved;
 mod preset_keys;
 mod presets;
-mod slider;
+pub(in crate::views) mod slider;
 mod storage;
 pub(in crate::views::settings) use storage::gigabytes;
 #[cfg(test)]
@@ -771,6 +771,7 @@ impl SettingsView {
         let ringed = self.visible_focus.as_ref() == Some(&focus);
         let slider = slider::delay_slider(
             SLIDER,
+            slider::DelayScale::Even,
             value,
             readout.clone(),
             text(Key::DelaySliderName, language).into(),

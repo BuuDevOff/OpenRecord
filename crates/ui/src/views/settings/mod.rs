@@ -90,6 +90,7 @@ use gpui::{
 use openrecord_domain::platform::{PlatformInfo, PLATFORMS};
 
 pub use category::SettingsCategory;
+pub(super) use delay::slider::{delay_slider, DelayScale, STOPS, THUMB};
 pub(crate) use delay::DelaySettingsSaved;
 pub(super) use devices_dialog::{AudioDevicesDialog, CloseDevices};
 pub(super) use plugins::news_text;
