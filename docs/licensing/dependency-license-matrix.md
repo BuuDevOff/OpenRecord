@@ -878,20 +878,20 @@ counted for neither.
 
 ## Owner decisions
 
-Each is one question. Nothing blocks a build today; the first should be
-settled before a public release.
+Decided by the owner on 2026-12-29:
 
-1. **MPL-2.0:** is it accepted for `option-ext`, unmodified, with the
-   pointer to its source that the shipped notices hold? (Refusing it
-   means replacing `dirs` and removing `MPL-2.0` from `deny.toml`, which
-   GPUI's own use of `dirs` prevents today.)
-2. **CC0-1.0:** is it accepted, given that it grants no patent rights?
-   (It is needed for `tiny-keccak`, build-only on Linux.)
-3. **A ban list of GPL codec wrappers** in `deny.toml`: is one wanted, on
-   top of the allow-list that already refuses GPL-only crates?
-4. **`NOTICE` and `LICENSE` §3.9:** should `NOTICE` list every bundled
-   component, or point to the generated `THIRD-PARTY-NOTICES.html` that
-   each release holds (`tools/release/about.toml`)?
+1. **MPL-2.0:** accepted for `option-ext`, unmodified, with the pointer to its
+   source that the shipped notices hold.
+2. **CC0-1.0:** accepted (`tiny-keccak`, build-only on Linux, and `to_method`,
+   with the AV1 decoder).
+3. **A ban list in `deny.toml`:** yes. It names the wrappers of x264, x265,
+   FFmpeg, FDK AAC, openh264 and OBS. Several declare MIT for the wrapper
+   alone, so the allow-list would let them in.
+4. **The project's licence stays MIT.** No code of OBS Studio, or of any GPL
+   program, is copied.
+
+Settled since these questions were written: each package holds the full
+`THIRD-PARTY-NOTICES.html`, so `NOTICE` points to it.
 
 The patent questions (H.264, HEVC, AAC, openh264) are in the
 [codec analysis](codec-patents-and-redistribution.md#owner-decisions).

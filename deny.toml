@@ -58,10 +58,37 @@ wildcards = "deny"
 allow-wildcard-paths = true
 highlight = "all"
 # Deny any transitive dependency whose license would conflict with that of
-# Open Record (MIT). Today GPL-only crates are rejected by the
-# [licenses] allow-list below; a proposal for this list, for the owner,
-# is in the dependency matrix (docs/licensing/dependency-license-matrix.md).
-deny = []
+# Open Record (MIT), or that would ship a codec the owner decided not to
+# (2026-12-29, docs/licensing/dependency-license-matrix.md). GPL-only
+# crates are already refused by the [licenses] allow-list below, but the
+# licence a wrapper declares is often its own, not that of the library it
+# carries or links: these are refused by name.
+deny = [
+    { crate = "x264", reason = "wraps x264, which is GPL-2.0-or-later" },
+    { crate = "x264-next", reason = "wraps x264, which is GPL-2.0-or-later" },
+    { crate = "x264-sys", reason = "wraps x264, which is GPL-2.0-or-later" },
+    { crate = "x265", reason = "wraps x265, which is GPL-2.0-or-later" },
+    { crate = "x265-sys", reason = "wraps x265, which is GPL-2.0-or-later" },
+    { crate = "ffmpeg-next", reason = "links FFmpeg, LGPL or GPL by its build; on Linux the installed program is run instead (ADR-0424)" },
+    { crate = "ffmpeg-sys-next", reason = "links FFmpeg, LGPL or GPL by its build" },
+    { crate = "ffmpeg-the-third", reason = "links FFmpeg, LGPL or GPL by its build" },
+    { crate = "ffmpeg-sys-the-third", reason = "links FFmpeg, LGPL or GPL by its build" },
+    { crate = "rusty_ffmpeg", reason = "links FFmpeg, LGPL or GPL by its build" },
+    { crate = "rsmpeg", reason = "links FFmpeg, LGPL or GPL by its build" },
+    { crate = "ac-ffmpeg", reason = "links FFmpeg, LGPL or GPL by its build" },
+    { crate = "ez-ffmpeg", reason = "links FFmpeg, LGPL or GPL by its build" },
+    { crate = "video-rs", reason = "links FFmpeg, LGPL or GPL by its build" },
+    { crate = "fdk-aac", reason = "wraps FDK AAC, whose licence grants no patent rights" },
+    { crate = "fdk-aac-sys", reason = "wraps FDK AAC, whose licence grants no patent rights" },
+    { crate = "openh264", reason = "the owner ships no openh264: its patent licence covers Cisco's own binary only" },
+    { crate = "openh264-sys2", reason = "the owner ships no openh264: its patent licence covers Cisco's own binary only" },
+    { crate = "libobs", reason = "binds OBS Studio, which is GPL-2.0-or-later" },
+    { crate = "libobs-new", reason = "binds OBS Studio, which is GPL-2.0-or-later" },
+    { crate = "libobs-sys", reason = "binds OBS Studio, which is GPL-2.0-or-later" },
+    { crate = "libobs-wrapper", reason = "binds OBS Studio, which is GPL-2.0-or-later" },
+    { crate = "obs-sys", reason = "binds OBS Studio, which is GPL-2.0-or-later" },
+    { crate = "obs-wrapper", reason = "binds OBS Studio, which is GPL-2.0-or-later" },
+]
 
 [licenses]
 version = 2

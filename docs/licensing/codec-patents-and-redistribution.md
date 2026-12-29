@@ -30,8 +30,10 @@ the project licence. Crate licences are in
 - **What the application produces today:** video in H.264 from the NVIDIA
   encoder when one is present, otherwise in AV1 from rav1e; audio in
   AAC-LC from Windows, in Opus from libopus, or in FLAC or PCM from Open
-  Record's own code. It records to files and streams to destinations. HEVC,
-  VP8 and VP9 are implemented and not selectable.
+  Record's own code. It records to files and streams to destinations. (As read
+  on 2026-12-22. Since then HEVC and VP9 can be chosen, and Linux and macOS
+  record too: the encoder of each codec on each system is in
+  [the formats page](../formats.md), kept up to date.)
 - **H.264 and HEVC are covered by patent pools** (Via LA for AVC; Access
   Advance for HEVC, which also took over Via LA's HEVC programme). Their
   royalties attach to end products; Via LA's AVC terms also cover some
@@ -60,7 +62,9 @@ the project licence. Crate licences are in
   editions lack Media Foundation until the user installs the Media
   Feature Pack.
 - **On our reading, GPL code cannot be combined with `LICENSE`
-  0.2-DRAFT.** §3.3 (no Commercial Sale) and §3.6 (no Competing
+  0.2-DRAFT**, the licence of the time. Open Record is under MIT since
+  2026-12-25: a program that contained GPL code would have to be handed out
+  under the GPL as a whole, which the owner does not want. §3.3 (no Commercial Sale) and §3.6 (no Competing
   Products) read as further restrictions that GPL-2.0 §6 and GPL-3.0
   §10 forbid. That reading rules out copying from OBS Studio, linking
   x264, x265, a GPL FFmpeg build or the GPL-3.0 Zed editor's crates;
@@ -340,29 +344,29 @@ GPL code:
 
 ## Owner decisions
 
-Each is one question; the patent ones need counsel. Until they are
-answered, the application keeps doing what it does today.
+Decided by the owner on 2026-12-29. These are choices of what to ship, not an
+opinion that no patent applies: that stays with a lawyer, to be asked before
+Open Record is sold or handed out on a large scale. The MIT licence grants no
+patent rights, and whoever distributes the program carries that risk.
 
-1. **H.264:** does Open Record need an AVC licence (Via LA or bilateral)
-   to distribute a program that drives the encoder of the user's NVIDIA
-   card, given that NVIDIA says its licence grants no patent rights?
-   (ADR-0018's compliance note says the encoder "is licensed with the
-   GPU"; the sources read do not support it.)
-2. **HEVC:** may it be offered at all, knowing that two pools apply? It
-   stays unselectable until then.
-3. **AAC:** does calling the encoder Windows provides need a Via LA
-   licence? The application does so in recordings and streams today.
-4. **openh264:** is it to be offered, and how? (The options are in the
-   [upstream audit](../research/upstream-audit.md#open-for-the-owner);
-   nothing uses it today.)
-5. **Users:** should the application or its documentation say that H.264
-   and AAC content may carry patent obligations of its own, next to
-   `LICENSE` §3.5?
-6. **Windows N editions:** must Open Record run there without the Media
-   Feature Pack, or may it require the pack?
-7. **GPL components:** is the rule that no GPL code enters Open Record
-   confirmed? Allowing any would need a licence without §3.3 and §3.6,
-   which `LICENSE` §4.3 leaves to the owner.
+1. **H.264 and HEVC:** kept. Open Record drives the encoder of the graphics
+   card, the system or its driver, and ships none.
+2. **AAC:** no encoder is shipped. Windows and macOS use the system's; on Linux
+   the FFmpeg the user installed is run as a program of its own, or Opus is
+   recorded ([ADR-0424](../adr/0424-aac-on-linux-from-the-installed-ffmpeg.md)).
+3. **openh264:** not used, and blocked in `deny.toml`. Cisco's patent licence
+   covers only the binary it hands out itself.
+4. **AOMedia:** its patent licence is reproduced in every package's notices.
+5. **Users are told:** [the formats page](../formats.md) says that H.264, HEVC
+   and AAC content may carry obligations of its own.
+6. **Windows N editions:** they work without the Media Feature Pack, with sound
+   in Opus and without RTMP or SRT streams.
+7. **GPL components:** none enters Open Record, and no code of OBS Studio is
+   copied.
+
+**Left to a lawyer:** the AAC decoder used on Linux (`oxideav-aac`, MIT) is
+shipped. It reads back the stream's own sound for Instant Delay and the sound of
+clips. Whether the pool's terms reach a free decoder was not established here.
 
 Not read, and each may change the analysis: the Windows licence terms,
 the AVC Attachment 1, Access Advance's rates, Microsoft's HEVC Video
