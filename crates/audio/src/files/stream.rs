@@ -202,9 +202,13 @@ impl Pacer {
     }
 
     /// Frames the reader has brought that no packet holds yet, stale ones
-    /// included.
+    /// included. The samples of a chunk whose header has not come do not
+    /// count: no packet can take them yet.
     #[must_use]
     pub fn buffered_frames(&self) -> usize {
+        if self.chunk_left == 0 && self.rings.chunks.is_empty() {
+            return 0;
+        }
         self.rings.samples.slots() / self.channels
     }
 
