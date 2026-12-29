@@ -16,6 +16,7 @@
 
 mod edit;
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -77,6 +78,9 @@ pub(super) struct Player {
     decoding: Option<Decoding>,
     showing: Option<Showing>,
     frame: Option<VideoFrame>,
+    /// The pictures of the fade under way, written over once nothing shows
+    /// them any more.
+    mixed: Mixed,
 }
 
 impl Player {
@@ -111,6 +115,7 @@ impl Player {
             decoding: None,
             showing: None,
             frame: None,
+            mixed: Mixed::default(),
         }
     }
 
@@ -279,8 +284,11 @@ impl Player {
             return false;
         }
         let frame = match next {
-            Some((_, incoming)) if step > 0 => mix(current, incoming, step),
-            _ => Some(current.clone()),
+            Some((_, incoming)) if step > 0 => self.mixed.mix(current, incoming, step),
+            _ => {
+                self.mixed = Mixed::default();
+                Some(current.clone())
+            }
         };
         let Some(frame) = frame else {
             return false;
@@ -344,7 +352,7 @@ fn scaled(side: u32, scale: f64) -> u32 {
 
 /// The pixels of a CPU frame as BGRA rows without padding, with straight
 /// alpha.
-fn bgra(frame: &VideoFrame) -> Result<(u32, u32, Vec<u8>), String> {
+fn bgra(frame: &VideoFrame) -> Result<(u32, u32, Cow<'_, [u8]>), String> {
     let VideoFrame::Cpu {
         format,
         width,
@@ -367,6 +375,9 @@ fn bgra(frame: &VideoFrame) -> Result<(u32, u32, Vec<u8>), String> {
     if stride < row || data.len() < stride * (height as usize).saturating_sub(1) + row {
         return Err("The decoded image is incomplete.".into());
     }
+    if !swap && stride == row {
+        return Ok((width, height, Cow::Borrowed(&data[..row * height as usize])));
+    }
     let mut out = Vec::with_capacity(row * height as usize);
     for y in 0..height as usize {
         let line = &data[y * stride..y * stride + row];
@@ -378,17 +389,17 @@ fn bgra(frame: &VideoFrame) -> Result<(u32, u32, Vec<u8>), String> {
             out.extend_from_slice(line);
         }
     }
-    Ok((width, height, out))
+    Ok((width, height, Cow::Owned(out)))
 }
 
 /// A BGRA frame of `width` × `height` from its rows.
-fn frame_of(width: u32, height: u32, data: Vec<u8>) -> VideoFrame {
+fn frame_of(width: u32, height: u32, data: impl Into<Arc<[u8]>>) -> VideoFrame {
     VideoFrame::Cpu {
         format: PixelFormat::Bgra8,
         width,
         height,
         stride: width * 4,
-        data: Arc::from(data.into_boxed_slice()),
+        data: data.into(),
         color_space: ColorSpace::SRGB,
         pts: Timestamp::from_nanos(0),
     }
@@ -400,7 +411,16 @@ fn frame_of(width: u32, height: u32, data: Vec<u8>) -> VideoFrame {
 pub(super) fn fit(frame: &VideoFrame, (width, height): (u32, u32)) -> Result<VideoFrame, String> {
     let (source_width, source_height, source) = bgra(frame)?;
     if (source_width, source_height) == (width, height) {
-        return Ok(frame_of(width, height, source));
+        let VideoFrame::Cpu { data, .. } = frame else {
+            return Ok(frame_of(width, height, source));
+        };
+        return Ok(match source {
+            // Its rows are right as they are: they are shared, not copied.
+            Cow::Borrowed(rows) if rows.len() == data.len() => {
+                frame_of(width, height, Arc::clone(data))
+            }
+            rows => frame_of(width, height, rows),
+        });
     }
     if source_width == 0 || source_height == 0 {
         return Err("The image is empty.".into());
@@ -483,18 +503,78 @@ fn to_byte(value: f64) -> u8 {
     byte
 }
 
-/// `incoming` mixed over `current` by `step` of [`MIX_STEPS`], both BGRA
-/// of one size with straight alpha; `None` when they differ in size or
-/// format, which [`fit`] rules out.
-pub(super) fn mix(current: &VideoFrame, incoming: &VideoFrame, step: u32) -> Option<VideoFrame> {
-    let (width, height, from) = bgra(current).ok()?;
-    let (other_width, other_height, to) = bgra(incoming).ok()?;
-    if (width, height) != (other_width, other_height) {
-        return None;
+/// Most pictures of a fade kept to be written over: the one shown, and
+/// those the views still hold.
+const MIXED: usize = 3;
+
+/// The pictures of a fade, whose memory serves the next ones.
+#[derive(Default)]
+pub(super) struct Mixed(Vec<Arc<[u8]>>);
+
+impl Mixed {
+    /// Memory for `len` bytes, not cleared: that of a picture nothing else
+    /// holds, else new.
+    fn room(&mut self, len: usize) -> Arc<[u8]> {
+        self.0.retain(|kept| kept.len() == len);
+        let free = self
+            .0
+            .iter_mut()
+            .position(|kept| Arc::get_mut(kept).is_some());
+        match free {
+            Some(at) => self.0.swap_remove(at),
+            None => std::iter::repeat_n(0, len).collect(),
+        }
     }
-    let t = step.min(MIX_STEPS);
+
+    /// `incoming` mixed over `current` by `step` of [`MIX_STEPS`], both BGRA
+    /// of one size with straight alpha; `None` when they differ in size or
+    /// format, which [`fit`] rules out.
+    pub(super) fn mix(
+        &mut self,
+        current: &VideoFrame,
+        incoming: &VideoFrame,
+        step: u32,
+    ) -> Option<VideoFrame> {
+        let (width, height, from) = bgra(current).ok()?;
+        let (other_width, other_height, to) = bgra(incoming).ok()?;
+        if (width, height) != (other_width, other_height) {
+            return None;
+        }
+        let mut pixels = self.room(from.len());
+        let out = Arc::get_mut(&mut pixels)?;
+        let row = (width as usize * 4).max(1);
+        for ((out, from), to) in out
+            .chunks_exact_mut(row)
+            .zip(from.chunks_exact(row))
+            .zip(to.chunks_exact(row))
+        {
+            mix_row(out, from, to, step.min(MIX_STEPS));
+        }
+        if self.0.len() < MIXED {
+            self.0.push(Arc::clone(&pixels));
+        }
+        Some(frame_of(width, height, pixels))
+    }
+}
+
+/// Mix a row of `to` over one of `from` by `t` of [`MIX_STEPS`], writing
+/// every byte of `out`.
+fn mix_row(out: &mut [u8], from: &[u8], to: &[u8], t: u32) {
     let keep = MIX_STEPS - t;
-    let mut out = vec![0_u8; from.len()];
+    let alpha_of = |row: &[u8]| {
+        let alphas = row.as_chunks::<4>().0.iter();
+        alphas.fold(u8::MAX, |all, pixel| all & pixel[3])
+    };
+    if alpha_of(from) & alpha_of(to) == u8::MAX {
+        // Opaque on both sides: what is below, without its divisions, and
+        // written for the compiler to mix many bytes at once.
+        for ((out, &a), &b) in out.iter_mut().zip(from).zip(to) {
+            let mixed = (u32::from(a) * keep + u32::from(b) * t + MIX_STEPS / 2) / MIX_STEPS;
+            // At most 255, since it is a weighted mean of bytes.
+            *out = mixed.to_le_bytes()[0];
+        }
+        return;
+    }
     for ((pixel, a), b) in out
         .as_chunks_mut::<4>()
         .0
@@ -502,19 +582,67 @@ pub(super) fn mix(current: &VideoFrame, incoming: &VideoFrame, step: u32) -> Opt
         .zip(from.as_chunks::<4>().0)
         .zip(to.as_chunks::<4>().0)
     {
-        let (alpha_a, alpha_b) = (u32::from(a[3]), u32::from(b[3]));
-        // Alpha times MIX_STEPS.
-        let alpha = alpha_a * keep + alpha_b * t;
-        if alpha == 0 {
-            continue;
-        }
-        for channel in 0..3 {
-            let premultiplied =
-                u32::from(a[channel]) * alpha_a * keep + u32::from(b[channel]) * alpha_b * t;
-            // At most 255, since it is a weighted mean of bytes.
-            pixel[channel] = u8::try_from((premultiplied + alpha / 2) / alpha).unwrap_or(u8::MAX);
-        }
-        pixel[3] = u8::try_from((alpha + MIX_STEPS / 2) / MIX_STEPS).unwrap_or(u8::MAX);
+        *pixel = mix_pixel(*a, *b, t);
     }
-    Some(frame_of(width, height, out))
+}
+
+/// `b` mixed over `a` by `t` of [`MIX_STEPS`].
+fn mix_pixel(a: [u8; 4], b: [u8; 4], t: u32) -> [u8; 4] {
+    let keep = MIX_STEPS - t;
+    let (alpha_a, alpha_b) = (u32::from(a[3]), u32::from(b[3]));
+    // Alpha times MIX_STEPS.
+    let alpha = alpha_a * keep + alpha_b * t;
+    let mut pixel = [0; 4];
+    if alpha == 0 {
+        return pixel;
+    }
+    for channel in 0..3 {
+        let premultiplied =
+            u32::from(a[channel]) * alpha_a * keep + u32::from(b[channel]) * alpha_b * t;
+        // At most 255, since it is a weighted mean of bytes.
+        pixel[channel] = u8::try_from((premultiplied + alpha / 2) / alpha).unwrap_or(u8::MAX);
+    }
+    pixel[3] = u8::try_from((alpha + MIX_STEPS / 2) / MIX_STEPS).unwrap_or(u8::MAX);
+    pixel
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opaque_rows_mix_like_single_pixels() {
+        let from: Vec<u8> = (0..=u8::MAX).flat_map(|a| [a, a, a, u8::MAX]).collect();
+        for b in 0..=u8::MAX {
+            let to = [b, b, b, u8::MAX].repeat(256);
+            for t in 0..=MIX_STEPS {
+                let mut out = vec![7; from.len()];
+                mix_row(&mut out, &from, &to, t);
+                for (a, pixel) in (0..=u8::MAX).zip(out.as_chunks::<4>().0) {
+                    let one = mix_pixel([a, a, a, u8::MAX], [b, b, b, u8::MAX], t);
+                    assert_eq!(*pixel, one, "{a} to {b} at {t}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_fade_writes_over_a_picture_only_once_nobody_shows_it() {
+        let frame = |bgra: [u8; 4]| frame_of(2, 1, bgra.repeat(2));
+        let (red, clear) = (frame([0, 0, 255, 255]), frame([0; 4]));
+        let data = |frame: &VideoFrame| match frame {
+            VideoFrame::Cpu { data, .. } => Arc::clone(data),
+            VideoFrame::Gpu { .. } => panic!("in memory"),
+        };
+        let mut mixed = Mixed::default();
+        let shown = mixed.mix(&red, &clear, 64).unwrap();
+        let before = data(&shown).to_vec();
+        let next = mixed.mix(&red, &clear, 128).unwrap();
+        assert_eq!(data(&shown)[..], before, "still shown");
+        let at = data(&shown).as_ptr();
+        drop((shown, next));
+        let again = mixed.mix(&clear, &clear, 128).unwrap();
+        assert_eq!(data(&again).as_ptr(), at);
+        assert_eq!(data(&again)[..], [0; 8], "nothing of before is left");
+    }
 }
