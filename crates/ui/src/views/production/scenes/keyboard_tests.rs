@@ -22,11 +22,12 @@ use openrecord_domain::ids::{SceneId, SceneItemId};
 use openrecord_domain::source::SourceKindTag;
 use openrecord_domain::studio::{CanvasTarget, StudioCanvas};
 
-use super::menus::{entry_at, Command};
+use super::menus::{entry_at, Command, MenuKind};
 use super::model::{item_name, source_rows};
 use super::{demo, keys, ScenesRail};
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
+use crate::views::production::selection::ItemOn;
 use crate::views::production::ProductionView;
 
 /// One display frame at 60 Hz.
@@ -119,6 +120,9 @@ fn focus_on(rail: &Entity<ScenesRail>, cx: &mut VisualTestContext) -> &'static s
         let stops = [
             ("scenes", Some(&focus.scenes)),
             ("sources", Some(&focus.sources)),
+            ("mobile sources", Some(&focus.mobile_sources)),
+            ("add to PC", Some(&focus.add_to_pc)),
+            ("add to Mobile", Some(&focus.add_to_mobile)),
             ("add scene", Some(&focus.add_scene)),
             ("more", Some(&focus.more)),
             ("add source", Some(&focus.add_source)),
@@ -531,5 +535,78 @@ fn a_source_is_added_hidden_locked_and_moved_from_the_keyboard_alone() {
         assert_eq!(tree(&rail, cx)[0], added, "{case}: Alt+Up");
         assert_eq!(selected(&rail, cx), [added], "{case}");
         assert_eq!(focus_on(&rail, cx), "sources", "{case}");
+    }
+}
+
+/// The list of the Mobile canvas and the Add button of each list, reached
+/// with Tab alone.
+#[test]
+fn the_list_and_the_button_of_each_canvas_are_reached_with_the_keyboard() {
+    for (width, height) in SIZES {
+        let case = format!("{width}x{height}");
+        let Opened {
+            mut cx,
+            rail,
+            service,
+        } = open(width, height);
+        let cx = &mut cx;
+        let menu = |rail: &Entity<ScenesRail>, cx: &VisualTestContext| {
+            rail.read_with(cx, |rail, _| rail.menu.as_ref().map(|open| open.kind))
+        };
+        let pc = tree(&rail, cx);
+
+        tab_to(&rail, cx, |rail| rail.focus.add_to_pc.clone(), "Add on PC");
+        press(cx, "enter");
+        let one = |canvas| Some(MenuKind::AddSource(CanvasTarget::One(canvas)));
+        assert_eq!(menu(&rail, cx), one(StudioCanvas::Pc), "{case}");
+        press(cx, "escape");
+        assert_eq!(focus_on(&rail, cx), "add to PC", "{case}");
+
+        tab_to(
+            &rail,
+            cx,
+            |rail| rail.focus.add_to_mobile.clone(),
+            "Add on Mobile",
+        );
+        press(cx, "enter");
+        assert_eq!(menu(&rail, cx), one(StudioCanvas::Mobile), "{case}");
+        run_from_menu(
+            &rail,
+            cx,
+            |command| {
+                command
+                    == Command::AddSource(
+                        CanvasTarget::One(StudioCanvas::Mobile),
+                        SourceKindTag::Color,
+                    )
+            },
+            "Color",
+        );
+        assert_eq!(
+            focus_on(&rail, cx),
+            "mobile sources",
+            "{case}: after adding"
+        );
+        assert_eq!(tree(&rail, cx), pc, "{case}: the PC list is as it was");
+        let added = rail.read_with(cx, |rail, _| {
+            rail.selected_on(StudioCanvas::Mobile).to_vec()
+        });
+        let [added] = added[..] else {
+            panic!("{case}: one item is selected: {added:?}");
+        };
+
+        press(cx, keys::MENU_KEYS[0]);
+        let on = ItemOn::new(StudioCanvas::Mobile, added);
+        assert_eq!(menu(&rail, cx), Some(MenuKind::Item(on)), "{case}");
+        press(cx, "escape");
+        assert_eq!(focus_on(&rail, cx), "mobile sources", "{case}");
+        press(cx, "tab");
+        tab_to(
+            &rail,
+            cx,
+            |rail| rail.focus.mobile_sources.clone(),
+            "the Mobile list",
+        );
+        assert!(service.snapshot().scene(MAIN_CAMERA).is_some());
     }
 }

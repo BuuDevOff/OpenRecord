@@ -336,6 +336,13 @@ fn the_first_mobile_change_takes_the_selection_to_the_new_items() {
     // Both lists show that identifier; only one of them has it selected.
     assert_eq!(o.selected(MOBILE), [CAMERA]);
     assert_eq!(o.selected(PC).len(), 0);
+    o.rail.read_with(&o.cx, |rail, _| {
+        let drawn = |canvas| {
+            let rows = rail.rows_on(canvas).unwrap();
+            rows.iter().filter(|row| row.selected).count()
+        };
+        assert_eq!([drawn(PC), drawn(MOBILE)], [0, 1]);
+    });
     o.rail.update(&mut o.cx, |rail, cx| {
         rail.collapsed.insert(ItemOn::new(MOBILE, BRAND));
         rail.open_menu(
@@ -426,6 +433,10 @@ fn studio_mode_lists_what_the_mobile_canvas_prepares() {
         [rail.scene_id_on(PC), rail.scene_id_on(MOBILE)]
     });
     assert_eq!(shown, [Some(SCENE), Some(OTHER)]);
+    assert!(o.studio.leave());
+    o.frames(2);
+    let shown = o.rail.read_with(&o.cx, |rail, _| rail.scene_id_on(MOBILE));
+    assert_eq!(shown, Some(SCENE));
 }
 
 #[test]
@@ -525,4 +536,59 @@ fn a_name_being_typed_goes_on_when_the_mobile_list_is_made() {
     o.service.undo().unwrap();
     o.frames(2);
     assert_eq!(target(&o), None);
+}
+
+#[test]
+fn the_eye_of_a_list_that_follows_makes_it_its_own() {
+    let mut o = open_with(CanvasSetup::Dual, 1440.0, 1800.0);
+    o.click("mobile-source-eye-21");
+    assert!(!o.follows());
+    assert!(o.found(ItemOn::pc(CAMERA)).visible);
+    let camera = o.on_mobile(CAMERA);
+    assert!(!o.found(camera).visible);
+    o.service.undo().unwrap();
+    o.frames(2);
+    assert!(o.follows());
+    assert!(o.found(ItemOn::new(MOBILE, CAMERA)).visible);
+}
+
+/// A source only the Mobile canvas shows is named, grouped, copied and
+/// asked about like one of the PC canvas.
+#[test]
+fn a_mobile_only_source_is_renamed_grouped_and_copied() {
+    let mut o = open();
+    o.run(Command::AddSource(
+        CanvasTarget::One(MOBILE),
+        SourceKindTag::Color,
+    ));
+    let added = ItemOn::new(MOBILE, o.selected(MOBILE)[0]);
+    let pc = o.items(PC);
+    let count = o.items(MOBILE).len();
+
+    o.run(Command::RenameItem(added));
+    o.cx.simulate_keystrokes("secondary-a");
+    o.cx.simulate_input("Backdrop");
+    o.cx.simulate_keystrokes("enter");
+    o.frames(2);
+    let question = o
+        .rail
+        .read_with(&o.cx, |rail, _| rail.items_question(MOBILE, &[added.id]));
+    assert!(question.contains("Backdrop"), "{question}");
+
+    o.select(added);
+    o.run(Command::Group);
+    let group = ItemOn::new(MOBILE, o.selected(MOBILE)[0]);
+    assert!(o.found(group).is_group());
+    let menu = o.lines(MenuKind::Item(group));
+    assert!(menu.contains(&"Ungroup".to_owned()), "{menu:?}");
+    o.run(Command::Ungroup(group));
+    assert_eq!(o.items(MOBILE).len(), count);
+
+    let added = ItemOn::new(MOBILE, *o.items(MOBILE).last().unwrap());
+    o.run(Command::CopyItems(added));
+    o.run(Command::PasteItems(SCENE, MOBILE));
+    assert_eq!(o.items(MOBILE).len(), count + 1);
+    assert_eq!(o.items(PC), pc);
+    o.run(Command::PasteItems(SCENE, PC));
+    assert_eq!(o.items(PC).len(), pc.len() + 1);
 }
