@@ -395,8 +395,20 @@ impl Transform {
 /// first input sample's time minus [`AudioEncoder::delay_samples`] plus
 /// `1024 k`, in `1/sample_rate` ticks. Input gaps are filled with silence
 /// and overlaps dropped ([`PcmTimeline`]), so the count stays exact.
+///
+/// Until its first sound, a session leaves its transform alone (ADR-0431):
+/// it gives the encoder's own packet of silence for every packet of zeros it
+/// takes. The first sample that is not zero wakes the transform, which takes
+/// the last packets of zeros before it, on the same packet grid; from there
+/// on the session is the transform's.
 pub struct MfAacEncoder {
     transform: Transform,
+    /// The packet of silence, until the first sound; `None` also when the
+    /// encoder gave none that decodes to zeros.
+    silent: Option<Bytes>,
+    /// The next packet the transform gives; those before `packets` were
+    /// given already, as silence.
+    coming: i64,
     config: AudioEncoderConfig,
     asc: Bytes,
     delay: u32,
@@ -431,11 +443,21 @@ impl MfAacEncoder {
     /// encoder delay with an encode/decode round trip.
     pub fn open(config: AudioEncoderConfig) -> Result<Self, EncoderError> {
         crate::validate_aac(&config)?;
-        let delay = measured_delay(&config)?;
+        let Probed { delay, silent } = probed(&config)?;
         let mut encoder = Self::open_raw(config)?;
         encoder.delay = delay;
+        encoder.silent = silent;
         encoder.timeline = PcmTimeline::new(config.sample_rate, config.channels)
             .with_packets(AAC_FRAME_SAMPLES, delay);
+        Ok(encoder)
+    }
+
+    /// An encoder that keeps its transform through the silence before the
+    /// first sound, to compare with.
+    #[cfg(test)]
+    fn open_awake(config: AudioEncoderConfig) -> Result<Self, EncoderError> {
+        let mut encoder = Self::open(config)?;
+        encoder.silent = None;
         Ok(encoder)
     }
 
@@ -476,6 +498,8 @@ impl MfAacEncoder {
                 .map_err(|e| backend_error("start the AAC encoder", &e))?;
             Ok(Self {
                 transform,
+                silent: None,
+                coming: 0,
                 config,
                 asc: Bytes::copy_from_slice(config_record),
                 delay: 0,
@@ -488,6 +512,73 @@ impl MfAacEncoder {
                 _runtime: runtime,
             })
         })
+    }
+
+    /// Give the packets of silence that `taken` samples of zeros make, all
+    /// but the last [`SILENT_HOLD`], which the first sound may reach.
+    fn rest(&mut self, unit: &Bytes, taken: i64) {
+        let packet = i64::from(AAC_FRAME_SAMPLES);
+        while (self.packets + 1 + SILENT_HOLD) * packet <= taken {
+            self.give(unit.clone());
+        }
+        self.coming = self.packets;
+    }
+
+    /// The first sound comes after `zeros` samples of silence, or the
+    /// stream ends there: give the transform the end of the silence.
+    fn wake(&mut self, zeros: i64) -> Result<(), EncoderError> {
+        self.silent = None;
+        self.coming = (self.packets - SILENT_LEAD).max(0);
+        let packet = i64::from(AAC_FRAME_SAMPLES);
+        let silence =
+            vec![0_u8; AAC_FRAME_SAMPLES as usize * usize::from(self.config.channels) * 2];
+        let mut from = self.coming * packet;
+        while from < zeros {
+            let count = packet.min(zeros - from);
+            let bytes = usize::try_from(count).unwrap_or(0) * usize::from(self.config.channels) * 2;
+            self.push(&silence[..bytes], from, count)?;
+            from += count;
+        }
+        Ok(())
+    }
+
+    /// Give the transform `count` samples per channel of 16-bit `pcm`, the
+    /// first `taken` samples after the first ever taken.
+    fn push(&mut self, pcm: &[u8], taken: i64, count: i64) -> Result<(), EncoderError> {
+        let start = self.timeline.start().unwrap_or(0) + taken;
+        let rate = self.config.sample_rate;
+        // Every input sample needs a time and a non-zero duration.
+        let sample = sample_with(pcm, hns(start, rate), hns(count, rate).max(1))
+            .map_err(|e| backend_error("wrap PCM input", &e))?;
+        while !self
+            .transform
+            .feed(&sample)
+            .map_err(|e| backend_error("feed PCM", &e))?
+        {
+            let before = (self.coming, self.pending.len());
+            self.collect()?;
+            if (self.coming, self.pending.len()) == before {
+                return Err(EncoderError::EncoderBusy);
+            }
+        }
+        self.collect()
+    }
+
+    /// Queue the next packet.
+    fn give(&mut self, data: Bytes) {
+        let at = Timestamp::new(
+            self.timeline.packet_time(self.packets),
+            self.config.sample_rate,
+        );
+        self.packets += 1;
+        self.pending.push(EncodedPacket {
+            video_codec: None,
+            framing: PacketFraming::Raw,
+            data,
+            pts: at,
+            dts: at,
+            is_keyframe: true,
+        });
     }
 
     /// Samples clipped to 16 bits so far.
@@ -506,19 +597,10 @@ impl MfAacEncoder {
             if data.is_empty() {
                 continue;
             }
-            let at = Timestamp::new(
-                self.timeline.packet_time(self.packets),
-                self.config.sample_rate,
-            );
-            self.packets += 1;
-            self.pending.push(EncodedPacket {
-                video_codec: None,
-                framing: PacketFraming::Raw,
-                data: Bytes::from(data),
-                pts: at,
-                dts: at,
-                is_keyframe: true,
-            });
+            self.coming += 1;
+            if self.coming > self.packets {
+                self.give(Bytes::from(data));
+            }
         }
         Ok(())
     }
@@ -540,27 +622,16 @@ impl AudioEncoder for MfAacEncoder {
         }
         let count = i64::try_from(count).unwrap_or(i64::MAX);
         // Its place in what the encoder took: without the time jumped over.
-        let start = self.timeline.start().unwrap_or(0) + self.timeline.taken() - count;
-        let rate = self.config.sample_rate;
-        // Every input sample needs a time and a non-zero duration.
-        let bytes: Vec<u8> = self.scratch.iter().flat_map(|s| s.to_le_bytes()).collect();
-        let sample = sample_with(&bytes, hns(start, rate), hns(count, rate).max(1))
-            .map_err(|e| backend_error("wrap PCM input", &e))?;
-        loop {
-            if self
-                .transform
-                .feed(&sample)
-                .map_err(|e| backend_error("feed PCM", &e))?
-            {
-                break;
+        let from = self.timeline.taken() - count;
+        if let Some(unit) = self.silent.clone() {
+            if self.scratch.iter().all(|sample| *sample == 0) {
+                self.rest(&unit, from + count);
+                return Ok(());
             }
-            let before = self.pending.len();
-            self.collect()?;
-            if self.pending.len() == before {
-                return Err(EncoderError::EncoderBusy);
-            }
+            self.wake(from)?;
         }
-        self.collect()
+        let bytes: Vec<u8> = self.scratch.iter().flat_map(|s| s.to_le_bytes()).collect();
+        self.push(&bytes, from, count)
     }
 
     fn drain(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
@@ -573,6 +644,11 @@ impl AudioEncoder for MfAacEncoder {
         if !self.flushed {
             self.flushed = true;
             if self.timeline.start().is_some() {
+                if self.silent.is_some() {
+                    // Silence to the end: the encoder says how many packets
+                    // it makes.
+                    self.wake(self.timeline.taken())?;
+                }
                 self.transform
                     .drain()
                     .map_err(|e| backend_error("drain the AAC encoder", &e))?;
@@ -792,31 +868,69 @@ const PROBE_BURST: usize = 1024;
 /// Largest delay looked for.
 const PROBE_MAX_DELAY: usize = 4096;
 
-/// Delays measured so far, by rate, channels and bitrate.
-type DelayCache = HashMap<(u32, u8, u32), u32>;
+/// The packet of the probe kept as its packet of silence: past the
+/// encoder's start and far from the burst.
+const PROBE_SILENT: usize = 4;
 
-static DELAYS: Mutex<Option<DelayCache>> = Mutex::new(None);
+/// Packets of silence a session holds back until more silence came: those a
+/// sound may reach into. The encoder itself gives a packet once it took two
+/// more, so none comes later than from it.
+const SILENT_HOLD: i64 = 2;
+/// Packets of silence a transform woken late takes before the first one it
+/// gives, for its state to settle as if it had taken them all.
+const SILENT_LEAD: i64 = 16;
 
-fn measured_delay(config: &AudioEncoderConfig) -> Result<u32, EncoderError> {
+/// What the probe of a format found.
+#[derive(Clone)]
+struct Probed {
+    /// The encoder's delay, in samples.
+    delay: u32,
+    /// The encoder's packet of silence, when it decodes to zeros alone.
+    silent: Option<Bytes>,
+}
+
+/// Formats probed so far, by rate, channels and bitrate.
+type ProbeCache = HashMap<(u32, u8, u32), Probed>;
+
+static PROBES: Mutex<Option<ProbeCache>> = Mutex::new(None);
+
+fn probed(config: &AudioEncoderConfig) -> Result<Probed, EncoderError> {
     let key = (config.sample_rate, config.channels, config.bitrate_kbps);
-    if let Some(delay) = DELAYS
+    if let Some(probed) = PROBES
         .lock()
         .ok()
-        .and_then(|delays| delays.as_ref().and_then(|map| map.get(&key).copied()))
+        .and_then(|probes| probes.as_ref().and_then(|map| map.get(&key).cloned()))
     {
-        return Ok(delay);
+        return Ok(probed);
     }
-    let delay = measure_delay(*config)?;
-    if let Ok(mut delays) = DELAYS.lock() {
-        delays.get_or_insert_with(HashMap::new).insert(key, delay);
+    let probed = probe(*config)?;
+    if let Ok(mut probes) = PROBES.lock() {
+        probes
+            .get_or_insert_with(HashMap::new)
+            .insert(key, probed.clone());
     }
     tracing::debug!(
         rate = config.sample_rate,
         channels = config.channels,
-        delay,
+        delay = probed.delay,
+        silent = probed.silent.is_some(),
         "measured the AAC encoder delay"
     );
-    Ok(delay)
+    Ok(probed)
+}
+
+/// Whether `unit`, given again and again, decodes to zeros alone.
+fn decodes_to_zeros(unit: &[u8], config: &AudioEncoderConfig, asc: &[u8]) -> bool {
+    let decode = || {
+        let mut decoder = MfAacDecoder::new(config.sample_rate, config.channels, asc)?;
+        let mut samples = Vec::new();
+        for _ in 0..4 {
+            decoder.decode(unit, &mut samples)?;
+        }
+        decoder.finish(&mut samples)?;
+        Ok::<_, CodecError>(samples)
+    };
+    decode().is_ok_and(|samples| !samples.is_empty() && samples.iter().all(|s| *s == 0.0))
 }
 
 /// A deterministic noise burst in [-0.5, 0.5].
@@ -836,8 +950,9 @@ fn probe_burst() -> Vec<f32> {
 
 /// Encode silence, a noise burst and silence, decode it, and find the
 /// burst: the offset is the delay a decoder adds before the first input
-/// sample, which the container's edit list must skip.
-fn measure_delay(config: AudioEncoderConfig) -> Result<u32, EncoderError> {
+/// sample, which the container's edit list must skip. The silence before
+/// the burst also gives the encoder's packet of silence.
+fn probe(config: AudioEncoderConfig) -> Result<Probed, EncoderError> {
     let failed = |message: String| EncoderError::InitializationFailed(message);
     let mut encoder = MfAacEncoder::open_raw(config)?;
     let channels = usize::from(config.channels);
@@ -891,11 +1006,19 @@ fn measure_delay(config: AudioEncoderConfig) -> Result<u32, EncoderError> {
             best.1
         )));
     }
-    u32::try_from(best.0).map_err(|_| failed("delay out of range".into()))
+    let silent = packets
+        .get(PROBE_SILENT)
+        .map(|packet| packet.data.clone())
+        .filter(|unit| decodes_to_zeros(unit, &config, &encoder.asc));
+    Ok(Probed {
+        delay: u32::try_from(best.0).map_err(|_| failed("delay out of range".into()))?,
+        silent,
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    use openrecord_application::ports::encoding::AudioCodec;
     use windows::Win32::System::Com::COINIT_APARTMENTTHREADED;
 
     use super::*;
@@ -915,6 +1038,198 @@ mod tests {
         })
         .join()
         .expect("the probe thread");
+    }
+
+    fn config(sample_rate: u32, channels: u8, bitrate_kbps: u32) -> AudioEncoderConfig {
+        AudioEncoderConfig {
+            codec: AudioCodec::Aac,
+            sample_rate,
+            channels,
+            bitrate_kbps,
+        }
+    }
+
+    /// `sound` through `encoder` in blocks of 480 samples, `missing` samples
+    /// of time gone by before the 21st: its packets, how many had come after
+    /// each block, and how much silence the encoder took for the time gone.
+    fn encoded(
+        mut encoder: MfAacEncoder,
+        sound: &[f32],
+        missing: i64,
+    ) -> (Vec<EncodedPacket>, Vec<usize>, usize) {
+        let config = encoder.config;
+        let (mut packets, mut counts) = (Vec::new(), Vec::new());
+        for (index, block) in (0_i64..).zip(sound.chunks(480 * usize::from(config.channels))) {
+            let missing = if index < 20 { 0 } else { missing };
+            encoder
+                .feed(&f32_frame(&config, block, index * 480 + missing))
+                .unwrap();
+            encoder.drain(&mut packets).unwrap();
+            counts.push(packets.len());
+        }
+        encoder.flush(&mut packets).unwrap();
+        let taken = usize::try_from(encoder.timeline.taken()).unwrap();
+        let filled = taken - sound.len() / usize::from(config.channels);
+        (packets, counts, filled)
+    }
+
+    fn f32_frame(config: &AudioEncoderConfig, samples: &[f32], at: i64) -> AudioFrame {
+        AudioFrame {
+            format: SampleFormat::F32Interleaved,
+            layout: ChannelLayout::from_channel_count(config.channels).unwrap(),
+            sample_rate: config.sample_rate,
+            samples_per_channel: u32::try_from(samples.len()).unwrap() / u32::from(config.channels),
+            data: samples.iter().flat_map(|s| s.to_le_bytes()).collect(),
+            pts: Timestamp::new(at, config.sample_rate),
+        }
+    }
+
+    fn decoded(config: &AudioEncoderConfig, asc: &[u8], packets: &[EncodedPacket]) -> Vec<f32> {
+        let mut decoder = MfAacDecoder::new(config.sample_rate, config.channels, asc).unwrap();
+        let mut samples = Vec::new();
+        for packet in packets {
+            decoder.decode(&packet.data, &mut samples).unwrap();
+        }
+        decoder.finish(&mut samples).unwrap();
+        samples
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    fn rms(samples: impl ExactSizeIterator<Item = f32>) -> f32 {
+        let count = samples.len().max(1) as f32;
+        (samples.map(|s| s * s).sum::<f32>() / count).sqrt()
+    }
+
+    /// The sound comes after `lead` samples of silence, `missing` samples of
+    /// time gone by in it: the packets of a session that rests until then
+    /// against those of one that never does.
+    #[allow(clippy::cast_precision_loss)]
+    fn compare(config: AudioEncoderConfig, lead: usize, tone: usize, missing: i64) {
+        let what = format!("{config:?}, sound after {lead}, {missing} missing");
+        let channels = usize::from(config.channels);
+        // At full level from its first sample.
+        let level = |n: usize| {
+            let at = n as f32 / config.sample_rate as f32;
+            (at * 440.0 * std::f32::consts::TAU).cos() * 0.5
+        };
+        let sound: Vec<f32> = (0..lead + tone + 9_000)
+            .flat_map(|n: usize| {
+                let on = (lead..lead + tone).contains(&n);
+                vec![if on { level(n - lead) } else { 0.0 }; channels]
+            })
+            .collect();
+        let resting = MfAacEncoder::open(config).unwrap();
+        let awake = MfAacEncoder::open_awake(config).unwrap();
+        assert!(resting.silent.is_some(), "no packet of silence");
+        assert_eq!(resting.asc, awake.asc);
+        let asc = resting.asc.clone();
+        // A decoder gives the encoder's delay before the first sample.
+        let delay = resting.delay as usize * channels;
+        let (packets, counts, filled) = encoded(resting, &sound, missing);
+        let (expected, expected_counts, _) = encoded(awake, &sound, missing);
+        assert_eq!(packets.len(), expected.len(), "{what}");
+        for (packet, expected) in packets.iter().zip(&expected) {
+            assert_eq!((packet.pts, packet.dts), (expected.pts, expected.dts));
+        }
+        // No packet comes later than the encoder itself gives it.
+        for (count, expected) in counts.iter().zip(&expected_counts) {
+            assert!(count >= expected, "{count} of {expected} packets, {what}");
+        }
+
+        let got = decoded(&config, &asc, &packets).split_off(delay);
+        let plain = decoded(&config, &asc, &expected).split_off(delay);
+        assert_eq!(got.len(), plain.len(), "{what}");
+        let start = lead + if lead >= 20 * 480 { filled } else { 0 };
+        let quiet = start.saturating_sub(2 * 1_024) * channels;
+        assert!(got[..quiet].iter().all(|s| *s == 0.0), "{what}");
+        if tone == 0 {
+            assert!(got.iter().all(|s| *s == 0.0), "{what}");
+            return;
+        }
+        // The first packet's length of the sound, then all of it, is as
+        // close to what was fed as the plain encoder's, and close.
+        for length in [1_024, tone] {
+            let error =
+                |of: &[f32]| rms((0..length).map(|n| of[(start + n) * channels] - level(n)));
+            let (error, plain) = (error(&got), error(&plain));
+            // The encoder leaves out the very first samples of a track, so
+            // only a sound after them tells one that came whole.
+            assert!(
+                lead < 1_024 || plain < 0.01,
+                "the encoder's own error {plain}, {what}"
+            );
+            assert!(
+                error <= plain * 1.05 + 1.0e-4,
+                "error {error}, the encoder's own {plain}, {what}"
+            );
+        }
+        if lead < 2 * 1_024 {
+            let same = packets.iter().zip(&expected).all(|(a, b)| a.data == b.data);
+            assert!(same, "not the encoder's own packets, {what}");
+        }
+    }
+
+    #[test]
+    fn a_track_silent_at_first_has_the_packets_times_and_sound_of_one_encoded_throughout() {
+        if !encoder_available() {
+            println!("SKIPPED: the system's AAC encoder is not available");
+            return;
+        }
+        for config in [
+            config(48_000, 2, 160),
+            config(44_100, 2, 96),
+            config(48_000, 1, 96),
+        ] {
+            // The sound comes at once, about the edges of the first packets,
+            // on and about an edge far in, or off the grid.
+            for lead in [
+                0, 1, 1_024, 3_071, 3_072, 4_097, 20_480, 40_959, 40_960, 40_961, 100_500,
+            ] {
+                compare(config, lead, 24_000, 0);
+            }
+            // Ten seconds, or a moment, without a sample in the silence.
+            for missing in [480_000, 700] {
+                compare(config, 40_960, 24_000, missing);
+                compare(config, 100_500, 24_000, missing);
+            }
+            // Never.
+            compare(config, 60_000, 0, 480_000);
+        }
+    }
+
+    #[test]
+    fn silence_leaves_the_transform_alone_and_one_sample_of_sound_wakes_it() {
+        if !encoder_available() {
+            println!("SKIPPED: the system's AAC encoder is not available");
+            return;
+        }
+        let config = config(48_000, 2, 160);
+        let mut encoder = MfAacEncoder::open(config).unwrap();
+        let mut block = vec![0.0_f32; 960];
+        // Too quiet for a 16-bit sample: silence to the encoder too.
+        block[7] = 1.0e-6;
+        let mut packets = Vec::new();
+        for index in 0..100 {
+            encoder
+                .feed(&f32_frame(&config, &block, index * 480))
+                .unwrap();
+            encoder.drain(&mut packets).unwrap();
+            assert!(encoder.silent.is_some());
+        }
+        assert!(packets.len() > 40);
+        // The same bytes, shared.
+        assert_eq!(packets[0].data.as_ptr(), packets[40].data.as_ptr());
+        block[7] = 1.0e-4;
+        encoder.feed(&f32_frame(&config, &block, 48_000)).unwrap();
+        assert!(encoder.silent.is_none());
+        // It stays awake.
+        block[7] = 0.0;
+        for index in 101..300 {
+            encoder
+                .feed(&f32_frame(&config, &block, index * 480))
+                .unwrap();
+        }
+        assert!(encoder.silent.is_none());
     }
 
     #[test]
