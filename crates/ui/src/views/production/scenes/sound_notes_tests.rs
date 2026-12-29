@@ -245,7 +245,7 @@ fn a_video_the_mixer_has_no_room_for_says_so() {
     let follow = |rig: &Rig| {
         let scenes = &rig.service;
         rig.routing
-            .follow_scene_audio(&scenes.snapshot(), scenes.active(), &scenes.sounds())
+            .follow_scene_audio(&scenes.snapshot(), scenes.active(), None, &scenes.sounds())
             .unwrap();
     };
     follow(&rig);

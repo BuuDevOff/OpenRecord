@@ -1,5 +1,6 @@
 //! The scene collection and its atomic mutators (ADR-0026).
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::ids::{SceneId, SceneItemId, SourceId};
@@ -187,6 +188,35 @@ impl SceneCollection {
                     })
             })
             .collect()
+    }
+
+    /// Whether the Mobile canvas shows items of its own for `scene`: that
+    /// scene has some, or one it shows inside it does. While none has, that
+    /// canvas shows what the PC canvas shows of it (ADR-0419).
+    #[must_use]
+    pub fn shows_own_mobile_items(&self, scene: SceneId) -> bool {
+        let mut left = vec![scene];
+        // A scene may be shown several times.
+        let mut seen = HashSet::new();
+        while let Some(id) = left.pop() {
+            let Some(scene) = self.scene(id).filter(|_| seen.insert(id)) else {
+                continue;
+            };
+            if scene.has_own_mobile_items() {
+                return true;
+            }
+            let shown = scene.items.iter().filter(|item| item.visible);
+            left.extend(
+                shown
+                    .flat_map(|item| std::iter::once(item).chain(item.members()))
+                    .filter(|item| item.visible)
+                    .filter_map(|item| match item.content {
+                        ItemContent::Scene(nested) => Some(nested),
+                        ItemContent::Source(_) | ItemContent::Group(_) => None,
+                    }),
+            );
+        }
+        false
     }
 
     /// Whether `host` may place `nested`: both exist, and the result has

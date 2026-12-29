@@ -24,8 +24,13 @@ use crate::ports::audio_engine::{SoundCue, SoundTimeline};
 /// How much what a writer shows matters: the highest is heard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SoundRank {
+    /// The preview of the Mobile canvas: of a source both canvases show, the
+    /// PC one's picture is heard (ADR-0419).
+    MobilePreview,
     /// The preview of the scene being arranged.
     Preview,
+    /// The view of the Mobile canvas's Program, in studio mode.
+    MobileProgramView,
     /// The view of the Program beside it, in studio mode.
     ProgramView,
     /// The virtual camera's picture.
@@ -132,6 +137,30 @@ impl SoundBoard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_view_of_the_pc_canvas_is_heard_rather_than_the_mobile_one_beside_it() {
+        use SoundRank::{Camera, MobilePreview, MobileProgramView, Preview, Program, ProgramView};
+
+        let mut ranks = [
+            Program,
+            MobileProgramView,
+            Preview,
+            Camera,
+            MobilePreview,
+            ProgramView,
+        ];
+        ranks.sort_unstable();
+        let lowest_first = [
+            MobilePreview,
+            Preview,
+            MobileProgramView,
+            ProgramView,
+            Camera,
+            Program,
+        ];
+        assert_eq!(ranks, lowest_first);
+    }
 
     fn cue(at: i64) -> Vec<SoundCue> {
         vec![SoundCue {

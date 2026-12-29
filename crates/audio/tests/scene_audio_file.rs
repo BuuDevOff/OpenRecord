@@ -118,6 +118,7 @@ impl Rig {
             .follow_scene_audio(
                 &self.scenes.snapshot(),
                 self.scenes.active(),
+                None,
                 &self.scenes.sounds(),
             )
             .unwrap();

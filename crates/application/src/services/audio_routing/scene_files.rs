@@ -14,8 +14,9 @@
 //! - the engine learns the file of each linked input through the files of
 //!   the plan (ADR-0173), and the input's source reads it under the file's
 //!   pseudo-endpoint, with the input's trim and sync offset;
-//! - the source is heard while the active scene places it, visible, and
-//!   muted otherwise; a source that restarts when shown plays from the
+//! - the source is heard while the scene on air on the PC canvas shows it,
+//!   or the one on air on the Mobile canvas when that canvas has items of
+//!   its own for it (ADR-0419), and muted otherwise; a source that restarts when shown plays from the
 //!   start of its file each time it becomes heard;
 //! - a video or a playlist is heard as it is shown: its input reads the
 //!   sound that follows the picture, from the scenes' [`SoundBoard`].
@@ -35,10 +36,10 @@ use openrecord_domain::audio_routing::limits::MAX_NAME_CHARS;
 use openrecord_domain::audio_routing::{
     validate, Input, InputKind, NodeRef, RoutingCommand, RoutingDocument, TapPoint,
 };
-use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::{SceneId, SourceId};
 use openrecord_domain::scene::{render_list, SceneCollection};
-use openrecord_domain::source::SourceKind;
+use openrecord_domain::source::{Source, SourceKind};
+use openrecord_domain::studio::StudioCanvas;
 use tracing::warn;
 
 use super::{send, AudioRoutingError, AudioRoutingService};
@@ -205,16 +206,27 @@ impl SceneFiles {
     }
 }
 
-/// The sources the program shows in `active`, visible, nested scenes and
-/// groups included.
-fn shown(collection: &SceneCollection, active: Option<SceneId>) -> BTreeSet<SourceId> {
-    let Some(list) = active.and_then(|scene| {
-        // Sizes do not matter here: unsized sources are listed too.
-        render_list(collection, scene, Size::new(1920, 1080), &|_| None).ok()
-    }) else {
-        return BTreeSet::new();
-    };
-    list.sources().collect()
+/// The sources `canvas` shows of `scene`, visible, nested scenes and groups
+/// included.
+fn shown(collection: &SceneCollection, scene: SceneId, canvas: StudioCanvas) -> BTreeSet<SourceId> {
+    // Sizes do not matter here: unsized sources are listed too.
+    render_list(collection, scene, canvas.stage(), &|_| None)
+        .map_or_else(|_| BTreeSet::new(), |list| list.sources().collect())
+}
+
+/// What `source` plays, `sounds` being what the pictures say they play;
+/// `None` for a source without sound or without a file.
+fn played(source: &Source, sounds: &SoundBoard) -> Option<Played> {
+    let followed = || Played::Followed(sounds.timeline(source.id));
+    match &source.kind {
+        SourceKind::AudioFile(audio) => Some(Played::File {
+            path: audio.file.clone()?,
+            looping: audio.looping,
+        }),
+        SourceKind::VideoFile(video) => video.file.is_some().then(followed),
+        SourceKind::MediaPlaylist(playlist) => (!playlist.files.is_empty()).then(followed),
+        _ => None,
+    }
 }
 
 impl AudioRoutingService {
@@ -234,10 +246,19 @@ impl AudioRoutingService {
 
     /// Bring the routing in step with the audio file sources, the videos
     /// and the playlists of `collection`, `active` being the scene on air
-    /// and `sounds` what the pictures say they play: link a new source to an input of its own, hand the engine every file, hear
+    /// on the PC canvas and `sounds` what the pictures say they play: link a
+    /// new source to an input of its own, hand the engine every file, hear
     /// the sources `active` places and mute the others, and play from the
     /// start the sources that became heard and restart when shown. Cheap
     /// when nothing changed: call it on every change of the scenes.
+    ///
+    /// `mobile` is the scene on air on the Mobile canvas and the collection
+    /// it is of, which in studio mode is another copy; `None` while no such
+    /// canvas is used. What it shows is heard too, once that canvas has items
+    /// of its own for it; until then it shows a PC arrangement, and the PC
+    /// canvas alone says what is heard (ADR-0419). A source of both
+    /// collections is as it is in the one of the canvas it is heard from,
+    /// the PC one first.
     ///
     /// # Errors
     ///
@@ -247,66 +268,61 @@ impl AudioRoutingService {
         &self,
         collection: &SceneCollection,
         active: Option<SceneId>,
+        mobile: Option<(&SceneCollection, SceneId)>,
         sounds: &SoundBoard,
     ) -> Result<(), AudioRoutingError> {
-        for source in collection.sources() {
-            let has_sound = match &source.kind {
-                SourceKind::AudioFile(_) => true,
-                SourceKind::VideoFile(video) => video.file.is_some(),
-                SourceKind::MediaPlaylist(playlist) => !playlist.files.is_empty(),
-                _ => false,
-            };
-            if has_sound {
-                self.link(source.id, &source.name)?;
+        let pc_shows = active.map_or_default(|scene| shown(collection, scene, StudioCanvas::Pc));
+        let own = mobile.filter(|(scenes, scene)| scenes.shows_own_mobile_items(*scene));
+        let mut on_air = vec![(collection, pc_shows)];
+        on_air.extend(own.map(|(scenes, scene)| {
+            let shows = shown(scenes, scene, StudioCanvas::Mobile);
+            (scenes, shows)
+        }));
+        let mut files: BTreeMap<SourceId, SceneAudioFile> = BTreeMap::new();
+        let mut restarting = BTreeSet::new();
+        for (scenes, shows) in &on_air {
+            for source in scenes.sources() {
+                let has_sound = match &source.kind {
+                    SourceKind::AudioFile(_) => true,
+                    SourceKind::VideoFile(video) => video.file.is_some(),
+                    SourceKind::MediaPlaylist(playlist) => !playlist.files.is_empty(),
+                    _ => false,
+                };
+                if has_sound {
+                    self.link(source.id, &source.name)?;
+                }
+                let Some(played) = played(source, sounds) else {
+                    continue;
+                };
+                let heard = shows.contains(&source.id);
+                let known = files.get(&source.id);
+                if known.is_some_and(|known| known.heard || !heard) {
+                    continue;
+                }
+                files.insert(source.id, SceneAudioFile { played, heard });
+                // A video restarts its own sound.
+                if heard
+                    && matches!(&source.kind, SourceKind::AudioFile(audio) if audio.restart_on_activate)
+                {
+                    restarting.insert(source.id);
+                }
             }
         }
-        let shown = shown(collection, active);
-        let files: BTreeMap<SourceId, SceneAudioFile> = collection
-            .sources()
-            .iter()
-            .filter_map(|source| {
-                let followed = || Played::Followed(sounds.timeline(source.id));
-                let played = match &source.kind {
-                    SourceKind::AudioFile(audio) => Played::File {
-                        path: audio.file.clone()?,
-                        looping: audio.looping,
-                    },
-                    SourceKind::VideoFile(video) if video.file.is_some() => followed(),
-                    SourceKind::MediaPlaylist(playlist) if !playlist.files.is_empty() => followed(),
-                    _ => return None,
-                };
-                let heard = shown.contains(&source.id);
-                Some((source.id, SceneAudioFile { played, heard }))
-            })
-            .collect();
         let mut inner = self.lock();
         let switched = std::mem::take(&mut inner.scene_files.switched);
         if inner.scene_files.files == files && !switched {
             return Ok(());
         }
-        let restarts: Vec<SourceId> = collection
-            .sources()
-            .iter()
-            .filter(|source| {
-                let SourceKind::AudioFile(audio) = &source.kind else {
-                    // A video restarts its own sound.
-                    return false;
-                };
-                let now = files.get(&source.id).is_some_and(|file| file.heard);
-                let before = inner
-                    .scene_files
-                    .files
-                    .get(&source.id)
-                    .is_some_and(|file| file.heard);
-                audio.restart_on_activate && now && (switched || !before)
-            })
-            .map(|source| source.id)
-            .collect();
+        // Those that became heard.
+        restarting.retain(|source| {
+            let before = inner.scene_files.files.get(source);
+            switched || !before.is_some_and(|file| file.heard)
+        });
         inner.scene_files.files = files;
         let valid = super::applied(&inner);
         send(&inner, &valid)?;
         if let Some(engine) = &inner.engine {
-            for source in restarts {
+            for source in restarting {
                 if let Some(key) = linked_input(valid.document(), source) {
                     engine.restart_audio_file(key);
                 }

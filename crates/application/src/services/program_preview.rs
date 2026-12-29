@@ -770,14 +770,23 @@ impl Inner {
             inputs = inputs.with_gpu_frames();
         }
         if let Some(clock) = &self.sound_clock {
-            let rank = match self.program {
-                Some(_) => SoundRank::ProgramView,
-                None => SoundRank::Preview,
-            };
-            let pen = SoundBoard::pen(self.scenes.sounds(), rank);
+            let pen = SoundBoard::pen(self.scenes.sounds(), self.sound_rank());
             inputs = inputs.with_clock(Arc::clone(clock)).with_sounds(pen);
         }
         inputs
+    }
+
+    /// How much the sound of what this preview shows matters: by whether it
+    /// shows a Program, and of which canvas of the studio.
+    fn sound_rank(&self) -> SoundRank {
+        match (&self.program, &self.only) {
+            (Some(program), _) => match program.canvas {
+                StudioCanvas::Pc => SoundRank::ProgramView,
+                StudioCanvas::Mobile => SoundRank::MobileProgramView,
+            },
+            (None, Some(Only::Prepared(_, StudioCanvas::Mobile))) => SoundRank::MobilePreview,
+            (None, _) => SoundRank::Preview,
+        }
     }
 
     /// The rates to run at now, `canvas` being those of the canvas shown

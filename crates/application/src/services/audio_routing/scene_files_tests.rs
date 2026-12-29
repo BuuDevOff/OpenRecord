@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex};
 use openrecord_domain::audio_routing::limits::MAX_INPUTS;
 use openrecord_domain::audio_routing::{Input, InputId, InputKind, NodeRef, RoutingCommand, Strip};
 use openrecord_domain::ids::{SceneId, SourceId};
-use openrecord_domain::source::{AudioFile, SourceKind};
+use openrecord_domain::scene::{ItemContent, SceneCollection};
+use openrecord_domain::source::{AudioFile, SourceKind, VideoFile};
+use openrecord_domain::studio::{CanvasTarget, StudioCanvas};
 
 use super::AudioRoutingService;
 use crate::in_memory::InMemoryAudioRoutingRepository;
@@ -136,6 +138,7 @@ impl Rig {
             .follow_scene_audio(
                 &self.scenes.snapshot(),
                 self.scenes.active(),
+                None,
                 &self.scenes.sounds(),
             )
             .unwrap();
@@ -392,8 +395,6 @@ fn a_source_past_the_last_input_leaves_the_mixer_working_and_is_linked_once_ther
 
 #[test]
 fn the_sources_past_the_last_input_are_told() {
-    use openrecord_domain::source::VideoFile;
-
     let rig = Rig::new(bed());
     let before = rig.routing.document().inputs.len();
     let (mut sources, mut items) = (vec![rig.source], Vec::new());
@@ -449,7 +450,7 @@ fn the_sources_past_the_last_input_are_told() {
 
 #[test]
 fn a_video_and_a_playlist_are_heard_as_they_are_shown() {
-    use openrecord_domain::source::{MediaPlaylist, VideoFile};
+    use openrecord_domain::source::MediaPlaylist;
 
     let rig = Rig::new(bed());
     let video = SourceKind::VideoFile(VideoFile {
@@ -532,7 +533,7 @@ fn another_collections_source_with_the_same_number_is_a_source_of_its_own() {
     let open = |opened, scenes: &SceneService| {
         rig.routing.follow_scene_collection(opened);
         rig.routing
-            .follow_scene_audio(&scenes.snapshot(), scenes.active(), &scenes.sounds())
+            .follow_scene_audio(&scenes.snapshot(), scenes.active(), None, &scenes.sounds())
             .unwrap();
         rig.engine.take()
     };
@@ -563,4 +564,162 @@ fn another_collections_source_with_the_same_number_is_a_source_of_its_own() {
         .unwrap();
     open(3, &other.scenes);
     assert_eq!(input().unwrap().name, "My jingle");
+}
+
+const MOBILE: StudioCanvas = StudioCanvas::Mobile;
+
+impl Rig {
+    /// Follow `pc` on air on the PC canvas and `mobile` on the Mobile one,
+    /// each with the scenes it is of.
+    fn follow_both(
+        &self,
+        pc: (&SceneCollection, SceneId),
+        mobile: Option<(&SceneCollection, SceneId)>,
+    ) -> Vec<Call> {
+        self.routing
+            .follow_scene_audio(pc.0, Some(pc.1), mobile, &self.scenes.sounds())
+            .unwrap();
+        self.engine.take()
+    }
+
+    /// Whether `source` is heard; `None` for one the routing plays nothing
+    /// of.
+    fn heard(&self, source: SourceId) -> Option<bool> {
+        let inner = self.routing.lock();
+        inner.scene_files.files.get(&source).map(|file| file.heard)
+    }
+
+    /// Add `kind` to the Mobile canvas of `scene` alone.
+    fn add_on_mobile(&self, scene: SceneId, kind: SourceKind) -> SourceId {
+        let target = CanvasTarget::One(MOBILE);
+        let added = self.scenes.add_source_to(scene, target, kind, None);
+        added.unwrap().0
+    }
+}
+
+fn clip() -> SourceKind {
+    SourceKind::VideoFile(VideoFile {
+        file: Some("clip.mp4".into()),
+        ..VideoFile::default()
+    })
+}
+
+/// What only the Mobile canvas shows is heard while that canvas is on air
+/// (ADR-0419): there is one mix.
+#[test]
+fn a_file_and_a_video_only_the_mobile_canvas_shows_are_heard() {
+    let rig = Rig::new(bed());
+    let jingle = rig.add_on_mobile(rig.main, SourceKind::AudioFile(bed()));
+    let video = rig.add_on_mobile(rig.main, clip());
+    let scenes = rig.scenes.snapshot();
+    let on_air = (&*scenes, rig.main);
+    let calls = rig.follow_both(on_air, Some(on_air));
+    let muted = |calls: &[Call]| -> Vec<bool> {
+        let sources = &last_plan(calls).sources;
+        sources.iter().map(|source| source.muted).collect()
+    };
+    let document = rig.routing.document();
+    let linked = document.inputs.iter();
+    let linked = linked.filter(|input| matches!(input.kind, InputKind::SceneSource(_)));
+    assert_eq!(linked.count(), 3);
+    assert!(!muted(&calls).contains(&true), "all three are heard");
+    let restarts = calls.iter().filter(|call| matches!(call, Call::Restart(_)));
+    assert_eq!(restarts.count(), 2, "the two files start when shown");
+    assert!(rig.follow_both(on_air, Some(on_air)).is_empty(), "the same");
+
+    // Hidden there: silent. The PC canvas's own is still heard.
+    let items = scenes.scene(rig.main).unwrap().items_on(MOBILE);
+    let item = items
+        .iter()
+        .find(|item| item.content == ItemContent::Source(video))
+        .unwrap()
+        .id;
+    rig.scenes
+        .set_item_visible_on(rig.main, MOBILE, item, false)
+        .unwrap();
+    let scenes = rig.scenes.snapshot();
+    let on_air = (&*scenes, rig.main);
+    rig.follow_both(on_air, Some(on_air));
+    let heard = || [rig.source, jingle, video].map(|source| rig.heard(source));
+    assert_eq!(heard(), [Some(true), Some(true), Some(false)]);
+
+    // No Mobile canvas is on: only what the PC canvas shows.
+    let calls = rig.follow_both(on_air, None);
+    assert_eq!(heard(), [Some(true), Some(false), Some(false)]);
+    assert_eq!(muted(&calls).iter().filter(|muted| **muted).count(), 2);
+}
+
+/// Until a scene is arranged on the Mobile canvas nothing changes: the PC
+/// Program alone is heard, whatever scene the Mobile one shows.
+#[test]
+fn a_mobile_canvas_that_follows_the_pc_one_adds_no_sound() {
+    let rig = Rig::new(bed());
+    let scenes = rig.scenes.snapshot();
+    rig.follow_both((&scenes, rig.other), Some((&scenes, rig.main)));
+    assert_eq!(rig.heard(rig.source), Some(false));
+
+    // Another scene shows that one, whose Mobile canvas is then arranged.
+    rig.scenes.add_nested_scene(rig.other, rig.main).unwrap();
+    let empty = rig.scenes.add_scene(Some("Empty")).unwrap();
+    let scenes = rig.scenes.snapshot();
+    rig.follow_both((&scenes, empty), Some((&scenes, rig.other)));
+    assert_eq!(rig.heard(rig.source), Some(false));
+    let video = rig.add_on_mobile(rig.main, clip());
+    let scenes = rig.scenes.snapshot();
+    rig.follow_both((&scenes, empty), Some((&scenes, rig.other)));
+    assert_eq!(rig.heard(rig.source), Some(true));
+    assert_eq!(rig.heard(video), Some(true));
+
+    // Shown by the PC canvas alone, and taken off the Mobile one.
+    let item = scenes.scene(rig.main).unwrap().items_on(MOBILE)[0].id;
+    rig.scenes
+        .remove_items_on(rig.main, MOBILE, &[item])
+        .unwrap();
+    let scenes = rig.scenes.snapshot();
+    rig.follow_both((&scenes, rig.main), Some((&scenes, rig.main)));
+    assert_eq!(rig.heard(rig.source), Some(true));
+    rig.follow_both((&scenes, empty), Some((&scenes, rig.main)));
+    assert_eq!(rig.heard(rig.source), Some(false));
+}
+
+/// In studio mode each canvas has its own copy of the scenes, taken at its
+/// last Transition.
+#[test]
+fn each_canvas_is_heard_from_its_own_copy_of_the_scenes() {
+    let rig = Rig::new(bed());
+    let before = rig.scenes.snapshot();
+    let jingle = rig.add_on_mobile(rig.main, SourceKind::AudioFile(bed()));
+    let now = rig.scenes.snapshot();
+    assert!(before.source(jingle).is_none());
+    // Sent on air on the Mobile canvas alone: the PC copy does not know it.
+    rig.follow_both((&before, rig.main), Some((&now, rig.main)));
+    assert_eq!(rig.heard(jingle), Some(true));
+    assert_eq!(rig.heard(rig.source), Some(true));
+    // The other way round, the Mobile copy has no items of its own.
+    rig.follow_both((&now, rig.main), Some((&before, rig.main)));
+    assert_eq!(rig.heard(jingle), Some(false));
+
+    // Another file since: each canvas plays the one of its copy, the PC
+    // canvas's while both show the source.
+    let other = AudioFile {
+        file: Some("music/other.wav".into()),
+        ..bed()
+    };
+    rig.scenes
+        .set_source_kind(rig.source, SourceKind::AudioFile(other), None)
+        .unwrap();
+    let later = rig.scenes.snapshot();
+    let path = |calls: &[Call]| {
+        let files = calls.iter().rev().find_map(|call| match call {
+            Call::Files(files) => Some(files),
+            _ => None,
+        });
+        let key = rig.key();
+        let mut files = files.expect("the files").iter();
+        files.find(|file| file.key == key).unwrap().path.clone()
+    };
+    let calls = rig.follow_both((&now, rig.main), Some((&later, rig.main)));
+    assert_eq!(path(&calls), "music/bed.wav");
+    let calls = rig.follow_both((&now, rig.other), Some((&later, rig.main)));
+    assert_eq!(path(&calls), "music/other.wav");
 }

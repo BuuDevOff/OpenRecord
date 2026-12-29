@@ -180,7 +180,7 @@ impl Rig {
         .unwrap();
         routing.attach_engine(Arc::clone(&engine) as _).unwrap();
         routing
-            .follow_scene_audio(&scenes.snapshot(), scenes.active(), &scenes.sounds())
+            .follow_scene_audio(&scenes.snapshot(), scenes.active(), None, &scenes.sounds())
             .unwrap();
         let tap = engine
             .open_tap(

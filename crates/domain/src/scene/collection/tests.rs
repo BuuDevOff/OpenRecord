@@ -886,3 +886,36 @@ fn mobile_items_are_replaced_and_edited_without_touching_the_others() {
     assert_eq!(taken.map(|items| items.len()), Some(2));
     assert!(!collection.scene(main).unwrap().has_own_mobile_items());
 }
+
+#[test]
+fn a_scene_shows_mobile_items_when_one_it_shows_has_some() {
+    let (main, overlay) = (SceneId::from_raw(10), SceneId::from_raw(20));
+    let mut collection = fixture();
+    assert!(!collection.shows_own_mobile_items(main));
+    // Main shows Overlay. An empty list is one of its own.
+    collection
+        .replace_mobile_items(overlay, Some(Vec::new()))
+        .unwrap();
+    assert!(collection.shows_own_mobile_items(overlay));
+    assert!(collection.shows_own_mobile_items(main));
+    assert!(!collection.shows_own_mobile_items(SceneId::from_raw(30)));
+    // Hidden, alone or with its group, it shows nothing of it.
+    collection
+        .set_item_visible(main, SceneItemId::from_raw(15), false)
+        .unwrap();
+    assert!(!collection.shows_own_mobile_items(main));
+    let mut hidden = group(12, vec![nested(15, 20)]);
+    collection
+        .replace_items(main, vec![hidden.clone()])
+        .unwrap();
+    assert!(collection.shows_own_mobile_items(main));
+    hidden.visible = false;
+    collection.replace_items(main, vec![hidden]).unwrap();
+    assert!(!collection.shows_own_mobile_items(main));
+    // Its own list counts first, and an unknown scene shows nothing.
+    collection
+        .replace_mobile_items(main, Some(Vec::new()))
+        .unwrap();
+    assert!(collection.shows_own_mobile_items(main));
+    assert!(!collection.shows_own_mobile_items(SceneId::from_raw(99)));
+}

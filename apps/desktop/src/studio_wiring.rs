@@ -43,10 +43,13 @@ use crate::preview_media::PreviewMedia;
 /// `ports` for the Mobile canvas of the stage (ADR-0291): its Preview in
 /// studio mode, the active scene out of it. As [`with_mobile_program`]: a
 /// thread only while the stage shows it, captures shared with the other
-/// views. As `services` were without a shared studio.
+/// views. Its videos are timed on `clock`, the audio engine's: one that
+/// only this canvas shows has its sound from here (ADR-0419). As `services`
+/// were without a shared studio.
 pub(crate) fn with_mobile_preview(
     mut services: UiServices,
     ports: PreviewPorts,
+    clock: Arc<dyn MediaClock>,
     media: &PreviewMedia,
 ) -> UiServices {
     let scenes = Arc::clone(&services.scenes.service);
@@ -56,7 +59,8 @@ pub(crate) fn with_mobile_preview(
             crate::program_preview(scenes, ports, media)
                 .with_canvas(Size::new(1080, 1920))
                 .with_rates(rates)
-                .with_prepared(studio, StudioCanvas::Mobile),
+                .with_prepared(studio, StudioCanvas::Mobile)
+                .with_sound_clock(clock),
         ));
     }
     services
@@ -86,6 +90,7 @@ pub(crate) fn with_mobile_program(
             .with_canvas(Size::new(1080, 1920))
             .with_rates(rates)
             .with_program(studio, StudioCanvas::Mobile, Arc::clone(&clock))
+            .with_sound_clock(Arc::clone(&clock))
             .with_transitions(crate::preview::transitions(clock)),
     );
     if let Some(stingers) = &services.studio.stingers {
