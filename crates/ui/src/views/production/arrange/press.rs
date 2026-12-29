@@ -5,7 +5,7 @@ use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::SceneItemId;
 use openrecord_domain::scene::{PointF, RectF, Transform};
 
-use super::edit::{cropped, handle_at, moved, Handle};
+use super::edit::{cropped, handle_at, moved, shown_handles, Handle};
 use super::rotate::{rotated, ROTATE_STEP};
 use super::safe::safe_lines;
 use super::snap::{upright, Guide, Targets};
@@ -64,15 +64,7 @@ pub fn press(
             .filter(|placed| selected.contains(&placed.id))
             .find_map(|placed| handle_at(placed, point, reach).map(|handle| (placed, handle)));
         if let Some((placed, handle)) = handles {
-            let action = if crop && !handle.is_corner() {
-                Action::Crop(handle)
-            } else {
-                Action::Resize(handle)
-            };
-            return Press::Select {
-                item: placed.id,
-                drag: (!placed.locked).then_some(action),
-            };
+            return grabbed(placed, handle, crop);
         }
     }
     let Some(item) = layout.hit(point).and_then(|path| pick(path, selected)) else {
@@ -86,6 +78,47 @@ pub fn press(
         item,
         drag: (!locked).then_some(Action::Move),
     }
+}
+
+/// A press on `handle` of `placed`; `crop` as for [`press`].
+fn grabbed(placed: &Placed, handle: Handle, crop: bool) -> Press {
+    let action = if crop && !handle.is_corner() {
+        Action::Crop(handle)
+    } else {
+        Action::Resize(handle)
+    };
+    Press::Select {
+        item: placed.id,
+        drag: (!placed.locked).then_some(action),
+    }
+}
+
+/// What a press at `point` does when it is within `reach` canvas pixels of
+/// a handle of a selected, unlocked box where [`shown_handles`] shows it
+/// on a canvas of `canvas` pixels, `inset` inside its edge; `None` when it
+/// is not, and [`press`] says what it does.
+#[must_use]
+pub fn press_shown(
+    layout: &Layout,
+    selected: &[SceneItemId],
+    point: PointF,
+    (reach, inset): (f64, f64),
+    canvas: Size,
+    crop: bool,
+) -> Option<Press> {
+    let away = |at: PointF| (at.x - point.x).hypot(at.y - point.y);
+    layout
+        .items()
+        .iter()
+        .rev()
+        .filter(|placed| selected.contains(&placed.id) && !placed.locked)
+        .find_map(|placed| {
+            shown_handles(placed, canvas, inset, 2.0 * reach)
+                .into_iter()
+                .filter(|(_, at)| away(*at) <= reach)
+                .min_by(|a, b| away(a.1).total_cmp(&away(b.1)))
+                .map(|(handle, _)| grabbed(placed, handle, crop))
+        })
 }
 
 /// A drag in progress.

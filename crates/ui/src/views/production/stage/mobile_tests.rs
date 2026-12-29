@@ -15,7 +15,7 @@ use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::studio::StudioService;
 use openrecord_domain::canvas::{CanvasSet, CanvasSetup, Size};
 use openrecord_domain::ids::{SceneItemId, SourceId};
-use openrecord_domain::scene::{PointF, Scene, SceneItem, Transform};
+use openrecord_domain::scene::{PointF, Scene, SceneItem, Transform, Vec2};
 use openrecord_domain::source::{ChatWidget, PortraitPlace, SourceKind};
 use openrecord_domain::studio::{CanvasTarget, StudioCanvas};
 
@@ -880,4 +880,39 @@ fn the_mobile_canvas_shows_its_cursors_and_safe_areas() {
         let tall = areas[0][2].y - areas[0][0].y > areas[0][2].x - areas[0][0].x;
         assert_eq!(tall, canvas == MOBILE);
     }
+}
+
+#[test]
+fn a_source_wider_than_the_mobile_canvas_is_resized_by_the_corner_shown() {
+    let mut o = open();
+    let wide = Transform {
+        position: Vec2::new(0.0, 400.0),
+        scale: Vec2::new(4.8, 4.8),
+        ..Transform::IDENTITY
+    };
+    o.service
+        .set_item_transforms(SCENE, &[(FIRST, wide)], None)
+        .expect("a PC picture, 1920 wide");
+    frames(&mut o.cx, 2);
+    let pc = o.items_on(PC);
+    o.click_on(MOBILE, (300.0, 700.0), Modifiers::none());
+
+    // Every handle is inside the canvas, clear of its edge.
+    let (start, end) = (
+        o.point_on(MOBILE, 0.0, 0.0),
+        o.point_on(MOBILE, 1080.0, 1920.0),
+    );
+    let handles = o.painted_on(MOBILE).handles;
+    assert!(handles.len() >= 6, "{}", handles.len());
+    for handle in handles {
+        assert!(handle.left() >= start.x && handle.right() <= end.x);
+    }
+
+    // The bottom right corner, which is off the canvas, shown at its edge.
+    let inset = 6.0 / o.zoom(MOBILE);
+    let from = (1080.0 - inset, 1360.0);
+    o.drag(from, (from.0 - 400.0, from.1 - 225.0), Modifiers::none());
+    let width = f64::from(o.mobile(0).transform.scale.x) * 400.0;
+    assert!((width - 1520.0).abs() < 20.0, "{width}");
+    assert_eq!(o.items_on(PC), pc, "the PC picture is as it was");
 }

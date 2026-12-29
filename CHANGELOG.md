@@ -26,6 +26,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - Delete on the preview removes the selected sources from their canvas, after a
   question.
 - **Fill the canvas** in the menu of a source.
+- The handles of a source larger than its canvas stay inside the canvas, so that
+  a wide game can be resized by hand on the Mobile canvas.
 - **A delay for one channel, from Production.** The Instant Delay button opens a
   panel where you choose the delay for all your channels or for one of them,
   before you go live and while you stream. The other channels go on as they were

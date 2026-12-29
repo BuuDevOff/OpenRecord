@@ -9,6 +9,7 @@ use openrecord_domain::scene::{
 };
 use openrecord_domain::source::{Source, SourceKind};
 
+use super::edit::Handle;
 use super::edit::{cropped, handle_at, resized, Side, MIN_SIDE};
 use super::snap::upright;
 use super::*;
@@ -1294,4 +1295,54 @@ fn a_tall_canvas_is_laid_out_from_the_mobile_list() {
     assert!(wide.item(other).is_some());
     assert_ne!(wide.item(chat).unwrap().size, placed.size);
     assert!(service.snapshot().source(source).is_some());
+}
+
+#[test]
+fn a_box_larger_than_the_canvas_keeps_its_handles_within_reach() {
+    let canvas = Size::new(1080, 1920);
+    let at = |placed: &Placed| shown_handles(placed, canvas, 10.0, 20.0);
+    // A PC picture on a tall canvas: from its left edge to well beyond the
+    // right one.
+    let wide = |x: f32, scale: f32| {
+        single(Transform {
+            position: Vec2::new(x, 0.0),
+            scale: Vec2::new(scale, 10.8),
+            ..Transform::IDENTITY
+        })
+    };
+    let shown = at(&wide(0.0, 9.6));
+    let corners: Vec<_> = shown
+        .iter()
+        .filter(|(handle, _)| handle.is_corner())
+        .map(|(_, at)| (at.x.round(), at.y.round()))
+        .collect();
+    assert_eq!(
+        corners,
+        [
+            (10.0, 10.0),
+            (10.0, 1080.0),
+            (1070.0, 10.0),
+            (1070.0, 1080.0)
+        ]
+    );
+    assert!(shown
+        .iter()
+        .any(|(_, at)| (at.x.round(), at.y.round()) == (1070.0, 540.0)));
+    assert!(shown
+        .iter()
+        .all(|(_, at)| (10.0..=1070.0).contains(&at.x) && (10.0..=1910.0).contains(&at.y)));
+
+    // Handles brought to the same place: the corners are kept.
+    let shown = at(&wide(0.0, 20.0));
+    assert_eq!(shown.len(), 6);
+    assert_eq!(
+        shown
+            .iter()
+            .filter(|(handle, _)| handle.is_corner())
+            .count(),
+        4
+    );
+
+    // Nothing of it is on the canvas: they stay with the box.
+    assert!(at(&wide(1100.0, 9.6)).iter().all(|(_, at)| at.x >= 1100.0));
 }

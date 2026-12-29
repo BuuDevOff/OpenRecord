@@ -23,7 +23,7 @@ use openrecord_domain::studio::StudioCanvas;
 use super::PreviewStage;
 use crate::tokens::px;
 use crate::views::production::arrange::{
-    knob_at, Guide, Handle, Placed, Shape, KNOB_OFFSET, SNAP_REACH,
+    knob_at, shown_handles, Guide, Placed, Shape, KNOB_OFFSET, SNAP_REACH,
 };
 
 /// Side of a handle's square, in screen pixels.
@@ -31,6 +31,10 @@ const HANDLE_SIDE: f32 = 7.0;
 /// How near the pointer must come to a handle to grab it, in screen
 /// pixels.
 const HANDLE_REACH: f64 = 6.0;
+/// How far inside the canvas the handles of a box that reaches its edge or
+/// goes beyond it are shown, in screen pixels: clear of the well's round
+/// corners.
+const HANDLE_INSET: f64 = 6.0;
 /// Diameter of the rotation knob, in screen pixels.
 const KNOB_SIDE: f32 = 9.0;
 /// The cursor over the rotation knob and while turning.
@@ -40,9 +44,9 @@ const ROTATE_CURSOR: CursorStyle = CursorStyle::Crosshair;
 #[derive(Debug, Clone)]
 pub(super) struct Outline {
     corners: [PointF; 4],
-    /// Its handles and the cursor each shows; none for a group or a
-    /// locked item.
-    handles: Vec<(PointF, CursorStyle)>,
+    /// The item whose handles are shown; none for a group or a locked
+    /// item.
+    grips: Option<Placed>,
     /// The middles of its top and bottom edges and its centre, which
     /// place the rotation knob; none for a group or a locked item.
     knob: Option<[PointF; 3]>,
@@ -50,25 +54,28 @@ pub(super) struct Outline {
 
 impl Outline {
     pub(super) fn of(placed: &Placed) -> Self {
-        let handles = if placed.shape == Shape::Box && !placed.locked {
-            let center = placed.point((0.5, 0.5));
-            Handle::ALL
-                .iter()
-                .map(|handle| {
-                    let at = placed.point(handle.fractions());
-                    (at, cursor_towards(center, at))
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let knob = (placed.shape == Shape::Box && !placed.locked)
-            .then(|| [(0.5, 0.0), (0.5, 1.0), (0.5, 0.5)].map(|at| placed.point(at)));
+        let arranged = placed.shape == Shape::Box && !placed.locked;
+        let knob =
+            arranged.then(|| [(0.5, 0.0), (0.5, 1.0), (0.5, 0.5)].map(|at| placed.point(at)));
         Self {
             corners: placed.corners(),
-            handles,
+            grips: arranged.then(|| placed.clone()),
             knob,
         }
+    }
+
+    /// Its handles as they are shown on a canvas of `canvas` pixels, at
+    /// `scale` screen pixels per canvas pixel, and the cursor of each.
+    fn handles(&self, scale: f64, canvas: CanvasSize) -> Vec<(PointF, CursorStyle)> {
+        let Some(placed) = &self.grips else {
+            return Vec::new();
+        };
+        let center = placed.point((0.5, 0.5));
+        let (inset, apart) = (HANDLE_INSET / scale, 2.0 * HANDLE_REACH / scale);
+        shown_handles(placed, canvas, inset, apart)
+            .into_iter()
+            .map(|(handle, at)| (at, cursor_towards(center, placed.point(handle.fractions()))))
+            .collect()
     }
 
     /// Where its knob is drawn on a canvas of `canvas` pixels, at
@@ -241,10 +248,10 @@ impl Overlay {
                 painted.knobs.push(square(center, KNOB_SIDE));
                 knob_reach.push((square(center, reach), ROTATE_CURSOR));
             }
-            for (at, cursor) in &outline.handles {
-                let center = view.screen(*at);
+            for (at, cursor) in outline.handles(view.scale, canvas) {
+                let center = view.screen(at);
                 painted.handles.push(square(center, HANDLE_SIDE));
-                handle_reach.push((square(center, reach), *cursor));
+                handle_reach.push((square(center, reach), cursor));
             }
         }
         handle_reach.extend(knob_reach);
@@ -338,6 +345,8 @@ impl Prepared {
 pub(super) struct Reach {
     /// How near a handle or the knob must be.
     pub(super) handle: f64,
+    /// How far inside the canvas the handles beyond its edge are shown.
+    pub(super) inset: f64,
     /// How near a line must come to snap.
     pub(super) snap: f64,
     /// How far the knob sits beyond the top edge.
@@ -375,6 +384,7 @@ fn listen(
                 modifiers,
                 Reach {
                     handle: reach,
+                    inset: HANDLE_INSET / view.scale,
                     snap,
                     knob,
                 },

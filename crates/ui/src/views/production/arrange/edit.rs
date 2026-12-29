@@ -103,6 +103,55 @@ pub fn handle_at(placed: &Placed, point: PointF, reach: f64) -> Option<Handle> {
         .map(|(handle, _)| handle)
 }
 
+/// The handles of `placed` as they are shown on a canvas of `canvas`
+/// pixels, and where. One beyond the canvas, or on its very edge, is
+/// brought `inset` canvas pixels inside it, so that a box larger than the
+/// canvas can still be resized by hand; it is left out where another
+/// handle is within `apart` of it, a corner staying before a side. Groups
+/// have none, and a box that does not meet the canvas keeps its handles
+/// where they are.
+#[must_use]
+pub fn shown_handles(
+    placed: &Placed,
+    canvas: Size,
+    inset: f64,
+    apart: f64,
+) -> Vec<(Handle, PointF)> {
+    if placed.shape != Shape::Box {
+        return Vec::new();
+    }
+    let (width, height) = (f64::from(canvas.width), f64::from(canvas.height));
+    let corners = placed.corners();
+    let beyond = |all: &dyn Fn(&PointF) -> bool| corners.iter().all(all);
+    let off = beyond(&|at| at.x <= 0.0)
+        || beyond(&|at| at.x >= width)
+        || beyond(&|at| at.y <= 0.0)
+        || beyond(&|at| at.y >= height);
+    let inside = |at: f64, length: f64| at.min(length - inset).max(inset);
+    let mut shown: Vec<(Handle, PointF)> = Vec::new();
+    let mut brought = Vec::new();
+    for handle in Handle::ALL {
+        let at = placed.point(handle.fractions());
+        let on = (0.0..=width).contains(&at.x) && (0.0..=height).contains(&at.y);
+        let near = PointF::new(inside(at.x, width), inside(at.y, height));
+        match (off, on) {
+            (true, _) => shown.push((handle, at)),
+            (false, true) => shown.push((handle, near)),
+            (false, false) => brought.push((handle, near)),
+        }
+    }
+    brought.sort_by_key(|(handle, _)| !handle.is_corner());
+    for (handle, at) in brought {
+        if shown
+            .iter()
+            .all(|(_, other)| (other.x - at.x).hypot(other.y - at.y) >= apart)
+        {
+            shown.push((handle, at));
+        }
+    }
+    shown
+}
+
 /// `placed` moved by `delta` canvas pixels. A member of a group moves by
 /// the same amount on the canvas, whatever the group's turn and scale.
 #[must_use]

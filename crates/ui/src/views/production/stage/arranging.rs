@@ -210,6 +210,7 @@ impl PreviewStage {
     ) {
         let Reach {
             handle: reach,
+            inset,
             snap,
             knob,
         } = reach;
@@ -228,7 +229,12 @@ impl PreviewStage {
                 item,
                 drag: Some(Action::Rotate),
             });
-        let press = turned.unwrap_or_else(|| {
+        let shown = || {
+            let near = (reach, inset);
+            arrange::press_shown(&layout, &selected, at, near, on.stage(), modifiers.alt)
+        };
+        let grip = (!toggle && turned.is_none()).then(shown).flatten();
+        let press = turned.or(grip).unwrap_or_else(|| {
             arrange::press(&layout, &selected, at, reach, toggle, modifiers.alt)
         });
         match press {
