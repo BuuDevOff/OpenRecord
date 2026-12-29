@@ -130,6 +130,7 @@ fn screenshot(entry: &fs::DirEntry) -> Option<LibraryEntry> {
         state: LibraryState::Complete,
         copy_of: None,
         made_here: true,
+        brought: None,
         pixels: Some(pixels),
     })
 }

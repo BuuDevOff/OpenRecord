@@ -164,7 +164,7 @@ _The first item is a one-time action. The others are standing rules that apply t
 - [ ] Bring scenes from other programs (owner request, 2026-12-29; ADR-0425).
   - [x] 5.10a Scene collections of OBS Studio: scenes, groups, sources, places and filters on our canvases, with what was left out said by name. Done (2026-12-29): nine tests over hand-written files, one of them broken on purpose; the owner's own collection gives 9 scenes, 32 items and 24 sources, one scene on Mobile, two sounds left out. The result was not looked at in the app.
   - [ ] 5.10b Scene collections of Streamlabs Desktop. Written for the shape believed to be right, which no public page confirms: needs a real file.
-  - [ ] 5.10c Recording, replay and video settings of an OBS Studio profile, never its stream key.
+  - [x] 5.10c Recording, replay and video settings of an OBS Studio profile, never its stream key. Done (2026-12-29, ADR-0428): container, bitrate, picture size, frame rate, replay length and stream delay, shown before they are changed; the rest is named as left out. Tests over hand-written files, one of which checks that the key is never opened; the names of the settings match those of a real profile. Not looked at in the app.
 
 ## 6. Professional audio engine
 - [ ] Advanced audio track mapping (owner specification, 2026-12-12).
@@ -539,7 +539,7 @@ Owner request (2026-12-25): a replay system built into the app, in the spirit of
 - [x] Running in the background.
   - [x] 18.5a A notification area icon with Save clip, Clipping on or off, and Quit; closing the window can keep clipping, by the user's choice. Done (2026-12-28), Windows, over stand-ins; not tried by hand.
   - [x] 18.5b Start with Windows, off by default. Done (2026-12-28), the same.
-- [ ] 18.7 Bring the clips of Medal into the library, copied and never moved or deleted (owner request, 2026-12-29).
+- [ ] 18.7 Bring the clips of Medal into the library, copied and never moved or deleted (owner request, 2026-12-29). Written (2026-12-29): found or chosen folder, count and size, copy with progress and cancel, listed with the clips as from another program (ADR-0428), with tests over folders made by hand. Left: a real Medal folder.
 - [ ] Measure and check.
   - [ ] 18.6a Processor, memory, video memory and disk use of the clipping mode at 1080p60 and 1440p60, and the frame rate and frame times of a real game with it on and off, published in `docs/benchmarks.md`. The owner saw next to no loss of frame rate (2026-12-29); left: the figures.
   - [x] 18.6b Clips saved by hand from real games, full-screen and borderless, with sound: right moment, right length, in sync. Done so far (2026-12-29): 11 clips of FiveM and Counter-Strike 2, asked at 15 s, last 15.4 to 16.7 s, and those saved seconds apart follow each other as they were asked; the owner reports the sound in sync. The owner tried full-screen and borderless games and reports no problem in either; the clips without the game's sound came from their Voicemeeter settings. With clips alone, the sound that tells a saved clip is heard in the next ones.

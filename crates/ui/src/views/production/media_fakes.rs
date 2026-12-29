@@ -506,6 +506,7 @@ pub fn entry(name: &str, state: LibraryState, container: Container) -> LibraryEn
         state,
         copy_of: None,
         made_here: true,
+        brought: None,
         pixels: None,
     }
 }

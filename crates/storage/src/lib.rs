@@ -30,6 +30,9 @@
 //!   (ADR-0063, ADR-0322);
 //! - [`clip_book`]: the favourite clips, the clips saved and the programs
 //!   seen in full screen, in a versioned JSON file (ADR-0389);
+//! - [`profile_import`] and [`clip_import`]: the settings of OBS Studio
+//!   profiles, never their stream key, and the copies of the clips of
+//!   Medal (ADR-0428);
 //! - [`png`], [`screenshot`] and [`screenshot_library`]: a minimal PNG
 //!   encoder, the screenshot files written with it (`TASK.md` 8.7) and the
 //!   list of those a folder holds (ADR-0354);
@@ -55,6 +58,7 @@ pub mod audio_routing;
 pub mod browser_switch;
 mod claim;
 pub mod clip_book;
+pub mod clip_import;
 pub mod credentials;
 pub mod delay_ring;
 pub mod destinations;
@@ -66,6 +70,7 @@ mod original;
 pub mod paths;
 pub mod png;
 pub mod preferences;
+pub mod profile_import;
 pub mod removed_destinations;
 pub mod scenes;
 pub mod screenshot;
@@ -84,6 +89,7 @@ pub use audio_routing::{
 };
 pub use browser_switch::{JsonBrowserSwitch, BROWSER_SWITCH_FILE};
 pub use clip_book::{FsClipBook, FsClipFiles, CLIP_BOOK_FILE};
+pub use clip_import::FsOtherProgramClips;
 pub use credentials::OsCredentialStore;
 pub use destinations::{DestinationFileError, JsonDestinationRepository, Opened};
 pub use emergency_reserve::FsEmergencyReserve;
@@ -92,6 +98,7 @@ pub use library_index::{FsLibraryIndex, LIBRARY_INDEX_FILE};
 pub use oauth_providers::{load_oauth_providers, OAuthProvidersFileError, OAUTH_PROVIDERS_FILE};
 pub use paths::config_dir;
 pub use preferences::{JsonPreferencesStore, OpenedPreferences, PreferencesFileError};
+pub use profile_import::ObsStudioProfiles;
 pub use removed_destinations::{FileRemovedDestinations, REMOVED_DESTINATIONS_FILE};
 pub use scenes::{JsonSceneFiles, JsonSceneRepository, OpenedScenes, SceneFileError};
 pub use screenshot::FsScreenshotWriter;

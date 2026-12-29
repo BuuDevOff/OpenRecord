@@ -18,13 +18,16 @@
 //!
 //! [`SceneService`]: openrecord_application::services::scene::SceneService
 
+use std::path::Path;
 use std::sync::Arc;
 
 use gpui::{
     div, prelude::*, Anchor, AnyElement, ClickEvent, Context, Div, FocusHandle, Role, SharedString,
     Task,
 };
-use openrecord_application::ports::scenes::{CollectionKey, CollectionSummary};
+use openrecord_application::ports::scenes::{
+    CollectionKey, CollectionSummary, SceneCollectionFiles,
+};
 use openrecord_application::services::scene::{
     sources_missing_files, CollectionError, SceneCollections,
 };
@@ -117,6 +120,33 @@ fn failed(key: Key, error: &CollectionError, language: Language) -> String {
         language,
         &[("reason", &describe_collection(error, language))],
     )
+}
+
+/// Add the collection file at `path`, ours or another program's, to
+/// `library` as a new collection and open it. Returns what it leaves the
+/// user to do, if anything; a refusal is a sentence too. Blocks on the
+/// disk.
+pub(in crate::views) fn add_from_file(
+    library: &SceneCollections,
+    files: &dyn SceneCollectionFiles,
+    path: &Path,
+    language: Language,
+) -> Result<Option<String>, String> {
+    let read = files.read_import(path).map_err(|error| {
+        fill(
+            Key::CollectionImportFailed,
+            language,
+            &[("reason", plain_error(&error.to_string(), language))],
+        )
+    })?;
+    let missing = sources_missing_files(&read.document.collection, |file| files.is_there(file));
+    let key = library
+        .add(read.document)
+        .map_err(|error| failed(Key::CollectionNotImported, &error, language))?;
+    library
+        .switch(&key)
+        .map_err(|error| failed(Key::CollectionImportedNotOpened, &error, language))?;
+    Ok(left_to_do(&read.notes, &missing, language))
 }
 
 /// The collection menu's lines.
@@ -578,28 +608,9 @@ impl ScenesRail {
             };
             this.update(cx, |rail, cx| {
                 rail.run_collection(
-                    move |library| {
-                        let read = files.read_import(&path).map_err(|error| {
-                            fill(
-                                Key::CollectionImportFailed,
-                                language,
-                                &[("reason", plain_error(&error.to_string(), language))],
-                            )
-                        })?;
-                        let missing = sources_missing_files(&read.document.collection, |file| {
-                            files.is_there(file)
-                        });
-                        let key = library.add(read.document).map_err(|error| {
-                            failed(Key::CollectionNotImported, &error, language)
-                        })?;
-                        library.switch(&key).map_err(|error| {
-                            failed(Key::CollectionImportedNotOpened, &error, language)
-                        })?;
-                        Ok((read.notes, missing))
-                    },
-                    |rail, (notes, missing), _| {
-                        rail.notice = left_to_do(&notes, &missing, current())
-                            .map(|said| (Pane::Scenes, said.into()));
+                    move |library| add_from_file(library, files.as_ref(), &path, language),
+                    |rail, left, _| {
+                        rail.notice = left.map(|said| (Pane::Scenes, said.into()));
                     },
                     cx,
                 );

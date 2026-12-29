@@ -96,6 +96,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Système, ordinateur, carte graphique, pilotes",
     ),
     (
+        Key::SearchWordsOther,
+        "OBS Studio, Streamlabs, Medal, importer, profil, collection de scènes, clips",
+    ),
+    (
         Key::SearchWordsNotifications,
         "Notifications système, alertes, Windows, arrière-plan",
     ),

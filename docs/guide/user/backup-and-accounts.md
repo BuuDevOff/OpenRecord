@@ -52,6 +52,28 @@ destinations lose their key before you confirm; it does not name the relay.
 Not checked by hand for this guide: an import or a reset applied at a
 real start.
 
+## From another program
+
+Settings > Advanced also has a **From another program** section. Open Record
+only reads the files of the other programs, and never your stream keys.
+
+- **Scene collections** of OBS Studio and Streamlabs found on this computer.
+  **Import** adds one as a new collection and opens it, and says what was left
+  out.
+- **Profiles** of OBS Studio. **See changes** shows each setting as it is and as
+  it would be; nothing changes until you press **Change settings**. A profile can
+  bring the recording format, the video bitrate, the size and frame rate of the
+  PC canvas, the clip length and the Instant Delay. What it holds and is not
+  brought is named, such as the audio bitrate.
+- **Clips from Medal.** **Look for clips** appears when Medal's folder is in a
+  usual place; **Choose folder** opens any other. Open Record says how many clips
+  there are and their size, then copies them after you confirm. The originals
+  stay where they are, and a second import copies only the new ones. The copies
+  are in the Library, under Clips, marked **From another program**.
+
+The clips were not tried with a real Medal folder, only with folders made for
+the tests.
+
 ## Platform accounts
 
 Settings > Accounts connects your channels.

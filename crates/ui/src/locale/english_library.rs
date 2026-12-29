@@ -55,6 +55,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::LibraryBeingRecorded, "Being recorded"),
     (Key::LibraryNewerVersion, "Written by a newer version"),
     (Key::LibraryRepairedCopy, "Repaired copy"),
+    (Key::LibraryBrought, "From another program"),
     // The buttons.
     (Key::LibraryRefresh, "Refresh"),
     (Key::LibraryRefreshName, "Refresh the recordings"),

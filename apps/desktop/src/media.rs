@@ -38,6 +38,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use openrecord_application::cancellation::CancellationToken;
+use openrecord_application::ports::clip_import::{
+    ClipImportError, ClipImporter, ClipsBrought, ClipsFound,
+};
 use openrecord_application::ports::clip_player::{ClipPlayer, ClipSounds};
 use openrecord_application::ports::emergency_reserve::EmergencyReserve;
 use openrecord_application::ports::muxing::Container;
@@ -50,8 +53,10 @@ use openrecord_application::ports::remux::stems::{StemError, StemProgress, Stems
 use openrecord_application::ports::remux::{RemuxError, Remuxed};
 use openrecord_application::ports::startup_recovery::ActiveOutputs;
 use openrecord_application::ports::volume_space::VolumeSpaceProbe;
+use openrecord_application::services::clip_import::ClipImport;
 use openrecord_application::services::clip_player::ClipPlayerService;
 use openrecord_application::services::library_pictures::LibraryPictures;
+use openrecord_application::services::profile_import::ProfileImport;
 use openrecord_application::services::program_output::ProgramOutputs;
 use openrecord_application::services::recorder_space::OutputSpaceWatch;
 use openrecord_application::services::recording_library::RecordingTrash;
@@ -68,11 +73,11 @@ use openrecord_platform::{SystemClipSignals, SystemRecycleBin};
 use openrecord_recovery::{FileRecordingLibrary, JOURNAL_EXTENSION};
 use openrecord_storage::paths::data_dir;
 use openrecord_storage::{
-    FsEmergencyReserve, FsLibraryIndex, FsScreenshotLibrary, FsScreenshotWriter, FsVolumeSpace,
-    LIBRARY_INDEX_FILE,
+    FsEmergencyReserve, FsLibraryIndex, FsOtherProgramClips, FsScreenshotLibrary,
+    FsScreenshotWriter, FsVolumeSpace, ObsStudioProfiles, LIBRARY_INDEX_FILE,
 };
 use openrecord_ui::media::{RecordingRemuxer, RecordingStemExporter, ReplaySaver};
-use openrecord_ui::{MediaServices, Persistence, UiServices};
+use openrecord_ui::{MediaServices, OtherProgramServices, Persistence, UiServices};
 use tracing::warn;
 
 use crate::clip_feedback::ClipTold;
@@ -410,6 +415,61 @@ pub fn stems(headroom: u64, watch: Option<Arc<OutputSpaceWatch>>) -> Arc<StemExp
 struct LibraryJob<T> {
     inner: Arc<T>,
     jobs: Arc<RemuxJobs>,
+}
+
+/// Give `services` the recordings folder, and what brings clips into it.
+pub(crate) fn hand_folder(
+    services: &mut UiServices,
+    recordings: Arc<RecordingsFolderService>,
+    jobs: &Arc<RemuxJobs>,
+) {
+    services.other_programs = other_programs(&services.preferences, &recordings, jobs);
+    services.recordings_folder = recordings as _;
+}
+
+/// What can be brought from the other programs of this computer
+/// (ADR-0428). A copy of clips runs as one of `jobs`.
+fn other_programs(
+    preferences: &Arc<dyn PreferencesStore>,
+    recordings: &Arc<RecordingsFolderService>,
+    jobs: &Arc<RemuxJobs>,
+) -> OtherProgramServices {
+    OtherProgramServices {
+        profiles: Some(Arc::new(ProfileImport::new(
+            Arc::new(ObsStudioProfiles::new()),
+            Arc::clone(preferences),
+        ))),
+        clips: Some(Arc::new(LibraryJob {
+            inner: Arc::new(ClipImport::new(
+                Arc::new(FsOtherProgramClips::new()),
+                recordings.kept_in(MediaKind::Replay),
+                Arc::new(FsVolumeSpace),
+                Arc::clone(preferences),
+            )),
+            jobs: Arc::clone(jobs),
+        })),
+    }
+}
+
+impl<T: ClipImporter> ClipImporter for LibraryJob<T> {
+    fn found(&self) -> Option<PathBuf> {
+        self.inner.found()
+    }
+
+    fn look(&self, folder: &Path) -> Result<ClipsFound, ClipImportError> {
+        self.inner.look(folder)
+    }
+
+    fn bring(
+        &self,
+        folder: &Path,
+        progress: &(dyn Fn(u64, u64) + Sync),
+        cancel: &CancellationToken,
+    ) -> Result<ClipsBrought, ClipImportError> {
+        self.jobs
+            .run(cancel, |cancel| self.inner.bring(folder, progress, cancel))
+            .unwrap_or(Err(ClipImportError::Cancelled))
+    }
 }
 
 impl<T: RecordingRemuxer> RecordingRemuxer for LibraryJob<T> {

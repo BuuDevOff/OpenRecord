@@ -24,6 +24,7 @@ fn recording(folder: &Path, name: &str) -> IndexedRecording {
             state: LibraryState::Complete,
             copy_of: None,
             made_here: true,
+            brought: None,
             pixels: None,
         },
         journal: Some(FileFingerprint {

@@ -70,6 +70,7 @@ mod upload_warning_tests;
 mod workspace;
 
 pub(crate) use self::scenes::alert_phrases;
+pub(in crate::views) use self::scenes::collections::add_from_file;
 
 use std::collections::HashMap;
 use std::fmt;

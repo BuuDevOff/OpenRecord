@@ -33,6 +33,13 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   before you go live and while you stream. The other channels go on as they were
   (ADR-0420). Checked by automated tests, not yet on a platform.
 
+- **From another program**, in Settings > Advanced (ADR-0428). It lists the scene
+  collections of OBS Studio and Streamlabs found on the computer, and the
+  profiles of OBS Studio. A profile brings its recording format, video bitrate,
+  picture size, frame rate, replay length and stream delay, after showing what
+  would change. Its stream key is never read.
+- **Clips from Medal**, in the same section, copies your clips into the Library
+  and leaves the originals where they are. Not tried with a real Medal folder.
 - **Scenes of OBS Studio.** *Import collection…* and *Import scenes…* read a scene
   collection of OBS Studio: its scenes, groups, sources, their place and the
   usual filters. A scene of a vertical canvas goes on the Mobile canvas. The app

@@ -28,7 +28,7 @@ mod canvas_lists;
 #[cfg(test)]
 mod canvas_lists_tests;
 mod canvases;
-mod collections;
+pub(in crate::views) mod collections;
 #[cfg(all(test, debug_assertions))]
 mod collections_tests;
 mod copying;

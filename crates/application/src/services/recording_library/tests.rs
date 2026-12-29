@@ -23,6 +23,7 @@ fn entry(name: &str, state: LibraryState) -> LibraryEntry {
         state,
         copy_of: None,
         made_here: true,
+        brought: None,
         pixels: None,
     }
 }

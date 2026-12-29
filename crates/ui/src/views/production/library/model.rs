@@ -501,8 +501,10 @@ impl LibraryModel {
             ReadAnswer::Listed(library) => {
                 self.entries = library.entries;
                 if let Some(kind) = self.kind {
-                    self.entries
-                        .retain(|entry| entry.made_here && entry.kind() == kind);
+                    // A clip brought from another program is shown as such.
+                    self.entries.retain(|entry| {
+                        (entry.made_here || entry.brought.is_some()) && entry.kind() == kind
+                    });
                 }
                 self.read_at = now;
                 self.keep_shelf();
@@ -887,6 +889,9 @@ pub fn row(entry: &LibraryEntry, now: SystemTime, language: Language) -> Row {
     if let Some(container) = entry.container {
         details.push(container_label(container, language).to_owned());
     }
+    if entry.brought.is_some() {
+        details.push(text(Key::LibraryBrought, language).to_owned());
+    }
     let mut summary = details[..1].to_vec();
     summary.extend(entry.bytes.map(plain_bytes));
     let badge = match entry.pixels {
@@ -1038,6 +1043,8 @@ pub fn stems_message(source: &Path, result: &Result<StemsExported, StemFailure>)
 
 #[cfg(test)]
 mod tests {
+    use openrecord_application::ports::recording_library::BroughtClip;
+
     use super::*;
 
     #[test]
@@ -1073,6 +1080,7 @@ mod tests {
             state,
             copy_of: None,
             made_here: true,
+            brought: None,
             pixels: None,
         }
     }
@@ -1180,6 +1188,24 @@ mod tests {
         assert_eq!(row.state, None);
         assert!(row.convertible);
         assert!(!row.details.contains("Videos"));
+    }
+
+    #[test]
+    fn a_clip_brought_from_another_program_is_a_clip_and_says_so() {
+        let mut brought = entry("goal.mp4", LibraryState::Complete, Container::Mp4);
+        brought.made_here = false;
+        brought.brought = Some(BroughtClip {
+            game: Some("Hades II".to_owned()),
+        });
+        let shown = row(&brought, now(), Language::English);
+        assert!(shown.details.ends_with("From another program"), "{shown:?}");
+        for (kind, count) in [(LibraryKind::Replay, 1), (LibraryKind::Recording, 0)] {
+            let mut model = LibraryModel::default();
+            model.show_kind(kind);
+            read(&mut model, vec![brought.clone()], ALL);
+            assert_eq!(model.rows.len(), count, "{kind:?}");
+        }
+        assert_eq!(brought.game(), Some("Hades II"));
     }
 
     #[test]

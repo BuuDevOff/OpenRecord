@@ -66,6 +66,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Écrit par une version plus récente",
     ),
     (Key::LibraryRepairedCopy, "Copie réparée"),
+    (Key::LibraryBrought, "D’un autre logiciel"),
     // The buttons.
     (Key::LibraryRefresh, "Actualiser"),
     (Key::LibraryRefreshName, "Actualiser les enregistrements"),

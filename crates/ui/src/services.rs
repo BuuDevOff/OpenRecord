@@ -25,6 +25,7 @@ use openrecord_application::ports::audio_routing::EffectPresetFiles;
 use openrecord_application::ports::browser_page::BrowserPageControl;
 use openrecord_application::ports::capture::{DisplayPictures, NoDisplayPictures};
 use openrecord_application::ports::chat::{ChatProvider, LocalClock, UnknownLocalClock};
+use openrecord_application::ports::clip_import::ClipImporter;
 use openrecord_application::ports::delay_folder::{DelayFolderSettings, UnavailableDelayFolder};
 use openrecord_application::ports::destinations::{CredentialStore, DestinationRepository};
 use openrecord_application::ports::exposure::{ExposureTracker, UnknownExposure};
@@ -72,6 +73,7 @@ use openrecord_application::services::encoder_settings::output_plan::{
 use openrecord_application::services::live::relay::UploadService;
 use openrecord_application::services::oauth::accounts::AccountLinks;
 use openrecord_application::services::plugin_catalog::PluginCatalog;
+use openrecord_application::services::profile_import::ProfileImport;
 use openrecord_application::services::scene::{SceneCollections, SceneService};
 use openrecord_application::services::source_status::SourceReconnects;
 use openrecord_application::services::studio::stingers::StudioStingers;
@@ -124,6 +126,22 @@ pub struct SceneServices {
     /// and `open_key` may block on the disk, so the views make them on
     /// the background executor.
     pub collections: Option<Arc<SceneCollections>>,
+}
+
+/// What can be brought from other programs (ADR-0428).
+#[derive(Clone, Default)]
+pub struct OtherProgramServices {
+    /// The settings of their profiles.
+    pub profiles: Option<Arc<ProfileImport>>,
+    /// Their clips.
+    pub clips: Option<Arc<dyn ClipImporter>>,
+}
+
+impl std::fmt::Debug for OtherProgramServices {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OtherProgramServices")
+            .finish_non_exhaustive()
+    }
 }
 
 impl SceneServices {
@@ -546,6 +564,10 @@ pub struct UiServices {
     /// `openrecord_storage::FsSettingsArchive` over the settings folder.
     /// The in-memory services refuse every call and say why.
     pub settings_archive: Arc<dyn SettingsArchive>,
+    /// What can be brought from other programs, for the same page
+    /// (ADR-0428). The in-memory services bring nothing, and the section
+    /// is not shown.
+    pub other_programs: OtherProgramServices,
     /// Platform sign-in for the destinations, for Settings > Accounts
     /// (TASK.md 9.3e, ADR-0253): the platforms set up for it and the
     /// OAuth service over the destinations' credential store. `None`: the
@@ -651,6 +673,7 @@ impl UiServices {
             alerts: Arc::new(AlertService::new()),
             output_encoder: Arc::new(NoOutputEncoder),
             settings_archive: Arc::new(UnavailableSettingsArchive),
+            other_programs: OtherProgramServices::default(),
             accounts: None,
             adaptive: None,
             upload: None,

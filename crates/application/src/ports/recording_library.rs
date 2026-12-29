@@ -74,8 +74,20 @@ pub struct LibraryEntry {
     /// Whether Open Record made it: the file or its journal says so. A
     /// video another program put in the folder is listed with `false`.
     pub made_here: bool,
+    /// For a video another program made that is kept with the clips, where
+    /// it was put (ADR-0428); `None` for every other file.
+    pub brought: Option<BroughtClip>,
     /// Width and height of a screenshot, in pixels; `None` for a video.
     pub pixels: Option<(u32, u32)>,
+}
+
+/// A video another program made, kept in the folder of the clips: one the
+/// user brought there. Open Record did not record it, so
+/// [`LibraryEntry::made_here`] stays `false`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct BroughtClip {
+    /// The folder it is in, below the one of the clips: its game.
+    pub game: Option<String>,
 }
 
 /// What Open Record made a file for (ADR-0354).
@@ -93,14 +105,16 @@ impl LibraryEntry {
     /// What it was made for. Recordings and replays are the same files
     /// inside: the name a replay is given ([`REPLAY_PREFIXES`] and its
     /// time) tells them apart, so a replay the user renames is listed with
-    /// the recordings.
+    /// the recordings. A clip brought from another program is a clip under
+    /// any name.
     #[must_use]
     pub fn kind(&self) -> LibraryKind {
         if self.pixels.is_some() {
             LibraryKind::Screenshot
-        } else if REPLAY_PREFIXES
-            .iter()
-            .any(|prefix| named_at_a_time(&self.name, prefix).is_some())
+        } else if self.brought.is_some()
+            || REPLAY_PREFIXES
+                .iter()
+                .any(|prefix| named_at_a_time(&self.name, prefix).is_some())
         {
             LibraryKind::Replay
         } else {
@@ -109,11 +123,15 @@ impl LibraryEntry {
     }
 
     /// The game a clip is of, as its name says (ADR-0389), with what file
-    /// systems refuse left out.
+    /// systems refuse left out; for one brought from another program, as
+    /// its folder says.
     #[must_use]
     pub fn game(&self) -> Option<&str> {
         if self.pixels.is_some() {
             return None;
+        }
+        if let Some(brought) = &self.brought {
+            return brought.game.as_deref();
         }
         game_in_name(&self.name)
     }
@@ -255,6 +273,7 @@ mod tests {
             state: LibraryState::Complete,
             copy_of: None,
             made_here: true,
+            brought: None,
             pixels,
         }
     }

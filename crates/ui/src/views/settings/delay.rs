@@ -143,7 +143,7 @@ pub(crate) struct DelaySettingsSaved(u64);
 impl Global for DelaySettingsSaved {}
 
 /// Tell the quick control that this page saved something it shows.
-fn note_saved(cx: &mut App) {
+pub(super) fn note_saved(cx: &mut App) {
     let saves = cx.default_global::<DelaySettingsSaved>().0;
     cx.set_global(DelaySettingsSaved(saves.wrapping_add(1)));
 }

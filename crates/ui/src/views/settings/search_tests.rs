@@ -48,6 +48,7 @@ fn with_audio() -> UiServices {
             ..MediaServices::none()
         },
         upkeep: super::upkeep::tests::services(),
+        other_programs: super::other_programs::tests::nothing_found(),
         ..UiServices::in_memory()
     }
 }

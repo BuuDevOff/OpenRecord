@@ -46,6 +46,7 @@ impl SettingsView {
                 .child(header())
                 .child(self.system_panel(palette, cx))
                 .child(self.backup_panel(palette, cx))
+                .children(self.other_programs_panel(palette, cx))
                 .child(self.processing_panel(palette, cx))
                 .child(self.adaptive_panel(palette, cx)),
             SettingsCategory::Privacy => column()

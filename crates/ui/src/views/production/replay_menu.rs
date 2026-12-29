@@ -77,24 +77,6 @@ fn entries(kept: ReplayPreferences, clips: Option<bool>) -> Vec<Entry> {
         .collect()
 }
 
-/// `kept` with clips of `seconds`. The memory cap grows with the length at
-/// the rate of the defaults (about 30 Mbit/s), up to the largest cap. It
-/// only bounds what the buffer takes, so a larger one stays.
-fn with_length(kept: ReplayPreferences, seconds: u32) -> ReplayPreferences {
-    let usual = ReplayPreferences::DEFAULT;
-    let needed = (seconds * usual.max_mib)
-        .div_ceil(usual.seconds)
-        .min(ReplayPreferences::MAX_MIB);
-    ReplayPreferences {
-        seconds,
-        max_mib: if seconds == kept.seconds {
-            kept.max_mib
-        } else {
-            kept.max_mib.max(needed)
-        },
-    }
-}
-
 /// `seconds` as the menu says them: whole minutes in minutes.
 fn length_label(seconds: u32) -> String {
     if seconds >= 60 && seconds.is_multiple_of(60) {
@@ -265,7 +247,7 @@ impl ProductionView {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let chosen = with_length(read(preferences.as_ref()), seconds);
+                    let chosen = read(preferences.as_ref()).with_length(seconds);
                     // The defaults are kept as no choice, as in Settings.
                     preferences.save_replay_preferences(
                         (chosen != ReplayPreferences::DEFAULT).then_some(chosen),
@@ -298,7 +280,7 @@ fn said(entry: Entry, kept: ReplayPreferences) -> (String, Option<String>) {
             length_label(seconds),
             Some(say_with(
                 Key::PanelClipMemory,
-                &[("size", &with_length(kept, seconds).max_mib.to_string())],
+                &[("size", &kept.with_length(seconds).max_mib.to_string())],
             )),
         ),
         Entry::Clips(on) => {
@@ -429,14 +411,14 @@ mod tests {
     #[test]
     fn the_memory_grows_with_the_length_and_is_never_lowered() {
         let usual = ReplayPreferences::DEFAULT;
-        assert_eq!(with_length(usual, 15), usual);
-        assert_eq!(with_length(usual, 60), kept(60, 256));
-        assert_eq!(with_length(usual, 1200), kept(1200, 4096));
-        assert_eq!(with_length(kept(300, 2000), 30), kept(30, 2000));
+        assert_eq!(usual.with_length(15), usual);
+        assert_eq!(usual.with_length(60), kept(60, 256));
+        assert_eq!(usual.with_length(1200), kept(1200, 4096));
+        assert_eq!(kept(300, 2000).with_length(30), kept(30, 2000));
         // The same length again leaves a smaller cap set on purpose.
-        assert_eq!(with_length(kept(300, 500), 300), kept(300, 500));
+        assert_eq!(kept(300, 500).with_length(300), kept(300, 500));
         for seconds in LENGTHS {
-            assert!(with_length(usual, seconds).is_valid(), "{seconds}");
+            assert!(usual.with_length(seconds).is_valid(), "{seconds}");
         }
     }
 

@@ -43,6 +43,7 @@ mod language;
 mod language_tests;
 mod monitor_device;
 mod notice_permission;
+mod other_programs;
 mod output_encoder;
 #[cfg(test)]
 mod overflow_tests;
@@ -139,6 +140,8 @@ pub struct SettingsView {
     system: system_report::SystemSection,
     /// The Advanced page: the settings backup (ADR-0159).
     backup: backup::BackupSection,
+    /// The Advanced page: what other programs keep here (ADR-0428).
+    other_programs: other_programs::OtherProgramsSection,
     /// The Advanced page: the adaptive resource policy (ADR-0266).
     adaptive: adaptive::AdaptiveSection,
     /// The Advanced page: the graphics card and the threads (ADR-0345).
@@ -223,6 +226,7 @@ impl SettingsView {
             camera: virtual_camera::CameraPage::default(),
             system: system_report::SystemSection::default(),
             backup: backup::BackupSection::default(),
+            other_programs: other_programs::OtherProgramsSection::default(),
             adaptive: adaptive::AdaptiveSection::default(),
             processing: processing::ProcessingSection::default(),
             accounts: account_links::AccountLinksState::default(),
@@ -324,6 +328,7 @@ impl SettingsView {
         self.from_above = category.index() < self.category.index();
         // The disk is read again each time these pages open.
         self.upkeep.forget();
+        self.other_programs.forget();
         self.category = category;
         // A page opens at its top.
         self.search.scroll.set_offset(gpui::point(px(0.0), px(0.0)));
@@ -340,6 +345,7 @@ impl SettingsView {
         self.delay.leave();
         self.recovery.leave();
         self.upkeep.forget();
+        self.other_programs.forget();
         self.accounts.leave();
         self.sync_hotkey_capture(None, cx);
         self.search.forget();

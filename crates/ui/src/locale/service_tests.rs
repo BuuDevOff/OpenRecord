@@ -94,6 +94,11 @@ const ELSEWHERE: &[(&str, &str)] = &[
         "said by the variant of the error",
     ),
     (
+        "ports/profile_import.rs",
+        "said by the variant of the error",
+    ),
+    ("ports/clip_import.rs", "said by the variant of the error"),
+    (
         "ports/settings_archive.rs",
         "said by the variant of the error",
     ),

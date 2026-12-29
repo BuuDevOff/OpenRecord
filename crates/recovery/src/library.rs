@@ -56,8 +56,9 @@ use tracing::{info, warn};
 
 use crate::adapter::{FileRecovery, RecoveryConfig};
 use crate::classic::{read_classic, ClassicMovie};
-use crate::origin::made_here;
+use crate::origin::{brought_to, made_here};
 use crate::scanner::{fingerprint_of, is_recent, probe_file};
+use crate::walk::WalkLimits;
 
 /// The extension a conversion adds to its file's name while it writes it
 /// (the remux of ADR-0122): the name itself is an empty file until then.
@@ -158,10 +159,18 @@ impl Listing {
         self.indexed.push(kept.clone());
     }
 
-    /// List a recording the scan read.
-    fn session(&mut self, session: &SessionScan) {
+    /// List a recording the scan read. `limits` bound the reading of a
+    /// video `brought` from another program.
+    fn session(&mut self, session: &SessionScan, brought: bool, limits: &WalkLimits) {
         let classic = classic_of(session);
-        let Some(entry) = recording_entry(session, classic.as_ref()) else {
+        let foreign = session.status == SessionStatus::NotARecording
+            && !classic.as_ref().is_some_and(|movie| movie.ours);
+        let entry = if foreign && brought {
+            Some(brought_entry(session, classic.as_ref(), limits))
+        } else {
+            recording_entry(session, classic.as_ref())
+        };
+        let Some(entry) = entry else {
             return;
         };
         let journal = session.fingerprints.journal;
@@ -214,8 +223,10 @@ impl RecordingLibrary for FileRecordingLibrary {
                 self.copy(copy, &recording.media, &kept, now, &mut listing);
             }
         }
+        let limits = self.recovery.config().walk_limits();
         for session in &scan.sessions {
-            listing.session(session);
+            let brought = brought_to(folder, &session.media).is_some();
+            listing.session(session, brought, &limits);
             for copy in &session.outputs {
                 self.copy(copy, &session.media, &kept, now, &mut listing);
             }
@@ -226,6 +237,11 @@ impl RecordingLibrary for FileRecordingLibrary {
         } = listing;
         if let Some(index) = &self.index {
             index.replace(folder, indexed);
+        }
+        // Said of every entry, those of the index too: it is where the file
+        // is that counts, and the index keeps what is in it.
+        for entry in entries.iter_mut().filter(|entry| !entry.made_here) {
+            entry.brought = brought_to(folder, &entry.path);
         }
         entries.sort_by(|a, b| {
             (Reverse(a.modified), &a.name, &a.path).cmp(&(Reverse(b.modified), &b.name, &b.path))
@@ -345,6 +361,34 @@ fn recording_entry(session: &SessionScan, classic: Option<&ClassicMovie>) -> Opt
     Some(entry)
 }
 
+/// The entry of a video of another program kept among the clips
+/// (ADR-0428): whole as soon as its tracks can be read. It has no journal,
+/// so nothing says it was cut short.
+fn brought_entry(
+    session: &SessionScan,
+    classic: Option<&ClassicMovie>,
+    limits: &WalkLimits,
+) -> LibraryEntry {
+    let probed = (session.recoverable.is_none() && classic.is_none())
+        .then(|| probe_file(limits, &session.media).1)
+        .flatten();
+    let content = session
+        .recoverable
+        .as_ref()
+        .or(classic.map(|movie| &movie.content))
+        .or(probed.as_ref());
+    let state = if content.is_some() {
+        LibraryState::Complete
+    } else {
+        LibraryState::Unreadable(UnrecoverableReason::HeaderDamaged)
+    };
+    let mut entry = described(&session.media, session.media_name(), state, content);
+    let media = session.fingerprints.media;
+    entry.bytes = media.map(|media| media.len);
+    entry.modified = media.and_then(|media| media.modified);
+    entry
+}
+
 /// Whether the empty file of `session` only holds the name of a
 /// conversion: its data is, or was when the conversion was killed, in the
 /// unfinished file next to it.
@@ -448,6 +492,7 @@ fn described(
         state,
         copy_of: None,
         made_here: false,
+        brought: None,
         pixels: None,
     }
 }

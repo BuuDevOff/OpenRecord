@@ -7,7 +7,10 @@
 
 use std::fs::File;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Component, Path};
+
+use openrecord_application::ports::recording_library::BroughtClip;
+use openrecord_application::services::recordings_folder::MediaKind;
 
 use crate::classic::read_classic;
 
@@ -38,6 +41,25 @@ pub(crate) fn made_here(path: &Path) -> bool {
     }
 }
 
+/// Where the video of another program at `path` was put among the clips of
+/// the recordings folder `library` (ADR-0428); `None` when it is not among
+/// them.
+pub(crate) fn brought_to(library: &Path, path: &Path) -> Option<BroughtClip> {
+    let mut parts = path.strip_prefix(library).ok()?.components();
+    let Component::Normal(first) = parts.next()? else {
+        return None;
+    };
+    if !first.eq_ignore_ascii_case(MediaKind::Replay.folder_name()) {
+        return None;
+    }
+    let game = parts.next()?;
+    // The last part is the file itself.
+    let below = parts.next().is_some();
+    Some(BroughtClip {
+        game: below.then(|| game.as_os_str().to_string_lossy().into_owned()),
+    })
+}
+
 /// Whether the first bytes of a Matroska file name Open Record.
 fn names_open_record(head: &[u8]) -> bool {
     head.windows(MATROSKA_MARK.len())
@@ -49,6 +71,21 @@ mod tests {
     //! Files of the app's own writers are read in `tests/library_origin.rs`.
 
     use super::*;
+
+    #[test]
+    fn a_video_is_among_the_clips_by_its_folder_alone() {
+        let library = Path::new("videos");
+        let game = |path: &str| brought_to(library, &library.join(path)).map(|clip| clip.game);
+        assert_eq!(game("Replay/a.mp4"), Some(None));
+        assert_eq!(game("replay/Hades/a.mp4"), Some(Some("Hades".to_owned())));
+        assert_eq!(
+            game("Replay/Hades/2026/a.mp4"),
+            Some(Some("Hades".to_owned()))
+        );
+        for elsewhere in ["a.mp4", "Record/a.mp4", "Mine/Replay/a.mp4", "Replay"] {
+            assert_eq!(game(elsewhere), None, "{elsewhere}");
+        }
+    }
 
     #[test]
     fn a_matroska_file_is_told_by_its_muxer_and_not_by_its_title() {

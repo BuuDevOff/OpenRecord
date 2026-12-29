@@ -8,23 +8,133 @@ mod support;
 
 use std::fs;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use openrecord_application::cancellation::cancellation_pair;
+use openrecord_application::ports::library_index::{IndexedRecording, LibraryIndex};
 use openrecord_application::ports::muxing::{Container, ContainerWriter, TrackConfig};
-use openrecord_application::ports::recording_library::{LibraryKind, RecordingLibrary};
+use openrecord_application::ports::recording_library::{
+    LibraryKind, LibraryState, RecordingLibrary,
+};
+use openrecord_application::ports::recovery::{RecoveryPort, SessionStatus};
 use openrecord_application::ports::remux::Remuxer;
 use openrecord_muxing::{FileRemuxer, MatroskaFlavor, MatroskaWriter};
 use openrecord_recovery::{FileRecordingLibrary, FileRecovery, RecoveryConfig};
 use support::{fresh_dir, packet_for_tests, record, track_for_tests, End};
 
-/// The name, the maker and the kind of each file of `dir`.
-fn listed(dir: &Path) -> Vec<(String, bool, LibraryKind)> {
-    let library = FileRecordingLibrary::new(FileRecovery::new(RecoveryConfig {
+/// Clips another program made, copied among ours, are clips of the game of
+/// their folder, and none is said to be Open Record's (ADR-0428). The same
+/// files elsewhere stay out, and nothing offers to recover them.
+#[test]
+fn a_clip_brought_from_another_program_is_listed_as_such() {
+    let dir = fresh_dir("library-origin-brought");
+    let work = fresh_dir("library-origin-brought-work");
+    record("clip.mp4", 60, 15, End::Finalized).write(&work, "clip.mp4");
+    convert(&work.join("clip.mp4"));
+    matroska(&work.join("clip.mkv"));
+    // As some programs write them: fragments, and no index at the end.
+    record("open.mp4", 60, 15, End::Cancelled).write(&work, "open.mp4");
+    let game = dir.join("Replay/Hades II");
+    fs::create_dir_all(&game).unwrap();
+    fs::create_dir_all(dir.join("Record")).unwrap();
+    let ours = b"Open Record video";
+    let theirs = b"GPAC ISO Video Ha";
+    relabel(
+        &work.join("clip.remuxed.mp4"),
+        &game.join("classic.mp4"),
+        ours,
+        theirs,
+    );
+    relabel(
+        &work.join("open.mp4"),
+        &game.join("fragmented.mp4"),
+        ours,
+        theirs,
+    );
+    relabel(
+        &work.join("clip.mkv"),
+        &dir.join("Replay/matroska.mkv"),
+        b"Open Record",
+        b"Lavf61.7.10",
+    );
+    fs::write(game.join("broken.mp4"), b"not a video at all, only text").unwrap();
+    fs::copy(game.join("classic.mp4"), dir.join("Record/film.mp4")).unwrap();
+    fs::copy(work.join("open.mp4"), game.join("ours.mp4")).unwrap();
+
+    let index = Arc::new(Kept::default());
+    let library = library().with_index(Arc::clone(&index) as _);
+    // The second list takes what did not change from the index.
+    for pass in 0..2 {
+        let mut entries = library.list(&dir, &[]).unwrap().entries;
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        let names: Vec<_> = entries.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "broken.mp4",
+                "classic.mp4",
+                "fragmented.mp4",
+                "matroska.mkv",
+                "ours.mp4"
+            ],
+            "pass {pass}"
+        );
+        for entry in &entries {
+            let name = entry.name.as_str();
+            if name == "ours.mp4" {
+                assert!(entry.made_here && entry.brought.is_none());
+                continue;
+            }
+            assert!(!entry.made_here, "{name}");
+            assert_eq!(entry.kind(), LibraryKind::Replay, "{name}");
+            let of = (name != "matroska.mkv").then_some("Hades II");
+            assert_eq!(entry.game(), of, "{name}");
+            if name == "broken.mp4" {
+                assert!(matches!(entry.state, LibraryState::Unreadable(_)));
+            } else {
+                assert_eq!(entry.state, LibraryState::Complete, "{name}");
+                assert_eq!(entry.video_tracks, 1, "{name}");
+                assert!(entry.duration.is_some_and(|length| !length.is_zero()));
+            }
+        }
+    }
+    assert!(!index.0.lock().unwrap().is_empty());
+
+    let scan = FileRecovery::default().scan(&dir, &[]).unwrap();
+    let offered = scan.sessions.iter().filter(|session| {
+        !matches!(
+            session.status,
+            SessionStatus::Clean | SessionStatus::NotARecording
+        )
+    });
+    assert_eq!(offered.count(), 0);
+}
+
+/// An index in memory.
+#[derive(Debug, Default)]
+struct Kept(Mutex<Vec<IndexedRecording>>);
+
+impl LibraryIndex for Kept {
+    fn recordings(&self, _: &Path) -> Vec<IndexedRecording> {
+        self.0.lock().unwrap().clone()
+    }
+
+    fn replace(&self, _: &Path, recordings: Vec<IndexedRecording>) {
+        *self.0.lock().unwrap() = recordings;
+    }
+}
+
+fn library() -> FileRecordingLibrary {
+    FileRecordingLibrary::new(FileRecovery::new(RecoveryConfig {
         recent_window: Duration::ZERO,
         ..RecoveryConfig::default()
-    }));
-    let mut listed: Vec<_> = library
+    }))
+}
+
+/// The name, the maker and the kind of each file of `dir`.
+fn listed(dir: &Path) -> Vec<(String, bool, LibraryKind)> {
+    let mut listed: Vec<_> = library()
         .list(dir, &[])
         .unwrap()
         .entries

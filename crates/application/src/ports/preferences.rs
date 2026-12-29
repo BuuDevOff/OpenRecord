@@ -211,6 +211,26 @@ impl ReplayPreferences {
             && (Self::MIN_MIB..=Self::MAX_MIB).contains(&self.max_mib)
     }
 
+    /// These with clips of `seconds`. The memory cap grows with the length
+    /// at the rate of the defaults (about 30 Mbit/s), up to the largest
+    /// cap. It only bounds what the buffer takes, so a larger one stays.
+    #[must_use]
+    pub fn with_length(self, seconds: u32) -> Self {
+        let usual = Self::DEFAULT;
+        let needed = seconds
+            .saturating_mul(usual.max_mib)
+            .div_ceil(usual.seconds)
+            .min(Self::MAX_MIB);
+        Self {
+            seconds,
+            max_mib: if seconds == self.seconds {
+                self.max_mib
+            } else {
+                self.max_mib.max(needed)
+            },
+        }
+    }
+
     /// The replay buffer's settings, or `None` when these are not
     /// [valid](Self::is_valid).
     #[must_use]

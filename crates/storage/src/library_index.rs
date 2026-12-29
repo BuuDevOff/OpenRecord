@@ -436,6 +436,7 @@ impl Recording {
                 },
                 copy_of,
                 made_here: self.made_here?,
+                brought: None,
                 pixels: None,
             },
             journal,
