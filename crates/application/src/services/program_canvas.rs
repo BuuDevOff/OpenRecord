@@ -9,7 +9,9 @@
 //! render list, layers and inputs, from [`super::scene_sources`]),
 //! composes it with a [`SceneComposer`] and delivers the frame stamped
 //! with the time of its slot on the media clock (ADR-0418). A still scene therefore gives one frame per slot
-//! and the program needs no repeats. The first frame waits, up to
+//! and the program needs no repeats: while nothing it is made of changes,
+//! that frame is the picture composed before with the time of the new slot,
+//! for a second at most (ADR-0429, [`still`]). The first frame waits, up to
 //! [`FIRST_FRAME_WAIT`], until every source of the scene has a frame or
 //! is known not to be drawn, so a recording does not open on a picture
 //! still missing its sources. When the frame queue is full the
@@ -70,6 +72,9 @@ mod program_tests;
 mod reconnect_tests;
 #[cfg(test)]
 mod stage_tests;
+mod still;
+#[cfg(test)]
+mod still_tests;
 #[cfg(test)]
 mod tests;
 
@@ -127,6 +132,7 @@ pub use self::mix::TransitionComposerFactory;
 use self::mix::{Composer, Other, Outgoing};
 pub use self::program::FollowedProgram;
 use self::program::Shot;
+use self::still::Still;
 use crate::services::source_status::{ReconnectCursor, SourceReconnects};
 use crate::services::video_devices::VideoDeviceFeeds;
 
@@ -246,6 +252,8 @@ pub struct ProgramCanvas {
     /// How much its videos' sound matters beside the other views' of the
     /// same videos (ADR-0333).
     sound_rank: SoundRank,
+    /// How long the picture of a still scene is sent again (ADR-0429).
+    kept_for: Duration,
 }
 
 impl fmt::Debug for ProgramCanvas {
@@ -295,6 +303,7 @@ impl ProgramCanvas {
             shown: Arc::default(),
             game: None,
             sound_rank: SoundRank::Program,
+            kept_for: still::KEPT_FOR,
         }
     }
 
@@ -542,6 +551,7 @@ impl VideoCapturePort for ProgramCanvas {
             browsers: self.browsers.clone(),
             metrics: Arc::clone(&self.metrics),
             composer,
+            still: Still::new(self.kept_for),
             frames: frames_tx,
             source: source.id.clone(),
             shown: Arc::clone(&self.shown),
@@ -593,6 +603,7 @@ struct Runner {
     program: Option<FollowedProgram>,
     metrics: Arc<dyn RenderMetrics>,
     composer: Composer,
+    still: Still,
     frames: Sender<CapturedVideoFrame>,
     source: CaptureSourceId,
     shown: Arc<Mutex<CanvasShown>>,

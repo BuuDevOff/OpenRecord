@@ -336,6 +336,7 @@ supersede an earlier one; we never edit history.
 | [0425](0425-scenes-of-obs-and-streamlabs.md) | Scenes of OBS Studio and Streamlabs | Proposed |
 | [0426](0426-the-virtual-camera-is-listed-before-it-is-turned-on.md) | The virtual camera is listed before it is turned on | Proposed |
 | [0428](0428-settings-and-clips-from-other-programs.md) | Settings and clips from other programs | Proposed |
+| [0429](0429-a-still-scene-is-composed-once.md) | The picture of a still scene is sent again, not composed again | Proposed |
 
 ## Writing a new ADR
 

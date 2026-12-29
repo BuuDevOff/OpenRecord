@@ -85,12 +85,14 @@ impl SceneComposer for Recorder {
             .unwrap()
             .push((scene.clone(), sources.len()));
         let size = (CANVAS.width * CANVAS.height * 3 / 2) as usize;
+        // The picture says how many layers it has.
+        let layers = u8::try_from(scene.layers.len()).unwrap();
         Ok(VideoFrame::Cpu {
             format: CANVAS.pixel_format,
             width: CANVAS.width,
             height: CANVAS.height,
             stride: CANVAS.width,
-            data: Arc::from(vec![128_u8; size].into_boxed_slice()),
+            data: Arc::from(vec![layers; size].into_boxed_slice()),
             color_space: CANVAS.color_space,
             pts,
         })
@@ -216,17 +218,19 @@ fn composed_with(rig: &Rig, layers: usize) -> (Scene, usize) {
     }
 }
 
-/// Forget what was composed, then wait for the next frame.
-fn next_layers(rig: &Rig) -> usize {
-    rig.composed.lock().unwrap().clear();
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        if let Some((scene, _)) = rig.composed.lock().unwrap().last() {
-            return scene.layers.len();
-        }
-        assert!(Instant::now() < deadline, "no frame");
-        std::thread::sleep(Duration::from_millis(2));
+/// The layers in the picture of the third frame sent from now on, composed
+/// for it or sent again (ADR-0429).
+fn next_layers(opened: &VideoCaptureOpenResult) -> usize {
+    while opened.frames.try_recv().is_ok() {}
+    let mut layers = 0;
+    for _ in 0..3 {
+        let sent = opened.frames.recv_timeout(Duration::from_secs(30));
+        let VideoFrame::Cpu { data, .. } = sent.expect("a frame").frame else {
+            panic!("a CPU frame");
+        };
+        layers = data[0].into();
     }
+    layers
 }
 
 #[test]
@@ -235,7 +239,7 @@ fn a_stinger_plays_over_the_outgoing_then_the_incoming_program() {
     rig.program.set_stinger(Some(Arc::new(Stinger)));
     let mut opened = open(&rig);
     composed_with(&rig, 1);
-    assert_eq!(next_layers(&rig), 1, "the first scene on air");
+    assert_eq!(next_layers(&opened), 1, "the first scene on air");
 
     rig.clock.set_ms(10);
     rig.studio
@@ -251,17 +255,17 @@ fn a_stinger_plays_over_the_outgoing_then_the_incoming_program() {
     #[allow(clippy::cast_precision_loss)]
     let size = (CANVAS.width as f32, CANVAS.height as f32);
     assert_eq!((overlay.rect.width, overlay.rect.height), size);
-    assert_eq!(next_layers(&rig), 2);
+    assert_eq!(next_layers(&opened), 2);
 
     // From the cut point on: the incoming Program under it.
     rig.clock.set_ms(610);
     composed_with(&rig, 4);
-    assert_eq!(next_layers(&rig), 4);
+    assert_eq!(next_layers(&opened), 4);
 
     // Once it has played: the incoming Program alone.
     rig.clock.set_ms(1_010);
     composed_with(&rig, 3);
-    assert_eq!(next_layers(&rig), 3);
+    assert_eq!(next_layers(&opened), 3);
     opened.session.stop().unwrap();
     // The stinger frames went over the scene, never into what it showed.
     assert_eq!(rig.canvas.shown().layers, 3);
@@ -281,7 +285,7 @@ fn a_fade_and_a_stinger_without_frames_are_drawn_as_a_cut() {
             .pick_scene(CanvasTarget::Both, rig.second)
             .unwrap();
         composed_with(&rig, 3);
-        assert_eq!(next_layers(&rig), 3, "{transition:?}");
+        assert_eq!(next_layers(&opened), 3, "{transition:?}");
         opened.session.stop().unwrap();
     }
 }
@@ -299,13 +303,13 @@ fn the_program_is_composed_and_not_the_active_scene_in_studio_mode() {
         .pick_scene(CanvasTarget::Both, rig.second)
         .unwrap();
     std::thread::sleep(Duration::from_millis(30));
-    assert_eq!(next_layers(&rig), 1);
+    assert_eq!(next_layers(&opened), 1);
     assert_eq!(rig.program.scene(), Some(rig.first));
     // The Transition sends it to the Program.
     rig.studio.transition(CanvasTarget::Both).unwrap();
     assert_eq!(rig.program.scene(), Some(rig.second));
     composed_with(&rig, 3);
-    assert_eq!(next_layers(&rig), 3);
+    assert_eq!(next_layers(&opened), 3);
     opened.session.stop().unwrap();
 }
 
@@ -319,13 +323,13 @@ fn outside_studio_mode_the_program_moves_with_a_pick_not_with_the_active_scene_a
     composed_with(&rig, 1);
     rig.scenes.set_active(rig.second).unwrap();
     std::thread::sleep(Duration::from_millis(30));
-    assert_eq!(next_layers(&rig), 1);
+    assert_eq!(next_layers(&opened), 1);
     assert_eq!(rig.program.scene(), Some(rig.first));
     rig.studio
         .pick_scene(CanvasTarget::Both, rig.second)
         .unwrap();
     composed_with(&rig, 3);
-    assert_eq!(next_layers(&rig), 3);
+    assert_eq!(next_layers(&opened), 3);
     opened.session.stop().unwrap();
 }
 
@@ -387,12 +391,12 @@ fn an_edit_made_in_the_preview_reaches_the_program_with_the_transition_only() {
         .add_source(rig.first, color.clone(), None)
         .unwrap();
     rig.studio.reconcile();
-    assert_eq!(next_layers(&rig), 1, "the edit stays off the Program");
+    assert_eq!(next_layers(&opened), 1, "the edit stays off the Program");
     rig.studio.transition(CanvasTarget::Both).unwrap();
     composed_with(&rig, 2);
-    assert_eq!(next_layers(&rig), 2, "the Transition took the edit");
+    assert_eq!(next_layers(&opened), 2, "the Transition took the edit");
     rig.scenes.add_source(rig.first, color, None).unwrap();
-    assert_eq!(next_layers(&rig), 2);
+    assert_eq!(next_layers(&opened), 2);
     rig.studio.leave();
     composed_with(&rig, 3);
     opened.session.stop().unwrap();

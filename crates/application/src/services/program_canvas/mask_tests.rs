@@ -174,12 +174,10 @@ fn wait_for(what: &str, done: impl Fn() -> bool) {
     }
 }
 
-/// Wait until `count` more frames were composed.
-fn wait_frames(composed: &Composed, count: usize) {
-    let from = composed.lock().unwrap().len();
-    wait_for("more frames", || {
-        composed.lock().unwrap().len() >= from + count
-    });
+/// Wait until `count` more frames were sent.
+fn wait_frames(opened: &VideoCaptureOpenResult, count: usize) {
+    let from = opened.frames.len();
+    wait_for("more frames", || opened.frames.len() >= from + count);
 }
 
 #[test]
@@ -201,7 +199,7 @@ fn a_mask_image_is_loaded_once_and_given_to_the_filters() {
         f.composed.lock().unwrap().contains(&(1, 2))
     });
     // A still scene does not load it again.
-    wait_frames(&f.composed, 10);
+    wait_frames(&opened, 10);
     opened.session.stop().unwrap();
     assert_eq!(f.images.loads.load(Ordering::SeqCst), 1);
 }
@@ -212,7 +210,7 @@ fn a_mask_image_that_cannot_be_read_leaves_the_layer_unmasked() {
     let f = fixture("broken.png", Some(Arc::clone(&filterer)));
     let mut opened = start(&f.canvas);
     wait_for("the refusal", || f.images.loads.load(Ordering::SeqCst) == 1);
-    wait_frames(&f.composed, 10);
+    wait_frames(&opened, 10);
     opened.session.stop().unwrap();
     assert_eq!(f.composed.lock().unwrap().last(), Some(&(1, 1)));
     // A mask without its image filters nothing.
@@ -225,7 +223,7 @@ fn without_a_filterer_no_mask_image_is_loaded() {
     let f = fixture("ok.png", None);
     let mut opened = start(&f.canvas);
     wait_for("a frame", || !f.composed.lock().unwrap().is_empty());
-    wait_frames(&f.composed, 10);
+    wait_frames(&opened, 10);
     opened.session.stop().unwrap();
     assert_eq!(f.composed.lock().unwrap().last(), Some(&(1, 1)));
     assert_eq!(f.images.loads.load(Ordering::SeqCst), 0);

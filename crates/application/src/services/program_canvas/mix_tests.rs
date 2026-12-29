@@ -231,6 +231,19 @@ fn next_calls(rig: &Rig, count: usize) -> Vec<Call> {
     }
 }
 
+/// Wait for `count` more frames of `opened`, and return the calls made
+/// meanwhile: none for a scene that stands still (ADR-0429).
+fn calls_of_frames(rig: &Rig, opened: &VideoCaptureOpenResult, count: usize) -> Vec<Call> {
+    let from = opened.frames.len();
+    rig.calls.lock().unwrap().clear();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while opened.frames.len() < from + count {
+        assert!(Instant::now() < deadline, "only {}", opened.frames.len());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    rig.calls.lock().unwrap().clone()
+}
+
 /// Wait until a call passes `found`, and return it.
 fn call_where(rig: &Rig, found: impl Fn(&Call) -> bool) -> Call {
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -311,7 +324,7 @@ fn a_fade_reaches_the_transition_composer_with_both_scenes_until_it_ends() {
     // Once it ends: the incoming scene alone.
     rig.clock.set_ms(1_010);
     call_where(&rig, |call| is_scene_of(call, 3));
-    for call in next_calls(&rig, 5) {
+    for call in calls_of_frames(&rig, &opened, 5) {
         assert!(is_scene_of(&call, 3), "{call:?}");
     }
     opened.session.stop().unwrap();
@@ -426,8 +439,10 @@ fn a_collection_switched_during_a_fade_mixes_no_scene_of_the_new_one() {
     collections.switch(&other).unwrap();
     call_where(&rig, |call| is_scene_of(call, 4));
     // A canvas that starts now does not play the former change either.
+    rig.calls.lock().unwrap().clear();
     let mut late = open(&rig);
-    for call in next_calls(&rig, 20) {
+    call_where(&rig, |call| is_scene_of(call, 4));
+    for call in calls_of_frames(&rig, &late, 20) {
         assert!(is_scene_of(&call, 4), "{call:?}");
     }
     let mixed_new = rig.calls.lock().unwrap().iter().any(|call| {

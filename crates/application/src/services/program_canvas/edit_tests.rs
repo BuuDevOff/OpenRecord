@@ -1,8 +1,9 @@
 //! A source edited while it is on air never leaves the canvas, and so
 //! neither the recording, the stream nor the virtual camera (ADR-0295).
-//! Every composed frame is looked at: each fake that opens, decodes or
-//! draws waits until the canvas composed a few frames more, so a picture
-//! dropped by the edit is always seen missing.
+//! Every frame sent is looked at, whether composed for its slot or sent
+//! again (ADR-0429): each fake that opens, decodes or draws waits until the
+//! canvas sent a few frames more, so a picture dropped by the edit is
+//! always seen missing.
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -26,20 +27,20 @@ use crate::services::video_devices::fakes::{feeds_of, FakeCapture, FakeCatalog, 
 const CANVAS: CanvasFormat = crate::services::program_output::fakes::CANVAS;
 const DISPLAY: &str = "display:1";
 
-/// Frames the canvas composes while a fake makes a picture.
+/// Frames the canvas sends while a fake makes a picture.
 const FRAMES_MEANWHILE: usize = 5;
 
-/// The shade of the one source of each frame composed, `None` when the
-/// frame had no layer.
+/// The shade of the one source of each frame sent, `None` when the frame
+/// had no layer.
 #[derive(Debug, Default)]
-struct Composed(Mutex<Vec<Option<u8>>>);
+struct Sent(Mutex<Vec<Option<u8>>>);
 
-impl Composed {
+impl Sent {
     fn len(&self) -> usize {
         self.0.lock().unwrap().len()
     }
 
-    /// Wait until the canvas composed some frames more.
+    /// Wait until the canvas sent some frames more.
     fn meanwhile(&self) {
         let enough = self.len() + FRAMES_MEANWHILE;
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -49,8 +50,9 @@ impl Composed {
     }
 }
 
+/// Composes a picture that says whether it has a layer, and its shade.
 #[derive(Debug)]
-struct Recorder(Arc<Composed>);
+struct Recorder;
 
 impl SceneComposer for Recorder {
     fn canvas(&self) -> CanvasFormat {
@@ -67,14 +69,17 @@ impl SceneComposer for Recorder {
             .layers
             .first()
             .map(|layer| shade_of(&sources[layer.source]));
-        self.0 .0.lock().unwrap().push(shade);
         let size = (CANVAS.width * CANVAS.height * 3 / 2) as usize;
+        let mut picture = vec![0_u8; size];
+        if let Some(shade) = shade {
+            picture[..2].copy_from_slice(&[1, shade]);
+        }
         Ok(VideoFrame::Cpu {
             format: CANVAS.pixel_format,
             width: CANVAS.width,
             height: CANVAS.height,
             stride: CANVAS.width,
-            data: Arc::from(vec![128_u8; size].into_boxed_slice()),
+            data: Arc::from(picture.into_boxed_slice()),
             color_space: CANVAS.color_space,
             pts,
         })
@@ -111,7 +116,7 @@ fn number(path: &Path) -> u8 {
 /// a video `<n>.mp4` whose pictures, 100 ms apart, have the shades from
 /// `n` on, a chat widget of the shade of its text size, and a display of
 /// shade 1 with its cursor, 2 without, 3 for a region of it.
-struct Slow(Arc<Composed>);
+struct Slow(Arc<Sent>);
 
 impl StillImageLoader for Slow {
     fn load(&self, path: &Path) -> Result<VideoFrame, String> {
@@ -275,7 +280,7 @@ struct OnAir {
     scenes: Arc<SceneService>,
     source: SourceId,
     clock: Arc<ManualMediaClock>,
-    composed: Arc<Composed>,
+    sent: Arc<Sent>,
     opened: VideoCaptureOpenResult,
 }
 
@@ -293,17 +298,16 @@ impl OnAir {
         let scene = scenes.add_scene(Some("Main")).unwrap();
         scenes.set_active(scene).unwrap();
         let (source, _) = scenes.add_source(scene, kind, None).unwrap();
-        let composed = Arc::new(Composed::default());
-        let slow = Arc::new(Slow(Arc::clone(&composed)));
+        let sent = Arc::new(Sent::default());
+        let slow = Arc::new(Slow(Arc::clone(&sent)));
         let clock = Arc::new(ManualMediaClock::new());
-        let made = Arc::clone(&composed);
         let mut canvas = ProgramCanvas::new(
             Arc::clone(&scenes),
             CanvasPorts {
                 capture: Some(Arc::clone(&slow) as _),
                 capture_unavailable: String::new(),
                 images: Arc::clone(&slow) as _,
-                composer: Arc::new(move |_| Ok(Box::new(Recorder(Arc::clone(&made))) as _)),
+                composer: Arc::new(move |_| Ok(Box::new(Recorder) as _)),
             },
             CanvasConfig {
                 canvas: CANVAS,
@@ -319,16 +323,29 @@ impl OnAir {
         }
         let config = VideoCaptureConfig {
             frame_rate: FrameRate { num: 200, den: 1 },
-            frame_queue_capacity: 1,
+            frame_queue_capacity: 4_096,
             ..VideoCaptureConfig::default()
         };
         let mut opened = block_on(canvas.open(&canvas.descriptor(), config)).expect("it opens");
         opened.session.start().unwrap();
+        // Ends with the canvas, which holds the other end.
+        let (frames, seen) = (opened.frames.clone(), Arc::clone(&sent));
+        std::thread::spawn(move || {
+            for sent in frames {
+                let VideoFrame::Cpu { data, .. } = sent.frame else {
+                    panic!("a CPU frame");
+                };
+                seen.0
+                    .lock()
+                    .unwrap()
+                    .push((data[0] == 1).then_some(data[1]));
+            }
+        });
         Self {
             scenes,
             source,
             clock,
-            composed,
+            sent,
             opened,
         }
     }
@@ -343,7 +360,7 @@ impl OnAir {
     fn wait_for(&self, shade: u8) {
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
-            let last = self.composed.0.lock().unwrap().last().copied();
+            let last = self.sent.0.lock().unwrap().last().copied();
             if last == Some(Some(shade)) {
                 return;
             }
@@ -358,12 +375,12 @@ impl OnAir {
     /// Edit the source, wait until it shows `shade` for a while, and
     /// return the shades seen since the edit, repeats left out.
     fn edit(&self, change: impl FnOnce(&SceneService, SourceId), shade: u8) -> Vec<Option<u8>> {
-        let from = self.composed.len();
+        let from = self.sent.len();
         change(&self.scenes, self.source);
-        self.composed.meanwhile();
+        self.sent.meanwhile();
         self.wait_for(shade);
-        self.composed.meanwhile();
-        let mut seen = self.composed.0.lock().unwrap()[from..].to_vec();
+        self.sent.meanwhile();
+        let mut seen = self.sent.0.lock().unwrap()[from..].to_vec();
         let missing = seen.iter().filter(|shade| shade.is_none()).count();
         assert_eq!(missing, 0, "frames without the source: {seen:?}");
         seen.dedup();
@@ -404,7 +421,7 @@ fn a_slideshow_edited_on_air_stays_on_its_image() {
     let more = show(&["5.png", "10.png", "20.png", "30.png"], 2_000);
     assert_eq!(on_air.set_kind(more, 20), [Some(20)]);
     on_air.at_ms(2_900);
-    on_air.composed.meanwhile();
+    on_air.sent.meanwhile();
     on_air.wait_for(20);
     on_air.at_ms(3_000);
     on_air.wait_for(30);
@@ -528,9 +545,9 @@ fn a_camera_whose_format_changes_on_air_keeps_its_last_picture() {
             std::thread::sleep(Duration::from_millis(1));
         }
     };
-    let pictured = || matches!(on_air.composed.0.lock().unwrap().last(), Some(Some(_)));
+    let pictured = || matches!(on_air.sent.0.lock().unwrap().last(), Some(Some(_)));
     wait("the camera", &pictured);
-    let from = on_air.composed.len();
+    let from = on_air.sent.len();
     let small = VideoModeChoice {
         width: 640,
         height: 480,
@@ -543,8 +560,8 @@ fn a_camera_whose_format_changes_on_air_keeps_its_last_picture() {
     wait("the new format", &|| capture.device().opened.len() == 2);
     let reads = capture.device().reads;
     wait("its pictures", &|| capture.device().reads != reads);
-    on_air.composed.meanwhile();
-    let seen = on_air.composed.0.lock().unwrap()[from..].to_vec();
+    on_air.sent.meanwhile();
+    let seen = on_air.sent.0.lock().unwrap()[from..].to_vec();
     let missing = seen.iter().filter(|shade| shade.is_none()).count();
     assert_eq!(missing, 0, "frames without the camera of {}", seen.len());
     on_air.stop();

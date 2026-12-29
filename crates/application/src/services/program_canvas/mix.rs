@@ -24,6 +24,7 @@ use tracing::warn;
 
 use super::effects;
 use super::program::Shot;
+use super::still::Made;
 use super::{Laid, ProgramCanvas, Runner};
 use crate::ports::compositor::{
     CanvasFormat, CompositorError, LayerFilter, ProgramTransition, Scene, SceneComposer,
@@ -189,7 +190,8 @@ impl Runner {
     /// The frame of `laid` stamped `pts`, as `shot` asks: both scenes
     /// mixed while a fade or a wipe plays and the composer mixes, else the
     /// scene filtered with the stinger frame over it. `filter_failed` and
-    /// `mix_failed` keep each failure logged once.
+    /// `mix_failed` keep each failure logged once. A scene alone that is
+    /// made of what the last one was is not composed again (ADR-0429).
     pub(super) fn compose_shot(
         &mut self,
         mut laid: Laid,
@@ -198,6 +200,15 @@ impl Runner {
         filter_failed: &mut bool,
         mix_failed: &mut bool,
     ) -> Result<VideoFrame, CompositorError> {
+        let made = if shot.mix.is_none() && shot.overlay.is_none() {
+            Made::of(&laid)
+        } else {
+            None
+        };
+        if let Some(picture) = made.as_ref().and_then(|made| self.still.picture(made)) {
+            return Ok(picture.with_pts(pts));
+        }
+        self.still.forget();
         let mixing = shot
             .mix
             .zip(laid.outgoing.take())
@@ -247,10 +258,17 @@ impl Runner {
                 }
             }
         }
+        let filters = !laid.chains.is_empty();
         let (scene, sources) = self.filtered(laid, filter_failed);
+        // A filter that failed is tried again on the next slot.
+        let made = made.filter(|_| !(filters && *filter_failed));
         // The stinger frame goes over the filtered scene, so the filtered
         // layers keep their source indices.
         let (scene, sources) = self.overlaid(scene, sources, shot.overlay);
-        self.composer.compose(&scene, &sources, pts)
+        let picture = self.composer.compose(&scene, &sources, pts)?;
+        if let Some(made) = made {
+            self.still.keep(made, picture.clone());
+        }
+        Ok(picture)
     }
 }

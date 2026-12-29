@@ -313,9 +313,7 @@ fn a_source_smaller_than_its_crop_stays_open() {
     .expect("it opens");
     opened.session.start().unwrap();
     // The canvas composes while the text is ready and not drawn.
-    wait_for("frames without the text", || {
-        f.composed.lock().unwrap().len() >= 60
-    });
+    wait_for("frames without the text", || opened.frames.len() >= 60);
     opened.session.stop().unwrap();
     assert_eq!(canvas.shown().layers, 0);
     assert_eq!(text.0.load(std::sync::atomic::Ordering::SeqCst), 1);
