@@ -10,6 +10,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::StreamNoServer, "No server or key"),
     (Key::StreamNoProtocol, "Protocol not supported"),
     (Key::StreamNoCodec, "Codec not accepted"),
+    (Key::StreamNoAac, "No AAC encoder"),
     (Key::StreamBadUrl, "Server URL not usable"),
     (Key::StreamNoHost, "Server not found"),
     (Key::StreamRefused, "Connection refused"),
@@ -33,6 +34,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::StreamWhyUnsupportedCodec,
         "the protocol cannot carry the stream's codecs",
+    ),
+    (
+        Key::StreamWhyNoAac,
+        "this computer has no AAC encoder for the sound",
     ),
     (
         Key::StreamWhyInvalidServerUrl,
@@ -81,6 +86,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::StreamDoCodec,
         "In Settings > Destinations, give the channel another codec or protocol. Over WHIP, set B-frames to 0 in Settings > Output, and if you turned the channel on while recording, stop the recording. Then end the stream and go live again.",
+    ),
+    (
+        Key::StreamDoAac,
+        "On Linux, install FFmpeg with your package manager; on a Windows N edition, install the Media Feature Pack. Then start Open Record again.",
     ),
     (
         Key::StreamDoAddress,

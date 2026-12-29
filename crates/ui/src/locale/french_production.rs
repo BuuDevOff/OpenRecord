@@ -10,6 +10,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::StreamNoServer, "Ni serveur ni clé"),
     (Key::StreamNoProtocol, "Protocole non géré"),
     (Key::StreamNoCodec, "Codec refusé"),
+    (Key::StreamNoAac, "Aucun encodeur AAC"),
     (Key::StreamBadUrl, "URL du serveur erronée"),
     (Key::StreamNoHost, "Serveur introuvable"),
     (Key::StreamRefused, "Connexion refusée"),
@@ -33,6 +34,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::StreamWhyUnsupportedCodec,
         "le protocole ne peut pas transporter les codecs du stream",
+    ),
+    (
+        Key::StreamWhyNoAac,
+        "cet ordinateur n’a pas d’encodeur AAC pour le son",
     ),
     (
         Key::StreamWhyInvalidServerUrl,
@@ -81,6 +86,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::StreamDoCodec,
         "Dans Paramètres > Destinations, donnez un autre codec ou un autre protocole à la chaîne. En WHIP, réglez les images B sur 0 dans Paramètres > Sortie et, si vous avez allumé la chaîne pendant un enregistrement, arrêtez-le. Terminez ensuite le stream et repassez en direct.",
+    ),
+    (
+        Key::StreamDoAac,
+        "Sous Linux, installez FFmpeg avec votre gestionnaire de paquets\u{a0}; sur une édition N de Windows, installez le Media Feature Pack. Relancez ensuite Open Record.",
     ),
     (
         Key::StreamDoAddress,

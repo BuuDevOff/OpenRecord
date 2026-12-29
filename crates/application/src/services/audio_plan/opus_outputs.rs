@@ -7,12 +7,13 @@
 //! Opus track. Only the first mix is encoded so, since WebRTC carries one
 //! audio track; the VOD track is not for these destinations.
 
+use openrecord_domain::audio_routing::AudioCodecChoice;
 use openrecord_domain::ids::DestinationId;
 
 use super::outputs::StreamAudio;
 use crate::ports::audio_engine::ENGINE_SAMPLE_RATE;
 use crate::ports::encoding::{AudioCodec, AudioEncoderConfig, BackendId};
-use crate::services::recording_audio::{AudioRecordingPlan, AudioTrackPlan};
+use crate::services::recording_audio::{layout_of, AudioRecordingPlan, AudioTrackPlan};
 
 /// Samples per channel in one Opus packet: 20 ms, what WebRTC receivers
 /// expect.
@@ -63,6 +64,32 @@ pub fn add_opus_outputs(
         }
     }
     left_out
+}
+
+/// Encode every AAC track of `plan` in Opus, by `backend`: for a computer
+/// without an AAC encoder (ADR-0424). A track keeps its mix and its
+/// channels, and gets the bitrate of Opus nearest to its own.
+pub fn replace_aac(plan: &mut AudioRecordingPlan, backend: &BackendId) {
+    let mut replaced = false;
+    for track in &mut plan.tracks {
+        if track.encoder.codec != AudioCodec::Aac {
+            continue;
+        }
+        replaced = true;
+        track.encoder.codec = AudioCodec::Opus;
+        track.frame_samples = OPUS_FRAME_SAMPLES;
+        // A track no codec takes keeps its bitrate, and the plan is refused.
+        let wanted = track.encoder.bitrate_kbps;
+        if let Some(nearest) = layout_of(track.encoder.channels).and_then(|layout| {
+            let taken = AudioCodecChoice::Opus.bitrates_kbps(layout).iter();
+            taken.min_by_key(|kbps| kbps.abs_diff(wanted))
+        }) {
+            track.encoder.bitrate_kbps = *nearest;
+        }
+    }
+    if replaced {
+        plan.opus_backend = Some(backend.clone());
+    }
 }
 
 /// The plan track that encodes the mix of track `source` in Opus, added
@@ -181,6 +208,31 @@ mod tests {
         for track in &plan.tracks[..aac] {
             assert_ne!(plan.backend_of(track), &backend());
         }
+    }
+
+    #[test]
+    fn without_an_aac_encoder_every_track_is_encoded_in_opus() {
+        let mut document = default_document();
+        document.routes.recording.truncate(2);
+        for (route, kbps) in document.routes.recording.iter_mut().zip([192, 320]) {
+            route.encoding.bitrate_kbps = kbps;
+        }
+        let (mut plan, audio) = planned(&document);
+        let before = plan.clone();
+        replace_aac(&mut plan, &backend());
+        plan.validate().unwrap();
+        assert_eq!(plan.tracks.len(), before.tracks.len());
+        for (track, was) in plan.tracks.iter().zip(&before.tracks) {
+            assert_eq!(track.encoder.codec, AudioCodec::Opus);
+            assert_eq!(track.frame_samples, OPUS_FRAME_SAMPLES);
+            assert_eq!(plan.backend_of(track), &backend());
+            assert_eq!((track.tap, &track.name), (was.tap, &was.name));
+            assert_eq!(track.encoder.channels, was.encoder.channels);
+        }
+        assert_eq!(plan.tracks[0].encoder.bitrate_kbps, 192);
+        assert_eq!(plan.tracks[1].encoder.bitrate_kbps, 256, "Opus's most");
+        // A stream still carries its mix, for the destinations that take it.
+        assert!(audio.streaming.is_some());
     }
 
     #[test]

@@ -424,10 +424,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Recording without sound: audio has stopped.",
     ),
     (
-        Key::ServiceRecordingWithoutSoundNoAacEncoder,
-        "Recording without sound: no AAC encoder here.",
-    ),
-    (
         Key::ServiceRecordingWithoutSoundTheRoutingIs,
         "Recording without sound: the routing is not valid.",
     ),

@@ -12,6 +12,7 @@ pub(crate) fn stream_advice(failure: StreamFailure, language: Language) -> &'sta
         StreamFailure::NotConfigured => Key::StreamDoSetup,
         StreamFailure::Rejected => Key::StreamDoKey,
         StreamFailure::UnsupportedProtocol | StreamFailure::UnsupportedCodec => Key::StreamDoCodec,
+        StreamFailure::NoAacEncoder => Key::StreamDoAac,
         StreamFailure::InvalidServerUrl | StreamFailure::HostNotFound => Key::StreamDoAddress,
         StreamFailure::ConnectionRefused
         | StreamFailure::TimedOut

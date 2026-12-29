@@ -79,6 +79,7 @@ fn failure_message(failure: StreamFailure, language: Language) -> &'static str {
         StreamFailure::NotConfigured => Key::StreamWhyNotConfigured,
         StreamFailure::UnsupportedProtocol => Key::StreamWhyUnsupportedProtocol,
         StreamFailure::UnsupportedCodec => Key::StreamWhyUnsupportedCodec,
+        StreamFailure::NoAacEncoder => Key::StreamWhyNoAac,
         StreamFailure::InvalidServerUrl => Key::StreamWhyInvalidServerUrl,
         StreamFailure::HostNotFound => Key::StreamWhyHostNotFound,
         StreamFailure::ConnectionRefused => Key::StreamWhyConnectionRefused,

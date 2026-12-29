@@ -362,7 +362,7 @@ impl AudioRecordingPlan {
 }
 
 /// The routing layout with `channels` channels.
-fn layout_of(channels: u8) -> Option<ChannelLayout> {
+pub(crate) fn layout_of(channels: u8) -> Option<ChannelLayout> {
     [
         ChannelLayout::Mono,
         ChannelLayout::Stereo,

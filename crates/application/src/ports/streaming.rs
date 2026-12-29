@@ -250,11 +250,18 @@ impl TransportCaps {
             return Err(StreamFailure::UnsupportedCodec);
         }
         let carried = self.carried_audio_tracks(layout);
-        if layout.audio[..carried]
+        let mut refused = layout.audio[..carried]
             .iter()
-            .any(|track| !self.supports_audio(track.codec))
-        {
-            return Err(StreamFailure::UnsupportedCodec);
+            .map(|track| track.codec)
+            .filter(|codec| !self.supports_audio(*codec));
+        match refused.next() {
+            None => {}
+            // The pipeline encodes a stream in AAC wherever it can
+            // (ADR-0424).
+            Some(AudioCodec::Opus) if self.supports_audio(AudioCodec::Aac) => {
+                return Err(StreamFailure::NoAacEncoder);
+            }
+            Some(_) => return Err(StreamFailure::UnsupportedCodec),
         }
         Ok(())
     }
@@ -274,6 +281,9 @@ pub enum StreamFailure {
     UnsupportedProtocol,
     /// The protocol cannot carry the stream's codecs.
     UnsupportedCodec,
+    /// The protocol takes its sound in AAC, and this computer has no AAC
+    /// encoder.
+    NoAacEncoder,
     /// The server URL does not fit the protocol.
     InvalidServerUrl,
     /// The server name could not be resolved.
@@ -302,10 +312,11 @@ pub enum StreamFailure {
 
 impl StreamFailure {
     /// Every value, for exhaustive tests and documentation.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::NotConfigured,
         Self::UnsupportedProtocol,
         Self::UnsupportedCodec,
+        Self::NoAacEncoder,
         Self::InvalidServerUrl,
         Self::HostNotFound,
         Self::ConnectionRefused,
@@ -327,6 +338,7 @@ impl StreamFailure {
             Self::NotConfigured => "the destination has no usable server URL or stream key",
             Self::UnsupportedProtocol => "this protocol is not supported yet",
             Self::UnsupportedCodec => "the protocol cannot carry the stream's codecs",
+            Self::NoAacEncoder => "this computer has no AAC encoder for the sound",
             Self::InvalidServerUrl => "the server URL is not valid for this protocol",
             Self::HostNotFound => "the server name could not be resolved",
             Self::ConnectionRefused => "the server refused the connection or could not be reached",
@@ -821,7 +833,7 @@ mod tests {
             let error = PublishError::fatal(failure);
             assert_eq!(error.to_string(), failure.message());
         }
-        assert_eq!(seen.len(), 15);
+        assert_eq!(seen.len(), 16);
     }
 
     #[test]
@@ -963,7 +975,7 @@ mod tests {
         );
         assert_eq!(
             RTMP_LIKE.check(&layout(VideoCodec::H264, &[AudioCodec::Opus])),
-            Err(StreamFailure::UnsupportedCodec)
+            Err(StreamFailure::NoAacEncoder)
         );
         // A second track is not carried, so its codec does not matter.
         let two = layout(VideoCodec::Hevc, &[AudioCodec::Aac, AudioCodec::Opus]);

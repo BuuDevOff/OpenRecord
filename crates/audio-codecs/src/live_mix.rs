@@ -25,11 +25,10 @@ impl AacMixCodecs {
     ///
     /// [`LiveAudioError::Open`] when `config` is not one the encoder takes.
     pub fn new(config: AudioEncoderConfig, stored: &[u8]) -> Result<Self, LiveAudioError> {
-        let valid = if cfg!(any(windows, target_os = "macos")) {
-            crate::validate_system_aac(&config)
-        } else {
-            crate::aac::validate_software_aac(&config)
-        };
+        #[cfg(any(windows, target_os = "macos"))]
+        let valid = crate::validate_system_aac(&config);
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let valid = crate::validate_ffmpeg_aac(&config);
         valid.map_err(|error| LiveAudioError::Open(error.to_string()))?;
         Ok(Self {
             config,

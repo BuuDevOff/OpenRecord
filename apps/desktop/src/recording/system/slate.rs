@@ -75,7 +75,9 @@ impl SlatePlan {
         let encoding = self.path.encoding(device);
         let mut video = block_on(encoding.open_video_encoder(&backend, self.video.clone()))?;
         let registry = AudioCodecRegistry::new();
-        let aac = AudioCodecRegistry::aac_backend();
+        // Without an AAC encoder nothing is delayed: every channel that
+        // could be has its sound refused (ADR-0424).
+        let aac = AudioCodecRegistry::aac_backend().ok_or(SlateError::NotAac(self.audio.codec))?;
         let mut audio = block_on(registry.open_audio_encoder(&aac, self.audio))?;
         EmergencySlate::prepare_through(video.as_mut(), converter.as_mut(), audio.as_mut())
     }

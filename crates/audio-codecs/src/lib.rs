@@ -5,12 +5,15 @@
 //! Foundation AAC-LC encoder ([`MfAacEncoder`], backend
 //! [`MF_AAC_BACKEND`]) and offers its decoder ([`MfAacDecoder`]) to check
 //! encoded streams, with Opus through libopus ([`opus::OpusEncoder`],
-//! ADR-0310), and with three portable encoders written in Rust: AAC-LC
-//! ([`aac::SoftwareAacEncoder`], mono or stereo), FLAC
+//! ADR-0310), and with two portable encoders written in Rust: FLAC
 //! ([`flac::FlacEncoder`], 16 or 24 bits) and raw PCM
 //! ([`lpcm::PcmEncoder`], signed 16 or 24-bit or 32-bit float, little
-//! endian). Off Windows, [`AudioCodecRegistry`] reports the portable
-//! ones and Opus only.
+//! endian).
+//!
+//! Linux has no AAC encoder of its own, and Open Record ships none: there
+//! `FfmpegAacEncoder` runs the FFmpeg installed on the computer (ADR-0424).
+//! Without it, or on a Windows without Media Foundation, there is no AAC and
+//! [`AudioCodecRegistry::aac_backend`] says so.
 //!
 //! The pieces that do not touch the operating system are portable and
 //! public: [`asc`] reads and writes `AudioSpecificConfig` records and
@@ -37,13 +40,14 @@
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 
-pub mod aac;
 #[cfg(not(any(windows, target_os = "macos")))]
 mod aac_decoder;
 mod aac_decoding;
 pub mod asc;
 #[cfg(target_os = "macos")]
 mod audio_toolbox;
+#[cfg(not(any(windows, target_os = "macos")))]
+mod ffmpeg_aac;
 pub mod flac;
 pub mod live_mix;
 pub mod lpcm;
@@ -73,6 +77,8 @@ pub use aac_decoding::AacDecoding;
 pub use aac_decoding::AacDecoding as MfAacDecoding;
 #[cfg(target_os = "macos")]
 pub use audio_toolbox::{AtAacDecoder, AtAacEncoder};
+#[cfg(not(any(windows, target_os = "macos")))]
+pub use ffmpeg_aac::{validate_ffmpeg_aac, FfmpegAacEncoder, FFMPEG_AAC_BACKEND};
 #[cfg(windows)]
 pub use mf::{MfAacDecoder, MfAacEncoder};
 
@@ -82,9 +88,9 @@ pub type AacEncoder = AtAacEncoder;
 /// The system's AAC-LC encoder.
 #[cfg(windows)]
 pub type AacEncoder = MfAacEncoder;
-/// The AAC-LC encoder of a system without its own.
+/// The AAC-LC encoder of the FFmpeg installed on the computer.
 #[cfg(not(any(windows, target_os = "macos")))]
-pub type AacEncoder = aac::SoftwareAacEncoder;
+pub type AacEncoder = FfmpegAacEncoder;
 /// The system's AAC-LC decoder.
 #[cfg(target_os = "macos")]
 pub type AacDecoder = AtAacDecoder;
@@ -101,13 +107,17 @@ pub const MF_AAC_BACKEND: &str = "windows.mf.aac";
 /// Backend identifier of the AudioToolbox AAC encoder.
 pub const AT_AAC_BACKEND: &str = "macos.audiotoolbox.aac";
 
-/// Backend identifier of the system's AAC encoder: [`AT_AAC_BACKEND`] on
-/// macOS and [`MF_AAC_BACKEND`] elsewhere, which only Windows opens.
+/// Backend identifier of the host's AAC encoder: [`AT_AAC_BACKEND`] on
+/// macOS, [`MF_AAC_BACKEND`] on Windows.
+#[cfg(any(windows, target_os = "macos"))]
 pub const SYSTEM_AAC_BACKEND: &str = if cfg!(target_os = "macos") {
     AT_AAC_BACKEND
 } else {
     MF_AAC_BACKEND
 };
+/// Backend identifier of the host's AAC encoder.
+#[cfg(not(any(windows, target_os = "macos")))]
+pub const SYSTEM_AAC_BACKEND: &str = FFMPEG_AAC_BACKEND;
 
 /// Samples per channel in one AAC-LC frame (one packet).
 pub const AAC_FRAME_SAMPLES: u32 = 1024;
@@ -236,19 +246,16 @@ impl AudioCodecRegistry {
         None
     }
 
-    /// The backend for AAC tracks and streams here: the system's when this
-    /// host has it, else [`aac::SOFTWARE_AAC_BACKEND`], which takes mono
-    /// and stereo only.
+    /// The backend for AAC tracks and streams here, `None` when this host
+    /// has no AAC encoder.
     #[must_use]
-    pub fn aac_backend() -> BackendId {
-        Self::system_aac_descriptor().map_or_else(
-            || BackendId::new(aac::SOFTWARE_AAC_BACKEND),
-            |descriptor| descriptor.id,
-        )
+    pub fn aac_backend() -> Option<BackendId> {
+        Self::system_aac_descriptor().map(|descriptor| descriptor.id)
     }
 
-    /// The system's AAC backend, when this host has it: Media Foundation's
-    /// on Windows, AudioToolbox's on macOS.
+    /// The host's AAC backend, when it has one: Media Foundation's on
+    /// Windows, AudioToolbox's on macOS, that of the installed FFmpeg on
+    /// Linux, which takes mono and stereo only.
     #[must_use]
     pub fn system_aac_descriptor() -> Option<BackendDescriptor> {
         #[cfg(target_os = "macos")]
@@ -259,14 +266,21 @@ impl AudioCodecRegistry {
                 AudioCodec::Aac,
             ));
         }
+        #[cfg(not(any(windows, target_os = "macos")))]
+        if ffmpeg_aac::available() {
+            return Some(software_descriptor(
+                FFMPEG_AAC_BACKEND,
+                "FFmpeg AAC".into(),
+                AudioCodec::Aac,
+            ));
+        }
         Self::mf_aac_descriptor()
     }
 
-    /// The backends present on every host: AAC-LC, Opus, then FLAC at 16 and 24
+    /// The backends present on every host: Opus, then FLAC at 16 and 24
     /// bits, then PCM as signed 16-bit, signed 24-bit and 32-bit float.
     #[must_use]
     pub fn software_descriptors() -> Vec<BackendDescriptor> {
-        let aac = software_descriptor(aac::SOFTWARE_AAC_BACKEND, "AAC-LC".into(), AudioCodec::Aac);
         let opus = software_descriptor(OPUS_BACKEND, "Opus (libopus)".into(), AudioCodec::Opus);
         let flac = FlacDepth::ALL.into_iter().map(|depth| {
             software_descriptor(
@@ -287,7 +301,7 @@ impl AudioCodecRegistry {
                 AudioCodec::Pcm,
             )
         });
-        [aac, opus].into_iter().chain(flac).chain(pcm).collect()
+        std::iter::once(opus).chain(flac).chain(pcm).collect()
     }
 
     /// The backend that encodes `codec` (FLAC or PCM) in samples of
@@ -373,8 +387,9 @@ impl EncodingPort for AudioCodecRegistry {
         backend: &BackendId,
         config: AudioEncoderConfig,
     ) -> Result<Box<dyn AudioEncoder + Send>, EncoderError> {
-        if backend.as_str() == aac::SOFTWARE_AAC_BACKEND {
-            return Ok(Box::new(aac::SoftwareAacEncoder::open(config)?));
+        #[cfg(not(any(windows, target_os = "macos")))]
+        if backend.as_str() == FFMPEG_AAC_BACKEND {
+            return Ok(Box::new(FfmpegAacEncoder::open(config)?));
         }
         if backend.as_str() == OPUS_BACKEND {
             return Ok(Box::new(OpusEncoder::open(config)?));
@@ -417,7 +432,6 @@ impl EncodingPort for AudioCodecRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::aac::SOFTWARE_AAC_BACKEND;
 
     fn aac(sample_rate: u32, channels: u8, bitrate_kbps: u32) -> AudioEncoderConfig {
         AudioEncoderConfig {
@@ -479,7 +493,6 @@ mod tests {
         let described = block_on(registry.describe_backends()).unwrap();
         let ids: Vec<&str> = described.iter().map(|d| d.id.as_str()).collect();
         let software = [
-            SOFTWARE_AAC_BACKEND,
             OPUS_BACKEND,
             flac::FLAC_S16_BACKEND,
             flac::FLAC_S24_BACKEND,
@@ -488,9 +501,10 @@ mod tests {
             lpcm::PCM_F32LE_BACKEND,
         ];
         assert!(ids.ends_with(&software), "{ids:?}");
-        assert!(ids.contains(&AudioCodecRegistry::aac_backend().as_str()));
+        if let Some(aac) = AudioCodecRegistry::aac_backend() {
+            assert!(ids.contains(&aac.as_str()));
+        }
         for (id, codec) in [
-            (SOFTWARE_AAC_BACKEND, AudioCodec::Aac),
             (flac::FLAC_S24_BACKEND, AudioCodec::Flac),
             (lpcm::PCM_F32LE_BACKEND, AudioCodec::Pcm),
             (OPUS_BACKEND, AudioCodec::Opus),
@@ -504,11 +518,7 @@ mod tests {
             let encoder = block_on(registry.open_audio_encoder(&BackendId::new(id), config));
             assert_eq!(encoder.unwrap().config().codec, codec);
             let wrong = AudioEncoderConfig {
-                codec: if codec == AudioCodec::Aac {
-                    AudioCodec::Opus
-                } else {
-                    AudioCodec::Aac
-                },
+                codec: AudioCodec::Aac,
                 ..config
             };
             let refused = block_on(registry.open_audio_encoder(&BackendId::new(id), wrong));

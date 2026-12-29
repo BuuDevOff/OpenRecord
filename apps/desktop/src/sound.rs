@@ -51,6 +51,7 @@ use openrecord_application::ports::recorder::{kept_codecs, RecordedTracks};
 use openrecord_application::services::audio_encode_hub::AudioEncodeHub;
 use openrecord_application::services::audio_inputs::BackendInputOffers;
 use openrecord_application::services::audio_plan::build_plan;
+use openrecord_application::services::audio_plan::opus_outputs::replace_aac;
 use openrecord_application::services::audio_plan::outputs::{
     add_delayed_parts, add_stream_outputs, StreamAudio,
 };
@@ -63,6 +64,7 @@ use openrecord_application::services::recording_audio::{AudioRecordingPlan, Reco
 use openrecord_audio::device_settings::EngineDeviceSettings;
 use openrecord_audio::plugin_sound::PluginSoundBackend;
 use openrecord_audio::{AudioEngine, AudioEngineConfig};
+use openrecord_audio_codecs::opus::OPUS_BACKEND;
 use openrecord_domain::audio_routing::limits::{MAX_DEVICE_OUTPUTS, MAX_MONITOR_DEVICES};
 use openrecord_domain::audio_routing::{
     default_document, validate, AudioCodecChoice, ValidatedRouting,
@@ -90,9 +92,6 @@ pub enum NoSound {
     Starting,
     /// The engine has been stopped.
     Stopped,
-    /// The routing records or streams AAC, which nothing encodes on this
-    /// computer.
-    NoEncoder,
     /// The routing could not be turned into recorded tracks (a valid
     /// routing records at least one), or the engine refused it.
     Routing,
@@ -104,12 +103,11 @@ pub enum NoSound {
 impl NoSound {
     /// Every reason, for tests.
     #[cfg(test)]
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 6] = [
         Self::NoDevices,
         Self::EngineFailed,
         Self::Starting,
         Self::Stopped,
-        Self::NoEncoder,
         Self::Routing,
         Self::TracksFailed,
     ];
@@ -122,7 +120,6 @@ impl NoSound {
             Self::EngineFailed => "Recording without sound: audio did not start.",
             Self::Starting => "Recording without sound: audio is still starting.",
             Self::Stopped => "Recording without sound: audio has stopped.",
-            Self::NoEncoder => "Recording without sound: no AAC encoder here.",
             Self::Routing => "Recording without sound: the routing is not valid.",
             Self::TracksFailed => "Recording without sound: the tracks failed.",
         }
@@ -136,7 +133,6 @@ impl NoSound {
             Self::EngineFailed => "engine-failed",
             Self::Starting => "engine-starting",
             Self::Stopped => "engine-stopped",
-            Self::NoEncoder => "no-encoder",
             Self::Routing => "routing",
             Self::TracksFailed => "tracks-failed",
         }
@@ -149,8 +145,8 @@ pub struct AudioEncoders {
     /// Opens the encoders.
     pub port: Arc<dyn EncodingPort>,
     /// The backend that encodes the routing's AAC tracks and the
-    /// streams, `None` when this computer has none: a recording whose
-    /// tracks are all in other codecs keeps its sound (ADR-0310).
+    /// streams, `None` when this computer has none: they are then encoded
+    /// in Opus (ADR-0424).
     pub aac: Option<BackendId>,
 }
 
@@ -163,14 +159,15 @@ impl std::fmt::Debug for AudioEncoders {
 }
 
 impl AudioEncoders {
-    /// Media Foundation's AAC when Windows has it (ADR-0022), Open Record's
-    /// own otherwise.
+    /// The AAC of the system: Media Foundation's (ADR-0022),
+    /// AudioToolbox's, or that of the FFmpeg installed on a Linux computer,
+    /// looked for here.
     #[must_use]
     pub fn platform() -> Self {
         use openrecord_audio_codecs::AudioCodecRegistry;
         Self {
             port: Arc::new(AudioCodecRegistry::new()),
-            aac: Some(AudioCodecRegistry::aac_backend()),
+            aac: AudioCodecRegistry::aac_backend(),
         }
     }
 }
@@ -591,11 +588,7 @@ impl AppAudio {
     /// Why the program has no sound.
     pub fn program_audio(&self, wait: Duration) -> Result<ProgramAudio, NoSound> {
         let mut program = self.audio(wait, true)?;
-        let index = program.streamed.ok_or(if self.encoders.aac.is_some() {
-            NoSound::Routing
-        } else {
-            NoSound::NoEncoder
-        })?;
+        let index = program.streamed.ok_or(NoSound::Routing)?;
         let plan = &mut program.audio.plan;
         match program.routed.as_mut() {
             // The streaming mix is the stream's first track.
@@ -664,10 +657,16 @@ impl AppAudio {
     /// engine is asked, so a container can be refused by name first.
     #[must_use]
     pub fn recorded_codecs(&self, tracks: &RecordedTracks) -> Vec<AudioCodec> {
-        match &self.routing {
+        let mut codecs = match &self.routing {
             Some(routing) => kept_codecs(&routing.document(), tracks),
             None => kept_codecs(&default_document(), tracks),
+        };
+        if self.encoders.aac.is_none() {
+            for codec in codecs.iter_mut().filter(|codec| **codec == AudioCodec::Aac) {
+                *codec = AudioCodec::Opus;
+            }
         }
+        codecs
     }
 
     /// What the pipelines of [`shared_audio`](Self::shared_audio) encode
@@ -747,7 +746,7 @@ impl AppAudio {
         // in-repo encoder of their sample format (ADR-0226); the container
         // check refuses them where they do not go before anything opens.
         // Without an AAC encoder the plan names the one it lacks, which
-        // nothing opens: a plan with an AAC track goes no further.
+        // nothing opens: its AAC tracks are encoded in Opus (ADR-0424).
         let mut plan = AudioRecordingPlan::from_routing_with(
             &routing,
             aac.clone()
@@ -755,26 +754,25 @@ impl AppAudio {
             &openrecord_audio_codecs::AudioCodecRegistry::track_backend,
         )
         .map_err(|_| NoSound::Routing)?;
-        let records_aac = plan
-            .tracks
-            .iter()
-            .any(|track| track.encoder.codec == AudioCodec::Aac);
-        if aac.is_none() && records_aac {
-            return Err(NoSound::NoEncoder);
-        }
+        let in_opus = |plan: &mut AudioRecordingPlan| {
+            if aac.is_none() {
+                replace_aac(plan, &BackendId::new(OPUS_BACKEND));
+            }
+        };
         if let Some(blocks) = self.hold_blocks {
             plan.hold_blocks = blocks;
         }
         let recorded = plan.tracks.len();
         if stream && aac.is_none() {
-            warn!("no AAC encoder: the streams of this program have no sound");
+            warn!("no AAC encoder: only the destinations that take Opus can be streamed to");
         }
-        let (streamed, routed) = if stream && aac.is_some() {
+        let (streamed, routed) = if stream {
             // A mix per destination and the VOD track (ADR-0136), each
             // encoded once, while the plan fits the engine's taps; past
             // them every destination streams the streaming mix.
             let mut with_mixes = plan.clone();
             let mut routed = add_stream_outputs(&mut with_mixes, &routing);
+            in_opus(&mut with_mixes);
             if with_mixes.tracks.len() <= self.max_taps {
                 if let Some(opus) = &self.opus {
                     let port = self.encoders.port.as_ref();
@@ -788,9 +786,12 @@ impl AppAudio {
                     taps = self.max_taps,
                     "too many mixes for the engine's taps; every destination streams the streaming mix"
                 );
-                (plan.add_stream(&routing), None)
+                let streamed = plan.add_stream(&routing);
+                in_opus(&mut plan);
+                (streamed, None)
             }
         } else {
+            in_opus(&mut plan);
             (None, None)
         };
         Ok(Planned {
@@ -1301,11 +1302,13 @@ mod tests {
         );
         assert_eq!(engine.metrics().sources.len(), 1);
         drop(engine);
-        // No encoder for the routing's AAC: no sound, and says so.
-        assert_eq!(
-            audio.recording_audio(Duration::ZERO).err(),
-            Some(NoSound::NoEncoder)
-        );
+        // No encoder for the routing's AAC: Opus takes its place.
+        let recording = audio.recording_audio(Duration::ZERO).expect("its sound");
+        assert!(!recording.plan.tracks.is_empty());
+        for track in &recording.plan.tracks {
+            assert_eq!(track.encoder.codec, AudioCodec::Opus);
+        }
+        drop(recording);
 
         assert!(audio.stop());
         assert!(backend.running_streams().is_empty());
@@ -1443,7 +1446,6 @@ mod tests {
     #[test]
     fn tracks_in_other_codecs_keep_their_sound_without_an_aac_encoder() {
         use openrecord_audio_codecs::flac::FLAC_S24_BACKEND;
-        use openrecord_audio_codecs::opus::OPUS_BACKEND;
 
         // As a Windows without Media Foundation has it (ADR-0310).
         let sound = |second: AudioCodecChoice| {
@@ -1478,18 +1480,33 @@ mod tests {
             .collect();
         assert_eq!(backends, [OPUS_BACKEND, FLAC_S24_BACKEND]);
         drop(recording);
-        // A program that Record shares keeps them too, and streams none:
-        // a stream is in AAC.
+        // A program that Record shares keeps them too, and streams its mix
+        // in Opus, for the destinations that take it.
         let shared = audio.shared_audio(wait).expect("the recorded sound");
-        assert_eq!((shared.recorded, shared.streamed), (2, None));
-        assert_eq!(shared.audio.plan.tracks.len(), 2);
+        assert_eq!(shared.recorded, 2);
+        let streamed = shared.streamed.expect("a streamed mix");
+        let plan = &shared.audio.plan;
+        assert_eq!(plan.tracks[streamed].encoder.codec, AudioCodec::Opus);
         drop(shared);
-        assert_eq!(audio.program_audio(wait).err(), Some(NoSound::NoEncoder));
+        let program = audio.program_audio(wait).expect("a stream's sound");
+        for track in &program.audio.plan.tracks {
+            assert_eq!(program.audio.plan.backend_of(track).as_str(), OPUS_BACKEND);
+        }
+        drop(program);
         assert!(audio.stop());
 
-        // One track in AAC: the recording says which encoder it lacks.
+        // A track chosen in AAC is recorded in Opus, and the container is
+        // asked about what is written.
         let audio = sound(AudioCodecChoice::AacLc);
-        assert_eq!(audio.recording_audio(wait).err(), Some(NoSound::NoEncoder));
+        let recording = audio.recording_audio(wait).expect("the tracks' sound");
+        for track in &recording.plan.tracks {
+            assert_eq!(recording.plan.backend_of(track).as_str(), OPUS_BACKEND);
+        }
+        drop(recording);
+        assert_eq!(
+            audio.recorded_codecs(&RecordedTracks::All),
+            [AudioCodec::Opus, AudioCodec::Opus]
+        );
         assert!(audio.stop());
     }
 

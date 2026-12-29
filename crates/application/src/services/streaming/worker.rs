@@ -74,6 +74,7 @@ fn is_retryable(error: PublishError, ever_live: bool) -> bool {
         StreamFailure::NotConfigured
         | StreamFailure::UnsupportedProtocol
         | StreamFailure::UnsupportedCodec
+        | StreamFailure::NoAacEncoder
         | StreamFailure::InvalidServerUrl
         | StreamFailure::Certificate
         | StreamFailure::Internal => false,
