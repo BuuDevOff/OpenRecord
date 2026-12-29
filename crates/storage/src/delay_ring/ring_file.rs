@@ -14,8 +14,10 @@
 //! **Writes.** The block being filled (the open block) lives in memory.
 //! When a write reaches the next block, the open block gets its header
 //! (sequence and CRC-32, see [`super::block`]) and goes to the file in one
-//! positioned write of the whole block, then into the read cache, and a
-//! spare buffer becomes the open block. A block is written once per lap,
+//! positioned write of the whole block, then into the read cache with a
+//! spare buffer for the open block, when a reader is near enough to come to
+//! it there; otherwise its buffer is used again at once, and the cache takes
+//! no memory while nobody reads (ADR-0430). A block is written once per lap,
 //! whole and sector aligned, in the file and in memory (unbuffered I/O
 //! needs both, see [`super::aligned`]). A failed write leaves the open block as it
 //! was, so the store's next write at the same position tries again; a
@@ -189,6 +191,10 @@ pub struct RingFile {
     written: Box<[AtomicU64]>,
     index: Mutex<Vec<Entry>>,
     cache: Box<[Mutex<Cached>]>,
+    /// The open block when a read last came so near to it that a block
+    /// sealed then is still cached once the reader is there; [`NONE`]
+    /// before.
+    near: AtomicU64,
     clock: AtomicU64,
     health: RingHealth,
     /// The file bypasses the system cache.
@@ -254,6 +260,7 @@ impl RingFile {
                     })
                 })
                 .collect(),
+            near: AtomicU64::new(NONE),
             clock: AtomicU64::new(1),
             health,
             unbuffered: false,
@@ -358,7 +365,17 @@ impl RingFile {
         Ok(())
     }
 
-    /// Write the open block to its slot and hand it to the read cache.
+    /// Whether a reader at block `from` finds the blocks sealed up to `to` in
+    /// the read cache when it comes to them. One further than half the slots
+    /// does not: the blocks it has read were used after those were sealed, so
+    /// the one it needs next is let go first.
+    fn within_cache(&self, from: u64, to: u64) -> bool {
+        to.checked_sub(from)
+            .is_some_and(|blocks| blocks <= self.cache.len().div_ceil(2) as u64)
+    }
+
+    /// Write the open block to its slot, and hand it to the read cache when
+    /// a reader is near.
     fn seal(&self, open: &mut Open) -> Result<(), MediumError> {
         let sequence = open.sequence;
         let slot = self.slot(sequence);
@@ -374,7 +391,9 @@ impl RingFile {
         }
         self.written[slot].store(sequence + 1, Ordering::SeqCst);
         bump(&self.health.0.blocks_written);
-        self.cache_insert(sequence, &mut open.block);
+        if self.within_cache(self.near.load(Ordering::Relaxed), sequence) {
+            self.cache_insert(sequence, &mut open.block);
+        }
         let size = self.layout.block_size() as usize;
         if open.block.len() == size {
             open.block.fill(0);
@@ -579,10 +598,12 @@ impl PacketMedium for RingFile {
     fn read_at(&self, position: u64, out: &mut [u8]) -> Result<(), MediumError> {
         self.pieces(position, out.len(), |sequence, offset, start, length| {
             let target = &mut out[start..start + length];
+            let newest = self.open_sequence.load(Ordering::SeqCst);
+            if self.within_cache(sequence, newest) {
+                self.near.store(newest, Ordering::Relaxed);
+            }
             // An older block, without waiting for a block write.
-            if sequence < self.open_sequence.load(Ordering::SeqCst)
-                && self.read_written(sequence, offset, target, false)?
-            {
+            if sequence < newest && self.read_written(sequence, offset, target, false)? {
                 return Ok(());
             }
             let open = lock(&self.open);

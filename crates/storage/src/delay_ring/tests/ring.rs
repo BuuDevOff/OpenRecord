@@ -195,6 +195,47 @@ fn readers_of_one_block_share_one_read() {
 }
 
 #[test]
+fn blocks_nobody_is_near_to_read_take_no_memory() {
+    let dir = TempDir::new("delay-ring-no-reader");
+    let (ring, _, _) = test_ring(&dir, SECTOR, 40, 4);
+    let sector = u64::from(SECTOR);
+    let payload = PAYLOAD as u64;
+    let write = |block: u64| {
+        let at = block * payload;
+        ring.write_at(at, &bytes_at(at, PAYLOAD, 8)).unwrap();
+    };
+    (0..20).for_each(write);
+    assert_eq!(ring.health().report().memory, sector, "the open block");
+
+    // A reader far behind takes one block at a time, all of its own.
+    for block in 20..30 {
+        write(block);
+        let at = (block - 15) * payload;
+        assert_eq!(read(&ring, at, 500), bytes_at(at, 500, 8));
+        assert_eq!(read(&ring, at + 600, 500), bytes_at(at + 600, 500, 8));
+    }
+    let far = ring.health().report();
+    assert_eq!((far.blocks_read, far.cache_hits), (10, 10));
+
+    // Near live, the blocks come from memory once the reader is there.
+    for (lag, first) in [(2, 30), (1, 50)] {
+        let mut read_before = 0;
+        for block in first..first + 20 {
+            write(block);
+            if block == first + 6 {
+                read_before = ring.health().report().blocks_read;
+            }
+            let at = (block - lag) * payload;
+            assert_eq!(read(&ring, at, 500), bytes_at(at, 500, 8));
+        }
+        let read_after = ring.health().report().blocks_read;
+        assert_eq!(read_after, read_before, "{lag} blocks behind");
+    }
+    assert_eq!(ring.health().report().memory, 5 * sector);
+    assert_eq!(ring.health().report().corrupt_blocks, 0);
+}
+
+#[test]
 fn a_block_written_over_is_never_read_as_the_old_one() {
     let dir = TempDir::new("delay-ring-overwritten");
     let (ring, _, _) = test_ring(&dir, SECTOR, 4, 1);
