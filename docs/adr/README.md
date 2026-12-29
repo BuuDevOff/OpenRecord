@@ -340,9 +340,9 @@ supersede an earlier one; we never edit history.
 | [0429](0429-a-still-scene-is-composed-once.md) | The picture of a still scene is sent again, not composed again | Proposed |
 | [0430](0430-memory-of-stored-packets-follows-its-use.md) | The memory of stored packets follows its use | Proposed |
 | [0431](0431-silent-hidden-and-idle-work-rests.md) | Silent, hidden and idle work rests | Proposed |
+| [0432](0432-scene-videos-decoded-on-the-card.md) | The videos of a scene are decoded on the graphics card | Proposed |
 | [0433](0433-a-fragmented-recording-says-its-length.md) | A fragmented recording says its length | Proposed |
 | [0434](0434-windows-files-signed-through-signpath.md) | Windows files are signed through SignPath | Proposed |
-| [0432](0432-scene-videos-decoded-on-the-card.md) | The videos of a scene are decoded on the graphics card | Proposed |
 
 ## Writing a new ADR
 

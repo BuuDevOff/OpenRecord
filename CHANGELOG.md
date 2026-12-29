@@ -41,7 +41,6 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - The patchbay lights the whole way of the sound under the pointer and says it in
   words. Two clicks, or Enter and the arrows, join two boxes or part them, and
   buttons add, find, tidy up, fit and zoom (ADR-0427).
-
 - **From another program**, in Settings > Advanced (ADR-0428). It lists the scene
   collections of OBS Studio and Streamlabs found on the computer, and the
   profiles of OBS Studio. A profile brings its recording format, video bitrate,
