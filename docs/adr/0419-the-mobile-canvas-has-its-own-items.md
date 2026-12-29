@@ -138,5 +138,11 @@ The Sources panel is built (5.9d): `crates/ui/src/views/production/selection.rs`
 `crates/ui/src/views/production/scenes/{canvases,canvas_lists,items}.rs`, tested
 without a window by `scenes/canvas_lists_tests.rs`.
 
-Not built: arranging on the Mobile canvas of the stage (5.9c). Nothing was looked
-at on screen, recorded, streamed or heard on a device.
+Arranging on the Mobile canvas of the stage is built (5.9c):
+`crates/ui/src/views/production/stage/arranging.rs` takes the canvas the pointer
+or the selection is on, `stage/drawn.rs` keeps what each frame was drawn from,
+and the transform editor edits the canvas of the selection. Tested without a
+window, with mouse and key events, by `stage/mobile_tests.rs`,
+`transform/tests/mobile_tests.rs` and `panels/tests/canvas_menu.rs`.
+
+Nothing was looked at on screen, recorded, streamed or heard on a device.

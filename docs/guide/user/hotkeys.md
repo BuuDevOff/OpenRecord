@@ -91,7 +91,8 @@ give it some on the Hotkeys page.
 
 ## The preview
 
-After a click on the preview canvas. The eight keys that move the
+After a click on the PC or the Mobile canvas. The keys act on the canvas where
+something is selected. The eight keys that move the
 selected item have rows of their own on the Hotkeys page; the others
 follow the scenes rail's rows, except Esc:
 
@@ -107,6 +108,7 @@ follow the scenes rail's rows, except Esc:
 | Ctrl+L | Lock or unlock the selected item |
 | Ctrl+F | Fit the selected item to the canvas |
 | Ctrl+R | Reset the selected item's position, size, rotation and crop |
+| Delete | Remove the selected items from their canvas, after a question |
 
 **Ctrl+E** (the item menu shows it beside **Edit transform…**) and
 **Alt+Enter** work here too

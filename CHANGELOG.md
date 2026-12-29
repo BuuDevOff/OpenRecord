@@ -18,6 +18,13 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   source to both, and the Add button of a list to that canvas only. A source can
   be put on the other canvas too, kept on one only, or removed from one
   (ADR-0419).
+- The Mobile canvas of the preview is arranged by hand like the PC one: click,
+  drag, resize, crop, turn, guides, safe areas, right click and keyboard. The
+  first change gives it a list of its own and leaves the PC canvas as it was. The
+  transform editor, Fit, Stretch and Center work on the canvas of the selected
+  source (ADR-0419).
+- Delete on the preview removes the selected sources from their canvas, after a
+  question.
 - **Fill the canvas** in the menu of a source.
 
 ### Fixed

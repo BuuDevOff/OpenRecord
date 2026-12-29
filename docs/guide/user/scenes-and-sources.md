@@ -169,9 +169,14 @@ another collection.
 
 ## Arranging items on the canvas
 
-On the PC canvas:
+The PC canvas and the Mobile canvas are arranged the same way. What you do on
+one leaves the other as it is, except that the Mobile canvas follows the PC one
+until its first change ([PC and Mobile lists](#pc-and-mobile-lists)). The canvas
+with the selected item has a coloured edge, and the header of the preview, when
+it has room, says what a drag does there. On either canvas:
 
-- click an item to select it, drag it to move it, and use the eight
+- click an item to select it, in its list too (a click on an empty part
+  selects nothing), drag it to move it, and use the eight
   handles to resize it (the corners keep the shape; hold Shift to free
   it); Alt-drag on an edge crops it. Each drag is one undo step, and Esc
   during a drag cancels it;
@@ -182,7 +187,7 @@ On the PC canvas:
   click on an empty part) has **Show safe areas** and **Hide safe
   areas**;
 - the arrow keys move the selected item by one pixel, Shift+arrow by
-  ten;
+  ten, and Delete removes it from that canvas, after a question;
 - with several items selected, dragging one moves them all and the arrow
   keys move them all. Locked items stay where they are.
 
@@ -191,10 +196,13 @@ The item's menu (right click, Shift+F10 or the Menu key) has a
 (Ctrl+F), **Fill the canvas**, **Stretch to canvas**, **Center** and
 **Reset transform** (Ctrl+R). Fit shows the whole source; Fill covers the
 canvas and lets the edges pass outside it. They use the canvas of the list
-the item is in. **Edit transform…** is there for the PC canvas only.
+the item is in: 1920 × 1080 for PC, 1080 × 1920 for Mobile.
 
 **The transform editor.** **Edit transform…** opens the **Transform**
-panel for the items selected in the source tree. For one item it shows
+panel for the items selected, on the PC canvas or on the Mobile one: with both
+on, its title says which. The numbers are in the pixels of that canvas. The panel
+stands at the right of the window and can cover part of the Mobile canvas. For
+one item it shows
 **Position**, **Size**, **Rotation**, **Alignment of the position**,
 **Crop**, **Bounds** (**None**, **Stretch**, **Fit**, **Fill**, **Fit
 width**, **Fit height**) with their size and alignment, **Align on the
@@ -236,8 +244,8 @@ streams do not depend on it. Settings > Appearance > Display sets the
 **Preview quality** (Full, Balanced or Low draws it at full,
 three-quarter or half size).
 
-Not checked on screen: the rotation knob, the safe areas, the transform
-editor and the source inspector were tested without opening a window.
+Not checked on screen: arranging on the Mobile canvas, the rotation knob, the
+safe areas, the transform editor and the source inspector were tested without opening a window.
 
 ## Studio mode
 
@@ -314,10 +322,6 @@ second one stands in the header of the Program. A preview turned off draws
 nothing and captures nothing. Recordings, streams and the virtual camera
 go on. The Mobile canvas draws nothing either while **Settings > Video**
 has no Mobile canvas on.
-
-Limits in this build:
-
-- Sources are arranged by hand on the PC canvas only.
 
 Not checked by hand: the Program path of Record and Go Live has not been
 run on NVENC hardware for this guide.

@@ -123,7 +123,6 @@ reads those names.
 
 - On Linux and macOS: the clipping features that follow a game, the icon near
   the clock and starting with the system. A virtual camera on macOS.
-- Arranging sources by hand on the Mobile canvas.
 - Alerts for new followers and donations.
 - An online plugin registry for the Marketplace tab, and plugins that add
   an audio effect or a destination (one can already show pictures or a text
