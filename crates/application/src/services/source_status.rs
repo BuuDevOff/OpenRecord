@@ -14,6 +14,11 @@
 //! window may never deliver a picture. While the preview is stopped nothing is known, so no
 //! source has a status: an old "lost" is never shown.
 //!
+//! Given the preview of the Mobile canvas
+//! ([`PreviewSourceStatus::with_mobile`]), it also says how the sources are
+//! that only that canvas shows (ADR-0419), as they are in the frame that
+//! preview drew last. What the PC preview says of a source counts first.
+//!
 //! [`SourceReconnects`] carries Reconnect from the views to whatever holds
 //! the scene inputs: each holder keeps a [`ReconnectCursor`] and reopens
 //! the sources asked since it last looked, once each.
@@ -22,9 +27,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use openrecord_domain::canvas::Size;
-use openrecord_domain::ids::SourceId;
+use openrecord_domain::ids::{SceneId, SourceId};
 use openrecord_domain::scene::{render_list, SceneCollection};
-use openrecord_domain::source::SourceKind;
+use openrecord_domain::source::{SourceKind, VideoModeChoice};
+use openrecord_domain::studio::StudioCanvas;
 
 use crate::ports::program::{NotDrawn, PreviewStatus, ProgramPreview};
 use crate::ports::source_status::{
@@ -35,10 +41,6 @@ use crate::services::scene::SceneService;
 use crate::services::scene_sources::inputs::{Inputs, WINDOW_REFUSED};
 use crate::services::scene_sources::layers::Skipped;
 use crate::services::video_devices::{DeviceProblem, LinkProblem, LinkState};
-
-/// Canvas the active scene is laid out on to find its sources. Only which
-/// sources are drawn matters, not where.
-const LAYOUT_CANVAS: Size = Size::new(1920, 1080);
 
 /// The requests to reconnect sources, shared by the views that ask and
 /// the scene inputs that reopen.
@@ -127,6 +129,8 @@ impl ReconnectCursor {
 pub struct PreviewSourceStatus {
     scenes: Arc<SceneService>,
     preview: Arc<dyn ProgramPreview>,
+    /// The preview of the Mobile canvas, if there is one.
+    mobile: Option<Arc<dyn ProgramPreview>>,
     reconnects: Option<Arc<SourceReconnects>>,
     protection: Arc<dyn ContentProtectionProbe>,
 }
@@ -147,9 +151,18 @@ impl PreviewSourceStatus {
         Self {
             scenes,
             preview,
+            mobile: None,
             reconnects: None,
             protection: Arc::new(NoContentProtectionProbe),
         }
+    }
+
+    /// The same statuses, with those of the sources only `mobile` shows,
+    /// the preview of the Mobile canvas. Stopped, it says nothing.
+    #[must_use]
+    pub fn with_mobile(mut self, mobile: Option<Arc<dyn ProgramPreview>>) -> Self {
+        self.mobile = mobile;
+        self
     }
 
     /// The same statuses, with Reconnect sent through `reconnects`.
@@ -167,28 +180,60 @@ impl PreviewSourceStatus {
     }
 }
 
-impl SourceStatusPort for PreviewSourceStatus {
-    fn statuses(&self) -> HashMap<SourceId, SourceStatus> {
+impl PreviewSourceStatus {
+    /// Add to `statuses` those of the active scene as the preview lays it
+    /// out.
+    fn add_active(&self, statuses: &mut HashMap<SourceId, SourceStatus>) {
         let PreviewStatus::Running { not_drawn, .. } = self.preview.status() else {
-            return HashMap::new();
+            return;
         };
         let Some(active) = self.scenes.active() else {
-            return HashMap::new();
+            return;
         };
-        let collection = self.scenes.snapshot();
-        let sizes = self.preview.source_sizes();
-        let mut statuses = statuses_of(
-            &collection,
-            active,
-            &sizes,
-            &not_drawn,
-            self.protection.as_ref(),
-        );
-        for (source, running) in self.preview.other_formats() {
-            if let Some(status @ SourceStatus::Open) = statuses.get_mut(&source) {
-                *status = SourceStatus::OtherFormat { running };
-            }
-        }
+        let shown = Shown {
+            collection: &self.scenes.snapshot(),
+            scene: active,
+            canvas: StudioCanvas::Pc,
+            sizes: &self.preview.source_sizes(),
+            not_drawn: &not_drawn,
+            other_formats: self.preview.other_formats(),
+        };
+        shown.add_to(statuses, self.protection.as_ref());
+    }
+
+    /// Add to `statuses` those of the scene the Mobile canvas's preview drew
+    /// last, from the scenes it drew it from: in studio mode it is not the
+    /// active scene.
+    fn add_mobile(&self, statuses: &mut HashMap<SourceId, SourceStatus>) {
+        let Some(mobile) = &self.mobile else {
+            return;
+        };
+        let PreviewStatus::Running { not_drawn, .. } = mobile.status() else {
+            return;
+        };
+        let Some(drawn) = mobile.drawn() else {
+            return;
+        };
+        let Some(scene) = drawn.scene else {
+            return;
+        };
+        let shown = Shown {
+            collection: &drawn.collection,
+            scene,
+            canvas: StudioCanvas::Mobile,
+            sizes: &drawn.sizes,
+            not_drawn: &not_drawn,
+            other_formats: mobile.other_formats(),
+        };
+        shown.add_to(statuses, self.protection.as_ref());
+    }
+}
+
+impl SourceStatusPort for PreviewSourceStatus {
+    fn statuses(&self) -> HashMap<SourceId, SourceStatus> {
+        let mut statuses = HashMap::new();
+        self.add_active(&mut statuses);
+        self.add_mobile(&mut statuses);
         statuses
     }
 
@@ -207,71 +252,115 @@ impl SourceStatusPort for PreviewSourceStatus {
     }
 }
 
-/// The statuses of the sources `active` shows, given the sizes the
-/// preview laid them out with and what it did not draw.
-fn statuses_of(
-    collection: &SceneCollection,
-    active: openrecord_domain::ids::SceneId,
-    sizes: &HashMap<SourceId, Size>,
-    not_drawn: &[NotDrawn],
-    protection: &dyn ContentProtectionProbe,
-) -> HashMap<SourceId, SourceStatus> {
-    let Ok(list) = render_list(collection, active, LAYOUT_CANVAS, &|source| {
-        sizes.get(&source).copied()
-    }) else {
-        return HashMap::new();
-    };
-    let mut statuses = HashMap::new();
-    let with_size = list.layers.iter().map(|layer| layer.source);
-    for source in with_size.chain(list.undrawn_sources.iter().copied()) {
-        statuses.insert(source, SourceStatus::Open);
-    }
-    for source in &list.unsized_sources {
-        // An audio file is heard, never drawn: it waits for no picture.
-        let heard_only = collection
-            .source(*source)
-            .is_some_and(|found| matches!(found.kind, SourceKind::AudioFile(_)));
-        let status = if heard_only {
-            SourceStatus::Open
-        } else {
-            SourceStatus::Waiting
-        };
-        statuses.insert(*source, status);
-    }
-    for entry in not_drawn {
-        if !statuses.contains_key(&entry.source) {
-            continue;
+/// A scene as a preview shows it.
+struct Shown<'a> {
+    collection: &'a SceneCollection,
+    scene: SceneId,
+    /// The canvas it is laid out on, which chooses its items.
+    canvas: StudioCanvas,
+    /// The sizes its sources were laid out with.
+    sizes: &'a HashMap<SourceId, Size>,
+    /// What the preview did not draw.
+    not_drawn: &'a [NotDrawn],
+    /// The cameras drawn in the format of another source.
+    other_formats: HashMap<SourceId, VideoModeChoice>,
+}
+
+impl Shown<'_> {
+    /// Add the statuses of its sources that `statuses` does not have.
+    fn add_to(
+        self,
+        statuses: &mut HashMap<SourceId, SourceStatus>,
+        protection: &dyn ContentProtectionProbe,
+    ) {
+        let mut found = self.laid_out();
+        found.retain(|source, _| !statuses.contains_key(source));
+        self.say_protected(&mut found, protection);
+        for (source, running) in self.other_formats {
+            if let Some(status @ SourceStatus::Open) = found.get_mut(&source) {
+                *status = SourceStatus::OtherFormat { running };
+            }
         }
-        let Some(source) = collection.source(entry.source) else {
-            continue;
-        };
-        let pictured = sizes.contains_key(&entry.source) && source.kind.intrinsic_size().is_none();
-        let status = not_drawn_status(&source.kind, &entry.reason, pictured);
-        statuses.insert(entry.source, status);
+        statuses.extend(found);
     }
-    for (id, status) in &mut statuses {
-        // A protected window may deliver no picture at all, or be refused
-        // to a capture (Windows Server 2025): one that waits for its first
-        // picture and one refused are asked about too.
-        let refused = not_drawn
-            .iter()
-            .any(|entry| entry.source == *id && entry.reason == WINDOW_REFUSED);
-        if !refused && !matches!(status, SourceStatus::Open | SourceStatus::Waiting) {
-            continue;
-        }
-        if let Some(SourceKind::Window {
-            target: Some(target),
+
+    /// The statuses of its sources, windows not asked about.
+    fn laid_out(&self) -> HashMap<SourceId, SourceStatus> {
+        let Self {
+            collection,
+            sizes,
+            not_drawn,
             ..
-        }) = collection.source(*id).map(|source| &source.kind)
-        {
-            match protection.window_protection(&target.key) {
-                CaptureProtection::Visible => {}
-                CaptureProtection::DrawnBlack => *status = SourceStatus::Protected,
-                CaptureProtection::Excluded => *status = SourceStatus::Excluded,
+        } = *self;
+        // Only which sources are shown matters, not where.
+        let Ok(list) = render_list(collection, self.scene, self.canvas.stage(), &|source| {
+            sizes.get(&source).copied()
+        }) else {
+            return HashMap::new();
+        };
+        let mut statuses = HashMap::new();
+        let with_size = list.layers.iter().map(|layer| layer.source);
+        for source in with_size.chain(list.undrawn_sources.iter().copied()) {
+            statuses.insert(source, SourceStatus::Open);
+        }
+        for source in &list.unsized_sources {
+            // An audio file is heard, never drawn: it waits for no picture.
+            let heard_only = collection
+                .source(*source)
+                .is_some_and(|found| matches!(found.kind, SourceKind::AudioFile(_)));
+            let status = if heard_only {
+                SourceStatus::Open
+            } else {
+                SourceStatus::Waiting
+            };
+            statuses.insert(*source, status);
+        }
+        for entry in not_drawn {
+            if !statuses.contains_key(&entry.source) {
+                continue;
+            }
+            let Some(source) = collection.source(entry.source) else {
+                continue;
+            };
+            let pictured =
+                sizes.contains_key(&entry.source) && source.kind.intrinsic_size().is_none();
+            let status = not_drawn_status(&source.kind, &entry.reason, pictured);
+            statuses.insert(entry.source, status);
+        }
+        statuses
+    }
+
+    /// Say which windows of `statuses` the system keeps from a capture, as
+    /// `protection` tells.
+    fn say_protected(
+        &self,
+        statuses: &mut HashMap<SourceId, SourceStatus>,
+        protection: &dyn ContentProtectionProbe,
+    ) {
+        for (id, status) in statuses {
+            // A protected window may deliver no picture at all, or be refused
+            // to a capture (Windows Server 2025): one that waits for its first
+            // picture and one refused are asked about too.
+            let refused = self
+                .not_drawn
+                .iter()
+                .any(|entry| entry.source == *id && entry.reason == WINDOW_REFUSED);
+            if !refused && !matches!(status, SourceStatus::Open | SourceStatus::Waiting) {
+                continue;
+            }
+            if let Some(SourceKind::Window {
+                target: Some(target),
+                ..
+            }) = self.collection.source(*id).map(|source| &source.kind)
+            {
+                match protection.window_protection(&target.key) {
+                    CaptureProtection::Visible => {}
+                    CaptureProtection::DrawnBlack => *status = SourceStatus::Protected,
+                    CaptureProtection::Excluded => *status = SourceStatus::Excluded,
+                }
             }
         }
     }
-    statuses
 }
 
 /// The status of a source of `kind` the preview does not draw for

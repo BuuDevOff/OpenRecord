@@ -42,16 +42,23 @@ pub(in crate::views::production) const STATUS_INTERVAL: Duration = Duration::fro
 const NO_RECONNECT: Key = Key::RailNoReconnect;
 
 /// The statuses of the sources, read from the preview and the scenes of
-/// [`UiServices`] (ADR-0197), a window that hides itself from capture
+/// [`UiServices`] (ADR-0197), and from the Mobile canvas's preview for what
+/// only that canvas shows (ADR-0419), a window that hides itself from capture
 /// told by its content protection probe, and Reconnect sent where the
 /// services say; without that, Reconnect is greyed out with the reason.
 /// The tests may give both through [`TestWiring`] instead.
 pub(in crate::views::production) fn statuses_port(cx: &App) -> Arc<dyn SourceStatusPort> {
     let services = cx.global::<UiServices>();
+    // The Mobile canvas's preview draws the scenes of the shared studio.
+    let mobile = services
+        .studio
+        .shared(&services.scenes.service)
+        .and(services.studio.mobile_preview.clone());
     let port = PreviewSourceStatus::new(
         Arc::clone(&services.scenes.service),
         Arc::clone(&services.preview),
     )
+    .with_mobile(mobile)
     .with_protection(Arc::clone(&services.content_protection))
     .with_reconnects(services.source_reconnects.clone());
     #[cfg(test)]

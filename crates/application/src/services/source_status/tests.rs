@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use openrecord_domain::ids::{SceneId, SceneItemId};
 use openrecord_domain::source::CaptureTarget;
+use openrecord_domain::studio::CanvasTarget;
 use openrecord_media_core::{FrameRate, VideoFrame};
 
 use super::*;
@@ -17,7 +18,7 @@ use crate::ports::capture::{
     VideoCaptureMetricsSnapshot, VideoCaptureOpenResult, VideoCapturePort, VideoCaptureSession,
     VideoCaptureSourceDescriptor, VideoSourceKind,
 };
-use crate::ports::program::{PreviewFrame, StillImageLoader};
+use crate::ports::program::{DrawnFrame, PreviewFrame, StillImageLoader};
 use crate::ports::video_devices::{
     DevicePixelFormat, VideoDeviceId, VideoDeviceInfo, VideoDeviceMode,
 };
@@ -30,6 +31,9 @@ use crate::ApplicationError;
 struct FakePreview {
     status: Mutex<Option<PreviewStatus>>,
     sizes: Mutex<HashMap<SourceId, Size>>,
+    /// The scenes and the scene drawn last, for the Mobile canvas.
+    drawn: Mutex<Option<(Arc<SceneCollection>, SceneId)>>,
+    other_formats: Mutex<HashMap<SourceId, VideoModeChoice>>,
 }
 
 impl FakePreview {
@@ -67,6 +71,26 @@ impl ProgramPreview for FakePreview {
 
     fn source_sizes(&self) -> Arc<HashMap<SourceId, Size>> {
         Arc::new(self.sizes.lock().unwrap().clone())
+    }
+
+    fn drawn(&self) -> Option<DrawnFrame> {
+        let (collection, scene) = self.drawn.lock().unwrap().clone()?;
+        Some(DrawnFrame {
+            frame: Arc::new(PreviewFrame {
+                width: 1,
+                height: 1,
+                bgra: Arc::from(vec![0; 4]),
+                sequence: 1,
+            }),
+            collection,
+            scene: Some(scene),
+            sizes: self.source_sizes(),
+            revision: 0,
+        })
+    }
+
+    fn other_formats(&self) -> HashMap<SourceId, VideoModeChoice> {
+        self.other_formats.lock().unwrap().clone()
     }
 }
 
@@ -345,6 +369,101 @@ fn a_refused_window_is_said_protected_when_it_is() {
         }
         assert!(!protected(&statuses[&closed]));
     }
+}
+
+/// The fixture with a preview of the Mobile canvas, which drew the scene as
+/// it is now.
+fn with_mobile(f: &Fixture) -> (Arc<FakePreview>, PreviewSourceStatus) {
+    let mobile = Arc::new(FakePreview::default());
+    *mobile.drawn.lock().unwrap() = Some((f.scenes.snapshot(), f.scene));
+    let port = Arc::clone(&mobile) as Arc<dyn ProgramPreview>;
+    (mobile, f.reader().with_mobile(Some(port)))
+}
+
+/// Adds `kind` to the Mobile canvas alone.
+fn add_on_mobile(f: &Fixture, kind: SourceKind) -> SourceId {
+    let target = CanvasTarget::One(StudioCanvas::Mobile);
+    let added = f.scenes.add_source_to(f.scene, target, kind, None);
+    added.unwrap().0
+}
+
+#[test]
+fn a_source_only_the_mobile_canvas_shows_has_the_status_its_preview_says() {
+    let f = Fixture::new();
+    let open = add_on_mobile(&f, display("d:1"));
+    let waiting = add_on_mobile(&f, display("d:2"));
+    let lost = add_on_mobile(&f, window("w:1"));
+    let (mobile, reader) = with_mobile(&f);
+    mobile.sized(open);
+    f.preview.running(Vec::new());
+    // Stopped, it says nothing; the PC canvas does not show them.
+    assert!(reader.statuses().is_empty());
+
+    mobile.running(vec![not_drawn(lost, "The window was closed.")]);
+    let lost_window = SourceStatus::Lost {
+        reason: "The window was closed.".into(),
+    };
+    let expected = HashMap::from([
+        (open, SourceStatus::Open),
+        (waiting, SourceStatus::Waiting),
+        (lost, lost_window),
+    ]);
+    assert_eq!(reader.statuses(), expected);
+    // Whether the PC preview runs or not.
+    *f.preview.status.lock().unwrap() = Some(PreviewStatus::Stopped);
+    assert_eq!(reader.statuses(), expected);
+    // Without a preview of the Mobile canvas nothing is known of them.
+    f.preview.running(Vec::new());
+    assert!(f.reader().statuses().is_empty());
+    assert!(f.reader().with_mobile(None).statuses().is_empty());
+    // Running, and nothing drawn yet.
+    *mobile.drawn.lock().unwrap() = None;
+    assert!(reader.statuses().is_empty());
+}
+
+#[test]
+fn what_the_pc_preview_says_of_a_source_both_canvases_show_counts() {
+    let f = Fixture::new();
+    let (both, _) = f.add(window("w:1"));
+    let mine = add_on_mobile(&f, window("w:2"));
+    let (mobile, reader) = with_mobile(&f);
+    f.preview.sized(both);
+    f.preview.running(Vec::new());
+    mobile.sized(mine);
+    let running = VideoModeChoice {
+        width: 640,
+        height: 480,
+        frame_rate: FrameRate::FPS_30,
+    };
+    *mobile.other_formats.lock().unwrap() = HashMap::from([(both, running), (mine, running)]);
+    mobile.running(vec![not_drawn(both, "The window was closed.")]);
+    let probe = FixedProtection::new(CaptureProtection::Visible);
+    let reader = reader.with_protection(Arc::clone(&probe) as Arc<dyn ContentProtectionProbe>);
+    let statuses = reader.statuses();
+    assert_eq!(statuses[&both], SourceStatus::Open);
+    assert_eq!(statuses[&mine], SourceStatus::OtherFormat { running });
+    assert_eq!(statuses.len(), 2);
+    // Each window is asked about once.
+    assert_eq!(probe.asked.load(Ordering::Relaxed), 2);
+}
+
+/// In studio mode the Mobile canvas may prepare another scene, from other
+/// scenes than those of now.
+#[test]
+fn the_mobile_statuses_are_those_of_the_scene_it_drew() {
+    let f = Fixture::new();
+    let other = f.scenes.add_scene(Some("Other")).unwrap();
+    let (elsewhere, _) = f.scenes.add_source(other, display("d:2"), None).unwrap();
+    let (mobile, reader) = with_mobile(&f);
+    *mobile.drawn.lock().unwrap() = Some((f.scenes.snapshot(), other));
+    mobile.running(Vec::new());
+    f.preview.running(Vec::new());
+    f.scenes.remove_scene(other).unwrap();
+    let statuses = reader.statuses();
+    assert_eq!(
+        statuses,
+        HashMap::from([(elsewhere, SourceStatus::Waiting)])
+    );
 }
 
 #[test]
