@@ -63,36 +63,50 @@ fn bitstream_buffers(b_frames: u8) -> usize {
     1 + usize::from(b_frames) + EXTRA_BITSTREAMS
 }
 
-/// Size of each packet arena: tens of packets at the bitrates of
-/// ADR-0018 (a 2160p60 frame at 40 Mb/s is about 85 KB).
-const ARENA_BYTES: usize = 4 << 20;
+/// Memory of the packet arenas an encoder keeps at most.
+const MAX_ARENA_BYTES: usize = 64 << 20;
 
-/// Arenas kept at most (64 MiB). The muxer keeps the packets of a whole
-/// fragment until it writes it (ADR-0051): two seconds at 40 Mb/s pin
-/// three arenas.
-const MAX_ARENAS: usize = 16;
+/// Size of each packet arena for pictures of `width` by `height`: tens of
+/// packets at the bitrates of ADR-0018 (a 2160p60 frame at 40 Mb/s is about
+/// 85 KB, a 1080p60 one at 12 Mb/s about 25 KB). Every byte of an arena is
+/// written before it is used again, so a size for the largest pictures costs
+/// the others memory for nothing (ADR-0430).
+const fn arena_bytes(width: u32, height: u32) -> usize {
+    // 1088 lines: some encoders are given whole blocks of 16.
+    match width as u64 * height as u64 {
+        0..=0x1F_E000 => 1 << 20,
+        0x1F_E001..=0x38_4000 => 2 << 20,
+        _ => 4 << 20,
+    }
+}
 
 /// Buffers the packets are written into. A packet is a frozen slice of
 /// one (`split().freeze()`), which allocates nothing once the buffer is
 /// shared; a buffer whose packets have all been dropped is reused from
 /// its start. The next buffer with room is used when the current one is
 /// full; a new one is allocated only when every buffer still has packets
-/// alive and no room left, or for a packet larger than a buffer. Beyond
-/// [`MAX_ARENAS`] a new buffer replaces one, whose memory is freed with
-/// its last packet.
+/// alive and no room left, or for a packet larger than a buffer. Once they
+/// take [`MAX_ARENA_BYTES`] a new buffer replaces one, whose memory is freed
+/// with its last packet. The muxer keeps the packets of a whole fragment
+/// until it writes it (ADR-0051): two seconds at 40 Mb/s pin three buffers of
+/// 4 MiB, at 12 Mb/s four of 1 MiB.
 struct Arenas {
     buffers: Vec<BytesMut>,
     current: usize,
+    /// Bytes of a buffer.
+    size: usize,
 }
 
 impl Arenas {
-    fn new() -> Self {
-        let mut buffers = Vec::with_capacity(MAX_ARENAS);
-        buffers.push(BytesMut::with_capacity(ARENA_BYTES));
-        buffers.push(BytesMut::with_capacity(ARENA_BYTES));
+    /// Two buffers of `size` bytes.
+    fn new(size: usize) -> Self {
+        let mut buffers = Vec::with_capacity(MAX_ARENA_BYTES / size);
+        buffers.push(BytesMut::with_capacity(size));
+        buffers.push(BytesMut::with_capacity(size));
         Self {
             buffers,
             current: 0,
+            size,
         }
     }
 
@@ -105,8 +119,8 @@ impl Arenas {
         self.current = if let Some(index) = found {
             index
         } else {
-            let fresh = BytesMut::with_capacity(ARENA_BYTES.max(len));
-            if count < MAX_ARENAS {
+            let fresh = BytesMut::with_capacity(self.size.max(len));
+            if count < MAX_ARENA_BYTES / self.size {
                 self.buffers.push(fresh);
                 count
             } else {
@@ -494,6 +508,7 @@ impl NvencEncoder {
             ))
         })?;
         let buffers = bitstream_buffers(settings.b_frames);
+        let arenas = Arenas::new(arena_bytes(settings.width, settings.height));
         let free = (0..buffers)
             .map(|_| session.create_bitstream())
             .collect::<Result<Vec<_>, _>>()
@@ -520,7 +535,7 @@ impl NvencEncoder {
             ready: 0,
             done: Vec::with_capacity(buffers),
             inputs,
-            arenas: Arenas::new(),
+            arenas,
             keyframe_requested: false,
             frame_idx: 0,
         })
@@ -878,7 +893,7 @@ mod tests {
 
     #[test]
     fn av1_packets_are_the_drivers_bytes_and_nal_units_get_lengths() {
-        let mut arenas = Arenas::new();
+        let mut arenas = Arenas::new(arena_bytes(1920, 1080));
         // Bytes that hold a start code are no NAL units in AV1.
         let payload = [0x12, 0, 0x32, 4, 0, 0, 0, 1];
         let packet = arenas.packet(Codec::Av1, &payload).unwrap();
@@ -887,6 +902,71 @@ mod tests {
         let packet = arenas.packet(Codec::Hevc, &[0, 0, 0, 1, 0x40]).unwrap();
         assert_eq!(&packet[..], [0, 0, 0, 1, 0x40]);
         assert_eq!(framing(Codec::Hevc), PacketFraming::LengthPrefixed4);
+    }
+
+    /// Encode `seconds` of 60 fps at `mbps`, a keyframe ten times a frame
+    /// every two seconds, each packet kept until the fragment after its own
+    /// is complete. The buffers taken, and the bytes of the packets kept at
+    /// most.
+    fn arenas_of(size: usize, mbps: usize, seconds: usize) -> (Arenas, usize) {
+        let mut arenas = Arenas::new(size);
+        let mut kept = VecDeque::new();
+        let (mut bytes, mut most) = (0, 0);
+        let frame = mbps * 1_000_000 / 8 / 60;
+        let payload = vec![0x5A; 10 * frame];
+        for index in 0..seconds * 60 {
+            if index % 120 == 0 {
+                // The muxer writes the fragment that ends here.
+                bytes = 0;
+                kept.clear();
+            }
+            let length = if index % 120 == 0 { 10 * frame } else { frame };
+            let packet = arenas.packet(Codec::Av1, &payload[..length]).unwrap();
+            assert_eq!(packet.len(), length);
+            bytes += length;
+            most = most.max(bytes);
+            kept.push_back(packet);
+        }
+        (arenas, most)
+    }
+
+    #[test]
+    fn arenas_take_about_what_a_fragment_holds() {
+        let taken = |arenas: &Arenas| arenas.buffers.len() * arenas.size;
+        for (sides, mbps, buffers) in [
+            ((1920, 1080), 6, 3),
+            ((1080, 1920), 12, 5),
+            ((2560, 1440), 24, 5),
+            ((3840, 2160), 40, 4),
+        ] {
+            let size = arena_bytes(sides.0, sides.1);
+            let (arenas, most) = arenas_of(size, mbps, 6);
+            assert!(
+                arenas.buffers.len() <= buffers,
+                "{sides:?} at {mbps}: {}",
+                arenas.buffers.len()
+            );
+            assert!(taken(&arenas) < most + 3 * size, "{sides:?} at {mbps}");
+            // Warm: as many more seconds take nothing new.
+            let (longer, _) = arenas_of(size, mbps, 20);
+            assert_eq!(longer.buffers.len(), arenas.buffers.len());
+        }
+    }
+
+    #[test]
+    fn arenas_stop_growing_at_their_ceiling_and_take_any_packet() {
+        for size in [1 << 20, 2 << 20, 4 << 20] {
+            let mut arenas = Arenas::new(size);
+            let payload = vec![7; size / 2 + 1];
+            // Nobody lets go of a packet: one buffer for each.
+            let kept: Vec<Bytes> = (0..2 * MAX_ARENA_BYTES / size)
+                .map(|_| arenas.packet(Codec::Av1, &payload).unwrap())
+                .collect();
+            assert_eq!(arenas.buffers.len() * size, MAX_ARENA_BYTES);
+            assert!(kept.iter().all(|packet| packet[..] == payload));
+            let large = vec![9; 2 * size + 3];
+            assert_eq!(arenas.packet(Codec::Av1, &large).unwrap()[..], large);
+        }
     }
 
     #[test]
