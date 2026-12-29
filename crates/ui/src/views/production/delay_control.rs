@@ -43,38 +43,41 @@
 //! interface an Instant Delay ([`UiServices::instant_delay`]); without
 //! one the bar is as before and the shortcuts do nothing.
 
+mod shortcuts;
 #[cfg(test)]
 mod tests;
+mod words;
 
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    anchored, deferred, div, point, prelude::*, Action, Anchor, App, ClickEvent, Context, Div,
-    Entity, FocusHandle, KeyDownEvent, MouseDownEvent, Role, SharedString, Stateful, Subscription,
-    Task, Toggled, Window,
+    anchored, deferred, div, point, prelude::*, Anchor, ClickEvent, Context, Div, FocusHandle,
+    KeyDownEvent, MouseDownEvent, Role, SharedString, Stateful, Subscription, Task, Toggled,
+    Window,
 };
 use openrecord_application::ports::instant_delay::{
     DelayCommand, DelayCommandError, DelayMark, DelayReadout, DelayedStop, DestinationDelayReadout,
     InstantDelayControl, LoweringChoice, OpenMarks,
 };
 use openrecord_application::ports::preferences::DelayPreferences;
-use openrecord_application::ports::streaming::{LinkStatus, StreamStatusPort};
 use openrecord_application::services::delay_flashback::spans::MarkKind;
 use openrecord_domain::ids::DestinationId;
-use openrecord_domain::stream::delay::state::{OutputState, ProtectionState, StorageHealth};
-use openrecord_domain::stream::delay::{DelayPreset, DelayUnit, StreamDelay};
+use openrecord_domain::stream::delay::state::OutputState;
+use openrecord_domain::stream::delay::{DelayPreset, StreamDelay};
 
-use super::actions::{
-    ApplyDelayPreset, DelayDecrease, DelayEmergency, DelayIncrease, DelayOff, DelayOn,
-    DelayPresetNext, DelayReturnToLive, Shortcut, DELAY_EMERGENCY, DELAY_RETURN,
+use self::shortcuts::command_for;
+pub(super) use self::shortcuts::{on_actions, DelayShortcut};
+use self::words::{
+    delay_text, destination_notes, held_back, runs_delayed, shown, streaming_live, Shown,
 };
+use super::actions::{Shortcut, DELAY_EMERGENCY, DELAY_RETURN};
 use super::hotkeys::{shown_preset, shown_shortcut};
 use super::transport::reachable;
 use crate::components::{
     button, icon, menu_caption, menu_item, menu_panel, menu_section, menu_separator, tooltip,
-    ButtonKind, IconName, MenuItemLook, StatusTone,
+    ButtonKind, MenuItemLook,
 };
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
@@ -94,319 +97,6 @@ const MENU_MARGIN: f32 = 8.0;
 /// The menu's height at most: above the bar of a 540 px window, the
 /// smallest, with room to spare.
 const MENU_MAX_HEIGHT: f32 = 400.0;
-
-/// What the shortcuts of 17.10d ask.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum DelayShortcut {
-    /// Turn the last delay used on.
-    On,
-    /// Turn the delay off.
-    Off,
-    /// The next built-in preset above the target.
-    Increase,
-    /// The next built-in preset below the target.
-    Decrease,
-    /// The next of the user's presets, or of the built-in ones.
-    Preset,
-    /// Emergency protection.
-    Emergency,
-    /// Return to live.
-    ReturnToLive,
-}
-
-/// What a shortcut sends, from the target in force, the last delay used
-/// and the user's presets; `None` when there is nothing to send (no delay
-/// was used yet).
-pub(super) fn command_for(
-    shortcut: DelayShortcut,
-    target: StreamDelay,
-    last: StreamDelay,
-    presets: &[StreamDelay],
-) -> Option<DelayCommand> {
-    let built_in = DelayPreset::ALL.map(DelayPreset::delay);
-    Some(match shortcut {
-        DelayShortcut::On => {
-            let on = if target.is_off() { last } else { target };
-            if on.is_off() {
-                return None;
-            }
-            DelayCommand::Target(on)
-        }
-        DelayShortcut::Off => DelayCommand::Target(StreamDelay::OFF),
-        DelayShortcut::Increase => DelayCommand::Target(
-            built_in
-                .into_iter()
-                .find(|delay| *delay > target)
-                .unwrap_or(StreamDelay::MAX),
-        ),
-        DelayShortcut::Decrease => DelayCommand::Target(
-            built_in
-                .into_iter()
-                .rev()
-                .find(|delay| *delay < target)
-                .unwrap_or(StreamDelay::OFF),
-        ),
-        DelayShortcut::Preset => {
-            let cycle: Vec<StreamDelay> = if presets.is_empty() {
-                built_in.into_iter().filter(|d| !d.is_off()).collect()
-            } else {
-                presets.to_vec()
-            };
-            let next = cycle
-                .iter()
-                .position(|delay| *delay == target)
-                .map_or(0, |at| (at + 1) % cycle.len());
-            DelayCommand::Target(*cycle.get(next)?)
-        }
-        DelayShortcut::Emergency => DelayCommand::EmergencyProtection,
-        DelayShortcut::ReturnToLive => DelayCommand::ReturnToLive,
-    })
-}
-
-/// `delay` in `unit`: `90 s` or `01:30`.
-pub(super) fn delay_text(delay: StreamDelay, unit: DelayUnit, language: Language) -> String {
-    match unit {
-        DelayUnit::Seconds => fill(
-            Key::DelaySecondsValue,
-            language,
-            &[("seconds", &delay.seconds_text())],
-        ),
-        DelayUnit::MinutesSeconds => delay.minutes_seconds_text(),
-    }
-}
-
-/// Whole seconds of `duration`, down, at most the limit.
-fn floor(duration: Duration) -> StreamDelay {
-    let seconds = u32::try_from(duration.as_secs()).unwrap_or(u32::MAX);
-    StreamDelay::from_seconds(seconds.min(StreamDelay::MAX_SECONDS)).unwrap_or(StreamDelay::MAX)
-}
-
-/// Whole seconds of `duration`, up, at most the limit.
-fn ceil(duration: Duration) -> StreamDelay {
-    let up = u64::from(duration.subsec_nanos() > 0);
-    floor(Duration::from_secs(duration.as_secs().saturating_add(up)))
-}
-
-/// What the control shows for a readout.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Shown {
-    /// The state in words, on the button.
-    pub(super) words: String,
-    /// The icon beside them.
-    pub(super) glyph: IconName,
-    /// The colour of the icon; never the only sign.
-    pub(super) tone: StatusTone,
-    /// The whole sentence, the button's accessible name.
-    pub(super) sentence: String,
-    /// The current and the target delay, for the menu.
-    pub(super) detail: String,
-}
-
-/// The words, icon and tone of `readout` while `live` channels stream
-/// without a delay; `current` and `target` are the delays written in
-/// `unit`.
-fn look(
-    readout: &DelayReadout,
-    live: usize,
-    unit: DelayUnit,
-    language: Language,
-    current: &str,
-    target: &str,
-) -> (String, IconName, StatusTone) {
-    // A state that stops protecting has a glyph of its own, so it never
-    // differs from a degraded one by colour alone.
-    use IconName::{Close as Broken, Lock, LockOpen, Stop, Warning};
-    use OutputState as O;
-    use StatusTone::{Accent, Danger, Neutral, Warning as Watch};
-    let state = readout.state;
-    let said = |key, glyph, tone| (text(key, language).to_owned(), glyph, tone);
-    let slot =
-        |key, name, value: &str, glyph, tone| (fill(key, language, &[(name, value)]), glyph, tone);
-    let active = state.protection == ProtectionState::Active;
-    // The closed lock is for a stream none of whose channels is live.
-    let lock = if active && live == 0 { Lock } else { LockOpen };
-    if state.protection == ProtectionState::Violated {
-        return said(Key::DelayQuickNotProtected, Broken, Danger);
-    }
-    if state.output != O::Failed {
-        match state.storage {
-            StorageHealth::Failed => return said(Key::DelayQuickStorageLost, Broken, Danger),
-            StorageHealth::Degraded => return said(Key::DelayQuickDegraded, Warning, Watch),
-            StorageHealth::Healthy => {}
-        }
-    }
-    match state.output {
-        O::Disabled => said(Key::DelayQuickOff, LockOpen, Neutral),
-        O::Armed => slot(Key::DelayQuickReady, "delay", target, LockOpen, Neutral),
-        O::Priming | O::IncreasingDelay => match readout.build_left {
-            Some(left) => {
-                let left = delay_text(ceil(left), unit, language);
-                slot(Key::DelayQuickBuilding, "left", &left, LockOpen, Watch)
-            }
-            None => said(Key::DelayQuickBuildingUntimed, LockOpen, Watch),
-        },
-        O::Delayed if active && live > 0 => {
-            slot(Key::DelayQuickPartly, "delay", current, lock, Watch)
-        }
-        O::Delayed if active && floor(readout.current) == readout.target => {
-            slot(Key::DelayQuickProtected, "delay", current, Lock, Accent)
-        }
-        O::Delayed if active => (
-            fill(
-                Key::DelayQuickProtectedTo,
-                language,
-                &[("delay", current), ("target", target)],
-            ),
-            Lock,
-            Accent,
-        ),
-        // Delayed content whose protection is not active yet is still
-        // being built: never "Protected".
-        O::Delayed => said(Key::DelayQuickBuildingUntimed, LockOpen, Watch),
-        O::CatchingUp if readout.catch_up_left.is_some() => {
-            let left = ceil(readout.catch_up_left.unwrap_or_default());
-            let left = delay_text(left, unit, language);
-            (
-                fill(
-                    Key::DelayQuickCatchingUp,
-                    language,
-                    &[("delay", target), ("left", &left)],
-                ),
-                lock,
-                Watch,
-            )
-        }
-        O::DecreasingDelay | O::CatchingUp => {
-            slot(Key::DelayQuickLowering, "delay", target, lock, Watch)
-        }
-        O::ReturningToLive => said(Key::DelayQuickReturning, LockOpen, Watch),
-        O::Reconnecting => said(Key::DelayQuickReconnecting, Warning, Watch),
-        O::ProtectedFallback => said(Key::DelayQuickDegraded, Warning, Watch),
-        O::Failed => said(Key::DelayQuickSuspended, Broken, Danger),
-        O::Stopping => match readout.countdown {
-            Some(left) => {
-                let left = delay_text(ceil(left), unit, language);
-                slot(Key::DelayQuickFinishing, "left", &left, Stop, Watch)
-            }
-            None => said(Key::DelayQuickStopping, Stop, Neutral),
-        },
-    }
-}
-
-/// What the control shows for `readout` while `live` channels stream
-/// without a delay, delays in `unit`.
-pub(super) fn shown(
-    readout: &DelayReadout,
-    live: usize,
-    unit: DelayUnit,
-    language: Language,
-) -> Shown {
-    let state = readout.state;
-    let current = delay_text(floor(readout.current), unit, language);
-    let target = delay_text(readout.target, unit, language);
-    let (words, glyph, tone) = look(readout, live, unit, language, &current, &target);
-    let protection = text(
-        match state.protection {
-            ProtectionState::Off => Key::DelayQuickProtectionOff,
-            ProtectionState::Requested => Key::DelayQuickProtectionRequested,
-            ProtectionState::Active if live > 0 => Key::DelayQuickProtectionPartly,
-            ProtectionState::Active => Key::DelayQuickProtectionActive,
-            ProtectionState::Violated => Key::DelayQuickProtectionViolated,
-        },
-        language,
-    );
-    let detail = fill(
-        Key::DelayQuickDetail,
-        language,
-        &[("current", &current), ("target", &target)],
-    );
-    let sentence = fill(
-        Key::DelayQuickSentence,
-        language,
-        &[
-            ("name", text(Key::CategoryInstantDelay, language)),
-            ("state", &words),
-            ("detail", &detail),
-            ("protection", protection),
-        ],
-    );
-    Shown {
-        words,
-        glyph,
-        tone,
-        sentence,
-        detail,
-    }
-}
-
-/// How many of `destinations` stream live while the others are delayed. One
-/// whose output ended is not counted; one whose status is not known is.
-fn streaming_live(
-    destinations: &[DestinationDelayReadout],
-    stream: &dyn StreamStatusPort,
-) -> usize {
-    let live = |readout: &&DestinationDelayReadout| {
-        readout.output == OutputState::Disabled && readout.target.is_off()
-    };
-    if !destinations.iter().any(|one| runs_delayed(one.output))
-        || !destinations.iter().any(|one| live(&one))
-    {
-        return 0;
-    }
-    let statuses = stream.statuses();
-    destinations
-        .iter()
-        .filter(live)
-        .filter(|readout| {
-            !statuses.iter().any(|link| {
-                link.destination == readout.destination
-                    && matches!(
-                        link.status,
-                        LinkStatus::Stopping | LinkStatus::Stopped | LinkStatus::Failed { .. }
-                    )
-            })
-        })
-        .count()
-}
-
-/// `shown` while emergency protection holds everything back: that comes
-/// before the state it leaves the output in.
-fn held_back(shown: Shown, language: Language) -> Shown {
-    let words = text(Key::DelayQuickHeldBack, language).to_owned();
-    Shown {
-        sentence: shown.sentence.replacen(&shown.words, &words, 1),
-        words,
-        glyph: IconName::Stop,
-        tone: StatusTone::Warning,
-        ..shown
-    }
-}
-
-/// What the menu says of the stream's destinations (ADR-0282): how many
-/// stream live beside the delayed ones, how many public ones play below the
-/// Competitive Protection minimum, and how many were suspended rather than
-/// sent anything early. Nothing when none.
-pub(super) fn destination_notes(
-    destinations: &[DestinationDelayReadout],
-    live: usize,
-    language: Language,
-) -> Vec<String> {
-    let count = |keep: fn(&DestinationDelayReadout) -> bool| {
-        destinations.iter().filter(|readout| keep(readout)).count()
-    };
-    let below = count(|readout| readout.below_minimum.is_some());
-    let suspended = count(|readout| readout.output == OutputState::Failed);
-    [
-        (live, Key::DelayQuickLiveChannels),
-        (below, Key::DelayQuickBelowMinimum),
-        (suspended, Key::DelayQuickChannelsSuspended),
-    ]
-    .into_iter()
-    .filter(|(count, _)| *count > 0)
-    .map(|(count, key)| fill(key, language, &[("count", &count.to_string())]))
-    .collect()
-}
-
 /// An entry of the menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Entry {
@@ -484,15 +174,6 @@ fn is_marked(open: OpenMarks, mark: DelayMark) -> bool {
         DelayMark::NeverReplay => open.never_replay,
     }
 }
-
-/// Whether a stream plays delayed content, or is about to.
-fn runs_delayed(output: OutputState) -> bool {
-    !matches!(
-        output,
-        OutputState::Disabled | OutputState::Armed | OutputState::Failed
-    )
-}
-
 /// A command on its way to the delay.
 #[derive(Debug, Clone, Copy)]
 struct Sent {
@@ -1387,33 +1068,4 @@ impl Render for QuickDelay {
             .child(element)
             .children(menu)
     }
-}
-
-/// `action` runs `shortcut` on `delay`.
-fn handler<A: Action>(
-    delay: &Entity<QuickDelay>,
-    shortcut: DelayShortcut,
-) -> impl Fn(&A, &mut Window, &mut App) + 'static {
-    let delay = delay.clone();
-    move |_, window, cx| delay.update(cx, |control, cx| control.shortcut(shortcut, window, cx))
-}
-
-/// `root` with the handlers of the Instant Delay shortcuts.
-pub(super) fn on_actions(root: Div, delay: &Entity<QuickDelay>) -> Div {
-    let preset = delay.clone();
-    let root = root.on_action(move |action: &ApplyDelayPreset, window, cx| {
-        preset.update(cx, |control, cx| {
-            control.apply_preset(action.seconds, window, cx);
-        });
-    });
-    root.on_action(handler::<DelayOn>(delay, DelayShortcut::On))
-        .on_action(handler::<DelayOff>(delay, DelayShortcut::Off))
-        .on_action(handler::<DelayIncrease>(delay, DelayShortcut::Increase))
-        .on_action(handler::<DelayDecrease>(delay, DelayShortcut::Decrease))
-        .on_action(handler::<DelayPresetNext>(delay, DelayShortcut::Preset))
-        .on_action(handler::<DelayEmergency>(delay, DelayShortcut::Emergency))
-        .on_action(handler::<DelayReturnToLive>(
-            delay,
-            DelayShortcut::ReturnToLive,
-        ))
 }
