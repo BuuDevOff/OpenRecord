@@ -13,12 +13,25 @@
 //! after, and a read whose bytes the writer may have reused meanwhile
 //! (`claimed` past the read's start plus the window) is read from the file
 //! again. A range only partly in the window is read from the file.
+//!
+//! **Only while it serves.** A cursor further back than the window never
+//! reads from it. Once a whole window of content was written with no read
+//! that near to the newest bytes, the window's memory goes back and writes
+//! go to the file alone. The next read that near has the window fill again,
+//! from the next write on ([`HybridMedium::keep`], ADR-0430).
 
 use std::fmt;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use openrecord_application::ports::packet_store::{MediumError, PacketMedium};
 use openrecord_application::services::packet_store::MemoryMedium;
+
+/// Nowhere: the window holds nothing, or nothing was written yet.
+const NONE: u64 = u64::MAX;
+
+/// Segments of the window given back at each write, once it serves nobody: a
+/// large window at once would keep the writer from its packets.
+const FORGOTTEN_AT_ONCE: usize = 16;
 
 /// Where a hybrid medium's reads were served from.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -35,8 +48,16 @@ pub struct HybridMedium {
     window: MemoryMedium,
     size: u64,
     /// The end of the newest write; the window holds
-    /// `filled - size .. filled` once it is filled.
+    /// `filled - size .. filled` once it is filled, from `from` on.
     filled: AtomicU64,
+    /// Where what the window holds begins, [`NONE`] while it holds nothing.
+    /// Raised before its memory goes back.
+    from: AtomicU64,
+    /// `filled` when a read last came within a window of the newest bytes;
+    /// [`NONE`] before the first write.
+    wanted: AtomicU64,
+    /// The next segment of the window to give back while it holds nothing.
+    forgotten: AtomicUsize,
     /// Raised before the window is written, to `filled`'s next value.
     claimed: AtomicU64,
     window_reads: AtomicU64,
@@ -64,6 +85,9 @@ impl HybridMedium {
             window: MemoryMedium::new(size),
             size,
             filled: AtomicU64::new(0),
+            from: AtomicU64::new(NONE),
+            wanted: AtomicU64::new(NONE),
+            forgotten: AtomicUsize::new(0),
             claimed: AtomicU64::new(0),
             window_reads: AtomicU64::new(0),
             file_reads: AtomicU64::new(0),
@@ -85,9 +109,45 @@ impl HybridMedium {
         }
     }
 
+    /// Whether the window takes the bytes written at `position`: it goes on
+    /// while it serves, stops once a whole window went by without a read of
+    /// it, and begins again there after one.
+    fn serves(&self, position: u64) -> bool {
+        if self.wanted.load(Ordering::SeqCst) == NONE {
+            // The first write, wherever the store begins.
+            self.filled.store(position, Ordering::SeqCst);
+            self.wanted.store(position, Ordering::SeqCst);
+        }
+        let filled = self.filled.load(Ordering::Relaxed);
+        let unread = filled.saturating_sub(self.wanted.load(Ordering::SeqCst));
+        let holds = self.from.load(Ordering::Relaxed) != NONE;
+        if unread <= self.size {
+            if !holds {
+                self.from.store(filled.max(position), Ordering::SeqCst);
+            }
+            return true;
+        }
+        if holds {
+            self.from.store(NONE, Ordering::SeqCst);
+            self.forgotten.store(0, Ordering::Relaxed);
+        }
+        let next = self.forgotten.load(Ordering::Relaxed);
+        let end = (next + FORGOTTEN_AT_ONCE).min(self.window.segments());
+        (next..end).for_each(|index| self.window.forget(index));
+        self.forgotten.store(end, Ordering::Relaxed);
+        false
+    }
+
     /// Copy `bytes`, written at `position`, into the window where they
     /// belong to it. Only the writer calls this.
     fn keep(&self, position: u64, bytes: &[u8]) -> Result<(), MediumError> {
+        if !self.serves(position) {
+            let end = position + bytes.len() as u64;
+            let newest = self.filled.load(Ordering::Relaxed).max(end);
+            self.claimed.store(newest, Ordering::SeqCst);
+            self.filled.store(newest, Ordering::SeqCst);
+            return Ok(());
+        }
         let filled = self.filled.load(Ordering::Relaxed);
         let end = position + bytes.len() as u64;
         let newest = filled.max(end);
@@ -138,11 +198,17 @@ impl PacketMedium for HybridMedium {
         let end = position + out.len() as u64;
         let filled = self.filled.load(Ordering::SeqCst);
         if !out.is_empty() && position >= filled.saturating_sub(self.size) && end <= filled {
-            self.window.read_at(position, out)?;
-            // None of the bytes read was reused by a newer write.
-            if self.claimed.load(Ordering::SeqCst) <= position + self.size {
-                self.window_reads.fetch_add(1, Ordering::Relaxed);
-                return Ok(());
+            self.wanted.store(filled, Ordering::SeqCst);
+            if self.from.load(Ordering::SeqCst) <= position {
+                self.window.read_at(position, out)?;
+                // None of the bytes read was reused by a newer write, or
+                // given back.
+                if self.claimed.load(Ordering::SeqCst) <= position + self.size
+                    && self.from.load(Ordering::SeqCst) <= position
+                {
+                    self.window_reads.fetch_add(1, Ordering::Relaxed);
+                    return Ok(());
+                }
             }
         }
         self.file_reads.fetch_add(1, Ordering::Relaxed);

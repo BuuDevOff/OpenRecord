@@ -7,7 +7,7 @@ use std::thread;
 use std::time::Duration;
 
 use openrecord_application::ports::packet_store::{MediumError, PacketMedium};
-use openrecord_application::services::packet_store::MemoryMedium;
+use openrecord_application::services::packet_store::{MemoryMedium, DEFAULT_SEGMENT};
 
 use super::super::io::BlockIo;
 use super::super::ring_file::RingFile;
@@ -162,13 +162,18 @@ fn the_window_serves_the_newest_bytes_and_the_file_the_rest() {
     assert_eq!(hybrid.window(), 1000);
     for at in (0..5000).step_by(250) {
         hybrid.write_at(at, &bytes_at(at, 250, 9)).unwrap();
+        if at == 4000 {
+            // The window has served nobody so far: it fills from here.
+            assert_eq!(read(&hybrid, at, 250), bytes_at(at, 250, 9));
+            assert_eq!(hybrid.report().file_reads, 1);
+        }
     }
-    assert_eq!(read(&hybrid, 4100, 900), bytes_at(4100, 900, 9));
+    assert_eq!(read(&hybrid, 4250, 750), bytes_at(4250, 750, 9));
     assert_eq!(hybrid.report().window_reads, 1);
     assert_eq!(read(&hybrid, 100, 200), bytes_at(100, 200, 9));
     // Partly in the window: from the file.
     assert_eq!(read(&hybrid, 3900, 200), bytes_at(3900, 200, 9));
-    assert_eq!(hybrid.report().file_reads, 2);
+    assert_eq!(hybrid.report().file_reads, 3);
     // A skipped range reads as zero in the window too.
     hybrid.write_at(5600, &[1; 100]).unwrap();
     assert_eq!(read(&hybrid, 5000, 600), vec![0; 600]);
@@ -176,6 +181,52 @@ fn the_window_serves_the_newest_bytes_and_the_file_the_rest() {
     // A window wider than the medium is the medium.
     let whole = HybridMedium::new(Box::new(MemoryMedium::new(500)), 9000);
     assert_eq!(whole.window(), 500);
+}
+
+#[test]
+fn a_window_nobody_reads_from_gives_its_memory_back_until_someone_does() {
+    // 40 segments of window, behind a reader or not, far into the store.
+    let size = 40 * DEFAULT_SEGMENT as u64;
+    let back = MemoryMedium::new(8 * size);
+    let hybrid = HybridMedium::new(Box::new(back), size);
+    let window = || hybrid.allocated() - 8 * size;
+    let step = 20_000_u64;
+    let mut head = 3 * 8 * size + 777;
+    let mut write_and_read = |bytes: u64, lag: Option<u64>| {
+        let end = head + bytes;
+        while head < end {
+            let length = usize::try_from(step).unwrap();
+            hybrid
+                .write_at(head, &bytes_at(head, length, 9))
+                .expect("write");
+            head += step;
+            if let Some(lag) = lag {
+                let at = head - lag;
+                assert_eq!(read(&hybrid, at, 500), bytes_at(at, 500, 9));
+            }
+        }
+    };
+    // The whole medium first, so that all it allocates is the window's.
+    write_and_read(9 * size, None);
+    assert_eq!(window(), 0, "nobody reads");
+
+    // A reader within the window: from the file until the window goes back
+    // to it, then from memory alone.
+    write_and_read(size, Some(size / 2));
+    let before = hybrid.report();
+    write_and_read(3 * size, Some(size / 2));
+    let after = hybrid.report();
+    assert_eq!(after.file_reads, before.file_reads);
+    assert!(after.window_reads > before.window_reads);
+    assert_eq!(window(), size);
+
+    // One further back never reads the window.
+    write_and_read(3 * size, Some(2 * size));
+    assert_eq!(hybrid.report().window_reads, after.window_reads);
+    assert_eq!(window(), 0);
+    // And back near live.
+    write_and_read(2 * size, Some(step));
+    assert!(hybrid.report().window_reads > after.window_reads);
 }
 
 #[test]

@@ -89,6 +89,21 @@ impl MemoryMedium {
         }
     }
 
+    /// The segments the capacity is split into.
+    #[must_use]
+    pub fn segments(&self) -> usize {
+        self.segments.len()
+    }
+
+    /// Give back the memory of segment `index`: its bytes read as zero from
+    /// now on. For a writer that knows nobody needs them.
+    pub fn forget(&self, index: usize) {
+        if let Some(memory) = self.lock(index).take() {
+            self.allocated
+                .fetch_sub(memory.len() as u64, Ordering::Relaxed);
+        }
+    }
+
     fn segment_len(&self, index: usize) -> usize {
         let start = index as u64 * self.segment as u64;
         usize::try_from((self.capacity - start).min(self.segment as u64)).unwrap_or(self.segment)
