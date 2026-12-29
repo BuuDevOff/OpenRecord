@@ -30,9 +30,9 @@ impl Rig {
 
     fn title(&mut self) -> String {
         let editor = self.editor();
-        editor.read_with(&self.cx, |editor, _| {
-            editor.shown.as_ref().expect("something").title.clone()
-        })
+        editor
+            .read_with(&self.cx, |editor, _| editor.title())
+            .expect("something is edited")
     }
 }
 

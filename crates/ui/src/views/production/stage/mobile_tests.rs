@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
-use gpui::{Modifiers, MouseButton, Pixels, Point};
+use gpui::{CursorStyle, Modifiers, MouseButton, Pixels, Point};
 use openrecord_application::ports::program::{
     DrawnFrame, PreviewFrame, PreviewStatus, ProgramPreview,
 };
@@ -713,7 +713,12 @@ fn a_chat_is_dragged_from_its_portrait_place() {
 
 #[test]
 fn the_header_says_what_a_drag_does_to_what_is_selected() {
-    let mut o = open();
+    // A preview that cannot run says why there instead.
+    let mut o = open_over(document(), |services| {
+        let service = &services.scenes.service;
+        services.preview = Drawing::new(service, PC, Size::new(400, 200));
+    });
+    frames(&mut o.cx, 30);
     let hint = |o: &mut Opened| {
         let service = Arc::clone(&o.service);
         o.stage()
@@ -721,6 +726,8 @@ fn the_header_says_what_a_drag_does_to_what_is_selected() {
             .map_or_default(|hint| hint.to_string())
     };
     assert_eq!(hint(&mut o), "Click a source, on PC or on Mobile.");
+    let drawn = o.cx.debug_bounds("stage-hint").expect("in the header");
+    assert!(drawn.size.width.as_f32() > 0.0);
     let middle = o.corner(0, (0.5, 0.5));
     o.click_on(MOBILE, middle, Modifiers::none());
     let one = hint(&mut o);
@@ -730,4 +737,106 @@ fn the_header_says_what_a_drag_does_to_what_is_selected() {
         .expect("the item locks");
     frames(&mut o.cx, 2);
     assert_eq!(hint(&mut o), "Color is locked on Mobile.");
+}
+
+/// A camera has no size until a preview draws it, and only the Mobile
+/// preview draws one that is on the Mobile canvas alone.
+#[test]
+fn a_camera_on_mobile_alone_is_measured_by_the_mobile_preview() {
+    let mut o = open_drawing();
+    let camera = SourceKind::VideoDevice {
+        device: None,
+        mode: None,
+    };
+    o.service
+        .add_source_to(SCENE, CanvasTarget::One(MOBILE), camera, None)
+        .expect("a camera");
+    frames(&mut o.cx, 30);
+    let index = o.items_on(MOBILE).len() - 1;
+    let id = o.items_on(MOBILE)[index].id;
+    let (from, to) = (o.corner(index, (0.0, 0.0)), o.corner(index, (1.0, 0.0)));
+    assert!(to.0 > from.0, "{from:?} {to:?}");
+    let middle = o.corner(index, (0.5, 0.5));
+    o.click_on(MOBILE, middle, Modifiers::none());
+    assert_eq!(o.selected_on(MOBILE), [id]);
+    assert_eq!(o.painted_on(MOBILE).outlines.len(), 1);
+    let pc = o.items_on(PC);
+    o.drag(middle, (middle.0, middle.1 + 200.0), Modifiers::none());
+    assert_ne!(o.corner(index, (0.5, 0.5)), middle);
+    assert_eq!(o.items_on(PC), pc);
+}
+
+#[test]
+fn edit_transform_opens_from_the_menu_of_the_mobile_canvas() {
+    let mut o = open();
+    let middle = o.corner(0, (0.5, 0.5));
+    o.right_click_on(MOBILE, middle);
+    // After the six colours, Rename, Duplicate, Hide and Lock.
+    let entry =
+        o.cx.debug_bounds("scene-rail-menu-item-10")
+            .expect("the entry")
+            .center();
+    o.cx.simulate_click(entry, Modifiers::none());
+    frames(&mut o.cx, 3);
+    assert!(o.cx.debug_bounds("transform").is_some());
+    let editor = o.view.read_with(&o.cx, |view, _| view.transform.clone());
+    let title = editor.read_with(&o.cx, |editor, _| editor.title());
+    assert_eq!(title.as_deref(), Some("Color, on Mobile"));
+}
+
+#[test]
+fn the_mobile_canvas_alone_is_arranged() {
+    let mut o = open_over(document(), |services| {
+        let mut set = CanvasSet::standard();
+        set.apply_setup(CanvasSetup::MobileOnly)
+            .expect("Mobile only");
+        services
+            .preferences
+            .save_canvas_set(Some(&set))
+            .expect("saved");
+    });
+    let pc = o.items_on(PC);
+    let middle = o.corner(0, (0.5, 0.5));
+    o.drag(middle, (middle.0, middle.1 + 300.0), Modifiers::none());
+    assert!(!o.follows());
+    assert_eq!(o.items_on(PC), pc);
+}
+
+#[test]
+fn the_mobile_canvas_shows_its_cursors_and_safe_areas() {
+    let mut o = open();
+    let middle = o.corner(0, (0.5, 0.5));
+    o.press_on(MOBILE, middle, Modifiers::none());
+    o.move_on(MOBILE, (middle.0, middle.1 + 100.0), Modifiers::none());
+    assert_eq!(o.painted_on(MOBILE).dragging, Some(CursorStyle::ClosedHand));
+    assert_eq!(o.painted_on(PC).dragging, None);
+    o.release_on(MOBILE, (middle.0, middle.1 + 100.0));
+
+    // A handle asks for its cursor where it is.
+    let corner = o.corner(0, (1.0, 1.0));
+    let at = o.point_on(MOBILE, corner.0, corner.1);
+    o.cx.simulate_mouse_move(at, None, Modifiers::none());
+    let painted = o.painted_on(MOBILE);
+    let cursor = o.cx.update(|window, _| {
+        let under = painted.cursors.iter().rev();
+        under
+            .map(|(reach, cursor)| (reach.is_hovered(window), *cursor))
+            .find(|(hovered, _)| *hovered)
+    });
+    assert_eq!(
+        cursor.map(|(_, cursor)| cursor),
+        Some(CursorStyle::ResizeUpLeftDownRight)
+    );
+
+    assert_eq!(o.painted_on(MOBILE).safe_areas.len(), 0);
+    o.right_click_on(MOBILE, (540.0, 1850.0));
+    tap(&mut o.cx, "down");
+    tap(&mut o.cx, "enter");
+    frames(&mut o.cx, 2);
+    for canvas in StudioCanvas::ALL {
+        let areas = o.painted_on(canvas).safe_areas;
+        assert_eq!(areas.len(), 2, "{canvas:?}");
+        let tall = areas[0][2].y - areas[0][0].y > areas[0][2].x - areas[0][0].x;
+        assert_eq!(tall, canvas == MOBILE);
+    }
 }

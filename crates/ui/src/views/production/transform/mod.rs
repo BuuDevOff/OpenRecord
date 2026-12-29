@@ -268,6 +268,12 @@ impl TransformEditor {
         self.open
     }
 
+    /// What the panel is titled, with something to edit.
+    #[cfg(test)]
+    pub(super) fn title(&self) -> Option<String> {
+        self.shown.as_ref().map(|shown| shown.title.clone())
+    }
+
     /// Open the editor on the selection, the focus on its first field, or
     /// close it.
     pub fn toggle(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
