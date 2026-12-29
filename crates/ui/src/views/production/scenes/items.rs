@@ -9,8 +9,9 @@ use openrecord_domain::scene::find;
 use openrecord_domain::source::SourceKindTag;
 use openrecord_domain::studio::{CanvasTarget, StudioCanvas};
 
+use super::menus::Command;
 use super::model::{self, item_drop, item_step};
-use super::{Pane, ScenesRail};
+use super::{GoesOnInRail, Pane, ScenesRail};
 use crate::views::production::selection::ItemOn;
 
 impl ScenesRail {
@@ -60,6 +61,14 @@ impl ScenesRail {
         if !self.selection.items().is_empty() {
             self.selection.clear();
             cx.notify();
+        }
+    }
+
+    /// The Remove key on a canvas: ask before the selected items leave it,
+    /// where the question is drawn.
+    pub fn remove_from_canvas(&mut self, cx: &mut Context<'_, Self>) {
+        if !self.selection.items().is_empty() {
+            cx.emit(GoesOnInRail(Command::RemoveItems));
         }
     }
 

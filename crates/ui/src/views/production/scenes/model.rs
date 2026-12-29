@@ -239,7 +239,10 @@ pub fn source_rows(
 }
 
 /// The name an item shows: its own, else the name of its source or scene.
-pub fn item_name(collection: &SceneCollection, item: &SceneItem) -> String {
+pub(in crate::views::production) fn item_name(
+    collection: &SceneCollection,
+    item: &SceneItem,
+) -> String {
     if let Some(name) = &item.name {
         return name.clone();
     }

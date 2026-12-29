@@ -1,6 +1,6 @@
 //! Keyboard shortcuts of the preview stage (ADR-0029, decision 8).
 //!
-//! The stage sets the key context `PreviewStage`; a press on the PC
+//! The stage sets the key context `PreviewStage`; a press on a
 //! canvas gives it the focus. The arrow keys move the selected item by
 //! one canvas pixel, ten with Shift. Undo and redo use the rail's keys, so
 //! they keep working after a click on the canvas. Escape stops a drag and
@@ -8,14 +8,16 @@
 //! The rail's menu keys open the menu of the selected item, or the
 //! canvas's own menu when none is (ADR-0119). The rail's item keys show
 //! or hide, lock or unlock, fit or reset the one selected item
-//! (ADR-0168).
+//! (ADR-0168), and its Remove key takes the selected items off their
+//! canvas, after its question. The keys act on the canvas the selection is
+//! on, PC or Mobile (ADR-0419).
 
 use gpui::{actions, Action, App, KeyBinding};
 
 use crate::views::production::hotkeys::follow_part_shortcuts;
 use crate::views::production::scenes::keys::{
-    FitToCanvas, ResetTransform, ToggleLocked, ToggleVisible, FIT_KEYS, LOCK_KEYS, MENU_KEYS,
-    REDO_KEYS, RESET_TRANSFORM_KEYS, UNDO_KEYS, VISIBILITY_KEYS,
+    FitToCanvas, Remove, ResetTransform, ToggleLocked, ToggleVisible, FIT_KEYS, LOCK_KEYS,
+    MENU_KEYS, REDO_KEYS, REMOVE_KEYS, RESET_TRANSFORM_KEYS, UNDO_KEYS, VISIBILITY_KEYS,
 };
 
 actions!(
@@ -86,6 +88,7 @@ pub fn bindings() -> Vec<KeyBinding> {
     bind(&mut bindings, LOCK_KEYS, &ToggleLocked);
     bind(&mut bindings, FIT_KEYS, &FitToCanvas);
     bind(&mut bindings, RESET_TRANSFORM_KEYS, &ResetTransform);
+    bind(&mut bindings, REMOVE_KEYS, &Remove);
     bindings
 }
 

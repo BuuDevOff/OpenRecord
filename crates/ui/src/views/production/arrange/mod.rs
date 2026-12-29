@@ -21,7 +21,9 @@ mod rotate;
 mod safe;
 mod snap;
 
-pub use self::edit::{centered, filled, moved, Handle};
+#[cfg(test)]
+use self::edit::moved;
+pub use self::edit::{centered, filled, Handle};
 pub use self::many::{align_target, aligned, chosen, extent_of, rescaled, shifted, Align, Herd};
 pub use self::numeric::{bounded, bounds_sized, drawn_size, realigned, sized_to};
 pub use self::press::{press, Action, Drag, Press};

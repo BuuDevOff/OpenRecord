@@ -103,7 +103,9 @@ use self::keys::{
     Cancel, Duplicate, MoveDown, MoveUp, OpenMenu as OpenMenuAction, Redo, Remove,
     Rename as RenameAction, Undo, KEY_CONTEXT,
 };
+pub(super) use self::menus::canvas_name;
 use self::menus::{first_available, Command, MenuAnchor, MenuKind, OpenMenu};
+pub(super) use self::model::item_name;
 use self::model::{describe, scene_step_index};
 pub(super) use self::scale_filter::filter_name;
 use self::source_settings::{escape_text, unescape_text, CaptureLists};
@@ -267,7 +269,7 @@ pub struct ScenesRail {
     menu: Option<OpenMenu>,
     /// The scene collections and their menu (ADR-0129).
     collection: collections::CollectionMenu,
-    /// Whether the PC canvas shows its safe areas (ADR-0119). UI state
+    /// Whether the canvases of the stage show their safe areas (ADR-0119). UI state
     /// only, not saved.
     safe_areas: bool,
     /// The press that last closed a menu, so the button that opened it
@@ -542,7 +544,8 @@ impl ScenesRail {
                 MenuKind::AddSource(target) => {
                     self.active.is_some() && (target == CanvasTarget::Both || self.has_two_lists())
                 }
-                MenuKind::SceneMore | MenuKind::Canvas | MenuKind::Collections => true,
+                MenuKind::SceneMore | MenuKind::Collections => true,
+                MenuKind::Canvas(canvas) => self.lists(canvas),
             };
             if !alive {
                 self.menu = None;

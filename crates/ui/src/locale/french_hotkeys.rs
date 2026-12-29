@@ -187,6 +187,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::HotkeysItemReset,
         "Réinitialiser la position, la taille, la rotation et le rognage de l’élément sélectionné",
     ),
+    (
+        Key::HotkeysItemRemove,
+        "Retirer les éléments sélectionnés de leur canevas",
+    ),
     (Key::HotkeysEditTransform, "Ouvrir ou fermer l’éditeur de transformation, partout dans l’onglet"),
     (Key::HotkeysInspect, "Ouvrir l’inspecteur sur la source sélectionnée, partout dans l’onglet"),
     (Key::HotkeysNudgeLeft, "Déplacer l’élément sélectionné d’un pixel vers la gauche"),

@@ -1,4 +1,4 @@
-//! The menu of the PC canvas while the scenes are away from the main
+//! The menu of a canvas of the stage while the scenes are away from the main
 //! window, or folded in it: it opens over the canvas, and what it asks
 //! for goes on in the rail, wherever that is.
 
@@ -45,10 +45,15 @@ pub(super) fn open_scene_of(kind: SourceKind) -> (Rig, Arc<SceneService>) {
 
 /// Right click in the middle of the PC canvas, on the colour.
 fn open_menu(rig: &mut Rig) {
+    open_menu_on(rig, "stage-canvas-pc");
+}
+
+/// Right click in the middle of the canvas named `canvas`.
+fn open_menu_on(rig: &mut Rig, canvas: &'static str) {
     let at = rig
         .cx
-        .debug_bounds("stage-canvas-pc")
-        .expect("the PC canvas")
+        .debug_bounds(canvas)
+        .expect("the canvas is drawn")
         .center();
     rig.cx
         .simulate_mouse_down(at, gpui::MouseButton::Right, Modifiers::none());
@@ -121,4 +126,28 @@ fn renaming_from_the_canvas_unfolds_the_scenes_rail() {
     tap(&mut rig, "enter");
     let named = service.snapshot().item(SCENE, ITEM).expect("kept").clone();
     assert_eq!(named.name.as_deref(), Some("Backdrop"));
+}
+
+#[test]
+fn the_mobile_canvas_opens_its_menu_and_asks_while_the_scenes_are_away() {
+    use crate::views::production::scenes::keys::REMOVE_KEYS;
+    use openrecord_domain::studio::StudioCanvas;
+
+    let (mut rig, service) = open_scene();
+    click(&mut rig.cx, "panel-detach-scenes");
+    let mut scenes = rig.panel(PanelKind::Scenes);
+    rig.cx.update(|window, _| window.activate_window());
+    open_menu_on(&mut rig, "stage-canvas-mobile");
+    assert!(rig.cx.debug_bounds(FIRST).is_some(), "over the canvas");
+    tap(&mut rig, "escape");
+    tap(&mut rig, REMOVE_KEYS[0]);
+    frames(&mut scenes, 3);
+    assert!(scenes.update(|window, _| window.is_window_active()));
+    press(&mut scenes, "tab");
+    press(&mut scenes, "enter");
+    frames(&mut scenes, 2);
+    let snapshot = service.snapshot();
+    let scene = snapshot.scene(SCENE).expect("kept");
+    assert_eq!(scene.items_on(StudioCanvas::Mobile).len(), 0);
+    assert_eq!(scene.items_on(StudioCanvas::Pc).len(), 1);
 }

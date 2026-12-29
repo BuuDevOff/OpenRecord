@@ -37,6 +37,7 @@ mod layout;
 pub(super) mod library;
 mod light;
 mod live;
+mod measures;
 #[cfg(test)]
 pub(super) mod media_fakes;
 mod mixer;

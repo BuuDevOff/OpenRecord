@@ -6,11 +6,12 @@
 //! polling loop ends and stops the preview, whose thread ends and whose
 //! captures close, and nothing starts it again until the switch is back
 //! on. The Mobile canvas's switch stands beside it out of studio mode, and
-//! turns off the Mobile canvas of the stage. Without a shared studio there is no switch and the preview is on.
+//! turns off the Mobile canvas of the stage. Without a shared studio there
+//! is no switch and the preview is on.
 
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, App, Context, Div, Entity, FocusHandle, Task, Window};
+use gpui::{div, prelude::*, App, Context, Div, Entity, FocusHandle, SharedString, Task, Window};
 use openrecord_application::services::studio::StudioService;
 use openrecord_domain::studio::StudioCanvas;
 
@@ -21,6 +22,7 @@ use super::PreviewStage;
 use crate::locale::{language, text, Key};
 use crate::services::UiServices;
 use crate::theme::Palette;
+use crate::tokens::px;
 use crate::views::projector::menu::ProjectorButton;
 
 /// The switch of the stage's preview.
@@ -98,12 +100,13 @@ impl PreviewStage {
     }
 
     /// The controls at the end of the header, less written the narrower
-    /// it is: that the preview is off, the canvases' switches, the studio
-    /// mode controls and the projectors.
-    pub(super) fn header_controls(&self) -> HeaderControls {
+    /// it is: that the preview is off or else the `hint`, the canvases'
+    /// switches, the studio mode controls and the projectors.
+    pub(super) fn header_controls(&self, hint: Option<SharedString>) -> HeaderControls {
         let studio = self.power.studio.clone();
         let enabled = studio.as_ref().is_some_and(|studio| studio.is_enabled());
         HeaderControls {
+            hint,
             enabled,
             // In studio mode it stands in the header of the Mobile Program,
             // which it turns off too.
@@ -118,6 +121,8 @@ impl PreviewStage {
 
 /// The controls at the end of the stage's header.
 pub(super) struct HeaderControls {
+    /// What the pointer can do on the canvases, shown where there is room.
+    hint: Option<SharedString>,
     studio: Option<Arc<StudioService>>,
     enabled: bool,
     pc: FocusHandle,
@@ -138,8 +143,21 @@ impl HeaderControls {
     ) -> Div {
         let room = HeaderRoom::of(width, self.enabled);
         let labelled = room == HeaderRoom::Full;
+        let off = self
+            .studio
+            .as_ref()
+            .is_some_and(|studio| !studio.is_preview_on(StudioCanvas::Pc));
+        if let Some(hint) = self.hint.filter(|_| labelled && !off) {
+            header = header.child(
+                header_meta(hint, palette)
+                    .debug_selector(|| "stage-hint".to_owned())
+                    .flex_shrink(1.0)
+                    .min_w(px(0.0))
+                    .truncate(),
+            );
+        }
         if let Some(studio) = &self.studio {
-            if labelled && !studio.is_preview_on(StudioCanvas::Pc) {
+            if labelled && off {
                 header = header.child(header_meta(
                     text(Key::StudioPreviewOff, language(cx)),
                     palette,

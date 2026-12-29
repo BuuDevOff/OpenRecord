@@ -1,17 +1,14 @@
 //! Fit, Fill, Stretch, Center and Reset: an item placed as a whole on its
 //! canvas, from its menu or its shortcuts (ADR-0029, ADR-0419).
 
-use std::sync::Arc;
-
 use gpui::Context;
 use openrecord_domain::scene::{Affine2, BoundsFit, Transform};
-use openrecord_domain::studio::StudioCanvas;
 
 use super::menus::Arrangement;
 use super::{Pane, ScenesRail};
 use crate::locale::{say, Key};
-use crate::services::UiServices;
 use crate::views::production::arrange;
+use crate::views::production::measures::Measures;
 use crate::views::production::selection::ItemOn;
 
 impl ScenesRail {
@@ -37,17 +34,12 @@ impl ScenesRail {
             Arrangement::Stretch => Some(fill(BoundsFit::Stretch)),
             Arrangement::Reset => Some(Transform::IDENTITY),
             Arrangement::Center => {
-                let services = cx.global::<UiServices>();
-                let sizes = services.preview.source_sizes();
-                // What only the Mobile canvas shows, its own preview drew.
-                let mobile = (item.canvas == StudioCanvas::Mobile)
-                    .then_some(services.studio.mobile_preview.as_ref())
-                    .flatten()
-                    .map_or_else(Arc::default, |preview| preview.source_sizes());
-                let size_of = |source| mobile.get(&source).or_else(|| sizes.get(&source)).copied();
-                arrange::layout(&self.snapshot, scene_id, canvas, &size_of)
-                    .item(item.id)
-                    .map(|placed| arrange::centered(placed, canvas))
+                let sizes = Measures::read(item.canvas, cx);
+                arrange::layout(&self.snapshot, scene_id, canvas, &|source| {
+                    sizes.get(source)
+                })
+                .item(item.id)
+                .map(|placed| arrange::centered(placed, canvas))
             }
         };
         self.pane = Pane::Sources;

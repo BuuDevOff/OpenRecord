@@ -12,6 +12,7 @@
 use gpui::{Bounds, CursorStyle, Modifiers, MouseButton, Pixels, Point};
 use openrecord_domain::ids::{SceneId, SceneItemId};
 use openrecord_domain::scene::PointF;
+use openrecord_domain::studio::StudioCanvas;
 
 use super::arrange_tests::{frames, open, tap, Opened};
 use super::overlay::Painted;
@@ -31,7 +32,9 @@ impl Opened {
     fn painted(&mut self) -> Painted {
         let stage = self.stage();
         stage
-            .read_with(&self.cx, |stage, _| stage.painted.borrow().clone())
+            .read_with(&self.cx, |stage, _| {
+                stage.surface(StudioCanvas::Pc).painted.borrow().clone()
+            })
             .expect("the overlay painted")
     }
 
@@ -40,7 +43,9 @@ impl Opened {
     fn at(&mut self, x: f64, y: f64) -> Point<Pixels> {
         let stage = self.stage();
         let view = stage
-            .read_with(&self.cx, |stage, _| stage.screen.get())
+            .read_with(&self.cx, |stage, _| {
+                stage.surface(StudioCanvas::Pc).screen.get()
+            })
             .expect("the overlay drew the PC canvas");
         view.screen(PointF::new(x, y))
     }
@@ -57,7 +62,12 @@ impl Opened {
         self.cx.simulate_mouse_move(at, None, Modifiers::none());
         let stage = self.stage();
         self.cx.update(|window, cx| {
-            let painted = stage.read(cx).painted.borrow().clone()?;
+            let painted = stage
+                .read(cx)
+                .surface(StudioCanvas::Pc)
+                .painted
+                .borrow()
+                .clone()?;
             if let Some(cursor) = painted.dragging {
                 return Some(cursor);
             }

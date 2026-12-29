@@ -143,6 +143,7 @@ keys! {
     HotkeysItemLock = "settings.hotkeys.item_lock",
     HotkeysItemFit = "settings.hotkeys.item_fit",
     HotkeysItemReset = "settings.hotkeys.item_reset",
+    HotkeysItemRemove = "settings.hotkeys.item_remove",
     HotkeysUnreadable = "settings.hotkeys.unreadable",
     HotkeysControlKey = "settings.hotkeys.control_key",
     HotkeysNeedsModifier = "settings.hotkeys.needs_modifier",
@@ -2594,6 +2595,14 @@ keys! {
     PanelPcCanvas = "production.panels.pc_canvas",
     PanelMobileCanvas = "production.panels.mobile_canvas",
     PanelBothCanvases = "production.panels.both_canvases",
+    /// What the stage says with nothing selected, and with the item `{name}`
+    /// selected on `{canvas}`: a source, a group, one that is locked, or
+    /// `{count}` of them.
+    PanelHintPick = "production.panels.hint_pick",
+    PanelHintOne = "production.panels.hint_one",
+    PanelHintGroup = "production.panels.hint_group",
+    PanelHintLocked = "production.panels.hint_locked",
+    PanelHintSeveral = "production.panels.hint_several",
     PanelNoScene = "production.panels.no_scene",
     PanelCanvasLine = "production.panels.canvas_line",
     PanelStudioMode = "production.panels.studio_mode",

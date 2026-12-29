@@ -26,6 +26,7 @@ use openrecord_domain::projector::{
     CloseReason, Projector, ProjectorError, ProjectorId, ProjectorSource, Screen, ScreenBounds,
     ScreenKey,
 };
+use openrecord_domain::studio::StudioCanvas;
 
 use super::displays::{self, Name};
 use super::windows::Slot;
@@ -149,6 +150,16 @@ pub(crate) fn preview_source(cx: &App) -> Option<ProjectorSource> {
     let set = canvases(cx)?;
     let canvas = set.enabled().next()?.id();
     Some(ProjectorSource::Preview(canvas))
+}
+
+/// The scene the stage prepares on `canvas`, on the first canvas in
+/// Settings that is on and shows it.
+pub(crate) fn preview_source_of(canvas: StudioCanvas, cx: &App) -> Option<ProjectorSource> {
+    let set = canvases(cx)?;
+    let shows = set
+        .enabled()
+        .find(|on| StudioCanvas::of_mode(on.settings().mode) == canvas)?;
+    Some(ProjectorSource::Preview(shows.id()))
 }
 
 /// `scene`, on the first canvas that is on.

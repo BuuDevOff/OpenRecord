@@ -1,8 +1,8 @@
-//! The PC canvas's overlay (ADR-0029, ADR-0119): the safe areas when they
-//! are shown, the outlines, handles and rotation knobs of the selected
+//! The overlay of a canvas (ADR-0029, ADR-0119, ADR-0419): the safe areas
+//! when they are shown, the outlines, handles and rotation knobs of the selected
 //! items and the guides of a snap, drawn over the preview, and the
 //! pointer's presses, drags and right clicks, handed to the stage in
-//! canvas pixels.
+//! the pixels of that canvas. Each canvas of the stage has one.
 //!
 //! Outlines are drawn as paths, since a turned box is not an axis-aligned
 //! quad. Moves and releases are taken at window level while a drag goes
@@ -18,6 +18,7 @@ use gpui::{
 };
 use openrecord_domain::canvas::Size as CanvasSize;
 use openrecord_domain::scene::{PointF, RectF};
+use openrecord_domain::studio::StudioCanvas;
 
 use super::PreviewStage;
 use crate::tokens::px;
@@ -82,7 +83,10 @@ impl Outline {
 /// What the overlay draws, and where its events go.
 pub(super) struct Overlay {
     pub(super) stage: Entity<PreviewStage>,
-    pub(super) canvas: CanvasSize,
+    /// The canvas it is on.
+    pub(super) on: StudioCanvas,
+    /// Whether it is the one of two canvases being arranged.
+    pub(super) active: bool,
     pub(super) outlines: Vec<Outline>,
     pub(super) guides: Vec<Guide>,
     /// The safe areas, when they are shown.
@@ -200,7 +204,8 @@ impl Overlay {
     /// press; a later outline's handles win over an earlier one's.
     #[allow(clippy::cast_possible_truncation)] // a reach of a few pixels fits in f32
     fn plan(&self, view: View) -> (Painted, Vec<(Bounds<Pixels>, CursorStyle)>) {
-        let (width, height) = (f64::from(self.canvas.width), f64::from(self.canvas.height));
+        let canvas = self.on.stage();
+        let (width, height) = (f64::from(canvas.width), f64::from(canvas.height));
         let mut painted = Painted {
             dragging: self.dragging,
             ..Painted::default()
@@ -230,7 +235,7 @@ impl Overlay {
             painted
                 .outlines
                 .push(outline.corners.map(|corner| view.screen(corner)));
-            if let Some((edge, at)) = outline.knob(view.scale, self.canvas) {
+            if let Some((edge, at)) = outline.knob(view.scale, canvas) {
                 let center = view.screen(at);
                 painted.stems.push([view.screen(edge), center]);
                 painted.knobs.push(square(center, KNOB_SIDE));
@@ -251,7 +256,7 @@ impl Overlay {
     /// pointer at every move, so the cursor follows it between paints.
     fn prepare(self, bounds: Bounds<Pixels>, window: &mut Window) -> Prepared {
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
-        let view = View::new(bounds, self.canvas);
+        let view = View::new(bounds, self.on.stage());
         let painted = view.map_or_else(Painted::default, |view| {
             let (mut painted, reach) = self.plan(view);
             painted.cursors = reach
@@ -322,7 +327,7 @@ impl Prepared {
                 window.set_cursor_style(*cursor, reach);
             }
         }
-        listen(&overlay.stage, view, hitbox, window);
+        listen(&overlay.stage, overlay.on, view, hitbox, window);
         #[cfg(test)]
         overlay.painted.replace(Some(painted));
     }
@@ -339,9 +344,16 @@ pub(super) struct Reach {
     pub(super) knob: f64,
 }
 
-/// Hand the pointer's presses, drags, releases and right clicks to the
-/// stage.
-fn listen(stage: &Entity<PreviewStage>, view: View, hitbox: Hitbox, window: &mut Window) {
+/// Hand the pointer's presses and right clicks on the canvas `on` to the
+/// stage, and its moves and release while a drag that began there goes on:
+/// those are heard over the whole window, by the overlay of each canvas.
+fn listen(
+    stage: &Entity<PreviewStage>,
+    on: StudioCanvas,
+    view: View,
+    hitbox: Hitbox,
+    window: &mut Window,
+) {
     let reach = HANDLE_REACH / view.scale;
     let snap = SNAP_REACH / view.scale;
     let knob = KNOB_OFFSET / view.scale;
@@ -358,6 +370,7 @@ fn listen(stage: &Entity<PreviewStage>, view: View, hitbox: Hitbox, window: &mut
         let modifiers = event.modifiers;
         pressed.update(cx, |stage, cx| {
             stage.press(
+                on,
                 at,
                 modifiers,
                 Reach {
@@ -382,12 +395,14 @@ fn listen(stage: &Entity<PreviewStage>, view: View, hitbox: Hitbox, window: &mut
         }
         let at = view.canvas(event.position);
         let position = event.position;
-        menu.update(cx, |stage, cx| stage.context_menu(at, position, window, cx));
+        menu.update(cx, |stage, cx| {
+            stage.context_menu(on, at, position, window, cx);
+        });
         cx.stop_propagation();
     });
     let moved = stage.clone();
     window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-        if phase != DispatchPhase::Bubble || !moved.read(cx).dragging() {
+        if phase != DispatchPhase::Bubble || !moved.read(cx).dragging_on(on) {
             return;
         }
         let at = view.canvas(event.position);
@@ -405,7 +420,7 @@ fn listen(stage: &Entity<PreviewStage>, view: View, hitbox: Hitbox, window: &mut
     window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
         if phase != DispatchPhase::Bubble
             || event.button != MouseButton::Left
-            || !released.read(cx).dragging()
+            || !released.read(cx).dragging_on(on)
         {
             return;
         }

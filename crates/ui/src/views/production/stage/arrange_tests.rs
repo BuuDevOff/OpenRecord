@@ -34,7 +34,7 @@ use crate::views::production::selection::ItemOn;
 
 /// One display frame at 60 Hz.
 const FRAME: Duration = Duration::from_micros(16_667);
-const SCENE: SceneId = SceneId::from_raw(10);
+pub(super) const SCENE: SceneId = SceneId::from_raw(10);
 /// A 400 x 200 colour at (100, 100).
 pub(super) const FIRST: SceneItemId = SceneItemId::from_raw(11);
 /// A 300 x 300 colour at (1000, 500).
@@ -143,7 +143,7 @@ fn placed(item: SceneItemId, source: u64, x: f32, y: f32) -> SceneItem {
     item
 }
 
-fn document() -> SceneDocument {
+pub(super) fn document() -> SceneDocument {
     let mut scene = Scene::new(SCENE, "Scene");
     scene.items = vec![
         placed(FIRST, 1, 100.0, 100.0),
@@ -169,15 +169,23 @@ pub(super) fn open() -> Opened {
 
 /// As [`open`], in an app started with the shortcuts of `saved`.
 pub(super) fn open_with(saved: &HotkeyOverrides) -> Opened {
+    open_over(document(), |services| {
+        services
+            .preferences
+            .save_hotkey_overrides(saved)
+            .expect("the shortcuts are saved");
+    })
+}
+
+/// As [`open`], over the scenes of `document` and the services as
+/// `prepare` leaves them.
+pub(super) fn open_over(document: SceneDocument, prepare: impl FnOnce(&mut UiServices)) -> Opened {
     let mut app = TestAppContext::single();
-    let repository = Arc::new(InMemorySceneRepository::with(document()));
+    let repository = Arc::new(InMemorySceneRepository::with(document));
     let service = Arc::new(SceneService::new(repository).expect("the scenes load"));
     let mut services = UiServices::in_memory();
     services.scenes.service = Arc::clone(&service);
-    services
-        .preferences
-        .save_hotkey_overrides(saved)
-        .expect("the shortcuts are saved");
+    prepare(&mut services);
     app.set_global(services);
     app.set_global(Appearance {
         settings: ThemeSettings::default(),
@@ -285,7 +293,9 @@ impl Opened {
     pub(super) fn on_screen(&mut self, x: f64, y: f64) -> gpui::Point<gpui::Pixels> {
         let stage = self.stage();
         let view = stage
-            .read_with(&self.cx, |stage, _| stage.screen.get())
+            .read_with(&self.cx, |stage, _| {
+                stage.surface(StudioCanvas::Pc).screen.get()
+            })
             .expect("the overlay drew the PC canvas");
         view.screen(openrecord_domain::scene::PointF::new(x, y))
     }
@@ -299,7 +309,7 @@ impl Opened {
         frames(&mut self.cx, 2);
     }
 
-    fn menu_is_open(&mut self) -> bool {
+    pub(super) fn menu_is_open(&mut self) -> bool {
         let rail = self.rail();
         rail.read_with(&self.cx, |rail, _| rail.menu_open())
     }

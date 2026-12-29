@@ -21,6 +21,10 @@
 //! The Mobile canvas of the stage is such a view too
 //! ([`ProgramView::prepared`]): it draws the scene prepared for the Mobile
 //! canvas, in studio mode or not, while a Mobile canvas is on in Settings.
+//! It keeps what its frame was drawn from ([`ProgramView::drawn`]), which
+//! the stage outlines the selected items from, and tells it when that
+//! changes ([`Redrawn`]). The Program views keep none: nothing is arranged
+//! on them.
 //!
 //! It stops as well while its canvas's previews are switched off
 //! ([`preview_switch`]): the view then stays, saying so. The views stand in
@@ -35,8 +39,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     container_query, div, img, linear_color_stop, linear_gradient, prelude::*, App, Context, Div,
-    Entity, FocusHandle, FutureExt as _, Hsla, ImageSource, RenderImage, Role, SharedString,
-    Subscription, Task, Window,
+    Entity, EventEmitter, FocusHandle, FutureExt as _, Hsla, ImageSource, RenderImage, Role,
+    SharedString, Subscription, Task, Window,
 };
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::program::{PreviewFrame, PreviewStatus, ProgramPreview};
@@ -45,7 +49,8 @@ use openrecord_domain::canvas::CanvasSet;
 use openrecord_domain::studio::StudioCanvas;
 
 use super::super::layout::{header_meta, panel_header};
-use super::super::stage::{canvas_chip, fit_canvas_height, GAP as CANVAS_GAP};
+use super::super::measures::Sizes;
+use super::super::stage::{canvas_chip, fit_canvas_height, Drawn, GAP as CANVAS_GAP};
 use super::preview_switch::preview_switch;
 use crate::components::glass_panel;
 use crate::exposure::Exposed;
@@ -81,7 +86,15 @@ struct Polled {
     started: Option<(u32, u32)>,
     status: PreviewStatus,
     frame: Option<Shown>,
+    /// What that frame was drawn from, when the view keeps it.
+    drawn: Option<Drawn>,
 }
+
+/// The scenes the stage's Mobile canvas is drawn from, or their places,
+/// changed on screen.
+pub(in crate::views::production) struct Redrawn;
+
+impl EventEmitter<Redrawn> for ProgramView {}
 
 /// The Program view. See the module documentation.
 pub(in crate::views::production) struct ProgramView {
@@ -109,6 +122,10 @@ pub(in crate::views::production) struct ProgramView {
     /// The size the preview was started at.
     started: Option<(u32, u32)>,
     shown: Option<Shown>,
+    /// What the frame shown was drawn from, on the stage's Mobile canvas.
+    drawn: Option<Drawn>,
+    /// The sizes its preview drew the sources at last, kept when it stops.
+    sizes: Sizes,
     status: Option<PreviewStatus>,
     window_wired: bool,
     /// Whether the well can be seen, made with the window's observers.
@@ -139,6 +156,8 @@ impl ProgramView {
             well: Rc::new(Cell::new(None)),
             started: None,
             shown: None,
+            drawn: None,
+            sizes: Sizes::default(),
             status: None,
             window_wired: false,
             exposed: None,
@@ -174,6 +193,32 @@ impl ProgramView {
     pub(in crate::views::production) fn set_on(&mut self, on: bool, cx: &mut Context<'_, Self>) {
         self.on = on;
         cx.notify();
+    }
+
+    /// What the frame shown on the stage's Mobile canvas was drawn from.
+    pub(in crate::views::production) fn drawn(&self) -> Option<&Drawn> {
+        self.drawn.as_ref()
+    }
+
+    /// The sizes the sources were drawn at last there.
+    pub(in crate::views::production) fn sizes(&self) -> Sizes {
+        Arc::clone(&self.sizes)
+    }
+
+    /// The frame now shown was drawn from `drawn`.
+    fn draw_from(&mut self, drawn: Option<Drawn>, cx: &mut Context<'_, Self>) {
+        let same = match (&self.drawn, &drawn) {
+            (None, None) => true,
+            (Some(before), Some(now)) => before.is_as(now),
+            _ => false,
+        };
+        if let Some(now) = &drawn {
+            self.sizes = Arc::clone(&now.sizes);
+        }
+        self.drawn = drawn;
+        if !same {
+            cx.emit(Redrawn);
+        }
     }
 
     /// Ask for a redraw; a view off screen never answers it.
@@ -269,6 +314,7 @@ impl ProgramView {
                 let wanted = well.get();
                 let preview = Arc::clone(&preview);
                 let canvases = canvases.clone();
+                let arranged = canvases.is_some();
                 let polled = cx
                     .background_executor()
                     .spawn(async move {
@@ -276,7 +322,7 @@ impl ProgramView {
                             return rest(&*preview, started);
                         }
                         preview.shown_at(refresh);
-                        poll(&*preview, wanted, started, shown)
+                        poll(&*preview, wanted, started, shown, arranged)
                     })
                     .await;
                 let applied = cx.update(|window, cx| {
@@ -300,12 +346,14 @@ impl ProgramView {
             if let Some(old) = self.shown.replace(frame) {
                 let _ = window.drop_image(old.image);
             }
+            self.draw_from(polled.drawn, cx);
             changed = true;
         }
         if self.started.is_none() && self.canvases.is_some() {
             // Turned off in Settings: no old picture stays.
             if let Some(old) = self.shown.take() {
                 let _ = window.drop_image(old.image);
+                self.draw_from(None, cx);
                 changed = true;
             }
         }
@@ -333,6 +381,7 @@ impl ProgramView {
         if let Some(old) = self.shown.take() {
             let _ = window.drop_image(old.image);
         }
+        self.draw_from(None, cx);
         // Redraws only if the view is still shown, which starts it again.
         cx.notify();
     }
@@ -356,17 +405,19 @@ fn rest(preview: &dyn ProgramPreview, started: Option<(u32, u32)>) -> Polled {
         started: None,
         status: PreviewStatus::Stopped,
         frame: None,
+        drawn: None,
     }
 }
 
 /// One poll, on the background executor: start or resize the preview
 /// when the well's size changed, then read its status and any newer
-/// frame.
+/// frame, with what it was drawn from for a canvas that is `arranged`.
 fn poll(
     preview: &dyn ProgramPreview,
     wanted: Option<(u32, u32)>,
     started: Option<(u32, u32)>,
     shown: Option<u64>,
+    arranged: bool,
 ) -> Polled {
     let mut started = started;
     if let Some((width, height)) = wanted.filter(|size| Some(*size) != started) {
@@ -377,8 +428,13 @@ fn poll(
     if status == PreviewStatus::Stopped {
         started = None;
     }
-    let frame = preview
-        .latest()
+    // Read together, so that the outlines fit the picture.
+    let drawn = arranged.then(|| preview.drawn()).flatten();
+    let newest = match &drawn {
+        Some(drawn) => Some(Arc::clone(&drawn.frame)),
+        None => preview.latest(),
+    };
+    let frame = newest
         .filter(|frame| Some(frame.sequence) != shown)
         .and_then(|frame| {
             Some(Shown {
@@ -389,6 +445,9 @@ fn poll(
     Polled {
         started,
         status,
+        drawn: drawn
+            .filter(|_| frame.is_some())
+            .map(|drawn| Drawn::of(&drawn, StudioCanvas::Mobile)),
         frame,
     }
 }

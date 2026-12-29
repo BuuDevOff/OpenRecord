@@ -62,9 +62,9 @@ pub(super) enum MenuKind {
     SceneMore,
     /// The scene collections (ADR-0129).
     Collections,
-    /// The menu of the PC canvas where no item is: its guides, undo and
-    /// redo.
-    Canvas,
+    /// The menu of a canvas of the stage where no item is: its guides, undo
+    /// and redo.
+    Canvas(StudioCanvas),
 }
 
 /// Where a menu opens.
@@ -72,7 +72,7 @@ pub(super) enum MenuKind {
 pub(super) enum MenuAnchor {
     /// At the pointer, for a right click.
     Pointer(Point<Pixels>),
-    /// At this point of the main window, from the PC canvas.
+    /// At this point of the main window, from a canvas of the stage.
     Canvas(Point<Pixels>),
     /// Under the row or the button it belongs to.
     Element,
@@ -195,7 +195,7 @@ pub(super) enum Command {
     /// Ask before removing the collection listed at `usize`.
     RemoveCollection(usize),
     ImportCollection,
-    /// Show the safe areas on the PC canvas, or hide them.
+    /// Show the safe areas on the canvases of the stage, or hide them.
     ShowSafeAreas(bool),
     /// Open a lost source again (ADR-0197).
     Reconnect(SourceId),
@@ -283,7 +283,7 @@ pub(super) fn entry_unless(
 }
 
 /// The name of `canvas`.
-pub(super) fn canvas_name(canvas: StudioCanvas) -> &'static str {
+pub(in crate::views::production) fn canvas_name(canvas: StudioCanvas) -> &'static str {
     say(match canvas {
         StudioCanvas::Pc => Key::SelectionPc,
         StudioCanvas::Mobile => Key::SelectionMobile,
@@ -606,7 +606,7 @@ pub(super) fn more_menu(
     lines
 }
 
-/// The menu of the PC canvas where no item is: the safe areas, shown
+/// The menu of a canvas where no item is: the safe areas, shown
 /// when `safe_areas`, then undo and redo.
 pub(super) fn canvas_menu(
     safe_areas: bool,
@@ -759,7 +759,7 @@ impl ScenesRail {
                 more_menu(self.undo, self.redo, unavailable, export)
             }
             MenuKind::Collections => self.collection_lines(),
-            MenuKind::Canvas => {
+            MenuKind::Canvas(_) => {
                 let mut lines = canvas_menu(self.safe_areas, self.undo, self.redo);
                 lines.extend(self.projector_lines());
                 lines
@@ -790,7 +790,7 @@ impl ScenesRail {
         lines
     }
 
-    /// Whether the PC canvas shows its safe areas.
+    /// Whether the canvases of the stage show their safe areas.
     pub fn safe_areas(&self) -> bool {
         self.safe_areas
     }
@@ -801,27 +801,29 @@ impl ScenesRail {
         self.menu.is_some()
     }
 
-    /// A right click on a canvas at `position` in the window, or its
-    /// menu keys: `item`'s menu, selecting it unless it is already part of
+    /// A right click on `canvas` at `position` in the window, or its menu
+    /// keys: the menu of its `item`, selecting it unless it is already part of
     /// the selection, or the canvas's own menu where no item is. The
     /// focus goes back to `return_focus` when the menu closes from the
     /// keyboard.
     pub fn context_menu_from_canvas(
         &mut self,
-        item: Option<ItemOn>,
+        canvas: StudioCanvas,
+        item: Option<SceneItemId>,
         position: Point<Pixels>,
         return_focus: FocusHandle,
         cx: &mut Context<'_, Self>,
     ) {
         let kind = match item {
             Some(item) => {
+                let item = ItemOn::new(canvas, item);
                 self.pane = Pane::Sources;
                 if !self.selection.contains(item) {
                     self.selection.select_only(item);
                 }
                 MenuKind::Item(item)
             }
-            None => MenuKind::Canvas,
+            None => MenuKind::Canvas(canvas),
         };
         self.open_menu(kind, MenuAnchor::Canvas(position), return_focus, cx);
     }
@@ -896,7 +898,7 @@ impl ScenesRail {
         .into_any_element()
     }
 
-    /// The menu opened from the PC canvas. The Production view draws it,
+    /// The menu opened from a canvas of the stage. The Production view draws it,
     /// over the canvas: the rail may be folded, or in a window of its own
     /// (ADR-0315). The focus the menu asks for moves in `window`.
     pub(in crate::views::production) fn canvas_menu(
@@ -943,7 +945,7 @@ impl ScenesRail {
             MenuKind::AddSource(_) => say(Key::RailAddToScene).into(),
             MenuKind::SceneMore => say(Key::RailMoreActions).into(),
             MenuKind::Collections => say(Key::RailCollections).into(),
-            MenuKind::Canvas => say(Key::RailCanvasActions).into(),
+            MenuKind::Canvas(_) => say(Key::RailCanvasActions).into(),
         };
         let lines = self.menu_lines(kind);
         let mut panel = menu_panel("scene-rail-menu", label, palette)

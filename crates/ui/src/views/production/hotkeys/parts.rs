@@ -229,7 +229,7 @@ fn places(id: &str) -> Vec<(&'static str, Box<dyn Action>)> {
     if let Some(action) = scene_shortcuts::action(id) {
         return vec![(actions::KEY_CONTEXT, action)];
     }
-    let everywhere: [Vec<(&'static str, Box<dyn Action>)>; 7] = [
+    let everywhere: [Vec<(&'static str, Box<dyn Action>)>; 8] = [
         vec![
             (rail::EDIT_PREDICATE, Box::new(rail::Undo)),
             (stage::KEY_CONTEXT, Box::new(stage::Undo)),
@@ -262,6 +262,10 @@ fn places(id: &str) -> Vec<(&'static str, Box<dyn Action>)> {
             (rail::EDIT_PREDICATE, Box::new(rail::ResetTransform)),
             (stage::KEY_CONTEXT, Box::new(rail::ResetTransform)),
         ],
+        vec![
+            (rail::EDIT_PREDICATE, Box::new(rail::Remove)),
+            (stage::KEY_CONTEXT, Box::new(rail::Remove)),
+        ],
     ];
     if let Some(found) = everywhere
         .into_iter()
@@ -269,9 +273,8 @@ fn places(id: &str) -> Vec<(&'static str, Box<dyn Action>)> {
     {
         return found;
     }
-    let one: [(&'static str, Box<dyn Action>); 13] = [
+    let one: [(&'static str, Box<dyn Action>); 12] = [
         (rail::EDIT_PREDICATE, Box::new(rail::Rename)),
-        (rail::EDIT_PREDICATE, Box::new(rail::Remove)),
         (rail::EDIT_PREDICATE, Box::new(rail::Duplicate)),
         (rail::EDIT_PREDICATE, Box::new(rail::MoveUp)),
         (rail::EDIT_PREDICATE, Box::new(rail::MoveDown)),
@@ -318,6 +321,7 @@ pub(super) fn listed(part: Part, table: &ShortcutTable) -> Vec<Hotkey> {
             shared(rail::ToggleLocked::name_for_type(), Key::HotkeysItemLock),
             shared(rail::FitToCanvas::name_for_type(), Key::HotkeysItemFit),
             shared(rail::ResetTransform::name_for_type(), Key::HotkeysItemReset),
+            shared(rail::Remove::name_for_type(), Key::HotkeysItemRemove),
         ],
     }
 }

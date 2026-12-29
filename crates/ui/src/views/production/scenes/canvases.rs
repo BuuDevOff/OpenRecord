@@ -68,6 +68,13 @@ impl ScenesRail {
         self.canvases.mobile
     }
 
+    /// Whether what `canvas` shows is listed, so that it can be arranged:
+    /// always for the PC canvas, and with a Mobile canvas in Settings for
+    /// the Mobile one.
+    pub const fn lists(&self, canvas: StudioCanvas) -> bool {
+        matches!(canvas, StudioCanvas::Pc) || self.has_two_lists()
+    }
+
     /// The scene edited on `canvas`: the one it shows, prepared in studio
     /// mode.
     pub fn scene_id_on(&self, canvas: StudioCanvas) -> Option<SceneId> {
@@ -135,10 +142,9 @@ impl ScenesRail {
         }
         let canvas = self.selection.canvas();
         let snapshot = std::sync::Arc::clone(&self.snapshot);
-        let listed = canvas == StudioCanvas::Pc || self.has_two_lists();
         let items = self
             .scene_id_on(canvas)
-            .filter(|_| listed)
+            .filter(|_| self.lists(canvas))
             .and_then(|scene| snapshot.scene(scene))
             .map(|scene| scene.items_on(canvas));
         self.selection.prune(items);
@@ -197,7 +203,7 @@ impl ScenesRail {
 
     /// Whether `item` is still one its canvas lists, in `scene`.
     pub(super) fn is_listed(&self, scene: SceneId, item: ItemOn) -> bool {
-        (item.canvas == StudioCanvas::Pc || self.has_two_lists())
+        self.lists(item.canvas)
             && self.scene_id_on(item.canvas) == Some(scene)
             && self.item_on(item).is_some()
     }

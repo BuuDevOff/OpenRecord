@@ -1,5 +1,6 @@
 //! The displays a scene, or the Preview, can be shown on, fullscreen, at
-//! the end of a scene's menu and of the PC canvas's menu (ADR-0334).
+//! the end of a scene's menu and of the menu of a canvas of the stage
+//! (ADR-0334).
 
 use gpui::{Context, Subscription};
 use openrecord_domain::projector::ProjectorSource;
@@ -27,7 +28,7 @@ impl ScenesRail {
         let source = match kind {
             _ if !control::available(cx) => None,
             MenuKind::Scene(scene) => control::scene_source(scene, cx),
-            MenuKind::Canvas => control::preview_source(cx),
+            MenuKind::Canvas(canvas) => control::preview_source_of(canvas, cx),
             _ => None,
         };
         self.projection = Projection(source.map(|source| Listed {

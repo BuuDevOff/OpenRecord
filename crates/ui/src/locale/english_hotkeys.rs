@@ -129,6 +129,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::HotkeysItemReset,
         "Reset the selected item's position, size, rotation and crop",
     ),
+    (
+        Key::HotkeysItemRemove,
+        "Remove the selected items from their canvas",
+    ),
     (Key::HotkeysEditTransform, "Open or close the transform editor, anywhere in the tab"),
     (Key::HotkeysInspect, "Open the source inspector on the selected source, anywhere in the tab"),
     (Key::HotkeysNudgeLeft, "Move the selected item one pixel left"),
