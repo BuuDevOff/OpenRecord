@@ -212,8 +212,9 @@ fn keep_studio_in(services: &UiServices, dir: &Path) -> Option<KeptStudio> {
     Some(KeptStudio { saver })
 }
 
-/// Take back the stingers of `saved`, and read their images on a thread of
-/// its own; no thread and no read when none was chosen.
+/// Take back the stingers of `saved`, and read the images of those the
+/// canvases play on a thread of its own; no thread and no read when none
+/// was chosen.
 fn put_back_stingers(stingers: &Arc<StudioStingers>, saved: &SavedStudio) {
     stingers.keep(&saved.stingers);
     if !StudioCanvas::ALL

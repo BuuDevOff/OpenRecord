@@ -227,6 +227,38 @@ fn kept_stingers_are_read_later_and_only_a_stinger_transition_takes_them() {
     assert_eq!(loader.asked.lock().unwrap().len(), 1);
 }
 
+/// A stinger no canvas plays takes no memory at the start: only the one
+/// played is read, and the other is read when it is chosen again.
+#[test]
+fn a_kept_stinger_that_no_canvas_plays_is_not_read() {
+    let (studio, loader, stingers) = stingers();
+    let kept_for = |canvas, cut_ms| {
+        let settings = StingerSettings::new("ten", FrameRate::FPS_30, cut_ms).unwrap();
+        let mut kept = CanvasStingers::default();
+        kept.set(CanvasTarget::One(canvas), Some(&settings));
+        kept
+    };
+    stingers.keep(&kept_for(PC, 100));
+    stingers.keep(&kept_for(MOBILE, 150));
+    assert_eq!(stingers.read_kept(), 0);
+    assert!(loader.asked.lock().unwrap().is_empty());
+    assert!(stingers.settings(PC).is_some(), "still chosen");
+    assert_eq!(stingers.problem(PC), None);
+
+    studio.set_canvas_transition(
+        CanvasTarget::One(MOBILE),
+        Transition::stinger(1_000, 150).unwrap(),
+    );
+    assert_eq!(stingers.read_kept(), 1);
+    assert_eq!(loader.asked.lock().unwrap().len(), 1);
+    assert!(stingers.is_ready(MOBILE) && !stingers.is_ready(PC));
+
+    assert!(!stingers.play(CanvasTarget::One(PC)), "to be read");
+    let settings = stingers.settings(PC).unwrap();
+    stingers.set(CanvasTarget::One(PC), &settings).unwrap();
+    assert_eq!(studio.transition_for(PC).kind(), TransitionKind::Stinger);
+}
+
 /// A folder gone since the last run is said, and stays chosen for the
 /// next one.
 #[test]
@@ -235,6 +267,7 @@ fn a_kept_folder_that_is_gone_is_said_and_stays_chosen() {
     let mut kept = CanvasStingers::default();
     let gone = StingerSettings::new("gone", FrameRate::FPS_30, 150).unwrap();
     kept.set(CanvasTarget::One(MOBILE), Some(&gone));
+    studio.set_transition(Transition::stinger(1_000, 150).unwrap());
     stingers.keep(&kept);
     let revision = studio.revision();
     assert_eq!(stingers.read_kept(), 0);
@@ -324,6 +357,7 @@ fn a_folder_refused_meanwhile_does_not_drop_the_stinger_being_read() {
     let mut kept = CanvasStingers::default();
     let slow = StingerSettings::new("slow", FrameRate::FPS_30, 0).unwrap();
     kept.set(CanvasTarget::Both, Some(&slow));
+    studio.set_transition(Transition::stinger(1_000, 0).unwrap());
     stingers.keep(&kept);
     let reading = Arc::clone(&stingers);
     let thread = std::thread::spawn(move || reading.read_kept());
@@ -343,7 +377,8 @@ fn a_folder_refused_meanwhile_does_not_drop_the_stinger_being_read() {
 /// for instance, is tried once.
 #[test]
 fn a_shared_folder_that_is_gone_is_tried_once() {
-    let (_, loader, stingers) = stingers();
+    let (studio, loader, stingers) = stingers();
+    studio.set_transition(Transition::stinger(1_000, 150).unwrap());
     let mut kept = CanvasStingers::default();
     let gone = StingerSettings::new("gone", FrameRate::FPS_30, 150).unwrap();
     kept.set(CanvasTarget::Both, Some(&gone));

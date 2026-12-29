@@ -20,8 +20,9 @@
 //!
 //! The stingers chosen are kept between runs with the studio (ADR-0291):
 //! [`StudioStingers::keep`] takes them back at startup without reading
-//! anything, and [`StudioStingers::read_kept`] reads their frames later,
-//! on a thread of its own. Until then, or when a folder is gone, a
+//! anything, and [`StudioStingers::read_kept`] reads later, on a thread of
+//! its own, the frames of those that are their canvas's transition. The
+//! others take no memory until they are chosen again (ADR-0431). Until then, or when a folder is gone, a
 //! stinger transition is drawn as a cut and
 //! [`StudioStingers::problem`] says why.
 
@@ -380,9 +381,10 @@ impl StudioStingers {
     }
 
     /// Read the stingers taken back by [`keep`](Self::keep) and not read
-    /// yet, one read for both canvases when they share one. A canvas whose
-    /// transition is a stinger takes the length its frames have now.
-    /// Blocks on the disk; returns how many canvases have theirs.
+    /// yet whose canvas has a stinger as its transition, with the length its
+    /// frames have now; the other canvas takes the same one when they share
+    /// it. A stinger no canvas plays is left unread: choosing it again reads
+    /// it. Blocks on the disk; returns how many canvases have theirs.
     pub fn read_kept(&self) -> usize {
         let mut read = 0;
         for canvas in StudioCanvas::ALL {
@@ -393,6 +395,9 @@ impl StudioStingers {
                 };
                 if state.slots[index(canvas)].ready.is_some() {
                     read += 1;
+                    continue;
+                }
+                if self.studio.transition_for(canvas).kind() != TransitionKind::Stinger {
                     continue;
                 }
                 let shared = state.settings.lock().get(canvas.other()) == Some(&settings)
