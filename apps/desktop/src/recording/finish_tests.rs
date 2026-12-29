@@ -14,11 +14,14 @@ use openrecord_application::ports::recorder::{
     LaunchError, LaunchedRecording, RecordedFile, RecordingChoice, RecordingContainer,
     RecordingLauncher, SplitRequest,
 };
+use openrecord_application::ports::recording_library::{LibraryState, RecordingLibrary};
 use openrecord_application::ports::recovery::RecoveryJournal;
 use openrecord_application::services::recording::SplitLimits;
 use openrecord_media_core::{ColorSpace, FrameRate};
 use openrecord_muxing::Muxer;
-use openrecord_recovery::{create_journal_file, journal_container, JournalHeader};
+use openrecord_recovery::{
+    create_journal_file, journal_container, FileRecordingLibrary, JournalHeader,
+};
 
 use super::*;
 
@@ -235,6 +238,7 @@ fn a_classic_mp4_or_mov_recording_is_finished_in_place_at_its_clean_stop() {
         assert_eq!(top_level(&path), ["ftyp", "mdat", "moov"], "{container}");
         assert_eq!(&fs::read(&path).unwrap()[8..12], &brand);
         assert_eq!(file.bytes, fs::metadata(&path).unwrap().len());
+        assert!(!journal_path_for(&path).exists(), "{container}");
     }
     // The launcher was asked for the classic container: it writes the
     // fragments and names it in the journal.
@@ -259,6 +263,7 @@ fn other_containers_and_unclean_stops_are_left_as_they_were_written() {
         .unwrap();
     assert_eq!(top_level(&path)[..2], ["ftyp", "moov"]);
     assert!(top_level(&path).contains(&"moof".to_owned()));
+    assert!(!journal_path_for(&path).exists(), "it ended well");
 
     let (launcher, _) = finishing(Fake::default());
     let path = scratch.0.join("cut.mov");
@@ -272,6 +277,7 @@ fn other_containers_and_unclean_stops_are_left_as_they_were_written() {
         top_level(&path).contains(&"moof".to_owned()),
         "left to the recovery"
     );
+    assert!(journal_path_for(&path).exists(), "the recovery reads it");
 }
 
 #[test]
@@ -309,8 +315,56 @@ fn every_part_of_a_split_recording_is_finished_and_no_other_file() {
     assert_eq!(*told.lock().unwrap(), [taken.clone(), part.clone()]);
     for finished in [&first, &part] {
         assert_eq!(top_level(finished), ["ftyp", "mdat", "moov"]);
+        assert!(!journal_path_for(finished).exists());
     }
     assert_eq!(fs::read(&taken).unwrap(), foreign, "not a part of it");
+    assert!(journal_path_for(&taken).exists(), "nor its journal");
+}
+
+#[test]
+fn no_part_of_a_matroska_or_fragmented_recording_leaves_a_journal() {
+    for container in [
+        RecordingContainer::Matroska,
+        RecordingContainer::FragmentedMp4,
+    ] {
+        let scratch = Scratch::new(container.extension());
+        let part = scratch
+            .0
+            .join(format!("clip part 002.{}", container.extension()));
+        let first = scratch.0.join(format!("clip.{}", container.extension()));
+        let (launcher, _) = finishing(Fake {
+            complete: true,
+            told: vec![part.clone()],
+            write_parts: true,
+            ..Fake::default()
+        });
+        let split = SplitRequest {
+            limits: SplitLimits::default(),
+            before_part: None,
+        };
+        launcher
+            .launch_split(&first, container, split)
+            .unwrap()
+            .stop()
+            .unwrap();
+        let mut left: Vec<_> = fs::read_dir(&scratch.0)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        left.sort();
+        let mut files = vec![first, part];
+        files.sort();
+        assert_eq!(left, files, "{container}");
+        // What is left is still a whole recording to the library.
+        let library = FileRecordingLibrary::default()
+            .list(&scratch.0, &[])
+            .unwrap();
+        assert_eq!(library.entries.len(), 2, "{container}");
+        for entry in &library.entries {
+            assert_eq!(entry.state, LibraryState::Complete, "{container}");
+            assert!(entry.made_here, "{container}");
+        }
+    }
 }
 
 #[test]

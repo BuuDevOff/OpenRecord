@@ -17,8 +17,9 @@ use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::recorder::{RecorderStatus, RecordingContainer};
 use openrecord_application::services::recorder_space::STOPPED_FULL;
 use openrecord_application::services::recording::RecordingOutput;
+use openrecord_application::services::recordings_folder::MediaKind;
 use openrecord_media_core::{MediaClock, SystemMediaClock};
-use openrecord_recovery::{journal_path_for, read_journal};
+use openrecord_recovery::journal_path_for;
 
 use super::system::software_scene_tests::{program_with_sound, small_canvases, white_corner};
 use super::system::system_encoder_tests::{program_with, wait_for, Scratch};
@@ -113,8 +114,9 @@ impl SyncWrite for OnVolume {
 /// and check that the reserve made room to finish the file.
 fn records_to_a_full_volume(name: &str, windows: Arc<SystemProgram>, clock: Arc<dyn MediaClock>) {
     let scratch = Scratch::new(name);
+    let chosen = scratch.0.join("Open Record");
     let volume = Volume {
-        dir: scratch.0.join("Open Record"),
+        dir: chosen.join(MediaKind::Recording.folder_name()),
         full: Arc::default(),
         refused: Arc::default(),
         written: Arc::default(),
@@ -132,7 +134,7 @@ fn records_to_a_full_volume(name: &str, windows: Arc<SystemProgram>, clock: Arc<
         })
     }));
     let preferences: Arc<dyn PreferencesStore> = Arc::new(InMemoryPreferencesStore::default());
-    let recordings = folder_service(Arc::clone(&preferences), Some(volume.dir.clone()), None);
+    let recordings = folder_service(Arc::clone(&preferences), Some(chosen), None);
     recordings.choose_recording_container(RecordingContainer::FragmentedMp4);
     let control = crate::record_control(
         |valve| super::launcher(clock, no_sound(), &program, valve, None),
@@ -167,9 +169,8 @@ fn records_to_a_full_volume(name: &str, windows: Arc<SystemProgram>, clock: Arc<
     assert_eq!(data.len() as u64, file.bytes, "{name}");
     let movie = openrecord_tests::fmp4::read(&data).expect("a readable file");
     assert_eq!(movie.tracks[0].samples.len() as u64, file.frames, "{name}");
-    let journal = read_journal(&std::fs::read(journal_path_for(&file.path)).unwrap()).unwrap();
-    let finalized = journal.finalized.expect("a final journal record");
-    assert_eq!(finalized.committed.bytes_written, file.bytes, "{name}");
+    // The file is whole: its journal has nothing left to say (ADR-0423).
+    assert!(!journal_path_for(&file.path).exists(), "{name}");
 }
 
 #[test]

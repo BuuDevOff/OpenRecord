@@ -55,7 +55,7 @@ use openrecord_application::services::library_pictures::LibraryPictures;
 use openrecord_application::services::program_output::ProgramOutputs;
 use openrecord_application::services::recorder_space::OutputSpaceWatch;
 use openrecord_application::services::recording_library::RecordingTrash;
-use openrecord_application::services::recordings_folder::RecordingsFolderService;
+use openrecord_application::services::recordings_folder::{MediaKind, RecordingsFolderService};
 use openrecord_application::services::remux::edit::{EditEncoders, EditPorts};
 use openrecord_application::services::remux::stems::{StemExportService, StemFailure};
 use openrecord_application::services::remux::{RemuxFailure, RemuxService};
@@ -115,7 +115,10 @@ pub fn services(
     let watch = output_space_watch(Arc::clone(&services.preferences));
     let saver = Arc::new(
         program
-            .replay_saver(Arc::clone(folder) as _, services.preferences.as_ref())
+            .replay_saver(
+                folder.kept_in(MediaKind::Replay),
+                services.preferences.as_ref(),
+            )
             .with_space_watch(Arc::clone(&watch))
             .with_outputs_in_use(Arc::clone(outputs))
             .with_clip_choices(Arc::clone(&services.preferences))
@@ -146,7 +149,7 @@ pub fn services(
         )) as _),
         screenshot: Some(screenshots(
             Arc::new(OnAirPicture::of(services)),
-            Arc::clone(folder) as _,
+            folder.kept_in(MediaKind::Screenshot),
             headroom,
         ) as _),
         library: Some(library_at_run(services.preferences_persistence, data_dir()) as _),

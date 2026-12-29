@@ -16,6 +16,11 @@
 //! another folder. Going back to the default keeps no path, so the
 //! default follows a Videos folder that moves.
 //!
+//! Inside that folder each kind of file has its own (ADR-0421): what
+//! [`RecordingsFolderService::kept_in`] gives an output is the same rule
+//! with the folder of its [`MediaKind`] at the end. The Library and the
+//! recovery scanner read the whole folder, subfolders included.
+//!
 //! The pattern files are named with (`TASK.md` 8.1f) is kept in the same
 //! preferences and also read at every start; a pattern that cannot be
 //! read names the file by default.
@@ -87,6 +92,67 @@ pub fn resolve(
     ResolvedFolder {
         folder: folder.map(Path::to_path_buf),
         source,
+    }
+}
+
+/// What a file made by Open Record is, which names the folder it goes in.
+/// The names are the same in every language: they are paths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MediaKind {
+    /// What the Record control writes.
+    Recording,
+    /// Clips, and what the viewers of a delayed stream did not see.
+    Replay,
+    /// Pictures of the program.
+    Screenshot,
+}
+
+impl MediaKind {
+    /// The name of its folder.
+    #[must_use]
+    pub const fn folder_name(self) -> &'static str {
+        match self {
+            Self::Recording => "Record",
+            Self::Replay => "Replay",
+            Self::Screenshot => "Screenshot",
+        }
+    }
+}
+
+/// The recordings folder for one [`MediaKind`]: every choice of the
+/// service, in the folder of that kind.
+struct KindFolder {
+    service: Arc<RecordingsFolderService>,
+    kind: MediaKind,
+}
+
+impl RecordingFolder for KindFolder {
+    fn directory(&self) -> Result<PathBuf, String> {
+        self.service.prepared(Some(self.kind))
+    }
+
+    fn local_time(&self) -> LocalTime {
+        self.service.local_time()
+    }
+
+    fn file_name_template(&self) -> FileNameTemplate {
+        RecordingFolder::file_name_template(&*self.service)
+    }
+
+    fn recording_container(&self) -> RecordingContainer {
+        self.service.recording_container()
+    }
+
+    fn split_limits(&self) -> Option<SplitLimits> {
+        self.service.split_limits()
+    }
+
+    fn recorded_canvases(&self) -> Result<Vec<RecordedCanvas>, String> {
+        self.service.recorded_canvases()
+    }
+
+    fn recorded_tracks(&self) -> RecordedTracks {
+        self.service.recorded_tracks()
     }
 }
 
@@ -177,8 +243,18 @@ impl RecordingsFolderService {
         self
     }
 
-    /// The folder the next recording goes to, by the rule, without making
-    /// or checking it: what the startup recovery scanner reads. `None`
+    /// The folder for files of `kind`, inside the one the rule names.
+    #[must_use]
+    pub fn kept_in(self: &Arc<Self>, kind: MediaKind) -> Arc<dyn RecordingFolder> {
+        Arc::new(KindFolder {
+            service: Arc::clone(self),
+            kind,
+        })
+    }
+
+    /// The folder the rule names, which holds the one of every kind,
+    /// without making or checking it: what the startup recovery scanner
+    /// reads. `None`
     /// when nothing names a folder or the setting cannot be read.
     #[must_use]
     pub fn current(&self) -> Option<PathBuf> {
@@ -238,13 +314,19 @@ impl RecordingsFolderService {
     }
 }
 
-impl RecordingFolder for RecordingsFolderService {
-    fn directory(&self) -> Result<PathBuf, String> {
+impl RecordingsFolderService {
+    /// The folder the rule names, or the one of `kind` in it, made and
+    /// checked.
+    fn prepared(&self, kind: Option<MediaKind>) -> Result<PathBuf, String> {
         let resolved = self.resolved().map_err(|problem| problem.to_string())?;
         let source = resolved.source.log_name();
         let Some(folder) = resolved.folder else {
             warn!("no recordings folder: none chosen and no Videos folder");
             return Err(FolderProblem::NoFolder.to_string());
+        };
+        let folder = match kind {
+            Some(kind) => folder.join(kind.folder_name()),
+            None => folder,
         };
         match self.check.prepare(&folder) {
             Ok(()) => {
@@ -270,6 +352,12 @@ impl RecordingFolder for RecordingsFolderService {
                 Err(problem.to_string())
             }
         }
+    }
+}
+
+impl RecordingFolder for RecordingsFolderService {
+    fn directory(&self) -> Result<PathBuf, String> {
+        self.prepared(None)
     }
 
     fn local_time(&self) -> LocalTime {
@@ -580,6 +668,67 @@ mod tests {
         assert_eq!(check.asked(), [default, chosen.clone()]);
         assert_eq!(service.current(), Some(chosen));
         assert_eq!(service.local_time(), TIME);
+    }
+
+    #[test]
+    fn each_kind_of_file_has_its_folder_in_the_one_the_rule_names() {
+        let default = absolute("Videos");
+        let chosen = absolute("Recordings");
+        let Setup {
+            preferences,
+            check,
+            service,
+        } = setup(Check::default(), Some(default.clone()));
+        let service = Arc::new(service);
+        let kinds = [
+            (MediaKind::Recording, "Record"),
+            (MediaKind::Replay, "Replay"),
+            (MediaKind::Screenshot, "Screenshot"),
+        ];
+        for (kind, name) in kinds {
+            let folder = service.kept_in(kind);
+            assert_eq!(folder.directory(), Ok(default.join(name)));
+            assert_eq!(folder.local_time(), TIME);
+        }
+        // A folder chosen in Settings holds the same ones.
+        preferences.save_recordings_folder(Some(&chosen)).unwrap();
+        for (kind, name) in kinds {
+            assert_eq!(service.kept_in(kind).directory(), Ok(chosen.join(name)));
+        }
+        assert_eq!(check.asked().len(), 6);
+        // What the Library and the recovery read holds them all.
+        assert_eq!(service.current(), Some(chosen));
+    }
+
+    #[test]
+    fn a_folder_of_a_kind_that_fails_says_why_and_falls_back_nowhere() {
+        let default = absolute("Videos");
+        let replays = default.join("Replay");
+        let Setup { check, service, .. } = setup(
+            Check::refusing(&replays, FolderProblem::NotAFolder),
+            Some(default),
+        );
+        assert_eq!(
+            Arc::new(service).kept_in(MediaKind::Replay).directory(),
+            Err(FolderProblem::NotAFolder.to_string())
+        );
+        assert_eq!(check.asked(), [replays]);
+    }
+
+    #[test]
+    fn a_kind_follows_the_choices_of_the_recording_page() {
+        let Setup { service, .. } = setup(Check::default(), Some(absolute("Videos")));
+        let service = Arc::new(service);
+        let recordings = service.kept_in(MediaKind::Recording);
+        service.choose_recording_container(RecordingContainer::Matroska);
+        assert_eq!(
+            recordings.recording_container(),
+            RecordingContainer::Matroska
+        );
+        assert_eq!(recordings.file_name_template(), service.template());
+        assert_eq!(recordings.split_limits(), service.split_limits());
+        assert_eq!(recordings.recorded_canvases(), service.recorded_canvases());
+        assert_eq!(recordings.recorded_tracks(), service.recorded_tracks());
     }
 
     #[test]

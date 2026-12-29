@@ -1,6 +1,11 @@
-//! Recordings chosen as classic MP4 or MOV (ADR-0264): a launcher wrapper
-//! whose recordings, written as fragmented MP4 under a journal naming the
-//! classic container, are finished in place when they stop cleanly.
+//! What is left to do when a recording stops: a launcher wrapper that
+//! finishes classic MP4 and MOV recordings in place (ADR-0264), written as
+//! fragmented MP4 under a journal naming the classic container, then removes
+//! the recovery journal of every recording that ended well (ADR-0423).
+//!
+//! A journal goes only when it holds its durable final record and its
+//! recording was finished as chosen: one that did not stop cleanly, or whose
+//! finish failed, keeps it for the recovery scanner.
 //!
 //! The finish runs in the Stop, before it returns, so the file the user
 //! is shown is the classic one: it reads the fragments' headers, appends
@@ -51,8 +56,19 @@ pub(super) fn finish(path: &Path, flavor: ClassicFlavor) -> Option<Finished> {
     }
 }
 
+/// Remove the journal next to `media`, whose recording ended well. One that
+/// cannot be removed is left, and says the recording is whole.
+pub(super) fn remove_journal(media: &Path) {
+    match std::fs::remove_file(journal_path_for(media)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            warn!(kind = ?error.kind(), "the journal of a finished recording was not removed");
+        }
+        _ => {}
+    }
+}
+
 /// A launcher whose classic MP4 and MOV recordings are finished in place
-/// at their clean stop.
+/// at their clean stop, and whose recordings leave no journal after it.
 pub struct FinishingLauncher {
     inner: Arc<dyn RecordingLauncher>,
 }
@@ -64,7 +80,7 @@ impl std::fmt::Debug for FinishingLauncher {
 }
 
 impl FinishingLauncher {
-    /// The recordings of `inner`, finished in place when they are classic.
+    /// The recordings of `inner`, finished at their stop.
     #[must_use]
     pub fn new(inner: Arc<dyn RecordingLauncher>) -> Self {
         Self { inner }
@@ -103,16 +119,13 @@ impl FinishingLauncher {
         parts: Parts,
         run: Box<dyn LaunchedRecording>,
     ) -> Box<dyn LaunchedRecording> {
-        match flavor(container) {
-            None => run,
-            Some(flavor) => Box::new(Finishing {
-                inner: run,
-                flavor,
-                journaled: journal_container(container.journaled()),
-                first: path.to_owned(),
-                parts,
-            }),
-        }
+        Box::new(Finishing {
+            inner: run,
+            flavor: flavor(container),
+            journaled: journal_container(container.journaled()),
+            first: path.to_owned(),
+            parts,
+        })
     }
 }
 
@@ -122,7 +135,9 @@ impl RecordingLauncher for FinishingLauncher {
     }
 
     fn launch(&self, path: &Path) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
-        self.inner.launch(path)
+        let run = self.inner.launch(path)?;
+        let container = RecordingContainer::FragmentedMp4;
+        Ok(Self::wrap(path, container, Parts::default(), run))
     }
 
     fn launch_in(
@@ -145,10 +160,7 @@ impl RecordingLauncher for FinishingLauncher {
         split: SplitRequest,
     ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
         let parts = Parts::default();
-        let split = match flavor(container) {
-            Some(_) => listing(split, &parts),
-            None => split,
-        };
+        let split = listing(split, &parts);
         let run = self.inner.launch_split(path, container, split)?;
         Ok(Self::wrap(path, container, parts, run))
     }
@@ -161,19 +173,18 @@ impl RecordingLauncher for FinishingLauncher {
         choice: &RecordingChoice,
     ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
         let parts = Parts::default();
-        let split = match flavor(container) {
-            Some(_) => split.map(|split| listing(split, &parts)),
-            None => split,
-        };
+        let split = split.map(|split| listing(split, &parts));
         let run = self.inner.launch_selected(path, container, split, choice)?;
         Ok(Self::wrap(path, container, parts, run))
     }
 }
 
-/// A recording finished in place at its clean stop.
+/// A recording finished at its clean stop.
 struct Finishing {
     inner: Box<dyn LaunchedRecording>,
-    flavor: ClassicFlavor,
+    /// What its files are finished in place as; `None` when they are as
+    /// chosen already.
+    flavor: Option<ClassicFlavor>,
     /// What its journals name.
     journaled: &'static str,
     first: PathBuf,
@@ -181,13 +192,16 @@ struct Finishing {
 }
 
 /// Whether the journal next to `part` names `journaled` and holds its
-/// final record: a part of this recording, or one of another recording
-/// meant to be finished the same way, never someone else's file.
-fn finished_part(part: &Path, journaled: &str) -> bool {
+/// durable final record: a part of this recording, or one of another
+/// recording meant to be finished the same way, never someone else's file.
+fn ended_well(part: &Path, journaled: &str) -> bool {
     std::fs::read(journal_path_for(part))
         .ok()
         .and_then(|data| read_journal(&data).ok())
-        .is_some_and(|state| state.header.container == journaled && state.finalized.is_some())
+        .is_some_and(|state| {
+            state.header.container == journaled
+                && state.finalized.is_some_and(|finalized| finalized.durable)
+        })
 }
 
 impl LaunchedRecording for Finishing {
@@ -228,18 +242,28 @@ impl LaunchedRecording for Finishing {
             info!("the recording did not finish cleanly: it is left to the recovery");
             return Ok(file);
         }
-        let mut finished = 0;
-        if let Some(done) = finish(&first, flavor) {
-            file.bytes = file.bytes.max(done.len);
-            finished += 1;
-        }
         let parts = std::mem::take(&mut *parts.lock().unwrap_or_else(PoisonError::into_inner));
-        for part in parts.iter().filter(|part| finished_part(part, journaled)) {
-            if finish(part, flavor).is_some() {
-                finished += 1;
+        let mut finished = 0;
+        for media in std::iter::once(&first).chain(&parts) {
+            let ended_well = ended_well(media, journaled);
+            // The first file is this recording's whatever its journal says.
+            if !ended_well && *media != first {
+                continue;
+            }
+            if let Some(flavor) = flavor {
+                let Some(done) = finish(media, flavor) else {
+                    continue;
+                };
+                if *media == first {
+                    file.bytes = file.bytes.max(done.len);
+                }
+            }
+            finished += 1;
+            if ended_well {
+                remove_journal(media);
             }
         }
-        info!(files = finished, "the recording was finished in place");
+        info!(files = finished, "the recording was finished");
         Ok(file)
     }
 }

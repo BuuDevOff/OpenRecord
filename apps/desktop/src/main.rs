@@ -189,7 +189,7 @@ use openrecord_application::services::program_preview::{
 };
 use openrecord_application::services::recorder::RecorderService;
 use openrecord_application::services::recorder_space::SpaceValve;
-use openrecord_application::services::recordings_folder::RecordingsFolderService;
+use openrecord_application::services::recordings_folder::{MediaKind, RecordingsFolderService};
 use openrecord_application::services::safe_mode::StartupMode;
 use openrecord_application::services::scene::{SaveState, SceneCollections, SceneService};
 use openrecord_application::services::source_status::SourceReconnects;
@@ -525,14 +525,14 @@ fn record_control(
     let recorder = Arc::new(
         RecorderService::new(
             recovery::track(launcher, outputs),
-            Arc::clone(recordings) as _,
+            recordings.kept_in(MediaKind::Recording),
         )
         .with_scene(scene)
         .with_ended_hook(stops.ended),
     );
     let (recorder, meters) = recording::watch_space(
         recorder,
-        Arc::clone(recordings) as _,
+        recordings.kept_in(MediaKind::Recording),
         Arc::clone(preferences),
         valve,
         Some(stops.low_space),

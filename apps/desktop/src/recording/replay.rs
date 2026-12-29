@@ -602,9 +602,13 @@ impl ReplaySaver {
         // and finished in place (ADR-0264), once its journal says it is
         // whole; a finish that fails leaves it fragmented, which players
         // read too.
+        // The journal of a replay finished as chosen has nothing left to
+        // say, and goes (ADR-0423).
         if record_end(&path, journal, &summary) {
-            if let Some(flavor) = super::finish::flavor(container) {
-                super::finish::finish(&path, flavor);
+            let finished = super::finish::flavor(container)
+                .is_none_or(|flavor| super::finish::finish(&path, flavor).is_some());
+            if finished {
+                super::finish::remove_journal(&path);
             }
         }
         let bytes = fs::metadata(&path).map_or(summary.bytes_written, |meta| meta.len());
@@ -920,9 +924,10 @@ mod tests {
         }
     }
 
-    /// `name` and its journal, as [`Scratch::files`] lists them.
-    fn with_journal(name: &str) -> Vec<String> {
-        vec![name.to_owned(), format!("{name}.orjournal")]
+    /// `name` alone, as [`Scratch::files`] lists it: the journal of a whole
+    /// replay goes (ADR-0423).
+    fn alone(name: &str) -> Vec<String> {
+        vec![name.to_owned()]
     }
 
     fn folder(dir: &Path, container: RecordingContainer) -> Arc<Folder> {
@@ -1173,7 +1178,7 @@ mod tests {
             let written = saver.save().expect("the replay is saved");
             let name = format!("Replay 2026-12-22 14-03-05.{}", container.extension());
             assert_eq!(written.path, scratch.0.join(&name));
-            assert_eq!(scratch.files(), with_journal(&name));
+            assert_eq!(scratch.files(), alone(&name));
             assert_eq!(*muxer.opened.lock().unwrap(), vec![container.container()]);
             let text = fs::read_to_string(&written.path).unwrap();
             assert_eq!(written.bytes, text.len() as u64);
@@ -1253,7 +1258,7 @@ mod tests {
             let written = saver.save().expect("the replay is saved");
             let name = format!("Replay 2026-12-22 14-03-05.{}", container.extension());
             assert_eq!(written.path, scratch.0.join(&name));
-            assert_eq!(scratch.files(), with_journal(&name));
+            assert_eq!(scratch.files(), alone(&name));
             let data = fs::read(&written.path).unwrap();
             assert_eq!(written.bytes, data.len() as u64);
             assert_eq!(&data[8..12], brand, "{container}");
@@ -1447,10 +1452,7 @@ mod tests {
             .save_delayed(delayed_span(VideoCodec::H264, 30, 60))
             .unwrap();
         assert_eq!(clip.duration, Duration::from_secs(1));
-        assert_eq!(
-            scratch.files(),
-            with_journal("Delayed 2026-12-22 14-03-05.mkv")
-        );
+        assert_eq!(scratch.files(), alone("Delayed 2026-12-22 14-03-05.mkv"));
         let text = fs::read_to_string(&clip.path).unwrap();
         assert_eq!(text.lines().count(), 30, "the span alone");
         let first = format!("{} 0 0", Container::Mkv.name());
@@ -1520,7 +1522,7 @@ mod tests {
             second.path,
             scratch.0.join("Replay 2026-12-22 14-03-05-2.mp4")
         );
-        assert_eq!(scratch.files().len(), 4, "each with its journal");
+        assert_eq!(scratch.files().len(), 2, "no journal is left");
     }
 
     #[test]
