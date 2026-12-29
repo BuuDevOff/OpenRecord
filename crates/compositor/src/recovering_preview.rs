@@ -320,7 +320,9 @@ mod windows {
         fn create(&mut self) -> Result<D3d11PreviewRenderer, GpuError> {
             let started = Instant::now();
             let device = D3d11Device::shared(self.preference)?;
-            let renderer = D3d11PreviewRenderer::new(device)
+            // Each picture is read before the next is drawn: `on_the_device`
+            // holds the supervisor through both. One place is enough.
+            let renderer = D3d11PreviewRenderer::with_ring_depth(device, 1)
                 .map_err(|error| GpuError::Invalid(error.to_string()))?;
             info!(
                 adapter = %renderer.device().adapter().description,
