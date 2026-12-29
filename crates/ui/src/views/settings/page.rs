@@ -262,7 +262,6 @@ impl FocusPool {
     }
 
     /// The handle named `kind` and `index`, if a control has used it.
-    #[cfg(debug_assertions)]
     pub(super) fn existing(&self, kind: &str, index: u64) -> Option<FocusHandle> {
         self.handles
             .iter()
