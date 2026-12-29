@@ -593,6 +593,7 @@ impl Worker {
                 .map_err(|e| io_error(&e))?;
         }
         stream.sock.set_limit(POLL);
+        stream.sock.rest();
         Ok(stream)
     }
 }

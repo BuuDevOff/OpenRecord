@@ -11,8 +11,11 @@ use std::net::TcpStream;
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// Longest pause between two looks at a connection that has nothing.
+/// Pause between two looks at a connection that has nothing.
 const NAP: Duration = Duration::from_millis(5);
+
+/// Longest pause once [`TimedRead::rest`] lets it grow.
+const REST: Duration = Duration::from_millis(50);
 
 /// A connection whose reads fail with [`io::ErrorKind::TimedOut`] after a
 /// limit without data. Writes block as they do on the stream itself.
@@ -20,11 +23,27 @@ const NAP: Duration = Duration::from_millis(5);
 pub struct TimedRead {
     stream: TcpStream,
     limit: Duration,
+    /// The next pause, and the longest one.
+    nap: Duration,
+    longest: Duration,
 }
 
 impl TimedRead {
     pub fn new(stream: TcpStream, limit: Duration) -> Self {
-        Self { stream, limit }
+        Self {
+            stream,
+            limit,
+            nap: NAP,
+            longest: NAP,
+        }
+    }
+
+    /// From now on, let the pause double up to [`REST`] while nothing
+    /// comes, over several reads; data takes it back to [`NAP`]. For a
+    /// connection that stays quiet for long and whose data can wait that
+    /// moment.
+    pub fn rest(&mut self) {
+        self.longest = REST;
     }
 
     /// Change how long a read waits.
@@ -42,9 +61,13 @@ impl TimedRead {
                     if left.is_zero() {
                         return Err(io::ErrorKind::TimedOut.into());
                     }
-                    thread::sleep(NAP.min(left));
+                    thread::sleep(self.nap.min(left));
+                    self.nap = (self.nap * 2).min(self.longest);
                 }
-                read => return read,
+                read => {
+                    self.nap = NAP;
+                    return read;
+                }
             }
         }
     }
@@ -96,10 +119,31 @@ mod tests {
     }
 
     #[test]
+    fn the_pause_grows_over_quiet_reads_and_data_shortens_it() {
+        let limit = Duration::from_millis(100);
+        let (mut near, mut far) = connection(limit);
+        assert!(near.read(&mut [0; 8]).is_err());
+        assert_eq!(near.nap, NAP, "not asked to rest");
+        near.rest();
+        for _ in 0..2 {
+            let asked = Instant::now();
+            assert!(near.read(&mut [0; 8]).is_err());
+            assert!(asked.elapsed() >= limit);
+        }
+        assert_eq!(near.nap, REST);
+        far.write_all(b"PING").unwrap();
+        let mut out = [0; 8];
+        assert_eq!(near.read(&mut out).unwrap(), 4);
+        assert_eq!(&out[..4], b"PING");
+        assert_eq!(near.nap, NAP);
+    }
+
+    #[test]
     fn nothing_is_lost_when_data_comes_as_the_limit_runs_out() {
         const WORDS: u32 = 500;
         let limit = Duration::from_millis(1);
         let (mut near, mut far) = connection(limit);
+        near.rest();
         let sender = thread::spawn(move || {
             for word in 0..WORDS {
                 far.write_all(&word.to_le_bytes()).unwrap();
