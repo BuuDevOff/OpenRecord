@@ -267,6 +267,47 @@ fn mobile_copy(collection: &SceneCollection, items: &[SceneItem], ids: &mut Ids)
         .collect()
 }
 
+/// The identifiers a Mobile canvas that followed in `before` gave its items
+/// when it got the list it has in `after`, by those of the PC items it
+/// showed: for whoever kept some that no intent gave back (the rest of a
+/// selection, folded groups). An item removed since is left out. Empty when
+/// the canvas did not get a list between the two.
+#[must_use]
+pub fn copied_ids(before: &Scene, after: &Scene) -> HashMap<SceneItemId, SceneItemId> {
+    let none = HashMap::new();
+    if before.has_own_mobile_items() || !after.has_own_mobile_items() {
+        return none;
+    }
+    let shown: Vec<&SceneItem> = walk(&before.items).collect();
+    let own: HashMap<u64, &SceneItem> = walk(after.items_on(StudioCanvas::Mobile))
+        .map(|item| (item.id.get(), item))
+        .collect();
+    let Some(lowest) = own.keys().min() else {
+        return none;
+    };
+    // A copy is numbered in the order of the list, before anything the edit
+    // adds. Its first items may be the ones the edit removed.
+    let alike = |one: &SceneItem, other: &SceneItem| {
+        one.content == other.content || (one.is_group() && other.is_group())
+    };
+    let copies = |first: u64| -> Option<HashMap<SceneItemId, SceneItemId>> {
+        let mut copies = HashMap::new();
+        for (item, id) in shown.iter().zip(first..) {
+            if let Some(copy) = own.get(&id) {
+                if !alike(item, copy) {
+                    return None;
+                }
+                copies.insert(item.id, copy.id);
+            }
+        }
+        Some(copies)
+    };
+    (0..shown.len() as u64)
+        .filter_map(|gone| lowest.checked_sub(gone))
+        .find_map(copies)
+        .unwrap_or(none)
+}
+
 /// Where a source or a nested scene starts on `canvas`: at the top left
 /// corner at its size on the PC canvas, as wide as the canvas and centred
 /// on the Mobile one.

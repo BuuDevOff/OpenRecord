@@ -28,7 +28,7 @@ mod service;
 pub mod sounds;
 mod transforms;
 
-pub use canvases::Placed;
+pub use canvases::{copied_ids, Placed};
 pub use collections::{CollectionError, OpenedCollections, SceneCollections};
 pub use edit::Edit;
 pub use files::sources_missing_files;

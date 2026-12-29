@@ -745,3 +745,61 @@ fn an_item_is_renamed_on_both_canvases_while_the_names_agree() {
     assert_eq!(main.item(on_pc).unwrap().name.as_deref(), Some("Second"));
     assert_eq!(names(), both("Back"));
 }
+
+#[test]
+fn the_items_of_a_list_just_made_are_found_by_what_the_canvas_showed() {
+    type Edit = fn(&Show) -> Result<(), SceneError>;
+    let edits: [(&str, usize, Edit); 5] = [
+        ("hide", 0, |show| {
+            show.service
+                .set_item_visible_on(show.main, MOBILE, show.backdrop_item, false)
+                .map(|_| ())
+        }),
+        ("move", 0, |show| {
+            let front = ItemLocation {
+                group: None,
+                index: 1,
+            };
+            show.service
+                .move_item_on(show.main, MOBILE, show.backdrop_item, front, None)
+                .map(|_| ())
+        }),
+        ("duplicate", 0, |show| {
+            show.service
+                .duplicate_item_on(show.main, MOBILE, show.backdrop_item)
+                .map(|_| ())
+        }),
+        ("group", 0, |show| {
+            show.service
+                .group_items_on(show.main, MOBILE, &[show.backdrop_item])
+                .map(|_| ())
+        }),
+        ("remove", 1, |show| {
+            show.service
+                .remove_items_on(show.main, MOBILE, &[show.backdrop_item])
+        }),
+    ];
+    for (name, gone, edit) in edits {
+        let show = show();
+        let before = scene_now(&show.service, show.main);
+        assert_eq!(copied_ids(&before, &before).len(), 0);
+        edit(&show).unwrap();
+        let after = scene_now(&show.service, show.main);
+        let copied = copied_ids(&before, &after);
+        assert_eq!(copied.len(), before.item_count() - gone, "{name}");
+        for (old, new) in &copied {
+            let (old, new) = (before.item(*old).unwrap(), after.item(*new).unwrap());
+            assert_eq!(old.content, new.content, "{name}");
+            assert_eq!(after.canvas_of(new.id), Some(MOBILE), "{name}");
+        }
+        // Undone and done again, the list has the same identifiers.
+        show.service.undo().unwrap();
+        assert_eq!(
+            copied_ids(&after, &scene_now(&show.service, show.main)).len(),
+            0
+        );
+        show.service.redo().unwrap();
+        let again = scene_now(&show.service, show.main);
+        assert_eq!(copied_ids(&before, &again), copied, "{name}");
+    }
+}

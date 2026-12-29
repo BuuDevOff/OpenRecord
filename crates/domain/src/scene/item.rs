@@ -157,6 +157,42 @@ impl Scene {
         self.mobile_items.is_some()
     }
 
+    /// The items of `canvas` that show what `item`, of either list, shows:
+    /// the same source or scene, or for a group what its members show. A
+    /// group all of whose members are among them stands for them.
+    #[must_use]
+    pub fn counterparts(&self, canvas: StudioCanvas, item: &SceneItem) -> Vec<SceneItemId> {
+        let shows = |other: &SceneItem| {
+            !other.is_group()
+                && walk(std::slice::from_ref(item)).any(|shown| shown.content == other.content)
+        };
+        let mut found = Vec::new();
+        for other in self.items_on(canvas) {
+            let members = other.members();
+            let whole = !members.is_empty() && members.iter().all(shows);
+            if other.id == item.id || whole || shows(other) {
+                found.push(other.id);
+            } else {
+                found.extend(members.iter().filter(|m| shows(m)).map(|m| m.id));
+            }
+        }
+        found
+    }
+
+    /// Whether `canvas` shows all that `item`, of either list, shows
+    /// ([`Scene::counterparts`]), whatever the place and the order. An empty
+    /// group is shown on its own canvas only.
+    #[must_use]
+    pub fn is_shown_on(&self, canvas: StudioCanvas, item: &SceneItem) -> bool {
+        let there = self.items_on(canvas);
+        let mut shown = walk(std::slice::from_ref(item))
+            .filter(|shown| !shown.is_group())
+            .peekable();
+        find(there, item.id).is_some()
+            || (shown.peek().is_some()
+                && shown.all(|shown| walk(there).any(|other| other.content == shown.content)))
+    }
+
     /// The canvas whose list holds the item `id`. While the Mobile canvas
     /// follows, every item is of the PC canvas.
     #[must_use]
@@ -350,5 +386,39 @@ mod tests {
         scene.mobile_items = Some(Vec::new());
         assert!(scene.has_own_mobile_items());
         assert_eq!(ids(scene.items_on(StudioCanvas::Mobile)), [0_u64; 0]);
+    }
+
+    #[test]
+    fn a_scene_finds_what_the_other_canvas_shows_too() {
+        let id = SceneItemId::from_raw;
+        let (pc, mobile) = (StudioCanvas::Pc, StudioCanvas::Mobile);
+        let group = |group, members| SceneItem::new(id(group), ItemContent::Group(members));
+        let mut scene = Scene::new(SceneId::from_raw(1), "Main");
+        scene.items = vec![
+            source_item(10, 100),
+            group(11, vec![source_item(12, 101), source_item(13, 102)]),
+            group(14, Vec::new()),
+        ];
+        // Following, every item is on both, the empty group too.
+        for item in &scene.items {
+            assert!(scene.is_shown_on(mobile, item));
+            assert_eq!(scene.counterparts(mobile, item), [item.id]);
+        }
+
+        scene.mobile_items = Some(vec![
+            group(20, vec![source_item(21, 101)]),
+            source_item(22, 102),
+            group(23, vec![source_item(24, 100), source_item(25, 103)]),
+        ]);
+        let on = |raw| scene.item(id(raw)).expect("an item");
+        assert!(scene.is_shown_on(mobile, on(10)));
+        assert_eq!(scene.counterparts(mobile, on(10)), [id(24)]);
+        assert!(scene.is_shown_on(mobile, on(11)), "both members are there");
+        assert_eq!(scene.counterparts(mobile, on(11)), [id(20), id(22)]);
+        assert!(!scene.is_shown_on(mobile, on(14)), "an empty group");
+        assert!(!scene.is_shown_on(pc, on(25)));
+        assert_eq!(scene.counterparts(pc, on(25)), []);
+        assert!(!scene.is_shown_on(pc, on(23)), "one of its members only");
+        assert_eq!(scene.counterparts(pc, on(23)), [id(10)]);
     }
 }
