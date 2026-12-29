@@ -166,6 +166,7 @@ fn settings() -> ProfileSettings {
     ProfileSettings {
         container: Some(RecordingContainer::Matroska),
         frame_rate: Some(FrameRate { num: 48, den: 1 }),
+        delay_seconds: Some(20),
         left_out: vec![LeftOut::SoundBitrate],
         ..ProfileSettings::default()
     }
@@ -310,7 +311,7 @@ fn a_profile_is_shown_first_and_escape_changes_nothing() {
         panic!("no dry run: {:?}", rig.said());
     };
     assert_eq!(name, "Stream");
-    assert_eq!(plan.changes.len(), 2);
+    assert_eq!(plan.changes.len(), 3);
     assert_eq!(rig.container(), before);
     assert!(rig.on(KEEP_FOCUS, 0), "the focus is on Cancel");
 
@@ -327,7 +328,11 @@ fn a_profile_is_shown_first_and_escape_changes_nothing() {
 fn the_settings_of_a_profile_are_saved_once_confirmed() {
     let mut rig = open(Vec::new(), &["Stream"]);
     // The other pages keep a copy of what they read.
-    for category in [SettingsCategory::Video, SettingsCategory::Recording] {
+    for category in [
+        SettingsCategory::Video,
+        SettingsCategory::Recording,
+        SettingsCategory::InstantDelay,
+    ] {
         rig.view
             .update(&mut rig.cx, |view, cx| view.select(category, cx));
         frame(&mut rig.cx);
@@ -346,6 +351,26 @@ fn the_settings_of_a_profile_are_saved_once_confirmed() {
         .view
         .read_with(&rig.cx, |view, _| view.recording.container());
     assert_eq!(shown, RecordingContainer::Matroska);
+    // So do the Video page and the delay.
+    rig.view.update(&mut rig.cx, |view, cx| {
+        view.select(SettingsCategory::Video, cx);
+    });
+    frame(&mut rig.cx);
+    let rates: Vec<u32> = rig.view.read_with(&rig.cx, |view, _| {
+        let set = view.canvases.shown().expect("read again");
+        set.canvases()
+            .iter()
+            .map(|canvas| canvas.settings().frame_rate.num)
+            .collect()
+    });
+    assert!(rates.contains(&48), "{rates:?}");
+    let delay = rig.services.preferences.delay_preferences();
+    let delay = delay.expect("in memory").expect("saved");
+    assert_eq!(delay.target.seconds(), 20);
+    rig.view.update(&mut rig.cx, |view, cx| {
+        view.select(SettingsCategory::Advanced, cx);
+    });
+    frame(&mut rig.cx);
 
     // A second import finds nothing left to change.
     rig.enter(PROFILE_FOCUS, 0);

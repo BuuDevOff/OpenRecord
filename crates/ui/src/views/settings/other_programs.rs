@@ -41,7 +41,7 @@ const KEEP_FOCUS: &str = "other-keep";
 const CONFIRM_FOCUS: &str = "other-confirm";
 const STOP_FOCUS: &str = "other-stop";
 
-/// Most collections, and most profiles, listed.
+/// Most collections listed: any other opens from the Scenes panel.
 const MOST_LISTED: usize = 12;
 /// Longest name shown, in characters.
 const MOST_NAME: usize = 60;
@@ -677,7 +677,7 @@ impl SettingsView {
                 .map(|(name, count)| (*name, count.as_str()));
             rows.push(note(say_with(Key::OtherMore, &count), palette).into_any_element());
         }
-        for (index, profile) in (0..).zip(found.profiles.iter().take(MOST_LISTED)) {
+        for (index, profile) in (0..).zip(&found.profiles) {
             let stop = (PROFILE_FOCUS, index);
             let of = profile.clone();
             let label = self.other_label(stop, Key::OtherSee, Key::OtherReading);
