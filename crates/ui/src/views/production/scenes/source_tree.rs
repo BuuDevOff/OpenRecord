@@ -222,6 +222,11 @@ impl ScenesRail {
                 rail.on_tree_key(canvas, event, cx);
             }));
         let cursor = self.selection.cursor_on(canvas);
+        // Without one, the ring is on the row Down goes to first, so that
+        // the list the focus is on shows.
+        let ring_at = cursor
+            .filter(|cursor| rows.iter().any(|row| row.item == *cursor))
+            .or_else(|| rows.first().map(|row| row.item));
         let removal_row = match &self.removal {
             Some(Removal::Items(_, on, items)) if *on == canvas => {
                 removal_question_after(rows, items).map(|after| (after, items.clone()))
@@ -230,7 +235,8 @@ impl ScenesRail {
         };
         for row in rows {
             let is_cursor = cursor == Some(row.item);
-            let element = self.source_row(row, is_cursor, ringed && is_cursor, palette, window, cx);
+            let ringed = ringed && ring_at == Some(row.item);
+            let element = self.source_row(row, is_cursor, ringed, palette, window, cx);
             let key = row.item.get();
             tree = if arriving.contains(&key) {
                 tree.child(motion::arrive(element, (ARRIVE.on(canvas), key)))

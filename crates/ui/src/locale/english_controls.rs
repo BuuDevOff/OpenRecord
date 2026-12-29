@@ -300,6 +300,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PanelMobileCanvas, "Mobile · 9:16"),
     (Key::PanelBothCanvases, "Both canvases"),
     (Key::PanelHintPick, "Click a source, on PC or on Mobile."),
+    (Key::PanelHintPickShort, "Click a source."),
     (
         Key::PanelHintOne,
         "{name} on {canvas}: drag to move, pull a corner to resize, hold Alt on a side to crop.",
@@ -313,6 +314,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::PanelHintSeveral,
         "{count} selected on {canvas}: drag to move them together.",
     ),
+    (Key::PanelHintSeveralShort, "{count} selected on {canvas}"),
     (Key::PanelNoScene, "none"),
     (
         Key::PanelCanvasLine,

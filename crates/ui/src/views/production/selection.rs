@@ -18,8 +18,8 @@
 //! menu, field and question to them as soon as it reads the scenes again
 //! ([`ScenesRail::sync`](super::scenes::ScenesRail::sync), which a view can
 //! call right after its own edit); a drag goes on with the identifiers the
-//! intent returned. When the edit is undone those identifiers are gone, and
-//! the selection with them.
+//! intent returned. When the edit is undone they get the PC identifiers back,
+//! and what the Mobile list alone had is dropped.
 
 use std::collections::HashMap;
 
@@ -167,8 +167,14 @@ impl Selection {
         self.anchor = None;
     }
 
+    /// Select nothing, on `canvas`: the keys that need no item act there.
+    pub fn clear_on(&mut self, canvas: StudioCanvas) {
+        self.clear();
+        self.canvas = canvas;
+    }
+
     /// Go on with the identifiers `copied` gives the items of the Mobile
-    /// canvas, which just got a list of its own.
+    /// canvas, which just got a list of its own or follows again.
     pub fn adopt(&mut self, copied: &HashMap<SceneItemId, SceneItemId>) {
         if self.canvas != StudioCanvas::Mobile {
             return;

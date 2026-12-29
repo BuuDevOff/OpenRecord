@@ -11,7 +11,7 @@ impl Rig {
     fn select_mobile(&mut self, items: &[SceneItemId]) {
         let rail = self.view.read_with(&self.cx, |view, _| view.scenes.clone());
         rail.update(&mut self.cx, |rail, cx| {
-            rail.clear_from_canvas(cx);
+            rail.clear_from_canvas(MOBILE, cx);
             for item in items {
                 rail.toggle_from_canvas(ItemOn::new(MOBILE, *item), cx);
             }
@@ -71,6 +71,9 @@ fn a_held_arrow_that_makes_the_list_is_one_entry() {
     assert!(!snapshot
         .scene(SCENE)
         .is_some_and(Scene::has_own_mobile_items));
+    frames(&mut rig.cx, 1);
+    assert_eq!(rig.title(), "Color, on Mobile", "still edited");
+    assert_eq!(rig.text(Field::X), "100");
 }
 
 #[test]

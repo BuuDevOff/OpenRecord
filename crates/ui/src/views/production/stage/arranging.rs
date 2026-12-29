@@ -267,7 +267,9 @@ impl PreviewStage {
             Press::Toggle(item) => self.rail.update(cx, |rail, cx| {
                 rail.toggle_from_canvas(ItemOn::new(on, item), cx);
             }),
-            Press::Clear => self.rail.update(cx, ScenesRail::clear_from_canvas),
+            Press::Clear => self
+                .rail
+                .update(cx, |rail, cx| rail.clear_from_canvas(on, cx)),
             Press::Nothing => {}
         }
         self.request_redraw(cx);

@@ -59,7 +59,7 @@ impl Opened {
     pub(super) fn select(&mut self, items: &[SceneItemId]) {
         let rail = self.rail();
         rail.update(&mut self.cx, |rail, cx| {
-            rail.clear_from_canvas(cx);
+            rail.clear_from_canvas(StudioCanvas::Pc, cx);
             for item in items {
                 rail.toggle_from_canvas(ItemOn::pc(*item), cx);
             }

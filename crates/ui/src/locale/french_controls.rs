@@ -349,6 +349,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::PanelHintPick,
         "Cliquez sur une source, sur le PC ou sur le Mobile.",
     ),
+    (Key::PanelHintPickShort, "Cliquez sur une source."),
     (
         Key::PanelHintOne,
         "{name} sur {canvas}\u{a0}: glissez pour déplacer, tirez un coin pour redimensionner, ou un côté avec Alt pour rogner.",
@@ -362,6 +363,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::PanelHintSeveral,
         "{count} sélectionnés sur {canvas}\u{a0}: glissez pour les déplacer ensemble.",
     ),
+    (Key::PanelHintSeveralShort, "{count} sélectionnés sur {canvas}"),
     (Key::PanelNoScene, "aucune"),
     (
         Key::PanelCanvasLine,

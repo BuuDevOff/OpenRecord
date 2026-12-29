@@ -168,7 +168,7 @@ impl Rig {
     fn select(&mut self, items: &[SceneItemId]) {
         let rail = self.view.read_with(&self.cx, |view, _| view.scenes.clone());
         rail.update(&mut self.cx, |rail, cx| {
-            rail.clear_from_canvas(cx);
+            rail.clear_from_canvas(openrecord_domain::studio::StudioCanvas::Pc, cx);
             for item in items {
                 rail.toggle_from_canvas(ItemOn::pc(*item), cx);
             }

@@ -24,8 +24,11 @@ use super::arrange_tests::{
 };
 use super::overlay::Painted;
 use super::PreviewStage;
+use crate::locale::{self, Language, LanguageChoice};
 use crate::views::production::arrange::{Placed, KNOB_OFFSET};
-use crate::views::production::scenes::keys::{FIT_KEYS, MENU_KEYS, REMOVE_KEYS, UNDO_KEYS};
+use crate::views::production::scenes::keys::{
+    FIT_KEYS, MENU_KEYS, REDO_KEYS, REMOVE_KEYS, UNDO_KEYS,
+};
 use crate::views::production::selection::ItemOn;
 
 const PC: StudioCanvas = StudioCanvas::Pc;
@@ -291,6 +294,9 @@ fn a_click_selects_on_the_mobile_canvas_and_in_its_list() {
     o.click_on(MOBILE, (540.0, 1800.0), Modifiers::none());
     assert_eq!(o.selected_on(PC), []);
     assert_eq!(o.active_canvas(), None);
+    // The menu keys open the menu of the canvas clicked last.
+    let on = o.stage().read_with(&o.cx, PreviewStage::keyboard_canvas);
+    assert_eq!(on, MOBILE);
 }
 
 #[test]
@@ -319,8 +325,14 @@ fn the_first_drag_makes_the_mobile_list_and_undo_follows_the_pc_again() {
     tap(&mut o.cx, UNDO_KEYS[0]);
     frames(&mut o.cx, 1);
     assert!(o.follows());
-    assert_eq!(o.selected_on(MOBILE), []);
+    assert_eq!(o.selected_on(MOBILE), [FIRST], "as undone on the PC canvas");
+    assert_eq!(o.selected_on(PC), []);
+    assert_eq!(o.painted_on(MOBILE).outlines.len(), 1);
     assert_eq!(o.items_on(PC), pc);
+    tap(&mut o.cx, REDO_KEYS[0]);
+    frames(&mut o.cx, 1);
+    assert!(!o.follows());
+    assert_eq!(o.selected_on(MOBILE), [after.id]);
 }
 
 #[test]
@@ -334,6 +346,7 @@ fn escape_cancels_the_drag_that_made_the_list() {
     frames(&mut o.cx, 2);
     assert!(o.follows());
     assert_eq!(o.service.undo_depth(), 0);
+    assert_eq!(o.selected_on(MOBILE), [FIRST], "as on the PC canvas");
     // The rest of the drag does nothing.
     o.move_on(MOBILE, (from.0, from.1 + 500.0), Modifiers::none());
     o.release_on(MOBILE, (from.0, from.1 + 500.0));
@@ -723,7 +736,7 @@ fn the_header_says_what_a_drag_does_to_what_is_selected() {
         let service = Arc::clone(&o.service);
         o.stage()
             .read_with(&o.cx, |stage, cx| stage.hint(&service.snapshot(), cx))
-            .map_or_default(|hint| hint.to_string())
+            .map_or_default(|hint| hint.sentence.to_string())
     };
     assert_eq!(hint(&mut o), "Click a source, on PC or on Mobile.");
     let drawn = o.cx.debug_bounds("stage-hint").expect("in the header");
@@ -737,6 +750,34 @@ fn the_header_says_what_a_drag_does_to_what_is_selected() {
         .expect("the item locks");
     frames(&mut o.cx, 2);
     assert_eq!(hint(&mut o), "Color is locked on Mobile.");
+}
+
+/// In both languages and at any width, the header says a whole sentence or a
+/// few words, never the start of a sentence.
+#[test]
+fn a_sentence_too_long_for_the_header_gives_way_to_a_few_words() {
+    for (language, words) in [
+        (Language::English, "Color, on Mobile"),
+        (Language::French, "Color, sur Mobile"),
+    ] {
+        let mut o = open();
+        o.cx.update(|_, cx| locale::choose(LanguageChoice::Fixed(language), cx));
+        let middle = o.corner(0, (0.5, 0.5));
+        o.click_on(MOBILE, middle, Modifiers::none());
+        let service = Arc::clone(&o.service);
+        let hint = o
+            .stage()
+            .read_with(&o.cx, |stage, cx| stage.hint(&service.snapshot(), cx))
+            .expect("something is selected");
+        let (narrow, wide) = o.cx.update(|window, _| {
+            (
+                hint.clone().fitting(700.0, false, window),
+                hint.clone().fitting(2_000.0, false, window),
+            )
+        });
+        assert_eq!(narrow, words);
+        assert_eq!(wide, hint.sentence);
+    }
 }
 
 /// A camera has no size until a preview draws it, and only the Mobile

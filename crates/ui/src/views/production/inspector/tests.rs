@@ -688,7 +688,7 @@ fn the_production_tab_opens_the_inspector_on_the_selected_item() {
     frames(&mut cx, 2);
     assert!(cx.debug_bounds("inspector").is_none());
     rail.update(&mut cx, |rail, cx| {
-        rail.clear_from_canvas(cx);
+        rail.clear_from_canvas(StudioCanvas::Pc, cx);
         rail.select_from_canvas(ItemOn::pc(second), cx);
     });
     frames(&mut cx, 2);

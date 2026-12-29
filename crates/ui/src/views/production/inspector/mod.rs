@@ -39,7 +39,7 @@ use gpui::{
     actions, div, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
     KeyBinding, Keystroke, ParentElement as _, Pixels, ScrollHandle, Styled as _, Task, Window,
 };
-use openrecord_application::services::scene::{copied_ids, GestureId, SceneService};
+use openrecord_application::services::scene::{renamed_ids, GestureId, SceneService};
 use openrecord_domain::ids::{SceneId, SceneItemId};
 use openrecord_domain::scene::{
     BlendMode, ChromaKey, ImageMask, MaskChannel, SceneCollection, SceneError, SourceFilter,
@@ -389,8 +389,9 @@ impl SourceInspector {
         }
     }
 
-    /// `item`, or its copy when it is inspected on the Mobile canvas and
-    /// that canvas got a list of its own since `before` (ADR-0419).
+    /// `item`, or what stands for it when it is inspected on the Mobile
+    /// canvas and that canvas got a list of its own since `before`, or lost
+    /// it by an undo (ADR-0419).
     fn followed(
         &mut self,
         scene: SceneId,
@@ -403,7 +404,7 @@ impl SourceInspector {
         let (Some(before), Some(after)) = (before.scene(scene), self.read.scene(scene)) else {
             return item;
         };
-        let Some(copy) = copied_ids(before, after).get(&item).copied() else {
+        let Some(copy) = renamed_ids(before, after).get(&item).copied() else {
             return item;
         };
         self.target = Some((scene, copy));

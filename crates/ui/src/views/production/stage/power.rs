@@ -11,13 +11,14 @@
 
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, App, Context, Div, Entity, FocusHandle, SharedString, Task, Window};
+use gpui::{div, prelude::*, App, Context, Div, Entity, FocusHandle, Task, Window};
 use openrecord_application::services::studio::StudioService;
 use openrecord_domain::studio::StudioCanvas;
 
 use super::super::layout::header_meta;
 use super::super::studio::preview_switch::preview_switch;
 use super::super::studio::{HeaderRoom, StudioBar};
+use super::hint::Hint;
 use super::PreviewStage;
 use crate::locale::{language, text, Key};
 use crate::services::UiServices;
@@ -102,7 +103,7 @@ impl PreviewStage {
     /// The controls at the end of the header, less written the narrower
     /// it is: that the preview is off or else the `hint`, the canvases'
     /// switches, the studio mode controls and the projectors.
-    pub(super) fn header_controls(&self, hint: Option<SharedString>) -> HeaderControls {
+    pub(super) fn header_controls(&self, hint: Option<Hint>) -> HeaderControls {
         let studio = self.power.studio.clone();
         let enabled = studio.as_ref().is_some_and(|studio| studio.is_enabled());
         HeaderControls {
@@ -122,7 +123,7 @@ impl PreviewStage {
 /// The controls at the end of the stage's header.
 pub(super) struct HeaderControls {
     /// What the pointer can do on the canvases, shown where there is room.
-    hint: Option<SharedString>,
+    hint: Option<Hint>,
     studio: Option<Arc<StudioService>>,
     enabled: bool,
     pc: FocusHandle,
@@ -149,7 +150,7 @@ impl HeaderControls {
             .is_some_and(|studio| !studio.is_preview_on(StudioCanvas::Pc));
         if let Some(hint) = self.hint.filter(|_| labelled && !off) {
             header = header.child(
-                header_meta(hint, palette)
+                header_meta(hint.fitting(width, self.enabled, window), palette)
                     .debug_selector(|| "stage-hint".to_owned())
                     .flex_shrink(1.0)
                     .min_w(px(0.0))

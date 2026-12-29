@@ -2599,10 +2599,12 @@ keys! {
     /// selected on `{canvas}`: a source, a group, one that is locked, or
     /// `{count}` of them.
     PanelHintPick = "production.panels.hint_pick",
+    PanelHintPickShort = "production.panels.hint_pick_short",
     PanelHintOne = "production.panels.hint_one",
     PanelHintGroup = "production.panels.hint_group",
     PanelHintLocked = "production.panels.hint_locked",
     PanelHintSeveral = "production.panels.hint_several",
+    PanelHintSeveralShort = "production.panels.hint_several_short",
     PanelNoScene = "production.panels.no_scene",
     PanelCanvasLine = "production.panels.canvas_line",
     PanelStudioMode = "production.panels.studio_mode",

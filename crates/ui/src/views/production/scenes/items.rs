@@ -56,10 +56,11 @@ impl ScenesRail {
         cx.notify();
     }
 
-    /// A press on an empty part of either canvas: nothing is selected.
-    pub fn clear_from_canvas(&mut self, cx: &mut Context<'_, Self>) {
-        if !self.selection.items().is_empty() {
-            self.selection.clear();
+    /// A press on an empty part of `canvas`: nothing is selected, and the
+    /// keys act there.
+    pub fn clear_from_canvas(&mut self, canvas: StudioCanvas, cx: &mut Context<'_, Self>) {
+        if !self.selection.items().is_empty() || self.selection.canvas() != canvas {
+            self.selection.clear_on(canvas);
             cx.notify();
         }
     }

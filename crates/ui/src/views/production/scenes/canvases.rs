@@ -11,7 +11,7 @@
 //! states of the sources, about once a second.
 
 use gpui::{App, Context, Task};
-use openrecord_application::services::scene::copied_ids;
+use openrecord_application::services::scene::renamed_ids;
 use openrecord_domain::canvas::CanvasSet;
 use openrecord_domain::ids::{SceneId, SceneItemId};
 use openrecord_domain::scene::{find, Scene, SceneCollection, SceneItem};
@@ -20,7 +20,7 @@ use openrecord_domain::studio::StudioCanvas;
 use super::menus::MenuKind;
 use super::{Removal, RenameTarget, ScenesRail};
 use crate::services::UiServices;
-use crate::views::production::selection::ItemOn;
+use crate::views::production::selection::{ItemOn, Selection};
 
 /// The canvases, as last read.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -121,8 +121,8 @@ impl ScenesRail {
     }
 
     /// Read the canvases again with the scenes, `before` them the last
-    /// ones read: go on with the identifiers of a Mobile list just made,
-    /// and drop what points at what a canvas shows no more.
+    /// ones read: go on with the identifiers of a Mobile list just made
+    /// or just undone, and drop what points at what a canvas shows no more.
     pub(super) fn follow_scenes(&mut self, before: &SceneCollection, cx: &App) {
         self.canvases = Canvases::read(cx);
         self.follow_shown(before);
@@ -140,11 +140,14 @@ impl ScenesRail {
                 }
             }
         }
+        if !self.lists(self.selection.canvas()) {
+            // Its list is gone, and cannot take the focus.
+            self.selection = Selection::default();
+        }
         let canvas = self.selection.canvas();
         let snapshot = std::sync::Arc::clone(&self.snapshot);
         let items = self
             .scene_id_on(canvas)
-            .filter(|_| self.lists(canvas))
             .and_then(|scene| snapshot.scene(scene))
             .map(|scene| scene.items_on(canvas));
         self.selection.prune(items);
@@ -159,11 +162,12 @@ impl ScenesRail {
     }
 
     /// When the scene of the Mobile canvas has a list of its own that it
-    /// had not in `before`, name its items as that list does.
+    /// had not in `before`, or no longer has it, name its items as the
+    /// canvas does now.
     fn adopt_copies(&mut self, before: &SceneCollection) {
         let copied = self
             .scene_on(StudioCanvas::Mobile)
-            .and_then(|after| Some(copied_ids(before.scene(after.id)?, after)))
+            .and_then(|after| Some(renamed_ids(before.scene(after.id)?, after)))
             .unwrap_or_default();
         if copied.is_empty() {
             return;

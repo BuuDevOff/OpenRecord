@@ -24,23 +24,24 @@ impl ScenesRail {
         };
         let scene_id = scene.id;
         let canvas = item.canvas.stage();
+        let sizes = Measures::read(item.canvas, cx);
+        let layout = arrange::layout(&self.snapshot, scene_id, canvas, &|source| {
+            sizes.get(source)
+        });
+        let placed = layout.item(item.id);
         let fill = |fit| {
             let parent = arrange::parent_of(scene, item.id).unwrap_or(Affine2::IDENTITY);
-            arrange::filled(found.transform, parent, canvas, fit)
+            // As the canvas shows it: a chat can have a place of its own on a
+            // Mobile canvas that follows the PC one, without its crop there.
+            let now = placed.map_or(found.transform, |placed| placed.transform);
+            arrange::filled(now, parent, canvas, fit)
         };
         let arranged = match how {
             Arrangement::Fit => Some(fill(BoundsFit::Contain)),
             Arrangement::Fill => Some(fill(BoundsFit::Cover)),
             Arrangement::Stretch => Some(fill(BoundsFit::Stretch)),
             Arrangement::Reset => Some(Transform::IDENTITY),
-            Arrangement::Center => {
-                let sizes = Measures::read(item.canvas, cx);
-                arrange::layout(&self.snapshot, scene_id, canvas, &|source| {
-                    sizes.get(source)
-                })
-                .item(item.id)
-                .map(|placed| arrange::centered(placed, canvas))
-            }
+            Arrangement::Center => placed.map(|placed| arrange::centered(placed, canvas)),
         };
         self.pane = Pane::Sources;
         let Some(arranged) = arranged else {

@@ -14,8 +14,8 @@ use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::studio::StudioService;
 use openrecord_domain::canvas::{CanvasSet, CanvasSetup};
 use openrecord_domain::ids::{SceneId, SceneItemId};
-use openrecord_domain::scene::{BoundsFit, ItemContent, Transform, Vec2};
-use openrecord_domain::source::SourceKindTag;
+use openrecord_domain::scene::{BoundsFit, Crop, ItemContent, Transform, Vec2};
+use openrecord_domain::source::{ChatWidget, PortraitPlace, SourceKind, SourceKindTag};
 use openrecord_domain::studio::{CanvasTarget, StudioCanvas};
 
 use super::menus::{Arrangement, Command, MenuAnchor, MenuKind, MenuLine};
@@ -375,15 +375,16 @@ fn the_first_mobile_change_takes_the_selection_to_the_new_items() {
             .all(|group| group.canvas == MOBILE && group.id != BRAND));
     });
 
-    // Undone, those items are gone, and what pointed at them.
+    // Undone, they have the PC identifiers again, on the Mobile canvas.
     o.service.undo().unwrap();
     o.frames(2);
     assert!(o.follows());
-    assert_eq!(o.selected(MOBILE).len(), 0);
+    assert_eq!(o.selected(MOBILE), [CAMERA]);
     assert_eq!(o.selected(PC).len(), 0);
-    assert_eq!(o.menu_kind(), None);
+    assert_eq!(o.menu_kind(), Some(MenuKind::Item(camera)));
     o.rail.read_with(&o.cx, |rail, _| {
-        assert!(rail.collapsed.iter().all(|group| group.canvas == PC));
+        assert_eq!(rail.collapsed.len(), 1);
+        assert!(rail.collapsed.contains(&ItemOn::new(MOBILE, BRAND)));
     });
 }
 
@@ -535,7 +536,79 @@ fn a_name_being_typed_goes_on_when_the_mobile_list_is_made() {
     assert_eq!(target(&o), Some(RenameTarget::Item(SCENE, copy)));
     o.service.undo().unwrap();
     o.frames(2);
-    assert_eq!(target(&o), None);
+    assert_eq!(target(&o), Some(RenameTarget::Item(SCENE, camera)));
+}
+
+/// What only the Mobile list had is let go when it is undone.
+#[test]
+fn an_undone_mobile_source_is_not_selected_any_more() {
+    let mut o = open();
+    o.run(Command::AddSource(
+        CanvasTarget::One(MOBILE),
+        SourceKindTag::Color,
+    ));
+    assert_eq!(o.selected(MOBILE).len(), 1);
+    o.service.undo().unwrap();
+    o.frames(2);
+    assert!(o.follows());
+    assert_eq!(o.selected(MOBILE).len(), 0);
+    assert_eq!(o.selected(PC).len(), 0);
+}
+
+/// With the Mobile canvas turned off, its list is not drawn: nothing may
+/// give it the focus.
+#[test]
+fn turning_the_mobile_canvas_off_brings_the_keyboard_to_the_pc_list() {
+    let mut o = open();
+    o.select(ItemOn::new(MOBILE, CAMERA));
+    o.cx.update(|_, cx| {
+        let mut set = CanvasSet::standard();
+        set.apply_setup(CanvasSetup::PcOnly).unwrap();
+        let services = cx.global::<UiServices>();
+        services.preferences.save_canvas_set(Some(&set)).unwrap();
+    });
+    o.rail.update(&mut o.cx, ScenesRail::refresh_canvases);
+    o.frames(2);
+    assert!(o.bounds("mobile-source-row-21").is_none());
+    o.rail.read_with(&o.cx, |rail, _| {
+        assert_eq!(rail.selected_canvas(), PC);
+        assert_eq!(rail.pane_focus(), rail.focus.sources);
+        assert_eq!(rail.selected_on(PC).len(), 0);
+    });
+}
+
+/// A chat stands at its portrait place on a Mobile canvas that follows,
+/// without the crop it has on the PC one: Fit starts from that.
+#[test]
+fn fit_on_mobile_leaves_the_pc_crop_of_a_chat_behind() {
+    let mut o = open();
+    let widget = ChatWidget {
+        portrait: Some(PortraitPlace::Bottom),
+        ..ChatWidget::default()
+    };
+    let (_, chat) = o
+        .service
+        .add_source(SCENE, SourceKind::ChatWidget(widget), None)
+        .unwrap();
+    let cropped = Transform {
+        crop: Crop {
+            left: 40,
+            ..Crop::default()
+        },
+        ..Transform::IDENTITY
+    };
+    o.service
+        .set_item_transform(SCENE, chat, cropped, None)
+        .unwrap();
+    o.frames(2);
+    o.run(Command::Arrange(
+        ItemOn::new(MOBILE, chat),
+        Arrangement::Fit,
+    ));
+    let copy = o.on_mobile(chat);
+    assert_ne!(copy.id, chat);
+    assert_eq!(o.found(copy).transform.crop, Crop::default());
+    assert_eq!(o.found(ItemOn::pc(chat)).transform, cropped);
 }
 
 #[test]

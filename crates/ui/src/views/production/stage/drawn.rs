@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use openrecord_application::ports::program::DrawnFrame;
-use openrecord_application::services::scene::copied_ids;
+use openrecord_application::services::scene::renamed_ids;
 use openrecord_domain::ids::{SceneId, SceneItemId};
 use openrecord_domain::scene::SceneCollection;
 use openrecord_domain::studio::StudioCanvas;
@@ -50,12 +50,12 @@ impl Drawn {
             && (Arc::ptr_eq(&self.sizes, &other.sizes) || self.sizes == other.sizes)
     }
 
-    /// The identifiers `now` gives the items of a Mobile canvas that
-    /// followed the PC one when the frame was drawn, and got a list of its
-    /// own since. Empty otherwise.
+    /// The identifiers `now` gives the items of a Mobile canvas that got a
+    /// list of its own since the frame was drawn, or follows the PC one
+    /// again. Empty otherwise.
     pub(super) fn renamed(&self, now: &SceneCollection) -> HashMap<SceneItemId, SceneItemId> {
         self.scene
             .and_then(|scene| Some((self.collection.scene(scene)?, now.scene(scene)?)))
-            .map_or_default(|(before, after)| copied_ids(before, after))
+            .map_or_default(|(before, after)| renamed_ids(before, after))
     }
 }

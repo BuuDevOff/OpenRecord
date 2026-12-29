@@ -36,7 +36,7 @@ use gpui::{
     KeyBinding, Keystroke, ParentElement as _, ScrollHandle, SharedString, Styled as _,
     Subscription, Task, Window,
 };
-use openrecord_application::services::scene::{copied_ids, GestureId, SceneService};
+use openrecord_application::services::scene::{renamed_ids, GestureId, SceneService};
 use openrecord_domain::ids::{SceneId, SceneItemId};
 use openrecord_domain::scene::{
     Alignment, Bounds, BoundsFit, ItemContent, RectF, ScaleFilter, SceneCollection, SceneError,
@@ -627,7 +627,8 @@ impl TransformEditor {
     }
 
     /// The identifiers the items of `shown` were given since they were
-    /// read, when their Mobile canvas got a list of its own meanwhile.
+    /// read, when their Mobile canvas got a list of its own meanwhile, or
+    /// follows the PC one again.
     fn renamed(&self, shown: &Shown) -> HashMap<SceneItemId, SceneItemId> {
         if shown.on == StudioCanvas::Pc {
             return HashMap::new();
@@ -636,7 +637,7 @@ impl TransformEditor {
         self.read
             .as_ref()
             .and_then(|before| before.scene(shown.scene))
-            .and_then(|before| Some(copied_ids(before, now.scene(shown.scene)?)))
+            .and_then(|before| Some(renamed_ids(before, now.scene(shown.scene)?)))
             .unwrap_or_default()
     }
 
