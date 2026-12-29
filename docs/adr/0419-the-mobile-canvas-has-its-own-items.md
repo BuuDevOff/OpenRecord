@@ -8,8 +8,10 @@
   set), ADR-0276 (a pipeline per canvas), ADR-0291 (the Mobile canvas of the
   stage), ADR-0304 (the sound of videos), ADR-0305 (the chat widget's place on
   a tall canvas).
-- **Code:** none yet. It will be in `crates/domain/src/scene`,
-  `crates/application/src/services/scene` and `crates/storage/src/scenes`.
+- **Code:** `crates/domain/src/scene`,
+  `crates/application/src/services/scene/canvases.rs`,
+  `crates/storage/src/scenes/schema/mobile_items.rs`. The interface does not
+  use it yet, and the sound is not built.
 - **Supersedes / superseded by:** once built, amends ADR-0026 (a scene has one
   list of items), ADR-0029 (only the PC canvas is arranged), ADR-0304 (only
   the PC Program is heard) and ADR-0305 (a chat widget's own place wins over
@@ -108,4 +110,11 @@ source itself, its settings, its name and its capture, is shared.
 
 ## Verification
 
-Nothing is built yet. The tests to write are named in `TASK.md` 5.9.
+The two lists, their edits with undo and the scene file are built (`TASK.md`
+5.9a). Tests: `crates/domain/src/scene/{item,check,collection,render}` for the
+model and the drawing, `scene/tests/canvases.rs` and the random sequences of
+`scene/tests/random.rs` in the application for the edits, and
+`schema/mobile_items.rs` with the file `v17.json` of `tests/upgrade.rs` in the
+storage. Not built: the outputs' own tests, the state and the sound of a source
+only the Mobile canvas shows (5.9b), and the interface (5.9c, 5.9d). Nothing was
+looked at on screen.
