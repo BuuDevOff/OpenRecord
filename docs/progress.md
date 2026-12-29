@@ -54,6 +54,29 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-29 — The Mobile canvas arranged by hand, a delay for each channel, and RTX 40 sessions
+
+- **Ticked:** 5.9 (5.9a to 5.9d) and 17.12 (17.12a to 17.12c), built after the
+  mockup the owner approved.
+- **Checked:** `cargo test --workspace`, clippy, and `ci` on Windows, Linux and
+  macOS (run 52487883372). On a virtual Linux screen, with made-up scenes and
+  real presses: the two source lists, the Mobile canvas arranged, the delay of
+  all channels and of one at a time. The app then recorded both canvases, a
+  source made smaller on Mobile only: each file shows its own arrangement.
+  GitHub's Windows machine opened the lists and the panel.
+- **Not checked:** the owner's look on Windows, a stream with a delay of its own
+  for each channel to a platform, and the Mobile list in a stream.
+- **Reports read:** 28 performance sessions, 7 of them new and 5 of those of
+  0.9.0-alpha.4. NVENC H.264 recorded on an RTX 4080, an RTX 4090 (one hour)
+  and an RTX 5070. None used AV1, so the RTX 40 checklist did not change.
+- **Found:** pictures replaced by a repeat of the one before, 11,738 of 216,167
+  on the RTX 4090 and 2,066 of 28,382 on the RTX 4080: the fault ADR-0418
+  repairs, which alpha 4 does not have. No report of the repaired version yet.
+- **Open:** the two computers with Intel graphics alone encode in software, and
+  the report does not say why; one session counted 11,593 blocks of sound
+  missing from an input; the report keeps the rate a recording began with when
+  a stream joins it, and told a bit rate that its own total contradicts.
+
 ### 2026-12-28 — Pictures composed a little late are kept (ADR-0418)
 
 - **Reports read:** 21 performance sessions of 0.8.3-alpha.3 and

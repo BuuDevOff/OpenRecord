@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960.00" height="760.00" viewBox="0 0 960.00 760.00" role="img" aria-labelledby="treemap-title treemap-desc" font-family="'Segoe UI', Inter, 'Helvetica Neue', Arial, sans-serif">
-<title id="treemap-title">Open Record progress: 441 of 473 checklist items done (93.2 %)</title>
+<title id="treemap-title">Open Record progress: 450 of 473 checklist items done (95.1 %)</title>
 <desc id="treemap-desc">Treemap of TASK.md. Each tile is a section, sized by its checklist items (sub-items included) and coloured by the share of them checked.</desc>
 <rect width="960.00" height="760.00" rx="12" fill="#0A080A"/>
 <text x="24.00" y="46" font-size="22" font-weight="700" fill="#F4F1FA">Open Record progress</text>
-<text x="24.00" y="74" font-size="14" fill="#A39CB4">441 of 473 checklist items done · 93.2 %</text>
+<text x="24.00" y="74" font-size="14" fill="#A39CB4">450 of 473 checklist items done · 95.1 %</text>
 <defs><linearGradient id="treemap-ramp"><stop offset="0" stop-color="#2B2833"/><stop offset="0.5" stop-color="#7C3AED"/><stop offset="1" stop-color="#A78BFA"/></linearGradient></defs>
 <text x="936.00" y="34" font-size="11" fill="#A39CB4" text-anchor="end">Completion</text>
 <rect x="736.00" y="44" width="200" height="10" rx="3" fill="url(#treemap-ramp)" stroke="#FFFFFF" stroke-opacity="0.14"/>
@@ -59,14 +59,14 @@
 </g>
 </g>
 <g>
-<title>5. Scenes, sources and multi-canvas: 15 of 21 items done (71 %)</title>
+<title>5. Scenes, sources and multi-canvas: 20 of 21 items done (95 %)</title>
 <clipPath id="tile-5"><rect x="659.77" y="267.95" width="142.07" height="168.97"/></clipPath>
-<rect x="659.77" y="267.95" width="142.07" height="168.97" rx="6" fill="#8E5DF3" stroke="#FFFFFF" stroke-opacity="0.14"/>
+<rect x="659.77" y="267.95" width="142.07" height="168.97" rx="6" fill="#A383F9" stroke="#FFFFFF" stroke-opacity="0.14"/>
 <g clip-path="url(#tile-5)" fill="#110E16">
 <text x="669.77" y="291.95" font-size="14.00" font-weight="600">5. Scenes,</text>
 <text x="669.77" y="309.95" font-size="14.00" font-weight="600">sources and</text>
 <text x="669.77" y="327.95" font-size="14.00" font-weight="600">multi-canvas</text>
-<text x="669.77" y="345.95" font-size="12.00" fill-opacity="0.85">15/21 · 71 %</text>
+<text x="669.77" y="345.95" font-size="12.00" fill-opacity="0.85">20/21 · 95 %</text>
 </g>
 </g>
 <g>
@@ -183,13 +183,13 @@
 </g>
 </g>
 <g>
-<title>17. Instant Delay Engine: 48 of 55 items done (87 %)</title>
+<title>17. Instant Delay Engine: 52 of 55 items done (94 %)</title>
 <clipPath id="tile-17"><rect x="255.45" y="98.00" width="204.24" height="313.78"/></clipPath>
-<rect x="255.45" y="98.00" width="204.24" height="313.78" rx="6" fill="#9C76F7" stroke="#FFFFFF" stroke-opacity="0.14"/>
+<rect x="255.45" y="98.00" width="204.24" height="313.78" rx="6" fill="#A282F9" stroke="#FFFFFF" stroke-opacity="0.14"/>
 <g clip-path="url(#tile-17)" fill="#110E16">
 <text x="265.45" y="122.00" font-size="14.00" font-weight="600">17. Instant Delay</text>
 <text x="265.45" y="140.00" font-size="14.00" font-weight="600">Engine</text>
-<text x="265.45" y="158.00" font-size="12.00" fill-opacity="0.85">48/55 · 87 %</text>
+<text x="265.45" y="158.00" font-size="12.00" fill-opacity="0.85">52/55 · 94 %</text>
 </g>
 </g>
 <g>

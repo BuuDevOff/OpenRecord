@@ -14,7 +14,7 @@ positions or voice) and live productions.
 > section 17 of [`TASK.md`](../../TASK.md); the design is
 > [`docs/architecture/instant-delay.md`](../architecture/instant-delay.md).
 
-![The delay menu of an earlier version, beside Go Live in the Production tab: the panel described below has replaced it](../assets/screenshots/instant-delay.png)
+![The Instant Delay panel, open over the transport bar of the Production tab](../assets/screenshots/instant-delay.png)
 
 ## Settings > Instant Delay
 

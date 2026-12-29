@@ -51,7 +51,7 @@ Pick a delay from the transport bar, before or during a stream. Each channel
 can have its own, and chosen sources such as your microphone can stay live.
 [How it works](docs/guide/instant-delay.md)
 
-<img src="docs/assets/screenshots/instant-delay.png" width="640" alt="The delay menu of an earlier version, open over the Production tab, with presets from 15 to 900 seconds" />
+<img src="docs/assets/screenshots/instant-delay.png" width="640" alt="The Instant Delay panel, with a slider, a field, five buttons from Off to 300 seconds, and the choice of all channels or one at a time" />
 
 ### Audio routing
 
