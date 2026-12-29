@@ -22,7 +22,7 @@
 //! error texts are never kept: they are localised and could name a host.
 
 use std::fmt;
-use std::io::{self, ErrorKind, Read, Write};
+use std::io::{self, ErrorKind, IoSlice, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -146,6 +146,9 @@ struct PacedSocket {
     limit: WriteLimit,
     /// Why the last write gave up; read by [`PacedSocket::failure`].
     failure: Option<PublishError>,
+    /// Calls that wrote something.
+    #[cfg(test)]
+    writes: u64,
 }
 
 impl PacedSocket {
@@ -153,6 +156,37 @@ impl PacedSocket {
     /// error's kind.
     fn failure(&mut self, error: &io::Error) -> PublishError {
         self.failure.take().unwrap_or_else(|| io_failure(error))
+    }
+
+    /// Call `send` until it writes something, in short pauses while the
+    /// socket takes nothing, unless aborted or past the limit.
+    fn paced(
+        &mut self,
+        mut send: impl FnMut(&mut TcpStream) -> io::Result<usize>,
+    ) -> io::Result<usize> {
+        let (deadline, on_deadline) = match self.limit {
+            WriteLimit::Until(deadline) => (deadline, StreamFailure::TimedOut),
+            WriteLimit::Stall(stall) => (deadline_after(stall), StreamFailure::Stalled),
+        };
+        let mut pacer = Pacer::new();
+        loop {
+            match send(&mut self.tcp) {
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                    if let Err(failure) = pacer.pause(&self.abort, deadline, on_deadline) {
+                        self.failure = Some(failure);
+                        return Err(ErrorKind::TimedOut.into());
+                    }
+                }
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                other => {
+                    #[cfg(test)]
+                    {
+                        self.writes += u64::from(other.is_ok());
+                    }
+                    return other;
+                }
+            }
+        }
     }
 }
 
@@ -169,23 +203,12 @@ impl Read for PacedSocket {
 
 impl Write for PacedSocket {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let (deadline, on_deadline) = match self.limit {
-            WriteLimit::Until(deadline) => (deadline, StreamFailure::TimedOut),
-            WriteLimit::Stall(stall) => (deadline_after(stall), StreamFailure::Stalled),
-        };
-        let mut pacer = Pacer::new();
-        loop {
-            match self.tcp.write(buf) {
-                Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                    if let Err(failure) = pacer.pause(&self.abort, deadline, on_deadline) {
-                        self.failure = Some(failure);
-                        return Err(ErrorKind::TimedOut.into());
-                    }
-                }
-                Err(error) if error.kind() == ErrorKind::Interrupted => {}
-                other => return other,
-            }
-        }
+        self.paced(|tcp| tcp.write(buf))
+    }
+
+    /// The TLS records that wait go out in one call, not one each.
+    fn write_vectored(&mut self, bufs: &[IoSlice<'_>]) -> io::Result<usize> {
+        self.paced(|tcp| tcp.write_vectored(bufs))
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -257,6 +280,8 @@ impl Link {
                 abort: abort.clone(),
                 limit: WriteLimit::Until(deadline),
                 failure: None,
+                #[cfg(test)]
+                writes: 0,
             },
             tls: None,
             bytes_written: 0,
@@ -680,15 +705,90 @@ mod tests {
         assert!(aborted_at.elapsed() < Duration::from_millis(500));
     }
 
+    /// A TLS connection to a server of this process, and that server.
+    fn over_tls(
+        abort: &AbortSignal,
+    ) -> (
+        Link,
+        rustls::StreamOwned<rustls::ServerConnection, TcpStream>,
+    ) {
+        use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+
+        let made = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).unwrap();
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(made.cert.der().clone()).unwrap();
+        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(made.signing_key.serialize_der()));
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![made.cert.der().clone()], key)
+            .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut tcp, _) = listener.accept().unwrap();
+            let mut tls = rustls::ServerConnection::new(Arc::new(config)).unwrap();
+            while tls.is_handshaking() {
+                tls.complete_io(&mut tcp).unwrap();
+            }
+            rustls::StreamOwned::new(tls, tcp)
+        });
+        let trust = crate::TlsTrust::Roots(Arc::new(roots));
+        let config = tls::client_config(&trust).unwrap();
+        let limit = Duration::from_secs(5);
+        let link = Link::open(&endpoint(port), Some(config), limit, abort, far()).unwrap();
+        (link, server.join().unwrap())
+    }
+
+    #[test]
+    fn tls_records_that_wait_go_out_in_one_call_and_arrive_as_they_were() {
+        let (mut link, mut server) = over_tls(&AbortSignal::new());
+        let reader = std::thread::spawn(move || {
+            let mut got = Vec::new();
+            // The connection may end without a word: what came counts.
+            let _ = server.read_to_end(&mut got);
+            got
+        });
+        link.limit_write_stalls(Duration::from_secs(5));
+        // A picture of two records, and a keyframe of sixteen.
+        let mut sent = Vec::new();
+        for (length, calls) in [(25_000_u32, 1), (250_000, 6)] {
+            let message: Vec<u8> = (0..length).map(|at| (at % 251).to_le_bytes()[0]).collect();
+            let before = link.sock.writes;
+            link.write_all(&message).unwrap();
+            let writes = link.sock.writes - before;
+            assert!(writes <= calls, "{writes} calls for {length} bytes");
+            sent.extend_from_slice(&message);
+        }
+        assert_eq!(link.bytes_written(), sent.len() as u64);
+        link.close(far());
+        assert!(reader.join().unwrap() == sent);
+    }
+
     #[test]
     fn a_blocked_write_stalls_then_aborts_quickly() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let abort = AbortSignal::new();
-        let mut link =
+        let link =
             Link::open(&endpoint(port), None, Duration::from_secs(2), &abort, far()).unwrap();
-        // The server accepts but never reads.
-        let (_server, _) = listener.accept().unwrap();
+        let (server, _) = listener.accept().unwrap();
+        stalls_then_aborts(link, &abort);
+        drop(server);
+    }
+
+    #[test]
+    fn a_blocked_write_over_tls_stalls_then_aborts_quickly() {
+        let abort = AbortSignal::new();
+        let (link, server) = over_tls(&abort);
+        stalls_then_aborts(link, &abort);
+        drop(server);
+    }
+
+    /// The server of `link` accepted it but never reads.
+    fn stalls_then_aborts(mut link: Link, abort: &AbortSignal) {
         link.limit_write_stalls(Duration::from_millis(200));
         let chunk = vec![0_u8; 64 * 1024];
         let error = loop {
