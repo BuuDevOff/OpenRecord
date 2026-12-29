@@ -102,6 +102,10 @@ only, never on a source.
 1. ADR-0243 lets the user keep chosen audio inputs live, in Settings, behind a
    warning. It sets no delay, but it is a choice made per source. This ADR
    leaves it as it is and out of the panel. Should it stay?
+2. The user's own presets, under More, apply to what the panel is on when they
+   are clicked: all the channels, or the one chosen, as the five common delays
+   do in the mockup. By their shortcut they act on every channel. The answer
+   below was given before the panel existed. Is a click for one channel right?
 
 Answered: the shortcuts and the presets act on every channel (see the
 decision).

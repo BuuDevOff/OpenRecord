@@ -47,7 +47,7 @@ to: Save clip then takes the first free one of F10, F7, Ctrl+Shift+H and
 Ctrl+Shift+Y.
 
 The Instant Delay shortcuts act only when the app runs an Instant Delay,
-and while a stream is live several of them are refused in words: see
+for all the channels at once. What cannot be done now is refused in words: see
 [Instant Delay](../instant-delay.md#what-the-app-does-today).
 
 ## Shortcuts that work in the background

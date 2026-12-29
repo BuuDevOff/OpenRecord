@@ -17,7 +17,7 @@ that page has not changed since.
 |---|---|
 | `production.png` | The Production tab |
 | `studio-mode.png` | Studio mode, with the Preview and the Program |
-| `instant-delay.png` | The delay menu |
+| `instant-delay.png` | The delay menu, replaced since by a panel (to be taken again) |
 | `audio-routing.png` | The routing matrix in Settings > Audio |
 | `mixer.png` | The mixer strips |
 

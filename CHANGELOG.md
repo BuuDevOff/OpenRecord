@@ -26,7 +26,7 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   **More**.
 - Return to live, the delay shortcuts and a delay chosen for all the channels no
   longer stop at separate delays: they replace them.
-- A delay in seconds reads "1 min 30 s" instead of "90 s".
+- The button of Instant Delay and its panel say "1 min 30 s" instead of "90 s".
 
 ### Fixed
 
