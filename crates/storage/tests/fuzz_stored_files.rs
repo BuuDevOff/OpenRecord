@@ -152,9 +152,9 @@ fn fuzz_scene_collections() {
 #[test]
 fn fuzz_imported_scene_collection_files() {
     check_file("scene import", fixtures("scenes"), "import.json", |path| {
-        if let Ok(document) = SceneCollectionFiles::read(&JsonSceneFiles, path) {
+        if let Ok(document) = SceneCollectionFiles::read(&JsonSceneFiles::new(), path) {
             let _ = SceneCollectionFiles::write(
-                &JsonSceneFiles,
+                &JsonSceneFiles::new(),
                 &path.with_extension("out.json"),
                 &document,
             );

@@ -17,6 +17,15 @@ followed by the collection's name) opens the collection menu:
 - **Import collection…** and **Export collection…** read and write a
   collection file.
 
+**Import collection…** and **Import scenes…** also read a scene collection of
+OBS Studio. On Windows it is in `%APPDATA%\obs-studio\basic\scenes`. Scenes,
+groups, sources and their place are brought, with the chroma key, colour, mask
+and crop filters. What is not: sounds, which are set in the mixer, fonts,
+transitions, scripts and the sources of plugins. The app then names what you
+have to choose again, such as a window it did not find. The scene collections of
+Streamlabs Desktop (`%APPDATA%\slobs-client\SceneCollections`) are read too, but
+this was not tried on a real file yet.
+
 After an import, the app names the sources whose files are not on this
 computer: choose each file again in the source's menu. A file on a server
 (a path that starts with `\\`) is not looked for.

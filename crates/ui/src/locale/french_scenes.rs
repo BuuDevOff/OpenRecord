@@ -146,6 +146,33 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Des fichiers ne sont pas sur cet ordinateur. Choisissez-les de nouveau dans le menu \
          de chaque source\u{a0}: {names} et {count} de plus.",
     ),
+    (
+        Key::ScenesImportTarget,
+        "Introuvables ici, choisissez ce qu’elles capturent\u{a0}: {names}.",
+    ),
+    (
+        Key::ScenesImportContent,
+        "Redonnez leur fichier, leur adresse ou leur texte\u{a0}: {names}.",
+    ),
+    (
+        Key::ScenesImportSound,
+        "Les sons se règlent dans le mélangeur, ces sources sont donc laissées de côté\u{a0}: \
+         {names}.",
+    ),
+    (
+        Key::ScenesImportUnknown,
+        "Open Record n’a pas de source de ce type, elles sont donc laissées de côté\u{a0}: \
+         {names}.",
+    ),
+    (
+        Key::ScenesImportFilters,
+        "Certains de leurs filtres sont laissés de côté\u{a0}: {names}.",
+    ),
+    (
+        Key::ScenesImportLook,
+        "Leur aspect peut changer\u{a0}: {names}.",
+    ),
+    (Key::ScenesImportMore, "{names} et {count} de plus"),
     // The kinds of source.
     (Key::SourceKindDisplay, "Écran"),
     (Key::SourceKindWindow, "Fenêtre"),

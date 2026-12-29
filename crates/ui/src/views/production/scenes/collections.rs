@@ -29,7 +29,7 @@ use openrecord_application::services::scene::{
     sources_missing_files, CollectionError, SceneCollections,
 };
 
-use super::files::missing_files;
+use super::files::left_to_do;
 use super::menus::{entry_unless, hinted, Command, MenuKind, MenuLine};
 use super::model::describe_in;
 use super::scene_list::plain_error;
@@ -579,27 +579,27 @@ impl ScenesRail {
             this.update(cx, |rail, cx| {
                 rail.run_collection(
                     move |library| {
-                        let document = files.read(&path).map_err(|error| {
+                        let read = files.read_import(&path).map_err(|error| {
                             fill(
                                 Key::CollectionImportFailed,
                                 language,
                                 &[("reason", plain_error(&error.to_string(), language))],
                             )
                         })?;
-                        let missing = sources_missing_files(&document.collection, |file| {
+                        let missing = sources_missing_files(&read.document.collection, |file| {
                             files.is_there(file)
                         });
-                        let key = library.add(document).map_err(|error| {
+                        let key = library.add(read.document).map_err(|error| {
                             failed(Key::CollectionNotImported, &error, language)
                         })?;
                         library.switch(&key).map_err(|error| {
                             failed(Key::CollectionImportedNotOpened, &error, language)
                         })?;
-                        Ok(missing)
+                        Ok((read.notes, missing))
                     },
-                    |rail, missing, _| {
-                        rail.notice =
-                            missing_files(&missing).map(|said| (Pane::Scenes, said.into()));
+                    |rail, (notes, missing), _| {
+                        rail.notice = left_to_do(&notes, &missing, current())
+                            .map(|said| (Pane::Scenes, said.into()));
                     },
                     cx,
                 );

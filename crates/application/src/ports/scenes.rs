@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use openrecord_domain::ids::SceneId;
 use openrecord_domain::scene::SceneCollection;
 
+use super::scene_import::{FoundCollection, SceneImport};
 use crate::errors::ApplicationError;
 
 /// A scene collection as it is saved.
@@ -148,6 +149,17 @@ pub trait SceneCollectionLibrary: Send + Sync {
 pub trait SceneCollectionFiles: Send + Sync {
     /// Read the collection file at `path`.
     fn read(&self, path: &Path) -> Result<SceneDocument, ApplicationError>;
+
+    /// Read the collection file at `path`, ours or that of another program
+    /// (ADR-0425), and say what of it could not be brought.
+    fn read_import(&self, path: &Path) -> Result<SceneImport, ApplicationError> {
+        self.read(path).map(SceneImport::from)
+    }
+
+    /// The collections other programs keep on this computer.
+    fn found(&self) -> Vec<FoundCollection> {
+        Vec::new()
+    }
 
     /// Write `document` to `path`, replacing it atomically.
     fn write(&self, path: &Path, document: &SceneDocument) -> Result<(), ApplicationError>;

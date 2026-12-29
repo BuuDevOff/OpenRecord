@@ -1325,6 +1325,18 @@ fn with_workspace_in(services: UiServices, dir: &Path) -> UiServices {
     }
 }
 
+/// Import and export of scene files, finding the displays, windows and
+/// cameras that those of other programs name (ADR-0425).
+fn scene_files() -> JsonSceneFiles {
+    #[cfg(windows)]
+    let files = JsonSceneFiles::with_devices(Arc::new(
+        openrecord_capture::windows::WindowsOtherProgramDevices,
+    ));
+    #[cfg(not(windows))]
+    let files = JsonSceneFiles::new();
+    files
+}
+
 /// Wire import and export of scene files, and replace the in-memory scene
 /// collection of `services` with the user's scene collections, one file
 /// each in `scene-collections` of the per-user config directory
@@ -1332,7 +1344,7 @@ fn with_workspace_in(services: UiServices, dir: &Path) -> UiServices {
 /// [`with_scene_library`].
 fn with_persistent_scenes(mut services: UiServices) -> UiServices {
     // Files the user picks: they work whatever the collection's storage.
-    services.scenes.files = Arc::new(JsonSceneFiles::new());
+    services.scenes.files = Arc::new(scene_files());
     // The debug-only demo seeds sample scenes; they must never be saved
     // over the user's collection.
     if cfg!(debug_assertions) && debug_variable_set("OPENRECORD_UI_DEMO") {

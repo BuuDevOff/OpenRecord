@@ -38,7 +38,6 @@ use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::shutdown::{GracefulShutdown, ShutdownPhase, StepOutcome};
 use openrecord_domain::version::Version;
 use openrecord_storage::welcome::{FileWelcome, WELCOME_FILE};
-use openrecord_storage::JsonSceneFiles;
 use openrecord_telemetry::crash_log::CRASH_LOG_DIR;
 use openrecord_telemetry::state_files::{START_HISTORY_FILE, TELEMETRY_CONSENT_FILE};
 use openrecord_telemetry::{
@@ -368,7 +367,7 @@ fn saved_state_by(
 ) -> UiServices {
     if mode.is_safe() {
         info!("safe mode: the saved layout and scenes are not opened");
-        services.scenes.files = Arc::new(JsonSceneFiles::new());
+        services.scenes.files = Arc::new(crate::scene_files());
         return services;
     }
     scenes(layout(services))

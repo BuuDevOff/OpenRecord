@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use gpui::Context;
 use openrecord_application::errors::ApplicationError;
+use openrecord_application::ports::scene_import::{ImportLoss, ImportNote};
 use openrecord_application::services::scene::sources_missing_files;
 
 use super::scene_list::plain_error;
@@ -35,6 +36,44 @@ pub(super) fn missing_files(sources: &[String]) -> Option<String> {
             &[("names", &names), ("count", &others.to_string())],
         )),
     }
+}
+
+/// What an import leaves the user to do: what of another program's scenes
+/// was not brought, then the files this computer does not have. `None` when
+/// all of it is there.
+pub(super) fn left_to_do(
+    notes: &[ImportNote],
+    missing: &[String],
+    language: Language,
+) -> Option<String> {
+    let mut said = Vec::new();
+    for loss in ImportLoss::ALL {
+        let names: Vec<&str> = notes
+            .iter()
+            .filter(|note| note.loss == loss)
+            .map(|note| note.name.as_str())
+            .collect();
+        if names.is_empty() {
+            continue;
+        }
+        let mut list = names[..names.len().min(MOST_NAMED)].join(", ");
+        if names.len() > MOST_NAMED {
+            let others = (names.len() - MOST_NAMED).to_string();
+            let more = [("names", list.as_str()), ("count", others.as_str())];
+            list = fill(Key::ScenesImportMore, language, &more);
+        }
+        let key = match loss {
+            ImportLoss::Target => Key::ScenesImportTarget,
+            ImportLoss::Content => Key::ScenesImportContent,
+            ImportLoss::Sound => Key::ScenesImportSound,
+            ImportLoss::Unknown => Key::ScenesImportUnknown,
+            ImportLoss::Filters => Key::ScenesImportFilters,
+            ImportLoss::Look => Key::ScenesImportLook,
+        };
+        said.push(fill(key, language, &[("names", &list)]));
+    }
+    said.extend(missing_files(missing));
+    (!said.is_empty()).then(|| said.join(" "))
 }
 
 impl ScenesRail {
@@ -65,16 +104,17 @@ impl ScenesRail {
             let read = cx
                 .background_executor()
                 .spawn(async move {
-                    let document = files.read(&path)?;
-                    let missing =
-                        sources_missing_files(&document.collection, |file| files.is_there(file));
-                    Ok::<_, ApplicationError>((document, missing))
+                    let read = files.read_import(&path)?;
+                    let missing = sources_missing_files(&read.document.collection, |file| {
+                        files.is_there(file)
+                    });
+                    Ok::<_, ApplicationError>((read, missing))
                 })
                 .await;
             this.update(cx, |rail, cx| match read {
-                Ok((document, missing)) => {
+                Ok((read, missing)) => {
                     rail.pane = Pane::Scenes;
-                    let result = rail.service().import(&document);
+                    let result = rail.service().import(&read.document);
                     if let Some(added) = rail.apply(result, cx) {
                         if let Some(first) = added.first() {
                             let result = rail.service().set_active(*first);
@@ -87,8 +127,8 @@ impl ScenesRail {
                             say_with(Key::ScenesImportedMany, &[("count", &count)])
                         };
                         rail.told = Some((Pane::Scenes, said.into()));
-                        rail.notice =
-                            missing_files(&missing).map(|said| (Pane::Scenes, said.into()));
+                        rail.notice = left_to_do(&read.notes, &missing, current())
+                            .map(|said| (Pane::Scenes, said.into()));
                     }
                 }
                 Err(error) => {
@@ -210,25 +250,31 @@ mod tests {
         );
     }
 
-    /// Who comes from OBS tries its scene collection first.
     #[test]
-    fn a_scene_collection_of_obs_is_refused_with_what_to_do() {
-        let error = "adapter failure: the file is a scene collection of OBS Studio, which Open \
-                     Record cannot import; add your scenes and their sources here instead";
-        let said = |language| {
-            let reason = plain_error(error, language);
-            fill(Key::ScenesImportFailed, language, &[("reason", reason)])
+    fn an_import_says_once_what_is_left_to_do_and_to_which_sources() {
+        let note = |name: &str, loss| ImportNote {
+            name: name.to_owned(),
+            loss,
         };
+        assert_eq!(left_to_do(&[], &[], Language::English), None);
+        let notes = [
+            note("Microphone", ImportLoss::Sound),
+            note("Screen", ImportLoss::Target),
+            note("Webcam", ImportLoss::Target),
+        ];
         assert_eq!(
-            said(Language::English),
-            "Could not import scenes: the file is a scene collection of OBS Studio, which Open \
-             Record cannot import; add your scenes and their sources here instead."
+            left_to_do(&notes, &[], Language::English).as_deref(),
+            Some(
+                "Not found here, choose what they capture: Screen, Webcam. Sounds are set in \
+                 the mixer, so these were left out: Microphone."
+            )
         );
+        let many: Vec<ImportNote> = (1..=6)
+            .map(|index| note(&format!("S{index}"), ImportLoss::Look))
+            .collect();
         assert_eq!(
-            said(Language::French),
-            "Impossible d’importer les scènes\u{a0}: le fichier est une collection de scènes \
-             d’OBS Studio, qu’Open Record ne sait pas importer\u{a0}; ajoutez plutôt vos scènes \
-             et leurs sources ici."
+            left_to_do(&many, &[], Language::French).as_deref(),
+            Some("Leur aspect peut changer\u{a0}: S1, S2, S3, S4 et 2 de plus.")
         );
     }
 

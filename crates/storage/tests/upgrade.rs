@@ -622,7 +622,7 @@ fn every_scene_collection_version_loads_and_keeps_its_values() {
             .unwrap()
             .unwrap_or_else(|| panic!("{}: no collection", fixture.name));
         // The same file picked for an import reads the same.
-        let imported = JsonSceneFiles
+        let imported = JsonSceneFiles::new()
             .read(&path)
             .unwrap_or_else(|error| panic!("{} as an import: {error}", fixture.name));
         assert_eq!(imported, document, "{}", fixture.name);

@@ -333,6 +333,7 @@ supersede an earlier one; we never edit history.
 | [0422](0422-one-folder-for-plugins.md) | Everything of plugins in one folder | Proposed |
 | [0423](0423-the-journal-of-a-whole-recording-is-removed.md) | The journal of a whole recording is removed | Proposed |
 | [0424](0424-aac-on-linux-from-the-installed-ffmpeg.md) | AAC on Linux from the installed FFmpeg | Proposed |
+| [0425](0425-scenes-of-obs-and-streamlabs.md) | Scenes of OBS Studio and Streamlabs | Proposed |
 
 ## Writing a new ADR
 

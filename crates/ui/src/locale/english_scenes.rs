@@ -132,6 +132,28 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Some files are not on this computer. Choose them again in the menu of each \
          source: {names} and {count} more.",
     ),
+    (
+        Key::ScenesImportTarget,
+        "Not found here, choose what they capture: {names}.",
+    ),
+    (
+        Key::ScenesImportContent,
+        "Set their file, address or text again: {names}.",
+    ),
+    (
+        Key::ScenesImportSound,
+        "Sounds are set in the mixer, so these were left out: {names}.",
+    ),
+    (
+        Key::ScenesImportUnknown,
+        "Open Record has no such source, so these were left out: {names}.",
+    ),
+    (
+        Key::ScenesImportFilters,
+        "Some of their filters were left out: {names}.",
+    ),
+    (Key::ScenesImportLook, "These may look different: {names}."),
+    (Key::ScenesImportMore, "{names} and {count} more"),
     // The kinds of source.
     (Key::SourceKindDisplay, "Display"),
     (Key::SourceKindWindow, "Window"),

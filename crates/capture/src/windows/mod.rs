@@ -44,6 +44,7 @@ mod game;
 mod gpu_delivery;
 mod hdr_display;
 mod monitors;
+mod other_programs;
 mod protection;
 mod session;
 mod top_windows;
@@ -81,6 +82,7 @@ use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemIntero
 
 pub use capabilities::WindowsCaptureCapabilities;
 pub use front_program::WindowsFrontPrograms;
+pub use other_programs::WindowsOtherProgramDevices;
 pub use protection::WindowsContentProtection;
 pub use session::{TimingSummary, WgcCaptureSession, WgcStats};
 
@@ -262,11 +264,15 @@ impl WindowsCapturePort {
         top_windows::describe(handle).map(window_descriptor)
     }
 
+    fn display_id(device_name: &str) -> CaptureSourceId {
+        CaptureSourceId::new(format!("{DISPLAY_ID_PREFIX}{device_name}"))
+    }
+
     fn display_descriptors() -> Vec<VideoCaptureSourceDescriptor> {
         monitors::enumerate()
             .into_iter()
             .map(|monitor| VideoCaptureSourceDescriptor {
-                id: CaptureSourceId::new(format!("{DISPLAY_ID_PREFIX}{}", monitor.device_name)),
+                id: Self::display_id(&monitor.device_name),
                 kind: VideoSourceKind::Display,
                 display_name: format!(
                     "{}{}",

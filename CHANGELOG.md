@@ -33,6 +33,12 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   before you go live and while you stream. The other channels go on as they were
   (ADR-0420). Checked by automated tests, not yet on a platform.
 
+- **Scenes of OBS Studio.** *Import collection…* and *Import scenes…* read a scene
+  collection of OBS Studio: its scenes, groups, sources, their place and the
+  usual filters. A scene of a vertical canvas goes on the Mobile canvas. The app
+  names what was left out and what is to be chosen again (ADR-0425). The scenes
+  of Streamlabs Desktop are read too, not tried on a real file.
+
 ### Changed
 
 - Recordings go in the `Record` folder of your recordings folder, clips in

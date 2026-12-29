@@ -59,6 +59,7 @@ pub mod recovery;
 pub mod recycle_bin;
 pub mod remux;
 pub mod resources;
+pub mod scene_import;
 pub mod scenes;
 pub mod screenshot;
 pub mod second_start;

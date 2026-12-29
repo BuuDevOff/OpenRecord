@@ -1833,10 +1833,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "la source de hasard du système n’a pas répondu",
     ),
     // Files of scenes.
-    (
-        Key::ServiceTheFileIsAnObsCollection,
-        "le fichier est une collection de scènes d’OBS Studio, qu’Open Record ne sait pas importer\u{a0}; ajoutez plutôt vos scènes et leurs sources ici",
-    ),
     // Updates and plugins.
     (
         Key::ServiceARecordingIsRunningStopIt,

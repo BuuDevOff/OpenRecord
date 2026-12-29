@@ -45,6 +45,7 @@
 //! [`SceneCollectionLibrary`]: openrecord_application::ports::scenes::SceneCollectionLibrary
 
 mod files;
+mod import;
 mod library;
 mod schema;
 
@@ -118,9 +119,6 @@ pub enum SceneFileError {
     /// The file is not an Open Record scene file.
     #[error("the file is not an Open Record scene file")]
     NotSceneFile,
-    /// The file is a scene collection OBS Studio exported.
-    #[error("the file is a scene collection of OBS Studio, which Open Record cannot import; add your scenes and their sources here instead")]
-    ObsCollection,
     /// The file is a scene file this build cannot use: a field is missing
     /// or malformed, or the collection breaks an invariant.
     #[error("the file is not a valid scene collection{}", problem_suffix(.0.as_ref()))]
