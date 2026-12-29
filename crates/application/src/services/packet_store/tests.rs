@@ -726,6 +726,30 @@ fn a_segment_no_longer_held_gives_its_memory_to_the_next_one() {
     assert_eq!(moved.allocated(), 600);
 }
 
+#[test]
+fn a_frozen_medium_keeps_what_it_read_and_costs_what_is_written_since() {
+    let medium = MemoryMedium::with_segment(1000, 100);
+    medium.write_at(0, &[1; 250]).expect("write");
+    let frozen = medium.freeze().expect("in memory");
+    assert_eq!((medium.allocated(), frozen.allocated()), (300, 300));
+    // The third segment goes on, and the first two are let go of.
+    medium.write_at(250, &[2; 20]).expect("write");
+    medium.release(200, 270);
+    assert_eq!(medium.allocated(), 100, "the others are the frozen one's");
+    medium.write_at(270, &[3; 830]).expect("write");
+    let mut out = [9; 300];
+    frozen.read_at(0, &mut out).expect("read");
+    assert_eq!((&out[..250], &out[250..]), (&[1; 250][..], &[0; 50][..]));
+    medium.read_at(200, &mut out).expect("read");
+    assert_eq!((&out[..50], &out[50..70]), (&[1; 50][..], &[2; 20][..]));
+    assert_eq!(out[70..], [3; 230]);
+    drop(frozen);
+    // Its memory is its own to give back, and the medium's is used again.
+    medium.release(1_100, 1_100);
+    medium.write_at(1_100, &[4; 900]).expect("write");
+    assert_eq!(medium.allocated(), 900);
+}
+
 /// The replay's cap is what it may take, not what it takes: fifteen
 /// seconds of a light video leave most of it to the rest of the computer.
 #[test]

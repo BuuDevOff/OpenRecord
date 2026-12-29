@@ -1,5 +1,5 @@
 //! What a save writes: a copy of the buffer's window, or the window where
-//! it is stored, read as it is written (ADR-0404).
+//! it is stored, read as it is written (ADR-0404, ADR-0430).
 
 use std::collections::BTreeMap;
 use std::fmt;

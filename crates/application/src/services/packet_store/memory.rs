@@ -9,9 +9,14 @@
 //! ([`kept`], ADR-0430). Each segment has its own lock, held for
 //! one copy, so the writer and a reader contend only when they touch the
 //! same segment at the same time.
+//!
+//! [`MemoryMedium::freeze`] shares the segments with a reader. A segment
+//! shared this way is never written again: the writer goes on in another
+//! one, so what a slow save takes is what was written meanwhile, not a copy
+//! of everything held.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::ports::packet_store::{MediumError, PacketMedium};
 
@@ -29,12 +34,16 @@ fn kept(held: u64, back: u64) -> u64 {
     MIN_KEPT.max(held / 4).max(back + back / 4)
 }
 
+/// The memory of a segment, shared with the media frozen meanwhile; none
+/// before the first write.
+type Segment = Option<Arc<Vec<u8>>>;
+
 /// A medium in memory; see the module documentation.
 #[derive(Debug)]
 pub struct MemoryMedium {
     capacity: u64,
     segment: usize,
-    segments: Vec<Mutex<Vec<u8>>>,
+    segments: Vec<Mutex<Segment>>,
     spare: Mutex<Spare>,
     allocated: AtomicU64,
 }
@@ -44,7 +53,7 @@ pub struct MemoryMedium {
 struct Spare {
     /// The logical position of the first segment not taken back yet.
     from: u64,
-    segments: Vec<Vec<u8>>,
+    segments: Vec<Arc<Vec<u8>>>,
     /// Bytes of `segments`.
     bytes: u64,
 }
@@ -74,7 +83,7 @@ impl MemoryMedium {
         Self {
             capacity,
             segment,
-            segments: (0..count).map(|_| Mutex::new(Vec::new())).collect(),
+            segments: (0..count).map(|_| Mutex::default()).collect(),
             spare: Mutex::default(),
             allocated: AtomicU64::new(0),
         }
@@ -85,7 +94,7 @@ impl MemoryMedium {
         usize::try_from((self.capacity - start).min(self.segment as u64)).unwrap_or(self.segment)
     }
 
-    fn lock(&self, index: usize) -> MutexGuard<'_, Vec<u8>> {
+    fn lock(&self, index: usize) -> MutexGuard<'_, Segment> {
         // A copy cannot leave a segment invalid.
         self.segments[index]
             .lock()
@@ -98,17 +107,36 @@ impl MemoryMedium {
 
     /// Zeroed memory for a segment of `size` bytes: that of one taken back,
     /// or new.
-    fn memory(&self, size: usize) -> Vec<u8> {
+    fn memory(&self, size: usize) -> Arc<Vec<u8>> {
         let mut spare = self.spare();
         let fits = spare.segments.iter().rposition(|kept| kept.len() == size);
         if let Some(index) = fits {
             let mut memory = spare.segments.swap_remove(index);
             spare.bytes -= size as u64;
-            memory.fill(0);
+            // Nobody shares the memory taken back.
+            Arc::make_mut(&mut memory).fill(0);
             return memory;
         }
         self.allocated.fetch_add(size as u64, Ordering::Relaxed);
-        vec![0; size]
+        Arc::new(vec![0; size])
+    }
+
+    /// `segment`'s memory, of `size` bytes, for a write: its own, or that of
+    /// another one with the same bytes when a frozen medium reads it.
+    fn own<'a>(&self, segment: &'a mut Segment, size: usize) -> &'a mut Vec<u8> {
+        if segment
+            .as_mut()
+            .is_some_and(|it| Arc::get_mut(it).is_none())
+        {
+            let mut other = self.memory(size);
+            if let (Some(shared), Some(other)) = (&*segment, Arc::get_mut(&mut other)) {
+                other.copy_from_slice(shared);
+            }
+            *segment = Some(other);
+            self.allocated.fetch_sub(size as u64, Ordering::Relaxed);
+        }
+        // Not shared, as was just seen to: nothing is copied here.
+        Arc::make_mut(segment.get_or_insert_with(|| self.memory(size)))
     }
 
     /// Give back what `spare` has beyond `keep` bytes.
@@ -166,10 +194,8 @@ impl PacketMedium for MemoryMedium {
     fn write_at(&self, position: u64, bytes: &[u8]) -> Result<(), MediumError> {
         self.pieces(position, bytes.len(), |index, offset, start, length| {
             let mut segment = self.lock(index);
-            if segment.is_empty() {
-                *segment = self.memory(self.segment_len(index));
-            }
-            segment[offset..offset + length].copy_from_slice(&bytes[start..start + length]);
+            let memory = self.own(&mut segment, self.segment_len(index));
+            memory[offset..offset + length].copy_from_slice(&bytes[start..start + length]);
         })
     }
 
@@ -177,10 +203,9 @@ impl PacketMedium for MemoryMedium {
         self.pieces(position, out.len(), |index, offset, start, length| {
             let segment = self.lock(index);
             let target = &mut out[start..start + length];
-            if segment.is_empty() {
-                target.fill(0);
-            } else {
-                target.copy_from_slice(&segment[offset..offset + length]);
+            match &*segment {
+                Some(memory) => target.copy_from_slice(&memory[offset..offset + length]),
+                None => target.fill(0),
             }
         })
     }
@@ -200,10 +225,16 @@ impl PacketMedium for MemoryMedium {
             }
             // Written again already, one turn later: it is held.
             if at + self.capacity >= newest {
-                let memory = std::mem::take(&mut *self.lock(index));
-                if !memory.is_empty() {
-                    spare.bytes += memory.len() as u64;
-                    spare.segments.push(memory);
+                let memory = self.lock(index).take();
+                if let Some(mut memory) = memory {
+                    let size = memory.len() as u64;
+                    if Arc::get_mut(&mut memory).is_some() {
+                        spare.bytes += size;
+                        spare.segments.push(memory);
+                    } else {
+                        // It goes with the frozen medium that reads it.
+                        self.allocated.fetch_sub(size, Ordering::Relaxed);
+                    }
                 }
             }
             at = end;
@@ -213,5 +244,23 @@ impl PacketMedium for MemoryMedium {
         if back > 0 {
             self.trim(&mut spare, kept(newest.saturating_sub(oldest), back));
         }
+    }
+
+    fn freeze(&self) -> Option<Box<dyn PacketMedium>> {
+        let mut allocated = 0;
+        let segments = (0..self.segments.len())
+            .map(|index| {
+                let segment = self.lock(index).clone();
+                allocated += segment.as_ref().map_or(0, |memory| memory.len() as u64);
+                Mutex::new(segment)
+            })
+            .collect();
+        Some(Box::new(Self {
+            capacity: self.capacity,
+            segment: self.segment,
+            segments,
+            spare: Mutex::default(),
+            allocated: AtomicU64::new(allocated),
+        }))
     }
 }

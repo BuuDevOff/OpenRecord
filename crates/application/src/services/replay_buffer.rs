@@ -729,7 +729,10 @@ impl ReplayBuffer {
     /// Everything held now, to be saved. What may be larger than the memory
     /// cap, on the disk or on a delay's storage, stays where it is and is
     /// read as it is written, so a save of twenty minutes takes a few
-    /// seconds of it in memory (ADR-0404). The rest is a
+    /// seconds of it in memory (ADR-0404). What the program's store holds in
+    /// memory is not copied either: the store is
+    /// [frozen](crate::services::packet_store::PacketStore::freeze) for the
+    /// clip and goes on in other memory (ADR-0430). The rest is a
     /// [snapshot](Self::snapshot).
     ///
     /// # Errors
@@ -746,7 +749,7 @@ impl ReplayBuffer {
     ///
     /// As [`Self::snapshot`].
     pub fn take_last(&self, length: Option<Duration>) -> Result<ReplayClip, ReplayError> {
-        {
+        let frozen = {
             let feed = lock(&self.feed);
             if let (Some(tracks), Some(shared)) = (&feed.tracks, &feed.shared) {
                 if shared.outgrows(feed.settings) {
@@ -759,6 +762,26 @@ impl ReplayBuffer {
                         None => clip,
                     });
                 }
+                let taps = feed.taps.clone();
+                Some((
+                    tracks.clone(),
+                    taps,
+                    shared.source(),
+                    feed.settings,
+                    feed.frame,
+                ))
+            } else {
+                None
+            }
+        };
+        // Without the buffer's lock: the fan-out never waits for it.
+        if let Some((tracks, taps, source, settings, frame)) = frozen {
+            if let Some(stored) = source.frozen(settings, frame) {
+                let clip = ReplayClip::stored(tracks, taps, stored?)?;
+                return Ok(match length {
+                    Some(length) => clip.last(length),
+                    None => clip,
+                });
             }
         }
         self.copied(length)

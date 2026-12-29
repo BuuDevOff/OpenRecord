@@ -263,8 +263,9 @@ const SAVE_ROOM: u32 = 30;
 #[derive(Debug, Clone)]
 pub(super) struct Stored {
     view: View,
-    /// Keep the store on the medium it has meanwhile.
-    _holds: Arc<[StoreHold]>,
+    /// Keep the store on the medium it has meanwhile; none for a store that
+    /// was frozen, which is the clip's own.
+    holds: Option<Arc<[StoreHold]>>,
 }
 
 impl Stored {
@@ -273,8 +274,17 @@ impl Stored {
         self.view.begin().map(|start| start.span)
     }
 
-    /// The bytes of the store from the window's start.
+    /// The bytes of the clip, a header for each packet included; all those
+    /// of the store from its start while the store is still written.
     pub(super) fn bytes(&self) -> u64 {
+        if self.holds.is_none() {
+            let sum = |bytes: &mut u64, visited: Visited<'_>| {
+                *bytes += HEADER_LEN as u64 + u64::from(visited.packet.length);
+            };
+            if let Ok(Some(clip)) = self.view.read(false, sum) {
+                return clip.gathered;
+            }
+        }
         self.view
             .begin()
             .map_or(0, |start| self.view.head.saturating_sub(start.key.position))
@@ -282,7 +292,12 @@ impl Stored {
 
     /// Keep the last `length` alone.
     pub(super) fn shorten(&mut self, length: Duration) {
-        self.view.length = self.view.length.min(nanos(length));
+        if self.holds.is_none() {
+            let length = nanos(length);
+            self.view.last = Some(self.view.last.map_or(length, |last| last.min(length)));
+        } else {
+            self.view.length = self.view.length.min(nanos(length));
+        }
     }
 
     /// Keep the tracks that have a place in `places`, which are in order.
@@ -450,7 +465,7 @@ impl Shared {
                 cursor: Arc::new(Mutex::new(cursor)),
                 ..view
             },
-            _holds: holds.into(),
+            holds: Some(holds.into()),
         }))
     }
 
@@ -465,6 +480,62 @@ impl Shared {
     /// What a reader needs to find the window of `settings`; `None` while
     /// no keyframe came since the replay began.
     pub(super) fn view(&self, settings: ReplaySettings, frame: i64) -> Option<View> {
+        self.source().view(&self.cursor, settings, frame)
+    }
+
+    /// What finds the replay in the store, or in a frozen one, without the
+    /// buffer's lock.
+    pub(super) fn source(&self) -> Source {
+        Source {
+            store: self.store.clone(),
+            tracks: Arc::clone(&self.tracks),
+            from: self.from,
+            until: self.until,
+        }
+    }
+}
+
+/// Where the replay is in the program's store: see [`Shared`]'s fields.
+#[derive(Debug)]
+pub(super) struct Source {
+    store: PacketStore,
+    tracks: Arc<[TrackIndex]>,
+    from: u64,
+    until: Option<(u64, Option<i64>)>,
+}
+
+impl Source {
+    /// The window of `settings` in the store as it is now, frozen: the
+    /// store goes on without the clip, and the clip without it. `None` when
+    /// its medium cannot be frozen.
+    ///
+    /// # Errors
+    ///
+    /// [`ReplayError::Empty`] while nothing is held.
+    pub(super) fn frozen(
+        mut self,
+        settings: ReplaySettings,
+        frame: i64,
+    ) -> Option<Result<Stored, ReplayError>> {
+        self.store = self.store.freeze()?;
+        let cursor = match self.store.open_cursor(delay_of(settings)) {
+            Ok(cursor) => Arc::new(Mutex::new(cursor)),
+            Err(error) => return Some(Err(error.into())),
+        };
+        let view = self.view(&cursor, settings, frame);
+        Some(
+            view.map(|view| Stored { view, holds: None })
+                .ok_or(ReplayError::Empty),
+        )
+    }
+
+    /// [`Shared::view`], read through `cursor`.
+    fn view(
+        &self,
+        cursor: &Arc<Mutex<Cursor>>,
+        settings: ReplaySettings,
+        frame: i64,
+    ) -> Option<View> {
         let (head, newest) = self.until.unwrap_or_else(|| {
             let newest = self.store.newest_capture().map(|at| at.ticks);
             (self.store.stats().newest, newest)
@@ -476,7 +547,7 @@ impl Shared {
             .filter(|key| key.position >= self.from)?;
         Some(View {
             store: self.store.clone(),
-            cursor: Arc::clone(&self.cursor),
+            cursor: Arc::clone(cursor),
             epoch: key.epoch,
             floor: self.from,
             head,

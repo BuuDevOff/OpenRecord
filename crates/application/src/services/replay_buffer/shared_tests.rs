@@ -52,7 +52,7 @@ pub(super) struct Rig {
     /// Packets offered to the store.
     offered: u64,
     /// How late the packets of a frame reach the store, in 90 kHz ticks.
-    late: fn(i64) -> i64,
+    pub(super) late: fn(i64) -> i64,
 }
 
 impl Rig {

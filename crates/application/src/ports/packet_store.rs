@@ -70,6 +70,13 @@ pub trait PacketMedium: Send + Sync + fmt::Debug {
     fn release(&self, oldest: u64, newest: u64) {
         let _ = (oldest, newest);
     }
+
+    /// The medium as it is now, for a reader: nothing written or released
+    /// here later changes what it reads there, and nothing is copied for it
+    /// (ADR-0430). Called while nobody writes. The default has none.
+    fn freeze(&self) -> Option<Box<dyn PacketMedium>> {
+        None
+    }
 }
 
 /// What the holders of an awake store ask its medium for (TASK.md 17.2c,

@@ -591,6 +591,34 @@ impl PacketStore {
         )
     }
 
+    /// The store as it is now, for a reader: what is written, moved or let
+    /// go here later changes nothing there, and nothing is copied for it.
+    /// `None` on a medium that cannot ([`PacketMedium::freeze`]). The writer
+    /// waits meanwhile, a few milliseconds for gigabytes.
+    #[must_use]
+    pub fn freeze(&self) -> Option<Self> {
+        // Held to the end: no record is appended or let go meanwhile.
+        let meta = self.shared.meta();
+        let medium = self.shared.medium().freeze()?;
+        let settings = self.shared.settings;
+        let meta = Meta {
+            epoch: meta.epoch.clone(),
+            epochs: meta.epochs.clone(),
+            keyframes: meta.keyframes.clone(),
+            cursors: vec![None; settings.max_cursors],
+            ..*meta
+        };
+        Some(Self {
+            shared: Arc::new(Shared {
+                medium: RwLock::new(Arc::from(medium)),
+                settings,
+                tail: AtomicU64::new(self.shared.tail.load(Ordering::SeqCst)),
+                head: AtomicU64::new(self.shared.head.load(Ordering::Acquire)),
+                meta: Mutex::new(meta),
+            }),
+        })
+    }
+
     /// The settings in force.
     pub fn settings(&self) -> StoreSettings {
         self.shared.settings
