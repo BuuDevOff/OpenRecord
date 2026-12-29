@@ -53,8 +53,10 @@ mod change;
 pub mod clip;
 pub mod fillers;
 pub mod lane;
+mod next;
 pub mod plan;
 pub mod pumps;
+mod readouts;
 
 pub use change::{Handover, PlayedOut};
 
@@ -81,26 +83,27 @@ use self::clip::{ClipSaver, ClipSpan};
 use self::fillers::{EffectPorts, LaneEffects, Preparing};
 use self::plan::StreamedDestination;
 use self::pumps::{DelayPumps, PlannedLane, Start};
+use crate::ports::destinations::DestinationRepository;
 use crate::ports::instant_delay::{
-    DelayCommand, DelayCommandError, DelayMark, DelayReadout, DestinationDelayReadout,
-    InstantDelayControl, LoweringChoice, OpenMarks, NOTHING_TO_MARK,
+    ChannelDelays, DelayCommand, DelayCommandError, DelayMark, DelayReadout,
+    DestinationDelayReadout, InstantDelayControl, LoweringChoice, OpenMarks, NOTHING_TO_MARK,
 };
 use crate::ports::packet_store::{
     DelaySizing, DelayStorage, MediumError, PacketMedium, PacketMediumSource, StorageEstimate,
     StoreNeeds,
 };
 use crate::ports::preferences::{
-    is_large_drop, DelayFailure, DelayPlanPreferences, DelayPolicyPreferences, DelayPreferences,
-    PreferencesStore,
+    DelayFailure, DelayPlanPreferences, DelayPolicyPreferences, DelayPreferences, PreferencesStore,
 };
 use crate::services::clip_storage::ReplayMedia;
 use crate::services::delay_cinema::run::Cinema;
 use crate::services::delay_controller::DelayMailbox;
 use crate::services::delay_flashback::director::DelayMarks;
-use crate::services::delay_multistream::{MinimumNote, ResolvedPlan};
+use crate::services::delay_multistream::ResolvedPlan;
 use crate::services::delay_protection::clip::ClipEncoders;
 use crate::services::delay_protection::slate::EmergencySlate;
 use crate::services::delay_timeline::feed::FedLane;
+use crate::services::live::relay::UploadService;
 use crate::services::packet_store::hook::{
     Holder, HookError, HookSettings, MoveProgress, NamedThreads, StoreHold, StoreHook,
     WriterThreads,
@@ -157,10 +160,23 @@ pub const NOTHING_TO_HOLD: &str =
 /// lowers the protection.
 pub const EMERGENCY_DELAY_SECONDS: u32 = 30;
 
-/// Why the quick control cannot set the delay while each destination has
-/// its own.
-pub const PER_DESTINATION: &str =
-    "Each destination has its own delay: change them in Settings, Instant Delay.";
+/// Why the delay of one channel does not change during an emergency.
+pub const HELD_BACK: &str = "Emergency protection holds every channel back: return to live or \
+                             set a delay for all of them first.";
+
+/// Why the delay of one channel does not change through a relay.
+pub const ONE_DELAY_THROUGH_RELAY: &str =
+    "Your relay gives all its channels the same delay: set it for all of them.";
+
+/// Why the delay of a channel that plays out what it holds does not change.
+pub const CHANNEL_FINISHING: &str =
+    "This channel is finishing what it holds: its delay cannot change any more.";
+
+/// Why the delay of a channel that was removed cannot be set.
+pub const CHANNEL_GONE: &str = "This channel is no longer in your list.";
+
+/// Why the channels cannot each have a delay.
+pub const TOO_MANY_DELAYS: &str = "Too many channels to give each its own delay.";
 
 /// Why the delay could not be read or saved.
 pub const NOT_SAVED: &str = "The delay setting could not be read or saved.";
@@ -400,6 +416,12 @@ pub struct InstantDelay {
     /// The user's marks on the running stream.
     marks: DelayMarks,
     slates: Option<Arc<dyn SlateSource>>,
+    /// Every channel the user has.
+    channels: Option<Arc<dyn DestinationRepository>>,
+    /// The relay the next stream may go through.
+    upload: Mutex<Option<Arc<UploadService>>>,
+    /// Every channel of the stream starting or running, on any canvas.
+    on_air: Mutex<Vec<DestinationId>>,
 }
 
 impl fmt::Debug for InstantDelay {
@@ -465,7 +487,18 @@ impl InstantDelay {
             encoders: Mutex::new(None),
             marks: DelayMarks::default(),
             slates: None,
+            channels: None,
+            upload: Mutex::default(),
+            on_air: Mutex::default(),
         }
+    }
+
+    /// The user's channels are those of `channels`: each can have a delay
+    /// of its own before it streams.
+    #[must_use]
+    pub fn with_channels(mut self, channels: Arc<dyn DestinationRepository>) -> Self {
+        self.channels = Some(channels);
+        self
     }
 
     /// Play the slate `slates` makes while nothing else can: it is
@@ -638,6 +671,12 @@ impl InstantDelay {
     /// it runs is resolved over them.
     pub fn streams_to(&self, destinations: &[StreamedDestination]) {
         *lock(&self.streamed) = destinations.to_vec();
+    }
+
+    /// The stream starting now goes to `channels`, those of other canvases
+    /// included.
+    pub fn goes_to(&self, channels: &[DestinationId]) {
+        *lock(&self.on_air) = channels.to_vec();
     }
 
     /// Show `plan` as the running stream's in the destinations' readouts,
@@ -891,6 +930,7 @@ impl InstantDelay {
     pub fn end(&self) {
         *lock(&self.plan) = None;
         lock(&self.streamed).clear();
+        lock(&self.on_air).clear();
         *lock(&self.encoders) = None;
         self.marks.clear();
         let ended = std::mem::replace(&mut *lock(&self.phase), Phase::Idle);
@@ -901,46 +941,6 @@ impl InstantDelay {
                 info!("the delay ended");
             }
         }
-    }
-
-    /// Save `target` as the delay, after the large-drop question and the
-    /// storage check.
-    fn set_target(&self, target: StreamDelay, confirmed: bool) -> Result<(), DelayCommandError> {
-        let mut settings = self.settings().map_err(DelayCommandError::Refused)?;
-        // Before the saved target is looked at: it is not what a stream
-        // starts with then.
-        if self
-            .plan_settings()
-            .map_err(DelayCommandError::Refused)?
-            .per_destination
-        {
-            return Err(DelayCommandError::Refused(PER_DESTINATION.to_owned()));
-        }
-        if settings.target == target {
-            return Ok(());
-        }
-        if settings.confirm_large_drop && !confirmed && is_large_drop(settings.target, target) {
-            return Err(DelayCommandError::NeedsConfirmation);
-        }
-        if !target.is_off() {
-            self.media
-                .storage
-                .check(&DelaySizing {
-                    delay: target,
-                    video_kbps: CHECK_VIDEO_KBPS,
-                    audio_kbps: AUDIO_KBPS,
-                    frames_per_second: CHECK_FRAMES_PER_SECOND,
-                })
-                .map_err(DelayCommandError::Refused)?;
-        }
-        settings.target = target;
-        self.preferences
-            .save_delay_preferences(&settings)
-            .map_err(|_| {
-                // The error may name the preferences file: never logged.
-                warn!("the delay could not be saved");
-                DelayCommandError::Refused(NOT_SAVED.to_owned())
-            })
     }
 }
 
@@ -1069,70 +1069,19 @@ impl InstantDelayControl for InstantDelay {
     }
 
     fn destinations(&self) -> Vec<DestinationDelayReadout> {
-        let lanes = match &*lock(&self.phase) {
-            Phase::Live(stream) => stream
-                .running
-                .as_ref()
-                .map_or_default(|running| lock(&running.shared.lanes).clone()),
-            Phase::Idle | Phase::Starting(_) => Vec::new(),
-        };
-        let Some(plan) = lock(&self.plan).clone() else {
-            return lanes;
-        };
-        plan.delays
-            .iter()
-            .map(|resolved| {
-                let below_minimum = match resolved.note {
-                    Some(MinimumNote::BelowMinimum { minimum }) => Some(minimum),
-                    Some(MinimumNote::Raised { .. }) | None => None,
-                };
-                let lane = lanes
-                    .iter()
-                    .find(|lane| lane.destination == resolved.destination);
-                match lane {
-                    Some(lane) => DestinationDelayReadout {
-                        below_minimum,
-                        ..*lane
-                    },
-                    // A destination at 0 streams live; one with a delay and
-                    // no lane does not stream.
-                    None => DestinationDelayReadout {
-                        destination: resolved.destination,
-                        target: resolved.target,
-                        current: Duration::ZERO,
-                        output: if resolved.target.is_off() {
-                            OutputState::Disabled
-                        } else {
-                            OutputState::Failed
-                        },
-                        below_minimum,
-                    },
-                }
-            })
-            .collect()
+        self.streamed_readouts()
+    }
+
+    fn channels(&self) -> ChannelDelays {
+        self.channel_delays()
+    }
+
+    fn would_play(&self, destination: DestinationId, delay: StreamDelay) -> StreamDelay {
+        self.played_by(destination, delay)
     }
 
     fn estimate(&self, delay: StreamDelay) -> Option<StorageEstimate> {
-        if delay.is_off() {
-            return None;
-        }
-        // The highest rate the saved encoder settings let a stream reach,
-        // or the highest one the platforms take.
-        let video_kbps = self
-            .preferences
-            .output_video()
-            .ok()
-            .flatten()
-            .map_or(CHECK_VIDEO_KBPS, |video| {
-                video.peak_kbps.max(video.bitrate_kbps)
-            })
-            .min(CHECK_VIDEO_KBPS);
-        self.media.storage.estimate(&DelaySizing {
-            delay,
-            video_kbps,
-            audio_kbps: AUDIO_KBPS,
-            frames_per_second: CHECK_FRAMES_PER_SECOND,
-        })
+        self.estimated(delay)
     }
 
     fn command(&self, command: DelayCommand, confirmed: bool) -> Result<(), DelayCommandError> {
@@ -1159,6 +1108,27 @@ impl InstantDelayControl for InstantDelay {
             (Phase::Idle, DelayCommand::Target(target)) => {
                 drop(phase);
                 self.set_target(target, confirmed)
+            }
+        }
+    }
+
+    fn set_channel(
+        &self,
+        destination: DestinationId,
+        delay: StreamDelay,
+        confirmed: bool,
+    ) -> Result<(), DelayCommandError> {
+        let _changes = lock(&self.changes);
+        let phase = lock(&self.phase);
+        match &*phase {
+            Phase::Live(_) => {
+                drop(phase);
+                self.change_channel(destination, delay, confirmed)
+            }
+            Phase::Starting(_) => Err(next::refused(CHANGE_WHILE_STARTING)),
+            Phase::Idle => {
+                drop(phase);
+                self.set_next(destination, delay, confirmed)
             }
         }
     }

@@ -15,7 +15,7 @@ use super::plan::StreamedDestination;
 use super::pumps::PlannedLane;
 use super::{
     InstantDelay, SchedulerThreads, StreamShape, CHECK_VIDEO_KBPS, EMERGENCY_DELAY_SECONDS,
-    NOTHING_TO_HOLD, PER_DESTINATION, SET_BEFORE_LIVE,
+    NOTHING_TO_HOLD, SET_BEFORE_LIVE,
 };
 use crate::in_memory::InMemoryPreferencesStore;
 use crate::ports::encoding::{EncodedPacket, PacketFraming, VideoCodec};
@@ -33,6 +33,7 @@ use crate::services::delay_multistream::Exposure;
 use crate::services::packet_store::hook::fakes::{CountingMedia, CountingThreads};
 use crate::services::packet_store::hook::{MoveProgress, StoreTap};
 
+mod channel;
 mod emergency;
 
 /// Storage in memory that counts checks and media, and refuses when told.
@@ -280,35 +281,47 @@ fn a_large_drop_asks_first_unless_confirmed() {
     assert_eq!(saved_target(&rig), seconds(60));
 }
 
-/// The delay all destinations share is not what the next stream starts
-/// with while each has its own: a command that finds it unchanged changes
-/// nothing, and says so.
+/// A delay for all, no delay and a return to live all end the separate
+/// delays: the owner's choice of 2026-12-29 (ADR-0420).
 #[test]
-fn a_delay_for_all_is_refused_in_words_while_each_destination_has_its_own() {
-    let rig = rig();
-    let mut plan = DelayPlanPreferences {
-        per_destination: true,
-        ..DelayPlanPreferences::DEFAULT
-    };
-    plan.set(DestinationDelaySetting {
-        destination: openrecord_domain::ids::DestinationId::from_raw(1),
-        delay: seconds(300),
-        below_minimum_allowed: false,
-        protected: None,
-    });
-    rig.preferences.save_delay_plan(&plan).expect("saved");
-    for command in [
-        DelayCommand::ReturnToLive,
-        DelayCommand::Target(StreamDelay::OFF),
-        DelayCommand::Target(seconds(30)),
+fn a_delay_for_all_ends_the_separate_delays() {
+    for (command, target) in [
+        (DelayCommand::ReturnToLive, StreamDelay::OFF),
+        (DelayCommand::Target(StreamDelay::OFF), StreamDelay::OFF),
+        (DelayCommand::Target(seconds(30)), seconds(30)),
     ] {
+        let rig = rig();
+        let mut plan = DelayPlanPreferences {
+            per_destination: true,
+            ..DelayPlanPreferences::DEFAULT
+        };
+        plan.set(DestinationDelaySetting {
+            destination: openrecord_domain::ids::DestinationId::from_raw(1),
+            delay: seconds(300),
+            below_minimum_allowed: true,
+            protected: Some(false),
+        });
+        rig.preferences.save_delay_plan(&plan).expect("saved");
+        // The one delay saved is 0, and asked again: channel 1 still drops.
+        if command != DelayCommand::ReturnToLive {
+            assert_eq!(
+                rig.delay.command(command, false),
+                Err(DelayCommandError::NeedsConfirmation),
+                "{command:?}"
+            );
+            assert_eq!(rig.delay.armed(), Ok(Some(seconds(300))));
+        }
+        assert_eq!(rig.delay.command(command, true), Ok(()), "{command:?}");
+        assert_eq!(saved_target(&rig), target);
         assert_eq!(
-            rig.delay.command(command, true),
-            Err(DelayCommandError::Refused(PER_DESTINATION.to_owned())),
+            rig.delay.armed(),
+            Ok((!target.is_off()).then_some(target)),
             "{command:?}"
         );
+        let after = rig.preferences.delay_plan().unwrap().unwrap();
+        assert!(!after.per_destination);
+        assert_eq!(after.destinations, plan.destinations, "the rest stays");
     }
-    assert_eq!(rig.delay.armed(), Ok(Some(seconds(300))));
 }
 
 #[test]

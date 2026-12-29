@@ -509,8 +509,25 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          direct.",
     ),
     (
-        Key::ServiceEachDestinationHasItsOwnDelay,
-        "Chaque destination a son propre délai\u{a0}: changez-les dans Paramètres > Délai instantané.",
+        Key::ServiceEmergencyProtectionHoldsEveryChannelBack,
+        "La protection d’urgence retient toutes les chaînes\u{a0}: revenez d’abord au direct ou \
+         réglez un délai pour toutes.",
+    ),
+    (
+        Key::ServiceYourRelayGivesAllItsChannels,
+        "Votre relais donne le même délai à toutes ses chaînes\u{a0}: réglez-le pour toutes.",
+    ),
+    (
+        Key::ServiceThisChannelIsFinishingWhatIt,
+        "Cette chaîne termine ce qu’elle retient\u{a0}: son délai ne peut plus changer.",
+    ),
+    (
+        Key::ServiceThisChannelIsNoLongerIn,
+        "Cette chaîne n’est plus dans votre liste.",
+    ),
+    (
+        Key::ServiceTooManyChannelsToGiveEach,
+        "Trop de chaînes pour donner à chacune son propre délai.",
     ),
     (
         Key::ServiceTheDelaySettingCouldNotBe,

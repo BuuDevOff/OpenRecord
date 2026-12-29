@@ -798,7 +798,12 @@ keys! {
     ServiceTheRecordingIsPaused = "service.the_recording_is_paused",
     ServiceTheDelayIsFixedWhileThe = "service.the_delay_is_fixed_while_the",
     ServiceTheStreamStartedWithoutADelay = "service.the_stream_started_without_a_delay",
-    ServiceEachDestinationHasItsOwnDelay = "service.each_destination_has_its_own_delay",
+    ServiceEmergencyProtectionHoldsEveryChannelBack =
+        "service.emergency_protection_holds_every_channel_back",
+    ServiceYourRelayGivesAllItsChannels = "service.your_relay_gives_all_its_channels",
+    ServiceThisChannelIsFinishingWhatIt = "service.this_channel_is_finishing_what_it",
+    ServiceThisChannelIsNoLongerIn = "service.this_channel_is_no_longer_in",
+    ServiceTooManyChannelsToGiveEach = "service.too_many_channels_to_give_each",
     ServiceTheDelaySettingCouldNotBe = "service.the_delay_setting_could_not_be",
     ServiceTheStorageSettingsOfTheDelay = "service.the_storage_settings_of_the_delay",
     ServiceTheStreamEndedBecauseEveryChannel = "service.the_stream_ended_because_every_channel",

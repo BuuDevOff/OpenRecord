@@ -482,6 +482,9 @@ impl LiveService {
         self.titles.prepare(&resolved);
         let channels: Vec<DestinationId> = resolved.iter().map(|(id, _)| *id).collect();
         let armed = self.armed_delay()?;
+        if let Some(instant) = &self.delay {
+            instant.goes_to(&channels);
+        }
         let delayed = self.delays_any(&resolved, armed)?;
         let resolved = self.split_by_canvas(resolved, &profiles, delayed)?;
         if resolved.is_empty() {

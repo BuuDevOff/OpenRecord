@@ -643,6 +643,8 @@ fn go_live(
         .then(openrecord_storage::config_dir)
         .flatten();
     let upload = shared_upload(services, upload_dir.as_deref());
+    // Through a relay every channel has the same delay (ADR-0420).
+    delay.relayed_by(Arc::clone(&upload));
     let live = LiveService::new(
         outputs,
         streaming,
