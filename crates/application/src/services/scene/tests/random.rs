@@ -15,7 +15,9 @@
 //! At the end, undoing every entry restores each recorded state in turn
 //! down to the original collection exactly, extra undos change nothing,
 //! and redoing replays every state back to the end with the same
-//! identifiers. The generator is a xorshift64* written here, so no
+//! identifiers. Another test makes such steps between edits of one canvas
+//! alone, and checks that these leave what the other canvas draws of every
+//! scene. The generator is a xorshift64* written here, so no
 //! property-testing crate is needed and every failure names its seed and
 //! step.
 
@@ -25,11 +27,13 @@ use std::sync::Arc;
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::scene::{
-    walk, Alignment, BlendMode, Bounds, BoundsFit, ChromaKey, ColorCorrection, Crop, ImageMask,
-    ItemLocation, MaskChannel, SceneCollection, SceneItem, SourceFilter, Transform, Vec2,
+    render_list_with_effects, walk, Alignment, BlendMode, Bounds, BoundsFit, ChromaKey,
+    ColorCorrection, Crop, ImageMask, ItemLocation, LayerEffects, MaskChannel, RenderLayer,
+    SceneCollection, SceneItem, SourceFilter, Transform, Vec2,
 };
-use openrecord_domain::source::{CaptureTarget, SourceKind, SourceKindTag, TextAlign, TextOutline};
-
+use openrecord_domain::source::{
+    CaptureTarget, ChatWidget, PortraitPlace, SourceKind, SourceKindTag, TextAlign, TextOutline,
+};
 use openrecord_domain::studio::{CanvasTarget, StudioCanvas};
 
 use super::super::{GestureId, SceneService};
@@ -408,6 +412,16 @@ fn kind(rng: &mut Rng, current: Option<&SourceKind>) -> SourceKind {
                 rgba: 0x0000_00FF,
             }),
         },
+        SourceKindTag::ChatWidget => SourceKind::ChatWidget(ChatWidget {
+            portrait: rng
+                .pick(&[
+                    None,
+                    Some(PortraitPlace::Bottom),
+                    Some(PortraitPlace::Middle),
+                ])
+                .flatten(),
+            ..ChatWidget::default()
+        }),
         other => other.default_kind(),
     }
 }
@@ -961,6 +975,127 @@ fn any_sequence_of_edits_undoes_and_redoes_exactly() {
     for (action, &count) in stats.succeeded.iter().enumerate() {
         assert!(count > 20, "action {action} rarely succeeds: {stats:?}");
     }
+}
+
+/// What `canvas` draws of every scene of `collection`, by scene, without the
+/// identifiers of the items.
+fn pictures(
+    collection: &SceneCollection,
+    canvas: StudioCanvas,
+) -> Vec<(SceneId, Vec<RenderLayer>, Vec<LayerEffects>)> {
+    let size_of = |_| Some(Size::new(400, 300));
+    let scenes = collection.scenes().iter();
+    scenes
+        .map(|scene| {
+            let (list, effects) =
+                render_list_with_effects(collection, scene.id, canvas.stage(), &size_of).unwrap();
+            let layers = list.layers.into_iter().map(|layer| RenderLayer {
+                path: Vec::new(),
+                ..layer
+            });
+            (scene.id, layers.collect(), effects)
+        })
+        .collect()
+}
+
+/// One edit of `canvas` alone, on a random scene; whether it was accepted.
+/// The arrangements are of the Mobile canvas: one of the PC canvas shows on
+/// a Mobile canvas that follows.
+fn edit_one_canvas(service: &SceneService, rng: &mut Rng, canvas: StudioCanvas) -> bool {
+    let snapshot = service.snapshot();
+    let c = &*snapshot;
+    let scene = any_scene(rng, c);
+    let kinds = if canvas == StudioCanvas::Mobile {
+        11
+    } else {
+        4
+    };
+    let action = rng.below(kinds);
+    let items = some_shown(rng, c, scene, canvas, action == 9);
+    let item = rng.pick(&items).unwrap_or(SceneItemId::from_raw(BOGUS));
+    match action {
+        0 => {
+            let kind = kind(rng, None);
+            service
+                .add_source_to(scene, canvas.into(), kind, None)
+                .is_ok()
+        }
+        1 => service
+            .add_nested_scene_to(scene, canvas.into(), any_scene(rng, c))
+            .is_ok(),
+        2 => {
+            let items = some_shown(rng, c, scene, canvas.other(), false);
+            service.put_items_on(scene, &items, canvas).is_ok()
+        }
+        3 => service.remove_items_on(scene, canvas, &items).is_ok(),
+        4 => {
+            let to = transform(rng, c.item(scene, item).is_some_and(SceneItem::is_group));
+            let changes = [(item, to)];
+            service
+                .set_item_transforms_on(scene, canvas, &changes, None)
+                .is_ok()
+        }
+        5 => service
+            .set_item_visible_on(scene, canvas, item, rng.chance(50))
+            .is_ok(),
+        6 => {
+            let to = somewhere(rng, c, scene, canvas);
+            service.move_item_on(scene, canvas, item, to, None).is_ok()
+        }
+        7 => service.duplicate_item_on(scene, canvas, item).is_ok(),
+        8 => {
+            let from = any_scene(rng, c);
+            let on = self::canvas(rng);
+            let copied = some_shown(rng, c, from, on, false);
+            service.paste_items_on(from, &copied, scene, canvas).is_ok()
+        }
+        9 => service.group_items_on(scene, canvas, &items).is_ok(),
+        _ => service.ungroup_on(scene, canvas, item).is_ok(),
+    }
+}
+
+#[test]
+fn an_edit_of_one_canvas_leaves_every_picture_of_the_other() {
+    let (mut accepted, mut split) = ([0_usize; 2], 0_usize);
+    for seed in 1..=SEEDS {
+        let mut rng = Rng::new(seed);
+        let service = seeded_service();
+        let file = service.document();
+        let mut gesture = None;
+        let mut stats = Stats::default();
+        for step in 0..12 {
+            for _ in 0..rng.below(4) {
+                act(&service, &mut rng, &mut gesture, &file, &mut stats);
+            }
+            let edited = canvas(&mut rng);
+            let before = service.snapshot();
+            if !edit_one_canvas(&service, &mut rng, edited) {
+                continue;
+            }
+            let after = service.snapshot();
+            let other = edited.other();
+            assert_eq!(
+                pictures(&after, other),
+                pictures(&before, other),
+                "seed {seed}, step {step}: an edit of {edited:?} changed {other:?}"
+            );
+            // Nor does it leave a source nothing places any more.
+            for source in after.sources() {
+                let kept = before.source(source.id).is_none_or(|_| {
+                    after.is_source_placed(source.id) || !before.is_source_placed(source.id)
+                });
+                assert!(kept, "seed {seed}, step {step}: a source left behind");
+            }
+            accepted[usize::from(edited == StudioCanvas::Mobile)] += 1;
+            let own = |c: &SceneCollection| {
+                let scenes = c.scenes().iter();
+                scenes.filter(|scene| scene.has_own_mobile_items()).count()
+            };
+            split += usize::from(own(&after) > own(&before));
+        }
+    }
+    assert!(accepted.iter().all(|&count| count > 500), "{accepted:?}");
+    assert!(split > 200, "{split}");
 }
 
 #[test]
