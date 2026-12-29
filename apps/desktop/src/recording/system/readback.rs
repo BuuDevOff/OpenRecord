@@ -16,12 +16,13 @@ use openrecord_application::ports::compositor::{
 };
 use openrecord_media_core::{PixelFormat, Timestamp, VideoFrame};
 
-use crate::recording::graphics::{read_back, Compositor, Device};
+use crate::recording::graphics::{Compositor, Device, FrameReader};
 
 /// The Direct3D 11 compositor, its frames read back to the CPU.
 #[derive(Debug)]
 pub(super) struct ReadBack {
     inner: Compositor,
+    reader: FrameReader,
 }
 
 impl ReadBack {
@@ -31,7 +32,9 @@ impl ReadBack {
     ///
     /// Why the device cannot compose it.
     pub(super) fn new(device: &Arc<Device>, canvas: CanvasFormat) -> Result<Self, CompositorError> {
-        Compositor::new(Arc::clone(device), canvas).map(|inner| Self { inner })
+        let inner = Compositor::new(Arc::clone(device), canvas)?;
+        let reader = FrameReader::new(inner.device())?;
+        Ok(Self { inner, reader })
     }
 }
 
@@ -42,7 +45,7 @@ impl FrameConverter for ReadBack {
 
     fn convert(&mut self, frame: &VideoFrame) -> Result<VideoFrame, CompositorError> {
         let drawn = self.inner.convert(frame)?;
-        read_back(self.inner.device(), &drawn)
+        self.reader.read(&drawn)
     }
 }
 
@@ -58,7 +61,7 @@ impl SceneComposer for ReadBack {
         pts: Timestamp,
     ) -> Result<VideoFrame, CompositorError> {
         let frame = SceneComposer::compose(&mut self.inner, scene, sources, pts)?;
-        read_back(self.inner.device(), &frame)
+        self.reader.read(&frame)
     }
 }
 
@@ -70,7 +73,7 @@ impl TransitionComposer for ReadBack {
         pts: Timestamp,
     ) -> Result<VideoFrame, CompositorError> {
         let mixed = TransitionComposer::compose_transition(&mut self.inner, frame, sources, pts)?;
-        read_back(self.inner.device(), &mixed)
+        self.reader.read(&mixed)
     }
 }
 

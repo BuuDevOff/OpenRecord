@@ -8,12 +8,15 @@ use std::sync::Arc;
 
 use openrecord_gpu::d3d11::{
     copy_region, copy_region_from, copy_texture, read_texture, texture_bytes, write_texture,
-    AdapterPreference, D3d11Device, PooledTexture, TexturePool, TexturePoolConfig,
+    AdapterPreference, D3d11Device, PooledTexture, TexturePool, TexturePoolConfig, TextureReader,
 };
 use openrecord_gpu::{GpuError, TransferStats};
-use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
+use windows::Win32::Graphics::Direct3D11::{
+    ID3D11Texture2D, D3D11_SUBRESOURCE_DATA, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
+};
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12, DXGI_FORMAT_P010, DXGI_FORMAT_R8_UNORM,
+    DXGI_SAMPLE_DESC,
 };
 
 fn warp() -> Arc<D3d11Device> {
@@ -106,6 +109,117 @@ fn refused_copies_are_not_counted() {
     }
     assert_eq!(device.transfers().since(&before), TransferStats::default());
     assert_eq!(other.transfers().gpu_copies, 0);
+}
+
+/// An NV12 texture whose luma and chroma are `luma` and `chroma`.
+fn nv12(device: &D3d11Device, (width, height): (u32, u32), luma: u8) -> ID3D11Texture2D {
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: width,
+        Height: height,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_NV12,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Usage: D3D11_USAGE_DEFAULT,
+        ..D3D11_TEXTURE2D_DESC::default()
+    };
+    // Rows that differ, so that one out of its place shows.
+    let data: Vec<u8> = (0..width * height * 3 / 2)
+        .map(|at| luma ^ (at % 239).to_le_bytes()[0])
+        .collect();
+    let first = D3D11_SUBRESOURCE_DATA {
+        pSysMem: data.as_ptr().cast(),
+        SysMemPitch: width,
+        SysMemSlicePitch: 0,
+    };
+    let mut texture = None;
+    let guard = device.lock_context();
+    // SAFETY: `first` holds every luma and chroma row of the texture that
+    // `desc` describes, and outlives the call, which copies them.
+    unsafe {
+        guard
+            .context()
+            .GetDevice()
+            .expect("device")
+            .CreateTexture2D(
+                &raw const desc,
+                Some(&raw const first),
+                Some(&raw mut texture),
+            )
+            .expect("NV12 texture");
+    }
+    texture.expect("made")
+}
+
+#[test]
+fn a_reader_gives_what_a_single_read_does_and_keeps_its_memory() {
+    let device = warp();
+    let mut reader = TextureReader::new(Arc::clone(&device)).expect("reader");
+    assert_eq!(reader.allocations(), 0);
+    let mut compare = |texture: &ID3D11Texture2D| {
+        let expected = read_texture(&device.lock_context(), texture).expect("one read");
+        let before = device.transfers();
+        let (data, stride) = reader.read(texture).expect("read");
+        assert!(data[..] == expected.data[..] && stride == expected.stride);
+        let delta = device.transfers().since(&before);
+        assert_eq!((delta.readbacks, delta.gpu_copies), (1, 0));
+        assert_eq!(delta.readback_bytes, expected.data.len() as u64);
+        (data, reader.allocations())
+    };
+    let (first, _) = compare(&nv12(&device, (638, 362), 16));
+    let kept = first.clone();
+    for luma in 17..40 {
+        let (data, made) = compare(&nv12(&device, (638, 362), luma));
+        assert!(data != first);
+        assert_eq!(made, 1, "one staging texture for them all");
+    }
+    assert!(kept == first, "a frame is never written again");
+    assert_eq!(compare(&nv12(&device, (640, 360), 90)).1, 2, "another size");
+    assert_eq!(
+        compare(&patterned(&device, 640, 360)).1,
+        3,
+        "another format"
+    );
+}
+
+#[test]
+fn a_reader_refuses_what_a_single_read_refuses_and_goes_on() {
+    let device = warp();
+    let mut reader = TextureReader::new(Arc::clone(&device)).expect("reader");
+    let p010 = device
+        .create_texture(16, 16, DXGI_FORMAT_P010, 0, 0)
+        .expect("P010 texture");
+    assert!(matches!(reader.read(&p010), Err(GpuError::Invalid(_))));
+    let foreign = bgra(&warp(), 16, 16);
+    assert!(matches!(
+        reader.read(&foreign),
+        Err(GpuError::WrongDevice(_))
+    ));
+    assert_eq!(device.transfers(), TransferStats::default());
+    let (data, stride) = reader.read(&patterned(&device, 16, 16)).expect("read");
+    assert_eq!(data[stride as usize + 4..][..4], [1, 1, 7, 255]);
+}
+
+/// The device goes on for the other threads while a reader reads.
+#[test]
+fn a_reader_shares_the_device_with_other_threads() {
+    let device = warp();
+    let texture = patterned(&device, 1920, 1080);
+    let expected = read_texture(&device.lock_context(), &texture).expect("one read");
+    std::thread::scope(|scope| {
+        for _ in 0..3 {
+            scope.spawn(|| {
+                let mut reader = TextureReader::new(Arc::clone(&device)).expect("reader");
+                for _ in 0..20 {
+                    let (data, _) = reader.read(&texture).expect("read");
+                    assert!(data[..] == expected.data[..]);
+                }
+            });
+        }
+    });
 }
 
 #[test]

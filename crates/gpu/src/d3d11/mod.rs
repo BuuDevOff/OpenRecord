@@ -46,7 +46,7 @@ pub use preview::{
     PreviewEngine, PreviewStats, PreviewTicket, ReadWait, DEFAULT_RING_DEPTH, MAX_PREVIEW_SIDE,
     MAX_RING_DEPTH,
 };
-pub use readback::{read_texture, write_texture, CpuImage};
+pub use readback::{read_texture, write_texture, CpuImage, TextureReader};
 pub use scrgb::ScrgbEngine;
 pub use source_filter::{
     filter_output_bind_flags, ChromaKeyParams, ColorFilterParams, MaskParams, SourceFilterEngine,

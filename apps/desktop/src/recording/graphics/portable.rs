@@ -252,13 +252,30 @@ impl Device {
     }
 }
 
-/// `frame`, which both engines give in CPU memory.
-#[allow(clippy::unnecessary_wraps)] // As on Windows, where reading fails.
-pub(in crate::recording) fn read_back(
-    _device: &Device,
-    frame: &VideoFrame,
-) -> Result<VideoFrame, CompositorError> {
-    Ok(frame.clone())
+/// Hands on the frames, which both engines give in CPU memory.
+#[derive(Debug)]
+pub(in crate::recording) struct FrameReader;
+
+impl FrameReader {
+    /// A reader of the frames of a device.
+    #[allow(clippy::unnecessary_wraps)] // As on Windows, where it can fail.
+    pub(in crate::recording) fn new(_device: &Arc<Device>) -> Result<Self, CompositorError> {
+        Ok(Self)
+    }
+
+    /// `frame` as it is.
+    // As on Windows, where reading fails and takes memory of the reader.
+    #[allow(
+        clippy::unnecessary_wraps,
+        clippy::unused_self,
+        clippy::needless_pass_by_ref_mut
+    )]
+    pub(in crate::recording) fn read(
+        &mut self,
+        frame: &VideoFrame,
+    ) -> Result<VideoFrame, CompositorError> {
+        Ok(frame.clone())
+    }
 }
 
 /// The compositor of a canvas on a [`Device`].

@@ -14,7 +14,7 @@ pub(in crate::recording) use openrecord_gpu::d3d11::{
     enumerate_adapters, AdapterInfo, AdapterPreference, D3d11Device as Device, DeviceId, BACKEND,
     NVIDIA_VENDOR_ID,
 };
-use openrecord_gpu::d3d11::{read_texture, PooledTexture};
+use openrecord_gpu::d3d11::{PooledTexture, TextureReader};
 use openrecord_media_core::VideoFrame;
 use openrecord_nvenc::NvencBackend;
 use tracing::info;
@@ -79,38 +79,58 @@ pub(in crate::recording) fn nvenc_h264_device(
         .ok_or(PassedOver::NvencNotOffered)
 }
 
-/// `frame`, an NV12 texture of `device`, copied to the CPU with the
-/// texture's row pitch as stride. A CPU frame is returned as it is.
-pub(in crate::recording) fn read_back(
-    device: &Device,
-    frame: &VideoFrame,
-) -> Result<VideoFrame, CompositorError> {
-    let VideoFrame::Gpu {
-        format,
-        width,
-        height,
-        handle,
-        color_space,
-        pts,
-    } = frame
-    else {
-        return Ok(frame.clone());
-    };
-    let failed = |error: openrecord_gpu::GpuError| {
-        CompositorError::Unsupported(format!("the composed frame cannot be read: {error}"))
-    };
-    let texture = PooledTexture::from_handle(handle, device).map_err(failed)?;
-    let image = {
-        let guard = device.lock_context();
-        read_texture(&guard, texture.texture()).map_err(failed)?
-    };
-    Ok(VideoFrame::Cpu {
-        format: *format,
-        width: *width,
-        height: *height,
-        stride: image.stride,
-        data: Arc::from(image.data.into_boxed_slice()),
-        color_space: *color_space,
-        pts: *pts,
-    })
+/// Copies the NV12 textures of a device to the CPU, one after the other.
+#[derive(Debug)]
+pub(in crate::recording) struct FrameReader {
+    device: Arc<Device>,
+    reader: TextureReader,
+}
+
+impl FrameReader {
+    /// A reader of the frames of `device`.
+    ///
+    /// # Errors
+    ///
+    /// Why the system gives it nothing to wait with.
+    pub(in crate::recording) fn new(device: &Arc<Device>) -> Result<Self, CompositorError> {
+        Ok(Self {
+            device: Arc::clone(device),
+            reader: TextureReader::new(Arc::clone(device)).map_err(|error| unread(&error))?,
+        })
+    }
+
+    /// `frame`, copied to the CPU with the texture's row pitch as stride. A
+    /// CPU frame is returned as it is.
+    pub(in crate::recording) fn read(
+        &mut self,
+        frame: &VideoFrame,
+    ) -> Result<VideoFrame, CompositorError> {
+        let VideoFrame::Gpu {
+            format,
+            width,
+            height,
+            handle,
+            color_space,
+            pts,
+        } = frame
+        else {
+            return Ok(frame.clone());
+        };
+        let read = PooledTexture::from_handle(handle, &self.device)
+            .and_then(|texture| self.reader.read(texture.texture()));
+        let (data, stride) = read.map_err(|error| unread(&error))?;
+        Ok(VideoFrame::Cpu {
+            format: *format,
+            width: *width,
+            height: *height,
+            stride,
+            data,
+            color_space: *color_space,
+            pts: *pts,
+        })
+    }
+}
+
+fn unread(error: &openrecord_gpu::GpuError) -> CompositorError {
+    CompositorError::Unsupported(format!("the composed frame cannot be read: {error}"))
 }

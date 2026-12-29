@@ -2,7 +2,13 @@
 //! fallback: the zero-copy pipeline itself never reads a texture back
 //! (ADR-0017). Every readback and upload is counted on the device, with
 //! its bytes and the time it took (ADR-0128).
+//!
+//! [`TextureReader`] is for a consumer on the CPU that needs every frame:
+//! it keeps its staging texture and lets other threads use the device while
+//! the GPU draws (ADR-0430).
 
+use std::fmt;
+use std::sync::Arc;
 use std::time::Instant;
 
 use windows::Win32::Graphics::Direct3D11::{
@@ -16,6 +22,9 @@ use windows::Win32::Graphics::Dxgi::Common::{
 
 use super::context::ContextGuard;
 use super::copy::check_device;
+use super::device::D3d11Device;
+use super::done::{Done, Patience};
+use super::preview::Mapped;
 use crate::GpuError;
 
 /// A texture copied to CPU memory. Rows keep the GPU row pitch.
@@ -81,23 +90,10 @@ pub fn read_texture(
     guard: &ContextGuard<'_>,
     texture: &ID3D11Texture2D,
 ) -> Result<CpuImage, GpuError> {
-    check_device(guard, texture)?;
-    let source = texture_desc(texture);
-    if bytes_per_pixel(source.Format).is_none() || source.MipLevels != 1 || source.ArraySize != 1 {
-        return Err(GpuError::Invalid(format!(
-            "cannot read back format {} with {} mips and {} slices",
-            source.Format.0, source.MipLevels, source.ArraySize
-        )));
-    }
+    let source = readable(guard, texture)?;
     let device = guard.device();
     let started = Instant::now();
-    let staging = device.create_texture_from_desc(&D3D11_TEXTURE2D_DESC {
-        Usage: D3D11_USAGE_STAGING,
-        BindFlags: 0,
-        CPUAccessFlags: D3D11_CPU_ACCESS_READ.0.cast_unsigned(),
-        MiscFlags: 0,
-        ..source
-    })?;
+    let staging = staging_for(device, &source)?;
     let context = guard.context();
     let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
     // SAFETY: both textures belong to the guard's device (checked above for
@@ -128,6 +124,145 @@ pub fn read_texture(
         format: source.Format,
         data,
     })
+}
+
+/// The description of `texture`, when it can be read back on the device of
+/// `guard`.
+fn readable(
+    guard: &ContextGuard<'_>,
+    texture: &ID3D11Texture2D,
+) -> Result<D3D11_TEXTURE2D_DESC, GpuError> {
+    check_device(guard, texture)?;
+    let source = texture_desc(texture);
+    if bytes_per_pixel(source.Format).is_none() || source.MipLevels != 1 || source.ArraySize != 1 {
+        return Err(GpuError::Invalid(format!(
+            "cannot read back format {} with {} mips and {} slices",
+            source.Format.0, source.MipLevels, source.ArraySize
+        )));
+    }
+    Ok(source)
+}
+
+/// A texture the CPU can read, for copies of textures like `source`.
+fn staging_for(
+    device: &D3d11Device,
+    source: &D3D11_TEXTURE2D_DESC,
+) -> Result<ID3D11Texture2D, GpuError> {
+    device.create_texture_from_desc(&D3D11_TEXTURE2D_DESC {
+        Usage: D3D11_USAGE_STAGING,
+        BindFlags: 0,
+        CPUAccessFlags: D3D11_CPU_ACCESS_READ.0.cast_unsigned(),
+        MiscFlags: 0,
+        ..*source
+    })
+}
+
+/// Reads the frames of one consumer, each whole and in the call that asks
+/// for it, as [`read_texture`] does. The staging texture is used again while
+/// the frames keep their size and format, the wait for the GPU does not hold
+/// the context, and the rows are copied once.
+pub struct TextureReader {
+    device: Arc<D3d11Device>,
+    /// With the description of the textures it takes copies of.
+    staging: Option<(D3D11_TEXTURE2D_DESC, ID3D11Texture2D)>,
+    done: Done,
+    patience: Patience,
+    allocations: u64,
+}
+
+impl fmt::Debug for TextureReader {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TextureReader")
+            .field("allocations", &self.allocations)
+            .finish_non_exhaustive()
+    }
+}
+
+impl TextureReader {
+    /// A reader of textures of `device`. It takes no memory before its first
+    /// frame.
+    pub fn new(device: Arc<D3d11Device>) -> Result<Self, GpuError> {
+        Ok(Self {
+            device,
+            staging: None,
+            done: Done::new()?,
+            patience: Patience::default(),
+            allocations: 0,
+        })
+    }
+
+    /// Staging textures made so far.
+    #[must_use]
+    pub fn allocations(&self) -> u64 {
+        self.allocations
+    }
+
+    /// The bytes [`read_texture`] gives for `texture`, and their stride.
+    /// Takes the device's context guard twice or more: the calling thread
+    /// must not hold it. Counted as one readback on the device.
+    pub fn read(&mut self, texture: &ID3D11Texture2D) -> Result<(Arc<[u8]>, u32), GpuError> {
+        let device = Arc::clone(&self.device);
+        let started = Instant::now();
+        let source = {
+            let guard = device.lock_context();
+            let source = readable(&guard, texture)?;
+            let fits = |of: &D3D11_TEXTURE2D_DESC| {
+                (of.Width, of.Height, of.Format, of.SampleDesc)
+                    == (
+                        source.Width,
+                        source.Height,
+                        source.Format,
+                        source.SampleDesc,
+                    )
+            };
+            if !self.staging.as_ref().is_some_and(|(of, _)| fits(of)) {
+                // The old one goes first: never two of them.
+                self.staging = None;
+                self.staging = Some((source, staging_for(&device, &source)?));
+                self.allocations += 1;
+            }
+            if let Some((_, staging)) = &self.staging {
+                // SAFETY: both textures belong to the guard's device and have
+                // the same size, format, samples, mips and slices, as
+                // CopyResource requires; the staging one is not mapped: each
+                // map ends in the call that made it. The guard gives this
+                // thread the context.
+                unsafe { guard.context().CopyResource(staging, texture) };
+            }
+            guard.flush_then_set(&self.done);
+            source
+        };
+        let Some((_, staging)) = &self.staging else {
+            return Err(GpuError::Invalid("no staging texture".into()));
+        };
+        let mapped = loop {
+            if let Some(mapped) = Mapped::try_map(&device, staging)? {
+                break mapped;
+            }
+            // A device that is lost may never finish.
+            device.removed_reason()?;
+            self.patience.still_drawing();
+            self.patience.sleep(&self.done);
+        };
+        self.patience.mapped();
+        let len = mapped.row_pitch * rows(source.Format, source.Height) as usize;
+        let stride = u32::try_from(mapped.row_pitch).unwrap_or(0);
+        if mapped.data.is_null() || (stride as usize) < source.Width as usize {
+            return Err(GpuError::Invalid(format!(
+                "a mapped row holds {stride} bytes for {} pixels",
+                source.Width
+            )));
+        }
+        // SAFETY: a mapped staging texture exposes `row_pitch` bytes for each
+        // of its rows (luma then chroma rows for NV12) at `data`, valid until
+        // `mapped` drops, below. Nothing writes it meanwhile.
+        let data: Arc<[u8]> = unsafe { std::slice::from_raw_parts(mapped.data, len) }.into();
+        drop(mapped);
+        device
+            .transfer_counters()
+            .record_readback(data.len() as u64, started.elapsed());
+        Ok((data, stride))
+    }
 }
 
 /// Replace the content of `texture` (default usage, one mip, one slice,

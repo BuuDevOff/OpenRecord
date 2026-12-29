@@ -612,17 +612,17 @@ fn check_size(width: u32, height: u32) -> Result<(), GpuError> {
 /// A staging texture mapped for reading; unmapped on drop, under a fresh
 /// context guard. Holding it does not hold the guard: the rows are copied
 /// while other threads use the context.
-struct Mapped<'a> {
+pub(super) struct Mapped<'a> {
     device: &'a D3d11Device,
     texture: &'a ID3D11Texture2D,
-    data: *const u8,
-    row_pitch: usize,
+    pub(super) data: *const u8,
+    pub(super) row_pitch: usize,
 }
 
 impl<'a> Mapped<'a> {
     /// Map `texture` if the GPU has finished writing it; `None` while it
     /// has not.
-    fn try_map(
+    pub(super) fn try_map(
         device: &'a D3d11Device,
         texture: &'a ID3D11Texture2D,
     ) -> Result<Option<Self>, GpuError> {
