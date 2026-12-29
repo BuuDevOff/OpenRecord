@@ -222,11 +222,12 @@ fn the_sound_of_a_video_plays_on_the_streams_channels_then_falls_silent() {
     assert!(out.iter().all(|sample| *sample == 0.0));
 }
 
-/// Counts the layers it is given.
+/// Counts the layers it is given, and keeps the last scene.
 #[derive(Default)]
 struct Renderer {
     draws: AtomicUsize,
     layers: Mutex<Vec<usize>>,
+    last: Mutex<Option<LayerScene>>,
 }
 
 impl PreviewRenderer for Renderer {
@@ -239,6 +240,7 @@ impl PreviewRenderer for Renderer {
     ) -> Result<Vec<u8>, CompositorError> {
         self.draws.fetch_add(1, Ordering::SeqCst);
         self.layers.lock().unwrap().push(scene.layers.len());
+        *self.last.lock().unwrap() = Some(scene.clone());
         Ok(vec![9; (width * height * 4) as usize])
     }
 }
@@ -336,4 +338,57 @@ fn a_scene_is_drawn_from_a_copy_with_its_captures_left_out() {
             .unwrap_err(),
         NO_SCENES
     );
+}
+
+/// A scene is arranged on the stage, of 1920 × 1080 or 1080 × 1920: the
+/// filler shows that layout at the size of the stream, and on a stream
+/// taller than wide what the Mobile canvas shows of the scene.
+#[test]
+fn a_scene_fills_the_stream_as_it_is_arranged_on_the_stage() {
+    use openrecord_domain::source::SourceKind;
+    use openrecord_domain::studio::{CanvasTarget, StudioCanvas};
+
+    let scenes = Arc::new(SceneService::in_memory());
+    let brb = scenes.add_scene(Some("BRB")).unwrap();
+    let colour = |width, height| SourceKind::Color {
+        rgba: 0xffff_ffff,
+        size: Size::new(width, height),
+    };
+    let on = CanvasTarget::One;
+    scenes
+        .add_source_to(brb, on(StudioCanvas::Pc), colour(960, 540), None)
+        .unwrap();
+    scenes
+        .add_source_to(brb, on(StudioCanvas::Mobile), colour(400, 400), None)
+        .unwrap();
+    let renderer = Arc::new(Renderer::default());
+    let media = media(Some(FillerScenes {
+        scenes: Arc::clone(&scenes),
+        renderer: Arc::clone(&renderer) as Arc<dyn PreviewRenderer>,
+        text: None,
+        folders: None,
+    }));
+    let drawn = |width, height| {
+        let config = VideoEncoderConfig {
+            width,
+            height,
+            ..config(30)
+        };
+        let mut clip = media
+            .open(&scene_filler(brb, None), &config)
+            .unwrap()
+            .unwrap();
+        let picture = clip.media.picture(0).unwrap().unwrap();
+        assert_eq!(picture.size(), (width, height));
+        drop(clip);
+        let scene = renderer.last.lock().unwrap().take().unwrap();
+        assert_eq!(scene.layers.len(), 1);
+        let rect = scene.layers[0].rect;
+        (rect.x, rect.y, rect.width, rect.height)
+    };
+    // The top left quarter of the PC canvas, at any size.
+    assert_eq!(drawn(192, 108), (0.0, 0.0, 96.0, 54.0));
+    assert_eq!(drawn(1920, 1080), (0.0, 0.0, 960.0, 540.0));
+    // The width of the Mobile canvas, in its middle.
+    assert_eq!(drawn(108, 192), (0.0, 42.0, 108.0, 108.0));
 }

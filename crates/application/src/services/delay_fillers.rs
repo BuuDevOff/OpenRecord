@@ -211,6 +211,8 @@ impl FillerMedia {
                 background: [0, 0, 0],
             },
         )
+        // As the stage and the stream lay it out, whatever the stream's size.
+        .with_canvas(size)
         .with_video_files(Arc::clone(&self.videos));
         if let Some(text) = &with.text {
             preview = preview.with_text(Arc::clone(text));
