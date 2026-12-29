@@ -13,6 +13,7 @@ use crate::ports::compositor::{BlendMode, LayerFilter, SceneFilterer};
 struct Filterer {
     chains: Mutex<Vec<Vec<Vec<LayerFilter>>>>,
     fail: AtomicBool,
+    rests: AtomicUsize,
 }
 
 impl SceneFilterer for Filterer {
@@ -35,6 +36,10 @@ impl SceneFilterer for Filterer {
             }
         }
         Ok((scene, sources))
+    }
+
+    fn rest(&self) {
+        self.rests.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -79,6 +84,27 @@ fn each_layer_is_drawn_in_its_mode_with_its_filters() {
         chains,
         [Vec::new(), vec![LayerFilter::ColorCorrection(warm())]]
     );
+    preview.stop();
+}
+
+#[test]
+fn the_filterer_rests_once_no_layer_has_a_filter() {
+    let f = fixture();
+    let filterer = Arc::new(Filterer::default());
+    let preview = f
+        .preview
+        .with_filters(Arc::clone(&filterer) as Arc<dyn SceneFilterer>);
+    let color = SourceKindTag::Color.default_kind();
+    let (_, item) = f.scenes.add_source(f.scene, color, None).unwrap();
+    let filter = f
+        .scenes
+        .add_item_filter(f.scene, item, SourceFilter::ColorCorrection(warm()))
+        .unwrap();
+    preview.start(192, 108);
+    wait_for("the filter", || !filterer.chains.lock().unwrap().is_empty());
+    assert_eq!(filterer.rests.load(Ordering::SeqCst), 0);
+    f.scenes.remove_item_filter(f.scene, item, filter).unwrap();
+    wait_for("the rest", || filterer.rests.load(Ordering::SeqCst) == 1);
     preview.stop();
 }
 

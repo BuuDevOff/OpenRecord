@@ -35,6 +35,7 @@ mod timings;
 
 use std::collections::{HashMap, HashSet};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::JoinHandle;
@@ -196,6 +197,8 @@ struct Inner {
     /// Passes layers through their filter chains (ADR-0127); without it
     /// they are drawn unfiltered.
     filters: Option<Arc<dyn SceneFilterer>>,
+    /// Whether the filterer has filtered since it last rested.
+    filtering: AtomicBool,
     /// Whether captures may hand textures of the renderer's device.
     gpu_frames: bool,
     /// Draws the fades and wipes of the Program (ADR-0195); without it
@@ -269,6 +272,7 @@ impl ProgramPreviewService {
                 chat: None,
                 alerts: None,
                 filters: None,
+                filtering: AtomicBool::new(false),
                 gpu_frames: false,
                 transitions: None,
                 folders: None,
@@ -1232,6 +1236,14 @@ impl Inner {
         mut sources: Vec<VideoFrame>,
         problem: &mut Option<String>,
     ) -> (Vec<(SceneId, Scene)>, Vec<VideoFrame>) {
+        if let Some(filters) = &self.filters {
+            let filtering = built.iter().any(|(_, scene)| !scene.chains.is_empty());
+            if self.filtering.swap(filtering, Ordering::Relaxed) && !filtering {
+                // No layer has a filter any more: its copies and textures
+                // are for nothing.
+                filters.rest();
+            }
+        }
         let mut scenes = Vec::with_capacity(built.len());
         for (id, built) in built {
             let scene;
