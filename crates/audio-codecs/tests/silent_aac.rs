@@ -4,8 +4,8 @@
 //! and their `AudioSpecificConfig` compared with a live session's.
 //!
 //! Skipped (with a printed note) when the AAC encoder cannot be created,
-//! unless `OPENRECORD_REQUIRE_MF=1`. Off Windows and macOS the backend is
-//! refused by name.
+//! unless `OPENRECORD_REQUIRE_MF=1`. On Linux the encoder is the system's
+//! FFmpeg: without it the backend is refused by name.
 
 use std::future::Future;
 use std::pin::pin;
@@ -42,12 +42,15 @@ fn open(config: AudioEncoderConfig) -> Result<Box<dyn AudioEncoder + Send>, Enco
 
 #[cfg(not(any(windows, target_os = "macos")))]
 #[test]
-fn the_aac_backend_is_refused_by_name_where_the_system_has_none() {
+fn without_an_aac_encoder_the_backend_is_refused_by_name() {
+    if AudioCodecRegistry::system_aac_descriptor().is_some() {
+        println!("SKIPPED: this system has an AAC encoder");
+        return;
+    }
     let error = open(config(48_000, 2, 160)).unwrap_err();
     assert!(error.to_string().contains(SYSTEM_AAC_BACKEND), "{error}");
 }
 
-#[cfg(any(windows, target_os = "macos"))]
 mod system {
     use openrecord_application::services::delay_protection::slate::prepare_silent_audio;
     use openrecord_audio_codecs::{asc, AacDecoder, AAC_FRAME_SAMPLES};
