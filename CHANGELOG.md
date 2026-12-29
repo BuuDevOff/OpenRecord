@@ -33,6 +33,14 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   panel where you choose the delay for all your channels or for one of them,
   before you go live and while you stream. The other channels go on as they were
   (ADR-0420). Checked by automated tests, not yet on a platform.
+- **Stop listening.** The mixer always says who you hear and on which device, and
+  one press stops it all (ADR-0427).
+- A source is added from the mixer, and each strip names its device: change it,
+  mute it or remove it there. An unplugged device says so on its strip and offers
+  the others (ADR-0427).
+- The patchbay lights the whole way of the sound under the pointer and says it in
+  words. Two clicks, or Enter and the arrows, join two boxes or part them, and
+  buttons add, find, tidy up, fit and zoom (ADR-0427).
 
 - **From another program**, in Settings > Advanced (ADR-0428). It lists the scene
   collections of OBS Studio and Streamlabs found on the computer, and the
@@ -65,6 +73,14 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   once.
 - Pictures of a video file reuse their memory. Converting one of 1080p takes 3.2 ms
   instead of 4.5 ms (Ryzen 7 7800X3D, one short run).
+- Hearing a source is one headphones button on its strip: press to hear it, press
+  again to stop. Whether the stream has it too is in the button's menu. It
+  replaces Mon, Only and Mon+ (ADR-0427).
+- The patchbay is drawn like the rest of the app, with boxes that say what they
+  are. The arrows walk from box to box when one is selected; Shift with them moves
+  the view.
+- Settings > Audio has no Devices card any more: each source shows its own device,
+  buffer and delay, and what you listen on is under **Listening**.
 - Recordings go in the `Record` folder of your recordings folder, clips in
   `Replay` and pictures in `Screenshot`. Files made before stay where they are
   and are still listed (ADR-0421).

@@ -15,14 +15,14 @@ heard on real speakers or with a real microphone for this guide.
 - **Desktop Audio** is there by default: what the default playback
   device plays, captured by loopback.
 - **A microphone, another playback device or one application** is added
-  in Settings > Audio > **Sources**: press **Add a source**, then **Add**
-  beside what you want. It feeds the Master bus at once. The default
+  with **Add** at the top of the mixer, or in Settings > Audio >
+  **Sources**. It feeds the Master bus at once. The default
   microphone follows the system's choice; a device named in the list
   stays that device. An application is listed while it plays sound, is
   remembered by its program name, and is heard again when it comes back
   (Windows build 20348 or later).
-- **A sound from the network** is added there too, with **Add a sound
-  from the network** and its address, such as
+- **A sound from the network** is added in Settings > Audio >
+  **Sources**, with **Add a sound from the network** and its address, such as
   `http://192.168.1.20:8000/live.wav`: the live sound of another
   computer, or of a program of this one, served as WAV over HTTP. For
   one, `ffmpeg -f dshow -i audio="Microphone" -f wav -listen 1
@@ -42,11 +42,13 @@ heard on real speakers or with a real microphone for this guide.
 An application is part of Desktop Audio too: mute one of the two to hear
 it once. **Remove** takes a source out; undo in the mixer brings it back.
 
-**When a device is missing.** If a device of the mixer is unplugged while
+**When a device is missing.** Its strip says so in red, with the name of
+the device: press it to choose another one. The strip works again by
+itself when the device is back. If a device of the mixer is unplugged while
 you record or stream, or was not there when you started, Open Record says
 which input is silent, and says so again when its sound is back. The
 recording or the stream goes on. An input that is muted, or only
-monitored, is not reported. A recording or a stream started without any
+listened to, is not reported. A recording or a stream started without any
 sound is reported too.
 
 **Lining sound up with a picture.** Each source has a delay from 0 to
@@ -57,8 +59,8 @@ the microphone when your camera's picture arrives late.
 
 ![The mixer: a strip for each source, bus and track](../../assets/screenshots/mixer.png)
 
-The **Audio mixer** is docked under the preview or on the right (**Dock
-below**, **Dock right**); Ctrl+Shift+M collapses or expands it. There is
+The **Audio mixer** is docked under the preview or on the right (with
+the button that moves it); Ctrl+Shift+M collapses or expands it. There is
 one strip per input, bus and track, each with:
 
 - a fader, mute, solo and pan (**Centre**, or so many % left or right);
@@ -70,15 +72,27 @@ one strip per input, bus and track, each with:
   its own level and mute;
 - a name and a colour, changed from the strip's name (**Name and
   colour**, **Rename…**);
-- a monitoring button: **Mon** (**Monitor off**), **Only** (**Monitor
-  only (mute output)**) or **Mon+** (**Monitor and output**).
+- its device, under its name: press it to choose another one, mute the
+  source or remove it;
+- a headphones button, to hear the source yourself.
 
-**Monitoring.** While at least one input is monitored, the Monitor bus
-plays on the monitoring device chosen in Settings > Audio (by default
-the **Default playback device**); nothing plays while none is. Every
-change of the routing is checked against feedback first: an input that
-would feed back, such as Desktop Audio captured from the very device the
-monitor plays on, is kept off the monitor. Not heard by hand for this
+**Hearing a source, and stopping.** Press the headphones of a strip to
+hear it; press them again to stop. The line at the top of the mixer says
+who you hear and on which device, such as "You hear Microphone on
+Speakers". **Stop listening** beside it stops everything at once, and Undo
+brings it back. If you hear yourself, that is the button to press.
+
+By default the stream and the recordings have the source as well. Right
+click the headphones, or press Down on them, to choose **Only me, not the
+stream** or **Me and the stream**. When you stop listening to a source that
+only you heard, it stays out of the stream.
+
+Press the line itself to choose where you listen (by default the
+**Default playback device**). Nothing plays there while you listen to
+nothing. A source that would feed back, such as Desktop Audio captured from
+the very device you listen on, is not played, and its button says why. A
+device output, such as a virtual cable, is not part of this: it goes on
+when you stop listening. Not heard by hand for this
 guide.
 
 ## Effects
@@ -107,10 +121,25 @@ same routing:
   a track can be renamed from its column.
 
 In Advanced mode the mixer also has a **Patchbay** tab beside
-**Strips**: a node graph with links lit by the meters. You can add nodes
-(**Add a node…**), find one (**Find a node**), group, arrange and align
-them, mute or remove links, reset a link's gain to 0 dB, and **Fit to
-view**.
+**Strips**: a box for each source, mix, effect and track, joined by links
+that brighten with the sound.
+
+- **See where a sound goes.** Put the pointer on a box or a link: all that
+  feeds it and all it reaches stays lit, the rest fades, and the line at the
+  bottom says it, such as "Microphone → Master → Track 1".
+- **Join two boxes.** Click the round port on the right side of a box, then
+  the box its sound goes to. Do it again to part them. You can also drag from
+  the port. Boxes that cannot take the sound fade, and say why when you point
+  at them.
+- **With the keyboard.** Enter selects the first box, the arrows go from box
+  to box, Enter starts a link, the arrows choose its target, Enter confirms
+  and Escape gives up. Shift and the arrows move the view.
+- **The buttons at the top** add a box, find one by name, tidy up, show
+  everything and zoom. Ctrl+Z undoes any of it but the zoom.
+
+The right click menu groups, arranges and aligns boxes, mutes or removes
+links, and puts a link's gain back to 0 dB. A small map shows when part of
+the graph is out of view; N hides it.
 
 A link reads the strip it leaves at one of three points, chosen in its
 context menu or with P: after the fader, before it (**Make pre-fader**,
@@ -125,13 +154,13 @@ gain and mute, for example some of the untouched voice under the processed
 one. The two add up, so lower one if the result is too loud. Two boxes can
 be joined by three links, one per point.
 
-Three kinds of node do more than pass sound:
+Three kinds of box do more than pass sound:
 
 - **Sidechain input**: what you connect to it lowers another strip. Add a
   compressor to that strip, then choose the strip from the sidechain
   input's context menu: your voice then ducks the music.
 - **Device output**: what you connect to it plays on a device of its own,
-  beside the monitor: a second headset, an audio interface, or a virtual
+  beside what you listen on: a second headset, an audio interface, or a virtual
   cable another program listens to. Choose the device under **Plays on**
   in its context menu. Up to four can play. A sound the device itself
   gives back, such as what it plays, is kept off it.
@@ -154,9 +183,12 @@ Besides the routing, Settings > Audio sets:
 - **Channels and VOD**: what each channel sends (the stream mix, a bus, a
   track, or **Its own mix** with a switch and a level per source), and the
   **VOD track** sent beside the live sound to Twitch.
-- **Sources**: the inputs, their delay, and what can be added.
-- **Devices**: the **Monitoring device**, each input's device and state,
-  the buffer size its device takes, and the latency to the monitor.
+- **Sources**: the inputs, their device, their delay, the buffer size their
+  device takes, and what can be added. A line under a source says when its
+  device is missing, and how late you hear it while you listen to it.
+- **Listening**: the devices you listen on, **Stop listening**, and what
+  cannot be heard there without feeding back.
+- **Outputs**: the whole mix on another device too, such as a virtual cable.
 
 The tracks, the mixes and the VOD track cannot change while a recording
 or a stream runs: each keeps those it started with. The page warns when the
