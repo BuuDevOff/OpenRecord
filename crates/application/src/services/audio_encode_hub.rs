@@ -2,8 +2,8 @@
 //!
 //! Outputs that encode the same audio source with identical settings
 //! (backend, codec, rate, channels, bitrate) share one encoder: the hub
-//! runs one encode loop and one fan-out thread per [`AudioStreamKey`] and
-//! hands every subscriber the same reference-counted packets.
+//! runs one encode loop per [`AudioStreamKey`], whose thread hands every
+//! subscriber the same reference-counted packets.
 //!
 //! - A [`Delivery::Reliable`] subscriber (a recording) gets every packet;
 //!   while it is full the stream waits for it.
@@ -22,23 +22,27 @@
 //! only with outputs that have exactly its timeline.
 
 use std::collections::HashMap;
+use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
-use std::thread::JoinHandle;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use bytes::Bytes;
 use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
 use tracing::{debug, error};
 
-use crate::cancellation::{cancellation_pair, Canceller};
+use crate::cancellation::{cancellation_pair, CancellationToken};
 use crate::ports::capture::AudioFrameReceiver;
 use crate::ports::encoding::{
-    AudioCodec, AudioEncoderConfig, BackendId, EncodedPacket, EncoderError, EncodingPort,
+    AudioCodec, AudioEncoder, AudioEncoderConfig, BackendId, EncodedPacket, EncoderError,
+    EncodingPort,
 };
-use crate::services::encode_loop::{spawn_encode_loop, EncodeLoopReport};
+use crate::services::encode_loop::{
+    run_encode_loop_into, EncodeLoopExit, EncodeLoopReport, PacketOutput,
+};
 
-/// Packets the encode loop may queue ahead of the fan-out thread.
-const INTERNAL_QUEUE: usize = 16;
+/// Packets a [`Delivery::Reliable`] subscriber may be behind on top of what
+/// it asked for, before the encoder waits for it.
+const RELIABLE_MARGIN: usize = 16;
 
 /// What makes two encoded audio streams interchangeable.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -94,6 +98,7 @@ pub enum Delivery {
     Lossy,
 }
 
+#[derive(Clone)]
 struct Subscriber {
     id: u64,
     sender: Sender<EncodedPacket>,
@@ -106,6 +111,8 @@ struct StreamState {
     codec_config: Option<Bytes>,
     delay_samples: u32,
     subscribers: Mutex<Vec<Subscriber>>,
+    /// Grows, after the list did, with every subscriber that joins.
+    joins: AtomicU64,
     next_id: AtomicU64,
     closed: AtomicBool,
     packets: AtomicU64,
@@ -120,14 +127,14 @@ impl StreamState {
         capacity: usize,
         shared: bool,
     ) -> Option<AudioSubscription> {
-        let mut subscribers = self
-            .subscribers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut subscribers = self.subscribers();
         if self.closed.load(Ordering::Acquire) {
             return None;
         }
-        let (sender, packets) = bounded(capacity.max(1));
+        let (sender, packets) = bounded(match delivery {
+            Delivery::Reliable => capacity.saturating_add(RELIABLE_MARGIN),
+            Delivery::Lossy => capacity.max(1),
+        });
         let dropped = Arc::new(AtomicU64::new(0));
         subscribers.push(Subscriber {
             id: self.next_id.fetch_add(1, Ordering::Relaxed),
@@ -135,6 +142,7 @@ impl StreamState {
             delivery,
             dropped: Arc::clone(&dropped),
         });
+        self.joins.fetch_add(1, Ordering::Release);
         Some(AudioSubscription {
             packets,
             codec_config: self.codec_config.clone(),
@@ -147,11 +155,10 @@ impl StreamState {
         })
     }
 
-    fn subscriber_count(&self) -> usize {
+    fn subscribers(&self) -> MutexGuard<'_, Vec<Subscriber>> {
         self.subscribers
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .len()
     }
 }
 
@@ -216,7 +223,7 @@ impl AudioStreamHandle {
     /// Subscribers of the stream right now.
     #[must_use]
     pub fn subscribers(&self) -> usize {
-        self.stream.subscriber_count()
+        self.stream.subscribers().len()
     }
 
     /// What the stream's encode loop did, once it has stopped.
@@ -285,7 +292,8 @@ impl AudioEncodeHub {
     /// Subscribe to the stream of `key`, starting it when none runs:
     /// `open_input` is then called for the audio to encode, and the
     /// encoder is opened through the encoding port. `capacity` is the
-    /// subscriber's packet queue.
+    /// subscriber's packet queue; a [`Delivery::Reliable`] one gets a little
+    /// more, so that a short stall does not hold the encoder.
     pub async fn subscribe<F>(
         &self,
         key: AudioStreamKey,
@@ -312,6 +320,7 @@ impl AudioEncodeHub {
             codec_config: encoder.codec_config(),
             delay_samples: encoder.delay_samples(),
             subscribers: Mutex::new(Vec::new()),
+            joins: AtomicU64::new(0),
             next_id: AtomicU64::new(0),
             closed: AtomicBool::new(false),
             packets: AtomicU64::new(0),
@@ -320,24 +329,13 @@ impl AudioEncodeHub {
         let subscription = state
             .join(delivery, capacity, false)
             .ok_or_else(|| EncoderError::InitializationFailed("stream closed at once".into()))?;
-        let (internal_tx, internal_rx) = bounded(INTERNAL_QUEUE);
-        let (canceller, token) = cancellation_pair();
-        let thread_error = |error: std::io::Error| {
-            EncoderError::InitializationFailed(format!("audio encoder thread: {error}"))
-        };
-        let encode = spawn_encode_loop(
-            format!("openrecord-audio-encode-{}", key.source),
-            encoder,
-            frames,
-            internal_tx,
-            token,
-        )
-        .map_err(thread_error)?;
-        let fan_out_state = Arc::clone(&state);
+        let running = Arc::clone(&state);
         std::thread::Builder::new()
-            .name(format!("openrecord-audio-fanout-{}", key.source))
-            .spawn(move || fan_out(&fan_out_state, &internal_rx, encode, canceller))
-            .map_err(thread_error)?;
+            .name(format!("openrecord-audio-encode-{}", key.source))
+            .spawn(move || run_stream(&running, encoder, &frames))
+            .map_err(|error| {
+                EncoderError::InitializationFailed(format!("audio encoder thread: {error}"))
+            })?;
         self.streams
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -346,69 +344,93 @@ impl AudioEncodeHub {
     }
 }
 
-/// Copy every packet to every subscriber until the input closes or no
-/// subscriber is left.
-fn fan_out(
-    state: &Arc<StreamState>,
-    packets: &Receiver<EncodedPacket>,
-    encode: JoinHandle<EncodeLoopReport>,
-    canceller: Canceller,
-) {
-    let mut targets: Vec<(u64, Sender<EncodedPacket>, Delivery, Arc<AtomicU64>)> = Vec::new();
-    let mut abandoned = false;
-    for packet in packets {
+/// The subscribers of a stream, as its encode loop hands them packets.
+struct FanOut {
+    state: Arc<StreamState>,
+    /// The subscribers as of [`StreamState::joins`] `seen`, so that a packet
+    /// takes no lock and nobody waits for one while a send blocks.
+    targets: Vec<Subscriber>,
+    seen: u64,
+}
+
+impl FanOut {
+    /// Take the subscribers that joined since the last packet.
+    fn catch_up(&mut self) {
+        // Read first: one that joins meanwhile is taken with the next packet
+        // again, never missed.
+        let joins = self.state.joins.load(Ordering::Acquire);
+        if joins != self.seen {
+            self.seen = joins;
+            self.targets.clone_from(&self.state.subscribers());
+        }
+    }
+}
+
+impl PacketOutput for FanOut {
+    /// Copy `packet` to every subscriber; the loop stops once none is left.
+    fn put(
+        &mut self,
+        packet: EncodedPacket,
+        _cancel: &CancellationToken,
+    ) -> Result<(), EncodeLoopExit> {
         // An end mark (ADR-0310) goes to every subscriber and is no packet.
         if packet.audio_end_at().is_none() {
-            state.packets.fetch_add(1, Ordering::Relaxed);
+            self.state.packets.fetch_add(1, Ordering::Relaxed);
         }
-        targets.clear();
-        targets.extend(
-            state
-                .subscribers
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .iter()
-                .map(|s| (s.id, s.sender.clone(), s.delivery, Arc::clone(&s.dropped))),
-        );
-        let mut gone = Vec::new();
-        for (id, sender, delivery, dropped) in &targets {
-            let delivered = match delivery {
+        self.catch_up();
+        let before = self.targets.len();
+        let state = &self.state;
+        self.targets.retain(|target| {
+            let delivered = match target.delivery {
                 // Blocking: a recording gets every packet.
-                Delivery::Reliable => sender.send(packet.clone()).is_ok(),
-                Delivery::Lossy => match sender.try_send(packet.clone()) {
+                Delivery::Reliable => target.sender.send(packet.clone()).is_ok(),
+                Delivery::Lossy => match target.sender.try_send(packet.clone()) {
                     Ok(()) => true,
                     Err(TrySendError::Full(_)) => {
-                        dropped.fetch_add(1, Ordering::Relaxed);
+                        target.dropped.fetch_add(1, Ordering::Relaxed);
                         true
                     }
                     Err(TrySendError::Disconnected(_)) => false,
                 },
             };
             if !delivered {
-                gone.push(*id);
+                state.subscribers().retain(|s| s.id != target.id);
+            }
+            delivered
+        });
+        if self.targets.len() < before {
+            // Under the lock, so that nobody joins a stream that closes.
+            let subscribers = self.state.subscribers();
+            if subscribers.is_empty() {
+                self.state.closed.store(true, Ordering::Release);
+                return Err(EncodeLoopExit::OutputClosed);
             }
         }
-        let mut subscribers = state
-            .subscribers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        subscribers.retain(|s| !gone.contains(&s.id));
-        if subscribers.is_empty() {
-            // Nobody listens any more: stop the encoder.
-            state.closed.store(true, Ordering::Release);
-            abandoned = true;
-            break;
-        }
+        Ok(())
     }
-    targets.clear();
-    drop(canceller);
-    let report = encode.join();
-    let mut subscribers = state
-        .subscribers
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+}
+
+/// Encode the stream of `state` and hand its packets to its subscribers,
+/// until its input closes or no subscriber is left.
+fn run_stream(
+    state: &Arc<StreamState>,
+    encoder: Box<dyn AudioEncoder + Send>,
+    frames: &AudioFrameReceiver,
+) {
+    // Nothing cancels the loop: a subscriber that leaves ends its send.
+    let (_canceller, token) = cancellation_pair();
+    let output = FanOut {
+        state: Arc::clone(state),
+        targets: Vec::new(),
+        seen: 0,
+    };
+    // A panic must still end every subscriber's stream, below.
+    let report = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        run_encode_loop_into(encoder, frames, output, &token)
+    }));
+    let mut subscribers = state.subscribers();
     if let Ok(report) = report {
-        debug!(source = %state.key.source, abandoned, ?report, "shared audio encoder stopped");
+        debug!(source = %state.key.source, ?report, "shared audio encoder stopped");
         *state.report.lock().unwrap_or_else(PoisonError::into_inner) = Some(report);
     } else {
         error!(source = %state.key.source, "audio encode thread panicked");
@@ -441,8 +463,14 @@ mod tests {
         pending: Vec<EncodedPacket>,
     }
 
+    impl EchoEncoder {
+        /// The samples of a frame this encoder panics at.
+        const PANICS_AT: u32 = u32::MAX;
+    }
+
     impl AudioEncoder for EchoEncoder {
         fn feed(&mut self, frame: &AudioFrame) -> Result<(), EncoderError> {
+            assert_ne!(frame.samples_per_channel, Self::PANICS_AT);
             self.pending.push(EncodedPacket {
                 video_codec: None,
                 framing: PacketFraming::Raw,
@@ -592,6 +620,46 @@ mod tests {
     }
 
     #[test]
+    fn a_subscriber_that_joins_later_gets_the_packets_from_then_on() {
+        let port: Arc<dyn EncodingPort> = Arc::new(EchoPort::default());
+        let hub = AudioEncodeHub::new(port);
+        let (input, frames) = bounded(64);
+        let first = block_on(hub.subscribe(key("tap", 160), Delivery::Reliable, 64, || Ok(frames)))
+            .unwrap();
+        input.send(frame(0)).unwrap();
+        assert_eq!(first.packets.recv().unwrap().pts.ticks, 0);
+        let second =
+            block_on(hub.subscribe(key("tap", 160), Delivery::Reliable, 64, || unreachable!()))
+                .unwrap();
+        input.send(frame(1)).unwrap();
+        assert_eq!(second.packets.recv().unwrap().pts.ticks, 480);
+        // One leaves: the other goes on.
+        drop(first.packets);
+        input.send(frame(2)).unwrap();
+        assert_eq!(second.packets.recv().unwrap().pts.ticks, 960);
+        assert_eq!(second.handle.subscribers(), 1);
+        drop(input);
+        assert_eq!(second.packets.iter().count(), 0);
+        assert_eq!(second.handle.stream_packets(), 3);
+    }
+
+    #[test]
+    fn a_panic_of_the_encoder_ends_every_subscribers_stream() {
+        let port: Arc<dyn EncodingPort> = Arc::new(EchoPort::default());
+        let hub = AudioEncodeHub::new(port);
+        let (input, frames) = bounded(64);
+        let subscription =
+            block_on(hub.subscribe(key("tap", 160), Delivery::Reliable, 64, || Ok(frames)))
+                .unwrap();
+        let mut broken = frame(0);
+        broken.frame.samples_per_channel = EchoEncoder::PANICS_AT;
+        input.send(broken).unwrap();
+        assert_eq!(subscription.packets.iter().count(), 0);
+        assert!(subscription.handle.encode_report().is_none());
+        assert_eq!(hub.active_streams(), 0);
+    }
+
+    #[test]
     fn lossy_subscribers_drop_and_never_hold_the_stream_back() {
         let port: Arc<dyn EncodingPort> = Arc::new(EchoPort::default());
         let hub = AudioEncodeHub::new(port);
@@ -623,8 +691,8 @@ mod tests {
             block_on(hub.subscribe(key("tap", 160), Delivery::Reliable, 1, || Ok(frames))).unwrap();
         let stream = Arc::clone(&subscription.handle.stream);
         drop(subscription);
-        // The next packet finds nobody: the stream closes and the
-        // encoder loop is cancelled; its input is dropped.
+        // The next packet finds nobody: the stream closes, the encoder
+        // loop ends and its input is dropped.
         input.send(frame(0)).unwrap();
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
         while stream

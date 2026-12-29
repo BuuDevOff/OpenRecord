@@ -504,10 +504,49 @@ pub fn run_encode_loop_with<S: EncodeSession>(
     run_encode_loop_inner(session, input, output, cancel, options, None)
 }
 
+/// Where a loop hands its packets.
+pub(crate) trait PacketOutput {
+    /// Hand over one packet, waiting while there is no room for it.
+    ///
+    /// # Errors
+    ///
+    /// Why the loop stops: nobody takes packets any more, or `cancel` came
+    /// first.
+    fn put(
+        &mut self,
+        packet: EncodedPacket,
+        cancel: &CancellationToken,
+    ) -> Result<(), EncodeLoopExit>;
+}
+
+impl PacketOutput for &Sender<EncodedPacket> {
+    fn put(
+        &mut self,
+        packet: EncodedPacket,
+        cancel: &CancellationToken,
+    ) -> Result<(), EncodeLoopExit> {
+        select! {
+            send(*self, packet) -> sent => sent.map_err(|_| EncodeLoopExit::OutputClosed),
+            recv(cancel.receiver()) -> _ => Err(EncodeLoopExit::Cancelled),
+        }
+    }
+}
+
+/// [`run_encode_loop`], handing the packets to `output` on this thread.
+pub(crate) fn run_encode_loop_into<S: EncodeSession>(
+    session: S,
+    input: &Receiver<S::Input>,
+    output: impl PacketOutput,
+    cancel: &CancellationToken,
+) -> EncodeLoopReport {
+    let options = EncodeLoopOptions::default();
+    run_encode_loop_inner(session, input, output, cancel, options, None)
+}
+
 fn run_encode_loop_inner<S: EncodeSession>(
     session: S,
     input: &Receiver<S::Input>,
-    output: &Sender<EncodedPacket>,
+    output: impl PacketOutput,
     cancel: &CancellationToken,
     options: EncodeLoopOptions,
     meter: Option<Arc<EncodeMeter>>,
@@ -562,10 +601,10 @@ fn run_encode_loop_inner<S: EncodeSession>(
     report
 }
 
-struct Run<'a, S: EncodeSession> {
+struct Run<'a, S: EncodeSession, O: PacketOutput> {
     session: S,
     scratch: Vec<EncodedPacket>,
-    output: &'a Sender<EncodedPacket>,
+    output: O,
     cancel: &'a CancellationToken,
     options: EncodeLoopOptions,
     /// `(pts, start of feed)` of accepted inputs whose packet has not come.
@@ -583,7 +622,7 @@ struct Run<'a, S: EncodeSession> {
     meter: Option<Arc<EncodeMeter>>,
 }
 
-impl<S: EncodeSession> Run<'_, S> {
+impl<S: EncodeSession, O: PacketOutput> Run<'_, S, O> {
     fn encode(&mut self, frame: &S::Input) -> Result<(), EncodeLoopExit> {
         if self.session.holds_back(frame) {
             self.frames_paused += 1;
@@ -696,14 +735,7 @@ impl<S: EncodeSession> Run<'_, S> {
     /// waking up on cancellation.
     fn forward(&mut self) -> Result<(), EncodeLoopExit> {
         for packet in self.scratch.drain(..) {
-            select! {
-                send(self.output, packet) -> sent => {
-                    if sent.is_err() {
-                        return Err(EncodeLoopExit::OutputClosed);
-                    }
-                }
-                recv(self.cancel.receiver()) -> _ => return Err(EncodeLoopExit::Cancelled),
-            }
+            self.output.put(packet, self.cancel)?;
             self.packets_forwarded += 1;
         }
         Ok(())
