@@ -23,10 +23,15 @@
 //!   [`MAX_RENDER_VISITS`] items visited; past either, or past the
 //!   nesting depth limit, the list is marked `truncated`.
 //!
+//! A canvas taller than wide draws the Mobile canvas's own items of each
+//! scene that has them, nested scenes included, and the PC canvas's items
+//! of the others ([`Scene::items_on`], ADR-0419).
+//!
 //! A chat widget with a layout of its own on a canvas taller than wide
 //! ([`ChatWidget::place_on`](crate::source::ChatWidget::place_on)) is
 //! drawn there instead of where its item's transform puts it, in the
-//! coordinates of its group or nested scene.
+//! coordinates of its group or nested scene. In a list of the Mobile
+//! canvas's own, that layout gives only its size: the item says where.
 //!
 //! [`render_list_with_effects`] also gives, for each layer, the blend
 //! mode and filter chain of the item that placed it (ADR-0127): only items
@@ -36,6 +41,7 @@
 use crate::canvas::Size;
 use crate::ids::{SceneId, SceneItemId, SourceId};
 use crate::source::{SourceKind, WidgetRect};
+use crate::studio::StudioCanvas;
 
 use super::check::SceneError;
 use super::collection::SceneCollection;
@@ -157,6 +163,15 @@ pub fn render_list_with_effects(
     Ok((walker.list, walker.effects))
 }
 
+/// Where the walk is in the tree of nested scenes.
+#[derive(Clone, Copy)]
+struct Level {
+    /// Nested scenes above this one.
+    depth: usize,
+    /// Whether the items are of the Mobile canvas's own list.
+    own: bool,
+}
+
 struct Walker<'a> {
     collection: &'a SceneCollection,
     canvas: Size,
@@ -185,7 +200,12 @@ impl Walker<'_> {
         clips: &mut Vec<Clip>,
         depth: usize,
     ) {
-        self.items(&scene.items, parent, path, clips, depth);
+        let canvas = StudioCanvas::of_shape(self.canvas);
+        let level = Level {
+            depth,
+            own: canvas == StudioCanvas::Mobile && scene.has_own_mobile_items(),
+        };
+        self.items(scene.items_on(canvas), parent, path, clips, level);
     }
 
     fn items(
@@ -194,7 +214,7 @@ impl Walker<'_> {
         parent: Affine2,
         path: &mut Vec<SceneItemId>,
         clips: &mut Vec<Clip>,
-        depth: usize,
+        level: Level,
     ) {
         for item in items {
             if self.list.layers.len() >= MAX_RENDER_LAYERS || self.visits >= MAX_RENDER_VISITS {
@@ -207,14 +227,16 @@ impl Walker<'_> {
             }
             path.push(item.id);
             match &item.content {
-                ItemContent::Source(source) => self.source(item, *source, parent, path, clips),
+                ItemContent::Source(source) => {
+                    self.source(item, *source, parent, path, clips, level.own);
+                }
                 ItemContent::Scene(nested) => {
-                    self.nested(item, *nested, parent, path, clips, depth);
+                    self.nested(item, *nested, parent, path, clips, level.depth);
                 }
                 ItemContent::Group(members) => {
                     let matrix = parent.compose(item.transform.group_matrix());
                     if usable(matrix) {
-                        self.items(members, matrix, path, clips, depth);
+                        self.items(members, matrix, path, clips, level);
                     }
                 }
             }
@@ -229,9 +251,12 @@ impl Walker<'_> {
         parent: Affine2,
         path: &[SceneItemId],
         clips: &[Clip],
+        own: bool,
     ) {
         let place = self.own_place(source);
         let sized = place.map(|place| place.size);
+        // On a list of the canvas's own, the item says where.
+        let place = place.filter(|_| !own);
         let size = sized.or_else(|| (self.size_of)(source)).or_else(|| {
             self.collection
                 .source(source)

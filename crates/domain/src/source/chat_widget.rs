@@ -13,6 +13,8 @@
 //! A canvas taller than wide may have a layout of its own
 //! ([`ChatWidget::portrait`]): there the widget takes that place, whatever
 //! the scene item's transform, which places it on the other canvases.
+//! Where the Mobile canvas has items of its own, the layout gives only the
+//! widget's size, and the item its place (ADR-0419).
 //!
 //! A message a moderator removed is never drawn: the widget is seen by
 //! the audience, and a removed message has nothing left to show.
@@ -23,6 +25,7 @@ use std::time::Duration;
 use crate::canvas::Size;
 use crate::chat::{ChatEntry, ChatFilter, ChatMessage, LinkFilter, UnixMillis};
 use crate::platform::PlatformId;
+use crate::studio::StudioCanvas;
 
 /// Smallest font size of a chat widget, in pixels.
 pub const MIN_CHAT_FONT_PX: u32 = 8;
@@ -318,7 +321,7 @@ impl ChatWidget {
     #[must_use]
     pub fn place_on(&self, canvas: Size) -> Option<WidgetRect> {
         self.portrait
-            .filter(|_| canvas.height > canvas.width)
+            .filter(|_| StudioCanvas::of_shape(canvas) == StudioCanvas::Mobile)
             .map(|place| place.on(canvas))
     }
 

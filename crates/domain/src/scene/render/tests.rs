@@ -49,6 +49,7 @@ fn scene(id: u64, items: Vec<SceneItem>) -> Scene {
         id: SceneId::from_raw(id),
         name: format!("Scene {id}"),
         items,
+        mobile_items: None,
     }
 }
 
@@ -543,5 +544,171 @@ fn a_chat_widget_with_a_layout_for_tall_canvases_takes_its_place_there() {
     assert_eq!(
         drawn(Size::new(1080, 1920)),
         [(Size::new(972, 640), (54.0, 54.0)), by_item]
+    );
+}
+
+const TALL: Size = Size::new(1080, 1920);
+
+fn drawn_on(
+    collection: &SceneCollection,
+    scene: u64,
+    canvas: Size,
+) -> (RenderList, Vec<LayerEffects>) {
+    render_list_with_effects(collection, SceneId::from_raw(scene), canvas, &no_sizes).unwrap()
+}
+
+/// Scene 10 places a rotated colour, a group and scene 20, which places a
+/// colour; every item is blended or filtered as its source allows.
+fn mixed_scenes() -> (Vec<Source>, Vec<Scene>) {
+    use crate::scene::effects::BlendMode;
+
+    let turned = Transform {
+        rotation_deg: 30.0,
+        scale: Vec2::new(0.5, -2.0),
+        ..at(300.0, 200.0)
+    };
+    let mut blended = placed(11, 1, turned);
+    blended.blend = BlendMode::Screen;
+    (
+        vec![color(1, 100, 50), color(2, 640, 360)],
+        vec![
+            scene(
+                10,
+                vec![
+                    blended,
+                    group(12, at(50.0, 60.0), vec![placed(13, 2, at(5.0, 6.0))]),
+                    nested(14, 20, at(700.0, 10.0)),
+                ],
+            ),
+            scene(20, vec![placed(21, 2, Transform::IDENTITY)]),
+        ],
+    )
+}
+
+#[test]
+fn a_scene_without_mobile_items_draws_its_items_on_every_shape() {
+    let (sources, scenes) = mixed_scenes();
+    let following = collection(sources.clone(), scenes.clone());
+    for canvas in [CANVAS, TALL, Size::new(1000, 1000), Size::new(1080, 3840)] {
+        let (list, effects) = drawn_on(&following, 10, canvas);
+        assert_eq!(paths(&list), [vec![11], vec![12, 13], vec![14, 21]]);
+        // The items are where the PC canvas puts them, whatever the shape.
+        let wide = drawn_on(&following, 10, CANVAS);
+        let transforms = |list: &RenderList| -> Vec<Affine2> {
+            list.layers.iter().map(|layer| layer.transform).collect()
+        };
+        assert_eq!(transforms(&list), transforms(&wide.0));
+        assert_eq!(effects, wide.1);
+    }
+    // The same items as a list of the Mobile canvas's own draw the same.
+    let mut own = scenes;
+    for scene in &mut own {
+        scene.mobile_items = Some(std::mem::take(&mut scene.items));
+    }
+    let own = collection(sources, own);
+    for canvas in [TALL, Size::new(1080, 3840)] {
+        assert_eq!(drawn_on(&own, 10, canvas), drawn_on(&following, 10, canvas));
+    }
+}
+
+#[test]
+fn a_list_of_the_mobile_canvas_is_drawn_on_tall_canvases_only() {
+    let mut main = scene(10, vec![placed(11, 1, Transform::IDENTITY)]);
+    main.mobile_items = Some(vec![placed(31, 2, at(4.0, 5.0))]);
+    let mut other = scene(20, vec![placed(21, 1, Transform::IDENTITY)]);
+    other.mobile_items = Some(Vec::new());
+    let show = collection(vec![color(1, 100, 50), color(2, 10, 10)], vec![main, other]);
+    let on = |scene, canvas| paths(&drawn_on(&show, scene, canvas).0);
+    assert_eq!(on(10, CANVAS), [[11]]);
+    assert_eq!(on(10, Size::new(1000, 1000)), [[11]]);
+    assert_eq!(on(10, TALL), [[31]]);
+    assert_eq!(on(10, Size::new(720, 1280)), [[31]]);
+    assert_eq!(on(10, Size::new(1080, 3840)), [[31]]);
+    // An empty list shows nothing, and keeps no source open.
+    assert_eq!(on(20, CANVAS), [[21]]);
+    assert_eq!(on(20, TALL), Vec::<Vec<u64>>::new());
+    assert_eq!(drawn_on(&show, 20, TALL).0.sources().count(), 0);
+}
+
+#[test]
+fn a_nested_scene_is_drawn_from_its_own_list() {
+    let (sources, mut scenes) = mixed_scenes();
+    scenes[1].mobile_items = Some(vec![placed(22, 1, at(9.0, 9.0))]);
+    let show = collection(sources, scenes);
+    // The host follows, the nested scene has its own.
+    assert_eq!(
+        paths(&drawn_on(&show, 10, TALL).0),
+        [vec![11], vec![12, 13], vec![14, 22]]
+    );
+    assert_eq!(
+        paths(&drawn_on(&show, 10, CANVAS).0),
+        [vec![11], vec![12, 13], vec![14, 21]]
+    );
+}
+
+#[test]
+fn a_chat_widget_on_a_list_of_its_own_is_placed_by_its_item() {
+    use crate::source::{ChatWidget, PortraitPlace};
+
+    let widget = ChatWidget {
+        portrait: Some(PortraitPlace::Bottom),
+        ..ChatWidget::default()
+    };
+    let place = widget.place_on(TALL).unwrap();
+    let chat = Source::new(
+        SourceId::from_raw(1),
+        "Chat",
+        SourceKind::ChatWidget(widget),
+    );
+    let cropped = Transform {
+        crop: Crop {
+            left: 72,
+            ..Crop::default()
+        },
+        ..at(100.0, 200.0)
+    };
+    let host = |own: bool| {
+        let mut host = scene(
+            10,
+            vec![
+                group(12, at(30.0, 40.0), vec![placed(13, 1, cropped)]),
+                nested(14, 20, Transform::IDENTITY),
+            ],
+        );
+        if own {
+            host.mobile_items = Some(std::mem::take(&mut host.items));
+        }
+        collection(
+            vec![chat.clone()],
+            vec![host, scene(20, vec![placed(21, 1, cropped)])],
+        )
+    };
+    let corners = |show: &SceneCollection| -> Vec<(Size, (f64, f64))> {
+        let (list, _) = drawn_on(show, 10, TALL);
+        list.layers
+            .iter()
+            .map(|layer| {
+                let corner = layer.transform.apply(PointF::new(0.0, 0.0));
+                (layer.content_size, (corner.x, corner.y))
+            })
+            .collect()
+    };
+    let (x, y) = (f64::from(place.x), f64::from(place.y));
+    let by_the_widget = (place.size, (x, y));
+    assert_eq!(
+        corners(&host(false)),
+        [(place.size, (x + 30.0, y + 40.0)), by_the_widget]
+    );
+    // In the list of its own: the size of the place, cropped and placed by
+    // the item. The nested scene still follows, so its widget did not move.
+    assert_eq!(
+        corners(&host(true)),
+        [
+            (
+                Size::new(place.size.width - 72, place.size.height),
+                (130.0, 240.0)
+            ),
+            by_the_widget
+        ]
     );
 }

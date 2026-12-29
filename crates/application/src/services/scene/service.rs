@@ -545,6 +545,7 @@ impl SceneService {
                     .iter()
                     .map(|item| items::with_fresh_ids(item, ids))
                     .collect(),
+                mobile_items: None,
             };
             Ok((
                 Edit::InsertScene {

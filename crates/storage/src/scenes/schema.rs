@@ -1,12 +1,12 @@
-//! On-disk format of the scene collection, version 17 (ADR-0026,
+//! On-disk format of the scene collection, version 18 (ADR-0026,
 //! ADR-0127, ADR-0144, ADR-0139, ADR-0165, ADR-0164, ADR-0196, ADR-0193,
 //! ADR-0232, ADR-0239, ADR-0274, ADR-0306, ADR-0293,
-//! ADR-0313).
+//! ADR-0313, ADR-0419).
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.scenes",
-//!   "version": 17,
+//!   "version": 18,
 //!   "next_id": 6,
 //!   "active_scene": 1,
 //!   "collection": {
@@ -42,7 +42,7 @@
 //!           "transform": { "…": "…" }, "blend": "normal",
 //!           "scale_filter": "bicubic", "filters": [],
 //!           "content": { "type": "group", "items": [] } }
-//!       ] }
+//!       ], "mobile_items": null }
 //!     ]
 //!   }
 //! }
@@ -78,6 +78,9 @@
 //!   Every source has a `region`: `null`, or for a display source the
 //!   part of the display it keeps, `{ "x", "y", "width", "height" }` in
 //!   the display's pixels, on even pixels (ADR-0196).
+//! - A scene's `items` are those of the PC canvas. `mobile_items` is `null`
+//!   while the Mobile canvas follows them, or its own list, written the
+//!   same way; an empty one shows nothing there (ADR-0419).
 //! - Item contents are `source` (`source`), `scene` (`scene`) and `group`
 //!   (`items`, back to front, like a scene's `items`).
 //! - Alignments are `top_left`, `top`, `top_right`, `left`, `center`,
@@ -123,7 +126,9 @@
 //! `automatic` (ADR-0293); version 14
 //! chat widgets had no `animation` and no `portrait`, and its step gives
 //! them `none` and `null` (ADR-0305). Version 15 had no browser
-//! kind, so its step changes nothing (ADR-0313). The types keep the suffix
+//! kind, so its step changes nothing (ADR-0313), nor does version 16's,
+//! which had no network kind (ADR-0304). Version 17 scenes had no
+//! `mobile_items`, and its step gives them `null` (ADR-0419). The types keep the suffix
 //! of the version that
 //! introduced them. They are private so that the domain stays free of
 //! serde.
@@ -147,16 +152,18 @@ use openrecord_domain::source::{
 };
 use serde::{Deserialize, Serialize};
 
+pub(super) use self::mobile_items::V17_TO_V18;
 use self::scale_filter::ScaleFilterV14;
 pub(super) use self::scale_filter::V13_TO_V14;
 
+mod mobile_items;
 mod scale_filter;
 
 /// Value of the `format` field.
 pub(super) const FORMAT: &str = "openrecord.scenes";
 
 /// The version this build reads and writes.
-pub(super) const VERSION: u64 = 17;
+pub(super) const VERSION: u64 = 18;
 
 /// Largest file read or written, in bytes (16 MiB). A collection at the
 /// domain limits can encode larger than this: such a collection is not
@@ -179,7 +186,7 @@ pub(super) struct Migration {
 /// version 0 file is not valid.
 pub(super) const MIGRATIONS: &[Migration] = &[
     V1_TO_V2, V2_TO_V3, V3_TO_V4, V4_TO_V5, V5_TO_V6, V6_TO_V7, V7_TO_V8, V8_TO_V9, V9_TO_V10,
-    V10_TO_V11, V11_TO_V12, V12_TO_V13, V13_TO_V14, V14_TO_V15, V15_TO_V16, V16_TO_V17,
+    V10_TO_V11, V11_TO_V12, V12_TO_V13, V13_TO_V14, V14_TO_V15, V15_TO_V16, V16_TO_V17, V17_TO_V18,
 ];
 
 /// Version 1 to 2: every item, group members included, gets the blend
@@ -1101,6 +1108,8 @@ struct SceneV1 {
     id: u64,
     name: String,
     items: Vec<ItemV1>,
+    /// Since version 18.
+    mobile_items: Option<Vec<ItemV1>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1430,6 +1439,10 @@ impl From<&Scene> for SceneV1 {
             id: scene.id.get(),
             name: scene.name.clone(),
             items: scene.items.iter().map(ItemV1::from).collect(),
+            mobile_items: scene
+                .mobile_items
+                .as_ref()
+                .map(|items| items.iter().map(ItemV1::from).collect()),
         }
     }
 }
@@ -1594,17 +1607,20 @@ impl FileV1 {
             .into_iter()
             .map(SourceV1::into_source)
             .collect::<Result<Vec<_>, _>>()?;
+        let items = |items: Vec<ItemV1>| {
+            items
+                .into_iter()
+                .map(ItemV1::into_item)
+                .collect::<Result<Vec<_>, _>>()
+        };
         let scenes = scenes
             .into_iter()
             .map(|scene| {
                 Ok(Scene {
                     id: SceneId::from_raw(scene.id),
                     name: scene.name,
-                    items: scene
-                        .items
-                        .into_iter()
-                        .map(ItemV1::into_item)
-                        .collect::<Result<_, _>>()?,
+                    items: items(scene.items)?,
+                    mobile_items: scene.mobile_items.map(items).transpose()?,
                 })
             })
             .collect::<Result<Vec<_>, DecodeError>>()?;

@@ -59,6 +59,7 @@ fn media_document() -> SceneDocument {
                 source_item(8, 4),
                 source_item(9, 5),
             ],
+            mobile_items: None,
         }],
     )
     .unwrap();

@@ -165,6 +165,7 @@ fn a_scene_items_effects_reach_the_compositor_layer_by_layer() {
             id: SceneId::from_raw(10),
             name: "Main".into(),
             items,
+            mobile_items: None,
         }],
     )
     .unwrap();

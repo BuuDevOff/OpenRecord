@@ -45,7 +45,7 @@ use thiserror::Error;
 
 pub use self::stinger::{CanvasStingers, StingerSettings};
 pub use self::wipe::WipeDirection;
-use crate::canvas::CanvasMode;
+use crate::canvas::{CanvasMode, Size};
 use crate::errors::DomainError;
 use crate::ids::SceneId;
 
@@ -80,6 +80,29 @@ impl StudioCanvas {
         match mode {
             CanvasMode::Mobile => Self::Mobile,
             CanvasMode::Pc | CanvasMode::Square | CanvasMode::Custom => Self::Pc,
+        }
+    }
+
+    /// The canvas whose stage a picture of `size` is laid out on: the
+    /// Mobile canvas for one taller than wide, the PC canvas otherwise. This
+    /// one rule chooses the items of a scene, the pixels they are placed in
+    /// and the place of a chat widget (ADR-0419).
+    #[must_use]
+    pub const fn of_shape(size: Size) -> Self {
+        if size.height > size.width {
+            Self::Mobile
+        } else {
+            Self::Pc
+        }
+    }
+
+    /// The size items are placed on: 1920 × 1080, or 1080 × 1920 on the
+    /// Mobile canvas.
+    #[must_use]
+    pub const fn stage(self) -> Size {
+        match self {
+            Self::Pc => Size::new(1920, 1080),
+            Self::Mobile => Size::new(1080, 1920),
         }
     }
 

@@ -39,6 +39,7 @@ fn video_document() -> SceneDocument {
             id: SceneId::from_raw(1),
             name: "Main".into(),
             items: vec![source_item(5, 2), source_item(6, 3), source_item(7, 4)],
+            mobile_items: None,
         }],
     )
     .unwrap();

@@ -34,6 +34,7 @@ use openrecord_application::services::program_canvas::{
 use openrecord_application::services::scene::sounds::SoundRank;
 use openrecord_application::services::virtual_camera::feed::{CameraCanvas, FedVirtualCamera};
 use openrecord_compositor::{CpuSceneCompositor, CpuSceneFilterer};
+use openrecord_domain::canvas::Size;
 use openrecord_domain::studio::StudioCanvas;
 use openrecord_media_core::{ColorSpace, MediaClock, PixelFormat};
 use tracing::{error, info};
@@ -63,11 +64,7 @@ pub fn fed_camera(
 /// The studio canvas whose Program a camera picture of `format` shows:
 /// the Mobile canvas's for a portrait picture, the PC canvas's otherwise.
 fn studio_canvas_of(format: CameraFeedFormat) -> StudioCanvas {
-    if format.height > format.width {
-        StudioCanvas::Mobile
-    } else {
-        StudioCanvas::Pc
-    }
+    StudioCanvas::of_shape(Size::new(format.width, format.height))
 }
 
 /// Makes the camera's canvases on the adapter `preference` picks.

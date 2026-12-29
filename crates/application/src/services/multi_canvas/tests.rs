@@ -772,6 +772,7 @@ fn captures_in_lists_the_visible_capture_sources_once() {
             hidden,
             placed(17, 1),
         ],
+        mobile_items: None,
     };
     let collection =
         SceneCollection::from_parts("Scenes".to_owned(), sources, vec![scene]).unwrap();

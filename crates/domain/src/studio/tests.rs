@@ -563,3 +563,20 @@ fn a_canvas_composes_the_program_of_the_studio_canvas_of_its_mode() {
     assert_eq!(StudioCanvas::of_mode(CanvasMode::Square), PC);
     assert_eq!(StudioCanvas::of_mode(CanvasMode::Custom), PC);
 }
+
+#[test]
+fn the_shape_of_a_picture_chooses_its_stage() {
+    use crate::canvas::Size;
+
+    for ((width, height), canvas) in [
+        ((1920, 1080), StudioCanvas::Pc),
+        ((1000, 1000), StudioCanvas::Pc),
+        ((1080, 1920), StudioCanvas::Mobile),
+        ((1080, 1081), StudioCanvas::Mobile),
+    ] {
+        assert_eq!(StudioCanvas::of_shape(Size::new(width, height)), canvas);
+    }
+    for canvas in StudioCanvas::ALL {
+        assert_eq!(StudioCanvas::of_shape(canvas.stage()), canvas);
+    }
+}

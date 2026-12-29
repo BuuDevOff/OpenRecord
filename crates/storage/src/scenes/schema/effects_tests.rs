@@ -116,6 +116,7 @@ fn effects_document() -> SceneDocument {
             id: SceneId::from_raw(1),
             name: "Main".into(),
             items,
+            mobile_items: None,
         }],
     )
     .unwrap();

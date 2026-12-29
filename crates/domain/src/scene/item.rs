@@ -1,6 +1,13 @@
 //! Scenes and the items they place (ADR-0026).
+//!
+//! A scene has the items of the PC canvas and, once something was arranged
+//! on the Mobile canvas, a list of its own for that one (ADR-0419). An
+//! identifier is in one of the two lists only, so [`Scene::item`],
+//! [`Scene::locate`] and [`Scene::walk`] cover both; [`Scene::items_on`]
+//! gives what one canvas shows.
 
 use crate::ids::{SceneId, SceneItemId, SourceId};
+use crate::studio::StudioCanvas;
 
 use super::effects::{BlendMode, DisabledFilters, SourceFilter};
 use super::scale_filter::ScaleFilter;
@@ -112,8 +119,12 @@ pub struct Scene {
     /// Name shown to the user: trimmed, 1 to 100 characters, no control
     /// characters.
     pub name: String,
-    /// Items in draw order: the first is at the back.
+    /// Items of the PC canvas in draw order: the first is at the back.
     pub items: Vec<SceneItem>,
+    /// Items of the Mobile canvas's own list, in draw order. `None` while
+    /// that canvas follows the PC one and shows `items`; an empty list
+    /// shows nothing there (ADR-0419).
+    pub mobile_items: Option<Vec<SceneItem>>,
 }
 
 impl Scene {
@@ -125,35 +136,71 @@ impl Scene {
             id,
             name: name.into(),
             items: Vec::new(),
+            mobile_items: None,
         }
     }
 
-    /// The item `id`, at the root or inside a group.
+    /// The items `canvas` shows, in draw order: on the Mobile canvas its
+    /// own, or the PC canvas's while it follows them.
+    #[must_use]
+    pub fn items_on(&self, canvas: StudioCanvas) -> &[SceneItem] {
+        match (canvas, &self.mobile_items) {
+            (StudioCanvas::Mobile, Some(own)) => own,
+            (StudioCanvas::Mobile, None) | (StudioCanvas::Pc, _) => &self.items,
+        }
+    }
+
+    /// Whether the Mobile canvas has items of its own, even none, instead
+    /// of following the PC canvas.
+    #[must_use]
+    pub const fn has_own_mobile_items(&self) -> bool {
+        self.mobile_items.is_some()
+    }
+
+    /// The canvas whose list holds the item `id`. While the Mobile canvas
+    /// follows, every item is of the PC canvas.
+    #[must_use]
+    pub fn canvas_of(&self, id: SceneItemId) -> Option<StudioCanvas> {
+        if find(&self.items, id).is_some() {
+            Some(StudioCanvas::Pc)
+        } else {
+            find(self.own_mobile_items(), id).map(|_| StudioCanvas::Mobile)
+        }
+    }
+
+    /// The Mobile canvas's own items, none while it follows.
+    fn own_mobile_items(&self) -> &[SceneItem] {
+        self.mobile_items.as_deref().unwrap_or_default()
+    }
+
+    /// The item `id` of either canvas, at the root or inside a group.
     #[must_use]
     pub fn item(&self, id: SceneItemId) -> Option<&SceneItem> {
-        find(&self.items, id)
+        self.walk().find(|item| item.id == id)
     }
 
-    /// Where the item `id` sits.
+    /// Where the item `id` sits in the list that holds it. Two places can
+    /// be compared only when [`Scene::canvas_of`] is the same for both.
     #[must_use]
     pub fn locate(&self, id: SceneItemId) -> Option<ItemLocation> {
-        locate(&self.items, id)
+        locate(&self.items, id).or_else(|| locate(self.own_mobile_items(), id))
     }
 
-    /// Every item, members of groups included, each group before its
-    /// members.
+    /// Every item of both canvases, the PC canvas's first, members of
+    /// groups included, each group before its members. An item the Mobile
+    /// canvas shows because it follows is listed once.
     pub fn walk(&self) -> impl Iterator<Item = &SceneItem> + '_ {
-        walk(&self.items)
+        walk(&self.items).chain(walk(self.own_mobile_items()))
     }
 
-    /// Number of items, members of groups included.
+    /// Number of items of both canvases, members of groups included.
     #[must_use]
     pub fn item_count(&self) -> usize {
         self.walk().count()
     }
 
-    /// The scenes this scene places directly, in draw order, with
-    /// repetitions.
+    /// The scenes this scene places directly on either canvas, in draw
+    /// order, with repetitions.
     pub fn nested_scenes(&self) -> impl Iterator<Item = SceneId> + '_ {
         self.walk().filter_map(|item| match item.content {
             ItemContent::Scene(id) => Some(id),
@@ -161,8 +208,8 @@ impl Scene {
         })
     }
 
-    /// The sources this scene places directly, in draw order, with
-    /// repetitions.
+    /// The sources this scene places directly on either canvas, in draw
+    /// order, with repetitions.
     pub fn placed_sources(&self) -> impl Iterator<Item = SourceId> + '_ {
         self.walk().filter_map(|item| match item.content {
             ItemContent::Source(id) => Some(id),
@@ -257,5 +304,51 @@ mod tests {
                 .collect::<Vec<_>>(),
             [100, 100, 101]
         );
+    }
+
+    #[test]
+    fn a_scene_tells_what_each_canvas_shows() {
+        let id = SceneItemId::from_raw;
+        let ids =
+            |items: &[SceneItem]| -> Vec<u64> { walk(items).map(|item| item.id.get()).collect() };
+        let mut scene = Scene::new(SceneId::from_raw(1), "Main");
+        scene.items = vec![source_item(10, 100)];
+        // Following: the same items, listed once.
+        assert!(!scene.has_own_mobile_items());
+        assert_eq!(ids(scene.items_on(StudioCanvas::Pc)), [10]);
+        assert_eq!(ids(scene.items_on(StudioCanvas::Mobile)), [10]);
+        assert_eq!(scene.canvas_of(id(10)), Some(StudioCanvas::Pc));
+        assert_eq!(scene.item_count(), 1);
+
+        scene.mobile_items = Some(vec![SceneItem::new(
+            id(20),
+            ItemContent::Group(vec![source_item(21, 101)]),
+        )]);
+        assert!(scene.has_own_mobile_items());
+        assert_eq!(ids(scene.items_on(StudioCanvas::Pc)), [10]);
+        assert_eq!(ids(scene.items_on(StudioCanvas::Mobile)), [20, 21]);
+        assert_eq!(scene.canvas_of(id(21)), Some(StudioCanvas::Mobile));
+        assert_eq!(scene.canvas_of(id(99)), None);
+        assert!(scene.item(id(21)).is_some());
+        assert_eq!(
+            scene.locate(id(21)),
+            Some(ItemLocation {
+                group: Some(id(20)),
+                index: 0
+            })
+        );
+        assert_eq!(scene.item_count(), 3);
+        assert_eq!(
+            scene
+                .placed_sources()
+                .map(SourceId::get)
+                .collect::<Vec<_>>(),
+            [100, 101]
+        );
+
+        // An empty list of its own is not the same as following.
+        scene.mobile_items = Some(Vec::new());
+        assert!(scene.has_own_mobile_items());
+        assert_eq!(ids(scene.items_on(StudioCanvas::Mobile)), [0_u64; 0]);
     }
 }

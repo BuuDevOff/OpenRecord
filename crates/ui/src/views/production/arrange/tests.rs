@@ -54,6 +54,7 @@ fn collection(sources: Vec<Source>, items: Vec<SceneItem>) -> SceneCollection {
         id: SceneId::from_raw(SCENE),
         name: "Scene".into(),
         items,
+        mobile_items: None,
     };
     SceneCollection::from_parts("Show".into(), sources, vec![scene]).unwrap()
 }

@@ -121,6 +121,7 @@ fn document() -> SceneDocument {
             id: SCENE,
             name: "Main".into(),
             items: vec![SceneItem::new(SCREEN_ITEM, ItemContent::Source(SCREEN))],
+            mobile_items: None,
         }],
     )
     .unwrap();

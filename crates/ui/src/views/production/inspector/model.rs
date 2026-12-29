@@ -678,6 +678,7 @@ mod tests {
                 id: SceneId::from_raw(2),
                 name: "Main".into(),
                 items: vec![item.clone()],
+                mobile_items: None,
             }],
         )
         .unwrap();

@@ -41,6 +41,7 @@ fn scene(id: u64, items: Vec<SceneItem>) -> Scene {
         id: SceneId::from_raw(id),
         name: format!("Scene {id}"),
         items,
+        mobile_items: None,
     }
 }
 

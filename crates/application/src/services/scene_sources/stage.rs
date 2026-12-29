@@ -10,11 +10,7 @@
 //! placed past the edge of the stage.
 
 use openrecord_domain::canvas::Size;
-
-/// The stage of a canvas that is not taller than wide.
-const WIDE: Size = Size::new(1920, 1080);
-/// The stage of a canvas taller than wide.
-const TALL: Size = Size::new(1080, 1920);
+use openrecord_domain::studio::StudioCanvas;
 
 /// How a canvas draws a scene.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -36,11 +32,7 @@ impl Layout {
 
     /// The layout arranged on the stage, drawn on `canvas`.
     pub(crate) fn of_stage(canvas: Size) -> Self {
-        let stage = if canvas.width < canvas.height {
-            TALL
-        } else {
-            WIDE
-        };
+        let stage = StudioCanvas::of_shape(canvas).stage();
         let ratio = |canvas: u32, stage: u32| f64::from(canvas) / f64::from(stage);
         let scale = ratio(canvas.width, stage.width).min(ratio(canvas.height, stage.height));
         if scale <= 0.0 {
@@ -58,6 +50,9 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const WIDE: Size = StudioCanvas::Pc.stage();
+    const TALL: Size = StudioCanvas::Mobile.stage();
 
     #[test]
     fn a_canvas_of_the_stage_s_shape_draws_the_whole_stage_and_nothing_else() {

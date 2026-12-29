@@ -251,6 +251,21 @@ impl Transform {
         bounds: None,
     };
 
+    /// As wide as `canvas` and centred on it, whatever the size of the
+    /// content: bounds of the canvas that match its width (ADR-0419).
+    #[must_use]
+    #[allow(clippy::cast_precision_loss)] // a canvas edge is far below 2^24
+    pub const fn fitted_to_width(canvas: Size) -> Self {
+        Self {
+            bounds: Some(Bounds {
+                size: Vec2::new(canvas.width as f32, canvas.height as f32),
+                fit: BoundsFit::Width,
+                align: Alignment::Center,
+            }),
+            ..Self::IDENTITY
+        }
+    }
+
     /// The matrix that maps the cropped content rectangle,
     /// `[0, width] × [0, height]` with `content = (width, height)`, to the
     /// parent's pixels.
@@ -678,6 +693,21 @@ mod tests {
         let eighth = Affine2::rotation_deg(45.0).apply(PointF::new(1.0, 0.0));
         let half_sqrt2 = std::f64::consts::FRAC_1_SQRT_2;
         assert_point(eighth, half_sqrt2, half_sqrt2);
+    }
+
+    #[test]
+    fn fitted_to_width_centres_content_of_any_shape() {
+        let fitted = Transform::fitted_to_width(Size::new(1080, 1920));
+        for ((w, h), top, bottom) in [
+            ((1920.0, 1080.0), 656.25, 1263.75),
+            ((500.0, 500.0), 420.0, 1500.0),
+            // Narrower than the canvas: as wide, and past both edges.
+            ((540.0, 1920.0), -960.0, 2880.0),
+        ] {
+            let corners = content_corners(fitted.matrix((w, h)), w, h);
+            assert_point(corners[0], 0.0, top);
+            assert_point(corners[2], 1080.0, bottom);
+        }
     }
 
     #[test]

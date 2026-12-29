@@ -41,6 +41,7 @@ pub(crate) fn small_document() -> SceneDocument {
             id: SceneId::from_raw(1),
             name: "Main".into(),
             items: vec![source_item(3, 2)],
+            mobile_items: None,
         }],
     )
     .unwrap();
@@ -191,6 +192,7 @@ pub(crate) fn rich_document() -> SceneDocument {
         id: SceneId::from_raw(1),
         name: "Main".into(),
         items: vec![backdrop, overlay, group, logo],
+        mobile_items: None,
     };
     let mut camera = source_item(30, 12);
     camera.transform.bounds = Some(Bounds {
@@ -208,6 +210,7 @@ pub(crate) fn rich_document() -> SceneDocument {
         id: SceneId::from_raw(2),
         name: format!("Overlay {MARKER}"),
         items: vec![camera, window, source_item(32, 14)],
+        mobile_items: None,
     };
     let empty = Scene::new(SceneId::from_raw(3), "Empty");
 
@@ -276,6 +279,7 @@ pub(crate) const TEST_MIGRATIONS: &[Migration] = &[
     schema::V14_TO_V15,
     schema::V15_TO_V16,
     schema::V16_TO_V17,
+    schema::V17_TO_V18,
 ];
 
 /// Every item transform of `document`, scene by scene, groups before

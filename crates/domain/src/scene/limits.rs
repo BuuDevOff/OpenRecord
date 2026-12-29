@@ -10,10 +10,11 @@ pub const MAX_SCENES: usize = 1000;
 /// Most sources in a collection.
 pub const MAX_SOURCES: usize = 5000;
 
-/// Most items in one scene, members of groups included.
+/// Most items of one scene on each canvas, members of groups included.
 pub const MAX_ITEMS_PER_SCENE: usize = 1000;
 
-/// Most items in a collection, members of groups included.
+/// Most items in a collection, on both canvases, members of groups
+/// included.
 pub const MAX_ITEMS: usize = 20_000;
 
 /// Longest chain of scenes nested in one another: a scene that places a

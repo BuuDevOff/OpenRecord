@@ -38,6 +38,7 @@ fn laid_out(transform: Transform) -> (SceneCollection, Layout) {
         id: SceneId::from_raw(SCENE),
         name: "Scene".into(),
         items: vec![item],
+        mobile_items: None,
     };
     let collection = SceneCollection::from_parts("Show".into(), vec![source], vec![scene]).unwrap();
     let layout = layout(&collection, SceneId::from_raw(SCENE), CANVAS, &|_| None);

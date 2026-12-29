@@ -20,7 +20,7 @@ use crate::source::{
 };
 
 use super::effects::{BlendMode, ChromaKey, ColorCorrection, EffectProblem, SourceFilter};
-use super::item::{ItemContent, Scene, SceneItem};
+use super::item::{walk, ItemContent, Scene, SceneItem};
 use super::limits::{
     MAX_CAPTURE_KEY_BYTES, MAX_CAPTURE_LABEL_BYTES, MAX_DEVICE_FPS, MAX_EDGE, MAX_FILTERS,
     MAX_ITEMS, MAX_ITEMS_PER_SCENE, MAX_NAME_CHARS, MAX_NESTING_DEPTH, MAX_PATH_BYTES,
@@ -706,6 +706,12 @@ fn item(item: &SceneItem, in_group: bool, context: &Context<'_>) -> Result<(), S
     Ok(())
 }
 
+/// The lists of items `scene` holds: the PC canvas's, and the Mobile
+/// canvas's when it has its own.
+fn lists(scene: &Scene) -> impl Iterator<Item = &[SceneItem]> {
+    std::iter::once(scene.items.as_slice()).chain(scene.mobile_items.as_deref())
+}
+
 /// Check every invariant of a collection made of these parts.
 pub(crate) fn collection(
     name: &str,
@@ -721,11 +727,14 @@ pub(crate) fn collection(
     }
     let mut total = 0usize;
     for scene in scenes {
-        let count = scene.item_count();
-        if count > MAX_ITEMS_PER_SCENE {
-            return Err(SceneError::TooMany(Limit::ItemsInScene));
+        // Each canvas has its own limit; the collection's counts both.
+        for items in lists(scene) {
+            let count = walk(items).count();
+            if count > MAX_ITEMS_PER_SCENE {
+                return Err(SceneError::TooMany(Limit::ItemsInScene));
+            }
+            total += count;
         }
-        total += count;
     }
     if total > MAX_ITEMS {
         return Err(SceneError::TooMany(Limit::Items));
@@ -760,7 +769,7 @@ pub(crate) fn collection(
     };
     for scene in scenes {
         stored_name(&scene.name)?;
-        for root in &scene.items {
+        for root in lists(scene).flatten() {
             item(root, false, &context)?;
         }
     }

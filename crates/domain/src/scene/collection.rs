@@ -137,7 +137,8 @@ impl SceneCollection {
         self.scene(scene)?.item(item)
     }
 
-    /// Number of items in every scene, members of groups included.
+    /// Number of items in every scene, on both canvases, members of groups
+    /// included.
     #[must_use]
     pub fn item_count(&self) -> usize {
         self.scenes.iter().map(|scene| scene.item_count()).sum()
@@ -319,9 +320,9 @@ impl SceneCollection {
         Ok(std::mem::replace(&mut self.sources[index].region, region))
     }
 
-    /// Replace every item of the scene `scene`; returns the previous
-    /// items. This is how items are added, removed, reordered, grouped
-    /// and ungrouped.
+    /// Replace every item of the PC canvas in the scene `scene`; returns
+    /// the previous items. This is how items are added, removed, reordered,
+    /// grouped and ungrouped.
     pub fn replace_items(
         &mut self,
         scene: SceneId,
@@ -336,6 +337,23 @@ impl SceneCollection {
         })
     }
 
+    /// Replace the Mobile canvas's own items in the scene `scene`, or make
+    /// it follow the PC canvas with `None`; returns what it had (ADR-0419).
+    pub fn replace_mobile_items(
+        &mut self,
+        scene: SceneId,
+        items: Option<Vec<SceneItem>>,
+    ) -> Result<Option<Vec<SceneItem>>, SceneError> {
+        let index = self
+            .scene_index(scene)
+            .ok_or(SceneError::UnknownScene(scene))?;
+        self.commit(|candidate| {
+            let target = Arc::make_mut(&mut candidate.scenes[index]);
+            Ok(std::mem::replace(&mut target.mobile_items, items))
+        })
+    }
+
+    /// The item `id` of either canvas, once `check` accepted it.
     fn item_mut(
         &mut self,
         scene: SceneId,
@@ -350,7 +368,9 @@ impl SceneCollection {
             .ok_or(SceneError::UnknownItem(id))?;
         check(current)?;
         let target = Arc::make_mut(&mut self.scenes[index]);
-        find_mut(&mut target.items, id).ok_or(SceneError::UnknownItem(id))
+        find_mut(&mut target.items, id)
+            .or_else(|| find_mut(target.mobile_items.as_deref_mut()?, id))
+            .ok_or(SceneError::UnknownItem(id))
     }
 
     /// Name the item, or clear its name with `None`; returns the previous

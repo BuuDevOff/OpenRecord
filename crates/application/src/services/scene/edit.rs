@@ -321,6 +321,7 @@ mod tests {
                 id: SceneId::from_raw(2),
                 name: "Main".into(),
                 items: vec![locked],
+                mobile_items: None,
             }],
         )
         .unwrap()

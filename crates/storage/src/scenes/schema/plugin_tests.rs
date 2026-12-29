@@ -25,6 +25,7 @@ fn plugin_sources_round_trip_and_are_spelled_as_documented() {
             id: SceneId::from_raw(1),
             name: "Main".into(),
             items: vec![source_item(4, 2), source_item(5, 3)],
+            mobile_items: None,
         }],
     )
     .unwrap();

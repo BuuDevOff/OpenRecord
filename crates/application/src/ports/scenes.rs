@@ -194,6 +194,7 @@ mod tests {
                         SceneItemId::from_raw(7),
                         ItemContent::Source(SourceId::from_raw(3)),
                     )],
+                    mobile_items: None,
                 },
                 Scene::new(SceneId::from_raw(2), "Two"),
             ],

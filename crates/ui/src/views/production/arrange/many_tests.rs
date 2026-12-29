@@ -85,6 +85,7 @@ fn show() -> SceneCollection {
         id: SceneId::from_raw(SCENE),
         name: "Scene".into(),
         items,
+        mobile_items: None,
     };
     SceneCollection::from_parts("Show".into(), sources, vec![scene]).unwrap()
 }
@@ -196,6 +197,7 @@ fn stretching_the_extent_resizes_and_spreads_the_items_onto_the_new_one() {
         id: SceneId::from_raw(SCENE),
         name: "Scene".into(),
         items: vec![item(1, at(100.0, 100.0)), item(2, bounded)],
+        mobile_items: None,
     };
     let collection = SceneCollection::from_parts(
         "Show".into(),

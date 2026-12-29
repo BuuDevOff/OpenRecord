@@ -34,6 +34,7 @@ fn scene(id: u64, name: &str, items: Vec<SceneItem>) -> Scene {
         id: SceneId::from_raw(id),
         name: name.to_owned(),
         items,
+        mobile_items: None,
     }
 }
 
@@ -758,4 +759,130 @@ fn a_change_copies_only_the_scene_it_touches() {
     assert!(Arc::ptr_eq(&original.scenes()[0], &changed.scenes()[0]));
     assert!(!Arc::ptr_eq(&original.scenes()[1], &changed.scenes()[1]));
     assert!(Arc::ptr_eq(&original.scenes()[2], &changed.scenes()[2]));
+}
+
+/// The collection of [`parts`], its first scene with `mobile` as the items
+/// of the Mobile canvas.
+fn with_mobile(mobile: Vec<SceneItem>) -> Result<SceneCollection, SceneError> {
+    let (sources, mut scenes) = parts();
+    scenes[0].mobile_items = Some(mobile);
+    SceneCollection::from_parts("Show".into(), sources, scenes)
+}
+
+#[test]
+fn the_items_of_the_mobile_canvas_are_checked_like_the_others() {
+    assert!(with_mobile(vec![placed(41, 2), group(42, vec![placed(43, 1)])]).is_ok());
+    assert!(with_mobile(Vec::new()).is_ok());
+    assert_eq!(
+        with_mobile(vec![placed(11, 1)]),
+        Err(SceneError::DuplicateId(11)),
+        "an identifier is in one list only"
+    );
+    assert_eq!(
+        with_mobile(vec![placed(41, 99)]),
+        Err(SceneError::UnknownSource(SourceId::from_raw(99)))
+    );
+    assert_eq!(
+        with_mobile(vec![nested(41, 99)]),
+        Err(SceneError::UnknownScene(SceneId::from_raw(99)))
+    );
+    assert_eq!(
+        with_mobile(vec![group(41, vec![group(42, vec![])])]),
+        Err(SceneError::GroupInGroup)
+    );
+    let mut far = placed(41, 1);
+    far.transform.position = Vec2::new(f32::NAN, 0.0);
+    assert!(matches!(
+        with_mobile(vec![far]),
+        Err(SceneError::InvalidTransform(_))
+    ));
+}
+
+#[test]
+fn a_cycle_through_one_list_then_the_other_is_refused() {
+    // Main places Overlay on the PC canvas; Overlay places Main on the
+    // Mobile one.
+    let (sources, mut scenes) = parts();
+    scenes[1].mobile_items = Some(vec![nested(41, 10)]);
+    assert_eq!(
+        SceneCollection::from_parts("Show".into(), sources, scenes),
+        Err(SceneError::Cycle)
+    );
+    // And asked before the change: Side is placed on Mobile only.
+    let collection = with_mobile(vec![nested(41, 30)]).unwrap();
+    assert_eq!(
+        collection.can_nest(SceneId::from_raw(30), SceneId::from_raw(10)),
+        Err(SceneError::Cycle)
+    );
+    assert_eq!(
+        collection.references_to_scene(SceneId::from_raw(30)),
+        [Placement {
+            scene: SceneId::from_raw(10),
+            item: SceneItemId::from_raw(41)
+        }]
+    );
+    assert_eq!(collection.max_id(), 41);
+}
+
+#[test]
+fn each_canvas_has_the_full_number_of_items() {
+    let many = |first: u64, count: usize| -> Vec<SceneItem> {
+        (first..).take(count).map(|id| placed(id, 1)).collect()
+    };
+    let build = |pc, mobile| {
+        let mut main = scene(10, "Main", many(1_000, pc));
+        main.mobile_items = Some(many(10_000, mobile));
+        SceneCollection::from_parts(
+            "Show".into(),
+            vec![source(1, "Backdrop", SourceKindTag::Color)],
+            vec![main],
+        )
+    };
+    let full = build(MAX_ITEMS_PER_SCENE, MAX_ITEMS_PER_SCENE).unwrap();
+    assert_eq!(full.item_count(), 2 * MAX_ITEMS_PER_SCENE);
+    let refused = Err(SceneError::TooMany(Limit::ItemsInScene));
+    assert_eq!(build(0, MAX_ITEMS_PER_SCENE + 1), refused);
+    assert_eq!(build(MAX_ITEMS_PER_SCENE + 1, 0), refused);
+}
+
+#[test]
+fn mobile_items_are_replaced_and_edited_without_touching_the_others() {
+    let (sources, scenes) = parts();
+    let mut collection = SceneCollection::from_parts("Show".into(), sources, scenes).unwrap();
+    let original = collection.clone();
+    let main = SceneId::from_raw(10);
+    let id = SceneItemId::from_raw;
+    let own = vec![placed(41, 2), group(42, vec![placed(43, 1)])];
+    assert_eq!(
+        collection.replace_mobile_items(main, Some(own.clone())),
+        Ok(None)
+    );
+    let moved = Transform {
+        position: Vec2::new(7.0, 8.0),
+        ..Transform::IDENTITY
+    };
+    collection.set_item_transform(main, id(43), moved).unwrap();
+    collection.set_item_visible(main, id(41), false).unwrap();
+    let scene = collection.scene(main).unwrap();
+    assert_eq!(scene.items, original.scene(main).unwrap().items);
+    assert_eq!(scene.item(id(43)).unwrap().transform, moved);
+    assert!(!scene.item(id(41)).unwrap().visible);
+
+    // A refused list changes nothing.
+    let before = collection.clone();
+    assert_eq!(
+        collection.replace_mobile_items(main, Some(vec![placed(11, 1)])),
+        Err(SceneError::DuplicateId(11))
+    );
+    assert_eq!(collection, before);
+
+    // A source only the Mobile canvas places is placed.
+    collection.replace_items(main, Vec::new()).unwrap();
+    assert_eq!(
+        collection.remove_source(SourceId::from_raw(2)),
+        Err(SceneError::SourceInUse)
+    );
+    let taken = collection.replace_mobile_items(main, None).unwrap();
+    assert_eq!(taken.map(|items| items.len()), Some(2));
+    assert!(!collection.scene(main).unwrap().has_own_mobile_items());
 }
