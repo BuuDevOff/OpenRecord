@@ -358,6 +358,7 @@ fn main() {
     let readers = start_readers(&run, &mut services, program.outputs, canvases.as_deref());
     let saved_scenes = (services.scenes.persistence == ScenePersistence::Saved)
         .then(|| Arc::clone(&services.scenes.service));
+    list_camera(&services, run.mode());
     services.startup = run.window_opens();
     services.startup.background = background;
     send_reports(&run, &first);
@@ -439,6 +440,36 @@ fn fed_camera(
         recording::SceneLinks::of(services),
         followed_program(services),
     )
+}
+
+/// Put the installed virtual camera in the system's list, off, on a thread
+/// of its own: a program opened before the camera is turned on then knows
+/// it already (ADR-0426). Nothing waits for the thread, not even the exit.
+fn list_camera(services: &UiServices, mode: StartupMode) {
+    let elsewhere = std::env::var_os(openrecord_storage::paths::CONFIG_DIR_ENV)
+        .is_some_and(|folder| !folder.is_empty());
+    if !lists_camera(mode, services.preferences_persistence, elsewhere) {
+        return;
+    }
+    let camera = services.camera();
+    let spawned = std::thread::Builder::new()
+        .name("virtual camera at launch".into())
+        .spawn(move || {
+            if let Err(error) = camera.list() {
+                warn!(%error, "the virtual camera is not in the list until it is started");
+            }
+        });
+    if let Err(error) = spawned {
+        warn!(%error, "no thread to list the virtual camera; it is listed once started");
+    }
+}
+
+/// Whether a launch lists the camera. The list is the account's, so only a
+/// launch that reads the user's own settings touches it: a safe start, with
+/// preferences that could not be opened or with settings kept `elsewhere`,
+/// as a measurement has, would replace the name the user gave the camera.
+fn lists_camera(mode: StartupMode, preferences: Persistence, elsewhere: bool) -> bool {
+    !mode.is_safe() && preferences == Persistence::Saved && !elsewhere
 }
 
 /// What [`record_control`] builds.

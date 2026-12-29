@@ -165,6 +165,10 @@ Virtual camera and installer:
   prompt went. On 2026-12-24 the owner reported that the camera works in
   the Windows Camera app, and on 2026-12-27 in Discord and other apps they
   did not name. Left: the rename and the removal.
+- [ ] The virtual camera found by programs already open, by the
+  [steps of ADR-0426](adr/0426-the-virtual-camera-is-listed-before-it-is-turned-on.md#steps-to-try-it):
+  before it is turned on, the first time it appears, after a restart of
+  Windows, and gone once its component is removed.
 - [ ] The installer (ADR-0371), from the artifacts of a `release` run
   started by hand (`gh workflow run release.yml`, which publishes
   nothing): the permission prompt, an update over 0.1.0-alpha.2, then

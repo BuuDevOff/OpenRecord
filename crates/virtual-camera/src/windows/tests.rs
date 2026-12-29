@@ -76,6 +76,8 @@ struct Calls {
     shut_down: AtomicU32,
     /// The name of every camera created.
     names: Mutex<Vec<String>>,
+    /// The name of every camera put in the list without being started.
+    listed: Mutex<Vec<String>>,
     /// The name of every camera removed from the list.
     removed: Mutex<Vec<String>>,
     /// Whether the system refuses to keep a camera, or to remove one.
@@ -144,6 +146,17 @@ impl MfApi for FakeMf {
         }
         self.calls.started.fetch_add(1, Ordering::SeqCst);
         Ok(Box::new(FakeSession(Arc::clone(&self.calls))))
+    }
+
+    fn list_camera(&self, request: &CameraRequest) -> Result<(), ApplicationError> {
+        assert_eq!(request.lifetime, Lifetime::Kept);
+        assert_eq!(request.source_clsid, ids::SOURCE_CLSID);
+        if self.calls.keeps_none.load(Ordering::SeqCst) {
+            return Err(ApplicationError::Adapter("not kept".into()));
+        }
+        let name = request.friendly_name.clone();
+        self.calls.listed.lock().unwrap().push(name);
+        Ok(())
     }
 
     fn remove_camera(&self, request: &CameraRequest) -> Result<(), ApplicationError> {
@@ -365,6 +378,74 @@ fn a_system_that_keeps_no_camera_still_runs_one() {
     assert_eq!(camera.status(), VirtualCameraStatus::Running);
     assert_eq!(calls.started.load(Ordering::SeqCst), 1);
     assert!(kept.lock().unwrap().is_empty(), "nothing to remove later");
+}
+
+#[test]
+fn a_camera_is_listed_before_it_is_ever_started() {
+    let (camera, calls, kept) = kept_camera();
+    let name = CameraName::default();
+    assert!(camera.list(&name).unwrap());
+    assert_eq!(*calls.listed.lock().unwrap(), ["Open Record"]);
+    assert_eq!(*kept.lock().unwrap(), ["Open Record"], "for the removal");
+    assert_eq!(camera.status(), VirtualCameraStatus::Ready, "and off");
+    assert_eq!(calls.started.load(Ordering::SeqCst), 0);
+
+    // Starting it takes the same camera; listing a running one is nothing.
+    camera.start(&name).unwrap();
+    assert!(camera.list(&name).unwrap());
+    assert_eq!(calls.listed.lock().unwrap().len(), 1);
+    assert_eq!(*kept.lock().unwrap(), ["Open Record"]);
+    assert!(calls.removed.lock().unwrap().is_empty());
+
+    assert!(camera.forget().unwrap());
+    assert_eq!(*calls.removed.lock().unwrap(), ["Open Record"]);
+}
+
+#[test]
+fn listing_another_name_replaces_the_former_one() {
+    let (camera, calls, kept) = kept_camera();
+    camera.list(&CameraName::default()).unwrap();
+    camera.list(&CameraName::parse("Desk").unwrap()).unwrap();
+    assert_eq!(*calls.removed.lock().unwrap(), ["Open Record"]);
+    assert_eq!(*kept.lock().unwrap(), ["Desk"]);
+}
+
+#[test]
+fn a_camera_the_system_does_not_keep_is_not_remembered() {
+    let (camera, calls, kept) = kept_camera();
+    calls.keeps_none.store(true, Ordering::SeqCst);
+    assert!(camera.list(&CameraName::default()).is_err());
+    assert!(kept.lock().unwrap().is_empty());
+    assert_eq!(calls.started.load(Ordering::SeqCst), 0, "no session camera");
+}
+
+#[test]
+fn nothing_is_listed_without_the_component_or_for_another_account() {
+    for env in [
+        FakeEnvironment {
+            server: None,
+            ..FakeEnvironment::ready()
+        },
+        FakeEnvironment {
+            file_exists: false,
+            ..FakeEnvironment::ready()
+        },
+        FakeEnvironment {
+            allowed: Some(vec!["S-1-5-21-1-2-3-500".into()]),
+            ..FakeEnvironment::ready()
+        },
+        FakeEnvironment {
+            build: Some(19_045),
+            ..FakeEnvironment::ready()
+        },
+    ] {
+        let mf = FakeMf::working();
+        let calls = Arc::clone(&mf.calls);
+        let kept = Arc::clone(&env.kept);
+        assert!(!camera(env, mf).list(&CameraName::default()).unwrap());
+        assert!(calls.listed.lock().unwrap().is_empty());
+        assert!(kept.lock().unwrap().is_empty());
+    }
 }
 
 /// A fake environment the test changes while the camera holds it, as

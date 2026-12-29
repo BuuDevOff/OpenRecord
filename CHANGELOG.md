@@ -55,6 +55,11 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   field in seconds, a slider with more room for short delays, and Off, 15 s,
   30 s, 60 s and 300 s. Your presets, the marks and the ways to finish are under
   **More**.
+- On Windows, the virtual camera is in the list of other applications as soon as
+  Open Record has opened once with its component installed, and no longer only
+  after you turned it on: a program opened before you turn it on finds it. Until
+  then it shows the Open Record picture (ADR-0426). Checked by automated tests,
+  not yet with other programs.
 - Return to live, the delay shortcuts and a delay chosen for all the channels no
   longer stop at separate delays: they replace them.
 - The button of Instant Delay and its panel say "1 min 30 s" instead of "90 s".

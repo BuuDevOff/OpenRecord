@@ -823,3 +823,18 @@ mod record_scene;
 
 #[path = "set_aside_tests.rs"]
 mod set_aside;
+
+/// Settings kept elsewhere, as a measurement has, never rename the user's
+/// camera in the lists of other programs (ADR-0426).
+#[test]
+fn only_a_launch_with_the_users_own_settings_lists_the_camera() {
+    let normal = StartupMode::NORMAL;
+    assert!(lists_camera(normal, Persistence::Saved, false));
+    assert!(!lists_camera(normal, Persistence::Saved, true));
+    assert!(!lists_camera(normal, Persistence::Memory, false));
+    let safe = StartupMode::decide(
+        true,
+        openrecord_application::ports::start_history::StartRecord::default(),
+    );
+    assert!(!lists_camera(safe, Persistence::Saved, false));
+}

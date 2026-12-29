@@ -545,6 +545,10 @@ impl VirtualCameraPort for FedVirtualCamera {
         self.camera.stop()
     }
 
+    fn list(&self, name: &CameraName) -> Result<bool, ApplicationError> {
+        self.camera.list(name)
+    }
+
     fn forget(&self) -> Result<bool, ApplicationError> {
         self.feed.stop();
         self.camera.forget()

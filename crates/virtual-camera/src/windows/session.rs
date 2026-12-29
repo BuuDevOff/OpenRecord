@@ -20,6 +20,7 @@ use std::thread::{self, JoinHandle};
 
 use crossbeam_channel::{bounded, Receiver, Sender};
 use openrecord_application::ApplicationError;
+use tracing::warn;
 use windows::core::{Interface, HRESULT, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{
     CloseHandle, E_ACCESSDENIED, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0,
@@ -77,6 +78,11 @@ pub trait MfApi: Send + Sync + 'static {
         request: &CameraRequest,
     ) -> Result<Box<dyn CameraSession>, ApplicationError>;
 
+    /// Put the kept camera of `request` in the system's list and release it
+    /// at once: it is created and registered, or found again, and nothing
+    /// writes to it. The writer mutex is not taken.
+    fn list_camera(&self, request: &CameraRequest) -> Result<(), ApplicationError>;
+
     /// Take the kept camera of `request` out of the system's list. One
     /// that is not there is not an error.
     fn remove_camera(&self, request: &CameraRequest) -> Result<(), ApplicationError>;
@@ -99,17 +105,30 @@ impl MfApi for SystemMf {
         MfSession::start(functions, request.clone())
     }
 
-    fn remove_camera(&self, request: &CameraRequest) -> Result<(), ApplicationError> {
-        let functions = media_foundation().map_err(adapter)?;
-        let request = request.clone();
-        // COM is entered on a thread of its own, as for `start_camera`.
-        thread::Builder::new()
-            .name("virtual camera removal".into())
-            .spawn(move || remove(functions, &request))
-            .map_err(|error| adapter(format!("cannot start the removal thread: {error}")))?
-            .join()
-            .map_err(|_| adapter("the removal thread ended unexpectedly"))?
+    fn list_camera(&self, request: &CameraRequest) -> Result<(), ApplicationError> {
+        on_own_thread("virtual camera list", request, list)
     }
+
+    fn remove_camera(&self, request: &CameraRequest) -> Result<(), ApplicationError> {
+        on_own_thread("virtual camera removal", request, remove)
+    }
+}
+
+/// Run `step` and wait for it. COM is entered on a thread of its own, as
+/// for `start_camera`.
+fn on_own_thread(
+    name: &str,
+    request: &CameraRequest,
+    step: fn(MfFunctions, &CameraRequest) -> Result<(), ApplicationError>,
+) -> Result<(), ApplicationError> {
+    let functions = media_foundation().map_err(adapter)?;
+    let request = request.clone();
+    thread::Builder::new()
+        .name(name.into())
+        .spawn(move || step(functions, &request))
+        .map_err(|error| adapter(format!("cannot start the {name} thread: {error}")))?
+        .join()
+        .map_err(|_| adapter(format!("the {name} thread ended unexpectedly")))?
 }
 
 fn adapter(message: impl fmt::Display) -> ApplicationError {
@@ -241,13 +260,7 @@ impl Running {
         let apartment = Apartment::enter()?;
         let lock = WriterLock::claim(&request.writer_mutex)?;
         let media_foundation = MfStarted::start(functions)?;
-        let camera = create(functions, request)?;
-        // SAFETY: `camera` is a live IMFVirtualCamera; no callback.
-        if let Err(error) = unsafe { camera.Start(None::<&IMFAsyncCallback>) } {
-            // SAFETY: as above; shut the half-started camera down.
-            let _ = unsafe { camera.Shutdown() };
-            return Err(adapter(describe("IMFVirtualCamera::Start", error.code())));
-        }
+        let camera = create_started(functions, request)?;
         Ok(Self {
             camera,
             _media_foundation: media_foundation,
@@ -257,10 +270,41 @@ impl Running {
     }
 
     fn shutdown(self) -> Result<(), String> {
-        // SAFETY: `camera` is a live IMFVirtualCamera.
-        unsafe { self.camera.Shutdown() }
-            .map_err(|error| describe("IMFVirtualCamera::Shutdown", error.code()))
+        release(&self.camera)
     }
+}
+
+fn release(camera: &IMFVirtualCamera) -> Result<(), String> {
+    // SAFETY: `camera` is a live IMFVirtualCamera.
+    unsafe { camera.Shutdown() }
+        .map_err(|error| describe("IMFVirtualCamera::Shutdown", error.code()))
+}
+
+/// The camera does not exist for the system before its `Start`, which
+/// registers it; `Shutdown` leaves a [`Lifetime::Kept`] one registered.
+fn list(functions: MfFunctions, request: &CameraRequest) -> Result<(), ApplicationError> {
+    let _apartment = Apartment::enter()?;
+    let _media_foundation = MfStarted::start(functions)?;
+    let camera = create_started(functions, request)?;
+    // It is registered already: a failure here must not make it forgotten.
+    if let Err(error) = release(&camera) {
+        warn!("virtual camera: {error}");
+    }
+    Ok(())
+}
+
+fn create_started(
+    functions: MfFunctions,
+    request: &CameraRequest,
+) -> Result<IMFVirtualCamera, ApplicationError> {
+    let camera = create(functions, request)?;
+    // SAFETY: `camera` is a live IMFVirtualCamera; no callback.
+    if let Err(error) = unsafe { camera.Start(None::<&IMFAsyncCallback>) } {
+        // SAFETY: as above; shut the half-started camera down.
+        let _ = unsafe { camera.Shutdown() };
+        return Err(adapter(describe("IMFVirtualCamera::Start", error.code())));
+    }
+    Ok(camera)
 }
 
 /// Creating a camera that is already listed gives that camera, so this

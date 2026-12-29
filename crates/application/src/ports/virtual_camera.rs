@@ -146,6 +146,15 @@ pub trait VirtualCameraPort: Send + Sync {
     /// that stands for the program.
     fn stop(&self) -> Result<(), ApplicationError>;
 
+    /// Put the camera `name` in the system's list without starting it, so
+    /// that applications opened before it starts know it already: they see
+    /// a picture that stands for the program. Whether it is listed. Nothing
+    /// is done where the camera cannot start. By default a camera is listed
+    /// only while it runs.
+    fn list(&self, _name: &CameraName) -> Result<bool, ApplicationError> {
+        Ok(false)
+    }
+
     /// Stop publishing and take every camera Open Record made out of the
     /// system's list. Whether there was one. By default a camera is listed
     /// only while it runs.

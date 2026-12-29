@@ -3,8 +3,8 @@
 //! Windows 11 (build 22000+) lets an app create a camera backed by a COM
 //! media source that the Windows Camera Frame Server loads. Open Record
 //! creates a per-user camera, under the name the user chose, that stays in
-//! the system's list once started, Open Record running or not, until
-//! `forget` (ADR-0415); the media source (`openrecord-virtual-camera-source`,
+//! the system's list once started or listed (ADR-0426), Open Record running
+//! or not, until `forget` (ADR-0415); the media source (`openrecord-virtual-camera-source`,
 //! installed by the app itself through one permission prompt, ADR-0033,
 //! see [`setup`]) reads frames from the shared frame ring this backend
 //! writes.
@@ -462,6 +462,25 @@ impl<E: Environment, M: MfApi> WindowsVirtualCamera<E, M> {
     /// Start the camera `name`, kept by the system from then on. Where the
     /// system does not keep it, it is there while Open Record runs it.
     fn start_kept(&self, name: &str) -> Result<Box<dyn CameraSession>, ApplicationError> {
+        let error = match self.keep(name, |request| self.media_foundation.start_camera(request)) {
+            Ok(session) => return Ok(session),
+            Err(error) => error,
+        };
+        let session = self
+            .media_foundation
+            .start_camera(&self.request(name, Lifetime::Session))?;
+        warn!("the virtual camera will leave the list when Open Record closes: {error}");
+        Ok(session)
+    }
+
+    /// Make the kept camera `name` with `create`, the only one this account
+    /// keeps from then on. A name that was not kept before is forgotten when
+    /// `create` fails.
+    fn keep<T>(
+        &self,
+        name: &str,
+        create: impl FnOnce(&CameraRequest) -> Result<T, ApplicationError>,
+    ) -> Result<T, ApplicationError> {
         // An earlier name whose removal failed is tried again.
         let mut kept = self.remove_kept(Some(name)).0;
         let known = kept.iter().any(|listed| listed == name);
@@ -469,27 +488,17 @@ impl<E: Environment, M: MfApi> WindowsVirtualCamera<E, M> {
             kept.push(name.to_owned());
         }
         // Written first: a camera nobody remembers could not be removed.
-        let error = match self.environment.set_kept_cameras(&kept) {
-            Ok(()) => match self
-                .media_foundation
-                .start_camera(&self.request(name, Lifetime::Kept))
-            {
-                Ok(session) => return Ok(session),
-                Err(error) => error.to_string(),
-            },
-            Err(error) => error,
-        };
-        let session = self
-            .media_foundation
-            .start_camera(&self.request(name, Lifetime::Session))?;
-        warn!("the virtual camera will leave the list when Open Record closes: {error}");
-        if !known {
+        self.environment
+            .set_kept_cameras(&kept)
+            .map_err(|error| ApplicationError::Adapter(format!("virtual camera: {error}")))?;
+        let made = create(&self.request(name, Lifetime::Kept));
+        if made.is_err() && !known {
             kept.retain(|listed| listed != name);
             if let Err(error) = self.environment.set_kept_cameras(&kept) {
                 warn!("the list of kept cameras could not be written: {error}");
             }
         }
-        Ok(session)
+        made
     }
 
     /// Remove every kept camera but `except`. Those still listed, and the
@@ -586,6 +595,22 @@ impl<E: Environment, M: MfApi> VirtualCameraPort for WindowsVirtualCamera<E, M> 
             running.take()
         };
         running.map_or(Ok(()), Self::shut_down)
+    }
+
+    fn list(&self, name: &CameraName) -> Result<bool, ApplicationError> {
+        // Held so that no `start` or `forget` comes in between.
+        let running = self.running()?;
+        if running.is_some() {
+            return Ok(true);
+        }
+        if self.status_when_stopped(true) != VirtualCameraStatus::Ready {
+            return Ok(false);
+        }
+        self.keep(name.as_str(), |request| {
+            self.media_foundation.list_camera(request)
+        })?;
+        info!("virtual camera listed, off");
+        Ok(true)
     }
 
     fn forget(&self) -> Result<bool, ApplicationError> {

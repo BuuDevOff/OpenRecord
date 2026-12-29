@@ -64,6 +64,11 @@ impl VirtualCameraPort for FakeCamera {
         Ok(())
     }
 
+    fn list(&self, name: &CameraName) -> Result<bool, ApplicationError> {
+        lock(&self.log).push(format!("list {name}"));
+        Ok(true)
+    }
+
     fn stop(&self) -> Result<(), ApplicationError> {
         lock(&self.log).push("stop".into());
         self.running.store(false, Ordering::SeqCst);
@@ -423,6 +428,25 @@ fn starting_twice_runs_one_feed_and_stop_returns_promptly() {
         *lock(&rig.camera.log),
         ["start Open Record", "stop", "stop"]
     );
+}
+
+#[test]
+fn a_camera_put_in_the_list_is_not_fed() {
+    let camera = Arc::new(FakeCamera::default());
+    camera.watched_at(Some(HD));
+    let made = Arc::new(AtomicBool::new(false));
+    let asked = Arc::clone(&made);
+    let canvas: CameraCanvas = Arc::new(move |_| {
+        asked.store(true, Ordering::SeqCst);
+        Err("no canvas".into())
+    });
+    let program_feed = CameraFeed::new(Arc::clone(&camera) as _, canvas).with_timing(FAST);
+    let fed = FedVirtualCamera::with_feed(Arc::clone(&camera) as _, program_feed);
+    assert!(fed.list(&CameraName::default()).unwrap());
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(*lock(&camera.log), ["list Open Record"]);
+    assert_eq!(fed.status(), VirtualCameraStatus::Ready);
+    assert!(!made.load(Ordering::SeqCst), "nothing is composed");
 }
 
 #[test]

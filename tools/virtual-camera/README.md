@@ -29,9 +29,10 @@ it to the list.
 
 Administrator rights are needed because Frame Server runs in Session 0
 and only loads machine-wide registrations from a folder standard users
-cannot write. The camera itself is a *session* camera: it needs no rights,
-exists only while Open Record runs it, and Windows removes it when Open
-Record stops.
+cannot write. The camera itself needs no rights. Open Record lists it
+when it opens with the component installed (ADR-0426), and Windows keeps it
+listed, Open Record running or not, until it is renamed or its component is
+removed (ADR-0415).
 
 **Settings > Virtual camera** changes the name (a running camera restarts
 under the new one) and removes the component, after a confirmation and the
