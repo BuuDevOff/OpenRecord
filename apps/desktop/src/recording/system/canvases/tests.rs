@@ -312,3 +312,68 @@ fn assembling_the_canvases_probes_nothing_and_opens_nothing() {
         CanvasRefusal::Unknown
     );
 }
+
+/// A recording or a stream of the program and of the Mobile canvas beside
+/// it draws each canvas's own items (ADR-0419). Composed on the CPU, at a
+/// tenth of the canvases' sizes.
+#[test]
+fn the_program_and_the_canvas_beside_it_draw_their_own_items() {
+    use futures::executor::block_on;
+    use openrecord_application::ports::capture::{VideoCaptureConfig, VideoCapturePort};
+    use openrecord_application::ports::compositor::SceneComposer;
+    use openrecord_application::services::program_canvas::{CanvasConfig, CanvasPorts};
+    use openrecord_compositor::CpuSceneCompositor;
+
+    let s = on_air();
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let program = program(&s, &preferences);
+    probed_with_nvenc(&program);
+    let set = CanvasSet::standard();
+    let beside = program.beside(mobile(&set)).expect("composed beside it");
+    // A scene of one colour, which both canvases show; two more on Mobile.
+    let scene = s.scenes.active().unwrap();
+    for _ in 0..2 {
+        let colour = SourceKindTag::Color.default_kind();
+        s.scenes
+            .add_source_to(scene, StudioCanvas::Mobile.into(), colour, None)
+            .unwrap();
+    }
+    let layers = |of: &SystemProgram| {
+        let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+        let mut format = of.scene_shape(VideoPath::NvencH264).canvas;
+        (format.width, format.height) = (format.width / 10, format.height / 10);
+        let ports = CanvasPorts {
+            capture: None,
+            capture_unavailable: "No capture in this test.".into(),
+            images: Arc::new(ImageFileLoader::new()),
+            composer: Arc::new(|format| {
+                CpuSceneCompositor::new(format)
+                    .map(|composer| Box::new(composer) as Box<dyn SceneComposer>)
+                    .map_err(|error| error.to_string())
+            }),
+        };
+        let config = CanvasConfig {
+            canvas: format,
+            background: [0, 0, 0],
+        };
+        let source = of.scene.as_ref().expect("a scene");
+        let canvas = super::super::scene_canvas(
+            Arc::clone(&source.scenes),
+            of.program.as_ref(),
+            ports,
+            config,
+            Arc::clone(&clock),
+        );
+        let regions = DisplayBackend::IN_TESTS.region_port(&clock, None);
+        let canvas = super::super::with_scene_inputs(canvas, source, regions);
+        let config = VideoCaptureConfig::default();
+        let mut opened = block_on(canvas.open(&canvas.descriptor(), config)).unwrap();
+        opened.session.start().unwrap();
+        let wait = std::time::Duration::from_secs(60);
+        opened.frames.recv_timeout(wait).expect("a frame");
+        opened.session.stop().unwrap();
+        (format.width, format.height, canvas.shown().layers)
+    };
+    assert_eq!(layers(&program), (192, 108, 1));
+    assert_eq!(layers(&beside), (108, 192, 3));
+}

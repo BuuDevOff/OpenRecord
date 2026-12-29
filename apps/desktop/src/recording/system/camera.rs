@@ -421,6 +421,57 @@ mod tests {
         assert_eq!(studio_canvas_of(format(480, 480)), StudioCanvas::Pc);
     }
 
+    /// A portrait picture draws the Mobile canvas's own items (ADR-0419),
+    /// whatever its size, and a landscape one the PC canvas's. Composed on
+    /// the CPU.
+    #[test]
+    fn a_portrait_picture_draws_the_mobile_canvas_s_own_items() {
+        use futures::executor::block_on;
+        use openrecord_application::ports::capture::{VideoCaptureConfig, VideoCapturePort};
+        use openrecord_application::services::studio::StudioService;
+        use openrecord_domain::source::SourceKind;
+
+        let source = empty_scene();
+        let scene = source.scenes.active().unwrap();
+        // White over the whole Mobile canvas; the PC one is black.
+        let white = SourceKind::Color {
+            rgba: 0xFFFF_FFFF,
+            size: StudioCanvas::Mobile.stage(),
+        };
+        let mobile = StudioCanvas::Mobile.into();
+        source
+            .scenes
+            .add_source_to(scene, mobile, white, None)
+            .unwrap();
+        let studio = Arc::new(StudioService::new(Arc::clone(&source.scenes)));
+        let program = FollowedProgram::new(studio, StudioCanvas::Pc);
+        let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+        // The luma of the bottom right corner of a first picture.
+        let corner = |width: u32, height: u32| {
+            let format = CameraFeedFormat {
+                width,
+                height,
+                frame_rate: FrameRate::FPS_30,
+            };
+            let canvas = canvas_on(None, &source, &clock, Some(&program), format);
+            let config = VideoCaptureConfig {
+                frame_rate: format.frame_rate,
+                ..VideoCaptureConfig::default()
+            };
+            let mut opened = block_on(canvas.open(&canvas.descriptor(), config)).unwrap();
+            opened.session.start().unwrap();
+            let captured = opened.frames.recv_timeout(Duration::from_secs(60));
+            let VideoFrame::Cpu { stride, data, .. } = captured.expect("a picture").frame else {
+                panic!("the camera gets frames on the CPU");
+            };
+            opened.session.stop().unwrap();
+            data[(height - 1) as usize * stride as usize + width as usize - 1]
+        };
+        assert!(corner(36, 64) > 200);
+        assert!(corner(90, 160) > 200);
+        assert!(corner(64, 36) < 30);
+    }
+
     /// Given the studio's Program, the camera shows it rather than the
     /// active scene (ADR-0273): the active scene is empty, the Program a
     /// white colour over the whole picture. Composed on WARP.
