@@ -86,6 +86,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Fixed
 
+- A finished MP4 recording or replay shows its length in Windows' player. It
+  was shown as a live video, without its length (ADR-0433).
 - The setup's window stays in front while it installs, after Windows asked for
   permission. So does Open Record's when it installs the camera.
 - Recordings and streams keep pictures that were composed and then replaced by

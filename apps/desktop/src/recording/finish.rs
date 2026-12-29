@@ -7,6 +7,10 @@
 //! recording was finished as chosen: one that did not stop cleanly, or whose
 //! finish failed, keeps it for the recovery scanner.
 //!
+//! One that stays fragmented MP4 gets its length written in its header at
+//! the same moment (ADR-0433), without which Windows' player shows it as a
+//! live video.
+//!
 //! The finish runs in the Stop, before it returns, so the file the user
 //! is shown is the classic one: it reads the fragments' headers, appends
 //! the classic `moov` and writes one header over the old one, without
@@ -29,7 +33,7 @@ use openrecord_application::ports::recorder::{
     LaunchError, LaunchedRecording, RecordedFile, RecordingChoice, RecordingContainer,
     RecordingLauncher, SplitRequest,
 };
-use openrecord_muxing::{finish_in_place, ClassicFlavor, Finished};
+use openrecord_muxing::{finish_in_place, write_length_in_place, ClassicFlavor, Finished};
 use openrecord_recovery::{journal_container, journal_path_for, read_journal};
 use tracing::{info, warn};
 
@@ -67,8 +71,44 @@ pub(super) fn remove_journal(media: &Path) {
     }
 }
 
+/// What a clean stop does to a recording's file.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Ending {
+    /// Finish it as a classic file (ADR-0264).
+    Classic(ClassicFlavor),
+    /// Write its length in its header: it stays fragmented (ADR-0433).
+    Length,
+}
+
+impl Ending {
+    /// What a recording in `container` gets; `None` for Matroska and
+    /// WebM, whose writer writes the length itself.
+    pub(super) fn of(container: RecordingContainer) -> Option<Self> {
+        match container {
+            RecordingContainer::FragmentedMp4 => Some(Self::Length),
+            other => flavor(other).map(Self::Classic),
+        }
+    }
+
+    /// Do it to the file at `path`; whether the file is now as chosen. A
+    /// failure is logged, and the file stays readable as it was written: one
+    /// without its length is whole, and its journal could not add it.
+    pub(super) fn apply(self, path: &Path) -> bool {
+        match self {
+            Self::Classic(flavor) => finish(path, flavor).is_some(),
+            Self::Length => {
+                if let Err(error) = write_length_in_place(path) {
+                    warn!(%error, "the length of the recording could not be written in its file");
+                }
+                true
+            }
+        }
+    }
+}
+
 /// A launcher whose classic MP4 and MOV recordings are finished in place
-/// at their clean stop, and whose recordings leave no journal after it.
+/// at their clean stop, whose fragmented ones get their length, and whose
+/// recordings leave no journal after it.
 pub struct FinishingLauncher {
     inner: Arc<dyn RecordingLauncher>,
 }
@@ -121,7 +161,7 @@ impl FinishingLauncher {
     ) -> Box<dyn LaunchedRecording> {
         Box::new(Finishing {
             inner: run,
-            flavor: flavor(container),
+            ending: Ending::of(container),
             journaled: journal_container(container.journaled()),
             first: path.to_owned(),
             parts,
@@ -182,9 +222,9 @@ impl RecordingLauncher for FinishingLauncher {
 /// A recording finished at its clean stop.
 struct Finishing {
     inner: Box<dyn LaunchedRecording>,
-    /// What its files are finished in place as; `None` when they are as
-    /// chosen already.
-    flavor: Option<ClassicFlavor>,
+    /// What its files get at the stop; `None` when they are as chosen
+    /// already.
+    ending: Option<Ending>,
     /// What its journals name.
     journaled: &'static str,
     first: PathBuf,
@@ -232,7 +272,7 @@ impl LaunchedRecording for Finishing {
     fn stop(self: Box<Self>) -> Result<RecordedFile, String> {
         let Self {
             inner,
-            flavor,
+            ending,
             journaled,
             first,
             parts,
@@ -250,12 +290,13 @@ impl LaunchedRecording for Finishing {
             if !ended_well && *media != first {
                 continue;
             }
-            if let Some(flavor) = flavor {
-                let Some(done) = finish(media, flavor) else {
+            if let Some(ending) = ending {
+                if !ending.apply(media) {
                     continue;
-                };
+                }
                 if *media == first {
-                    file.bytes = file.bytes.max(done.len);
+                    let len = std::fs::metadata(media).map_or(0, |meta| meta.len());
+                    file.bytes = file.bytes.max(len);
                 }
             }
             finished += 1;

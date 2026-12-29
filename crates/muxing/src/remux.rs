@@ -971,21 +971,8 @@ fn movie_box(movie: &Movie, runs: &[Run], chunks: Chunks, quicktime: bool) -> Re
         tables[run.track].push_chunk(at, run.count);
         packed = packed.map(|at| at + run.len);
     }
-    let mut durations = Vec::with_capacity(movie.tracks.len());
-    for track in &movie.tracks {
-        let edits = movie_edits(track, movie.timescale);
-        let duration = if edits.is_empty() {
-            rescale(track.stored(), track.timescale, movie.timescale)
-        } else {
-            edits.iter().map(|(duration, _)| duration).sum()
-        };
-        durations.push((duration, edits));
-    }
-    let movie_duration = durations
-        .iter()
-        .map(|(duration, _)| *duration)
-        .max()
-        .unwrap_or(0);
+    let durations = track_durations(movie);
+    let movie_duration = longest(&durations);
     let mut out = Vec::new();
     let mut failure = None;
     write_box(&mut out, *b"moov", |out| {
@@ -1015,6 +1002,33 @@ fn movie_box(movie: &Movie, runs: &[Run], chunks: Chunks, quicktime: bool) -> Re
         Some(error) => Err(error),
         None => Ok(out),
     }
+}
+
+/// How long each track of `movie` plays, in the movie timescale, with its
+/// edits.
+fn track_durations(movie: &Movie) -> Vec<(u64, Vec<(u64, i64)>)> {
+    movie
+        .tracks
+        .iter()
+        .map(|track| {
+            let edits = movie_edits(track, movie.timescale);
+            let duration = if edits.is_empty() {
+                rescale(track.stored(), track.timescale, movie.timescale)
+            } else {
+                edits.iter().map(|(duration, _)| duration).sum()
+            };
+            (duration, edits)
+        })
+        .collect()
+}
+
+/// The movie's own duration: its longest track's.
+fn longest(durations: &[(u64, Vec<(u64, i64)>)]) -> u64 {
+    durations
+        .iter()
+        .map(|(duration, _)| *duration)
+        .max()
+        .unwrap_or(0)
 }
 
 /// The track's edits in the movie timescale: entries that round to 0 are
@@ -1244,7 +1258,9 @@ pub(crate) use edit::{plan_edit, EditParts, Joined, Made};
 #[path = "finish.rs"]
 mod finish;
 
-pub use finish::{finish_file, finish_in_place, FinishFile, Finished};
+pub use finish::{
+    finish_file, finish_in_place, write_length, write_length_in_place, FinishFile, Finished,
+};
 
 pub use matroska::plan_matroska_remux;
 #[cfg(test)]

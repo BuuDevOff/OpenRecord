@@ -126,6 +126,13 @@ fn top_level(path: &Path) -> Vec<String> {
     kinds
 }
 
+/// The length the `mvhd` of the file at `path` says, in milliseconds.
+fn header_length(path: &Path) -> u32 {
+    let data = fs::read(path).unwrap();
+    let mvhd = data.windows(4).position(|kind| kind == b"mvhd").unwrap();
+    u32::from_be_bytes(data[mvhd + 20..mvhd + 24].try_into().unwrap())
+}
+
 /// A launcher that records as the app's do, a split one telling its hook
 /// of `told` (each written as a part when `write_parts`) before it starts.
 #[derive(Default)]
@@ -249,7 +256,7 @@ fn a_classic_mp4_or_mov_recording_is_finished_in_place_at_its_clean_stop() {
 }
 
 #[test]
-fn other_containers_and_unclean_stops_are_left_as_they_were_written() {
+fn a_fragmented_recording_says_its_length_and_an_unclean_stop_is_left_as_written() {
     let scratch = Scratch::new("left");
     let (launcher, _) = finishing(Fake {
         complete: true,
@@ -264,8 +271,16 @@ fn other_containers_and_unclean_stops_are_left_as_they_were_written() {
     assert_eq!(top_level(&path)[..2], ["ftyp", "moov"]);
     assert!(top_level(&path).contains(&"moof".to_owned()));
     assert!(!journal_path_for(&path).exists(), "it ended well");
+    assert_eq!(header_length(&path), 1_000, "30 pictures at 30 fps");
 
     let (launcher, _) = finishing(Fake::default());
+    let path = scratch.0.join("cut.mp4");
+    launcher
+        .launch_in(&path, RecordingContainer::FragmentedMp4)
+        .unwrap()
+        .stop()
+        .unwrap();
+    assert_eq!(header_length(&path), 0, "left to the recovery");
     let path = scratch.0.join("cut.mov");
     let file = launcher
         .launch_in(&path, RecordingContainer::Mov)
@@ -364,6 +379,31 @@ fn no_part_of_a_matroska_or_fragmented_recording_leaves_a_journal() {
             assert_eq!(entry.state, LibraryState::Complete, "{container}");
             assert!(entry.made_here, "{container}");
         }
+    }
+}
+
+#[test]
+fn every_part_of_a_split_fragmented_recording_says_its_length() {
+    let scratch = Scratch::new("split-length");
+    let part = scratch.0.join("clip part 002.mp4");
+    let (launcher, _) = finishing(Fake {
+        complete: true,
+        told: vec![part.clone()],
+        write_parts: true,
+        ..Fake::default()
+    });
+    let first = scratch.0.join("clip.mp4");
+    let split = SplitRequest {
+        limits: SplitLimits::default(),
+        before_part: None,
+    };
+    launcher
+        .launch_split(&first, RecordingContainer::FragmentedMp4, split)
+        .unwrap()
+        .stop()
+        .unwrap();
+    for file in [&first, &part] {
+        assert_eq!(header_length(file), 1_000);
     }
 }
 

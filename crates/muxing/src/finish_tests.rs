@@ -401,3 +401,54 @@ fn a_moov_the_disk_cannot_hold_is_taken_back_and_the_recording_stays_fragmented(
         assert_eq!(file.contents(), &whole[..]);
     }
 }
+
+/// Where the payload of the `mvhd` of `file` starts.
+fn mvhd_at(file: &[u8]) -> usize {
+    let moov = ftyp_end(file) + 8;
+    let mut at = moov;
+    while &file[at + 4..at + 8] != b"mvhd" {
+        at += usize::try_from(u32_at(file, at).unwrap()).unwrap();
+    }
+    at + 8
+}
+
+#[test]
+fn the_length_of_a_fragmented_recording_is_written_in_its_header_and_nothing_else() {
+    let (tracks, packets) = av1_with_two_aac();
+    let source = fragmented(&tracks, &packets);
+    let at = mvhd_at(&source) + 16;
+    assert_eq!(u32_at(&source, at).unwrap(), 0, "as the writer leaves it");
+    let expected = read(&classic(ClassicFlavor::Mp4, &tracks, &packets)).movie;
+
+    let mut file = Memory::new(source.clone());
+    write_length(&mut file).unwrap();
+    let out = file.contents().to_vec();
+    let length = u32_at(&out, at).unwrap();
+    assert_ne!(length, 0);
+    assert_eq!((1_000, u64::from(length)), expected, "the classic writer's");
+    assert_eq!(file.syncs, 1);
+    let mut others = out.clone();
+    others[at..at + 4].fill(0);
+    assert_eq!(others, source, "no other byte changed");
+
+    // Again, it writes the same; and it can still be finished.
+    write_length(&mut file).unwrap();
+    assert_eq!(file.contents(), &out[..]);
+    assert_finishes_as_classic(ClassicFlavor::Mp4, &tracks, &packets, &out);
+}
+
+#[test]
+fn a_recording_cut_short_or_already_classic_keeps_its_header() {
+    let (tracks, packets) = av1_with_two_aac();
+    let source = fragmented(&tracks, &packets);
+    for data in [
+        source[..source.len() - 3].to_vec(),
+        classic(ClassicFlavor::Mp4, &tracks, &packets),
+        b"not a file at all".to_vec(),
+    ] {
+        let mut file = Memory::new(data.clone());
+        write_length(&mut file).unwrap_err();
+        assert_eq!(file.contents(), &data[..]);
+        assert_eq!(file.syncs, 0);
+    }
+}

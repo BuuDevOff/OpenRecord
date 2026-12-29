@@ -601,12 +601,12 @@ impl ReplaySaver {
         // A replay saved as classic MP4 or MOV is written as fragmented MP4
         // and finished in place (ADR-0264), once its journal says it is
         // whole; a finish that fails leaves it fragmented, which players
-        // read too.
+        // read too. One that stays fragmented gets its length (ADR-0433).
         // The journal of a replay finished as chosen has nothing left to
         // say, and goes (ADR-0423).
         if record_end(&path, journal, &summary) {
-            let finished = super::finish::flavor(container)
-                .is_none_or(|flavor| super::finish::finish(&path, flavor).is_some());
+            let finished =
+                super::finish::Ending::of(container).is_none_or(|ending| ending.apply(&path));
             if finished {
                 super::finish::remove_journal(&path);
             }
@@ -1277,6 +1277,22 @@ mod tests {
             .unwrap();
             assert_eq!(&data[ftyp + mdat + 4..ftyp + mdat + 8], b"moov");
         }
+    }
+
+    #[test]
+    fn a_replay_that_stays_fragmented_says_its_length() {
+        let scratch = Scratch::new("length");
+        let saver = ReplaySaver::new(
+            outputs_with(Some(real_clip())),
+            folder(&scratch.0, RecordingContainer::FragmentedMp4),
+            space(PLENTY),
+            Arc::new(openrecord_muxing::Muxer::default()),
+        );
+        let written = saver.save().expect("the replay is saved");
+        let data = fs::read(&written.path).unwrap();
+        let mvhd = data.windows(4).position(|kind| kind == b"mvhd").unwrap();
+        let length = u32::from_be_bytes(data[mvhd + 20..mvhd + 24].try_into().unwrap());
+        assert_ne!(length, 0, "Windows' player would show a live video");
     }
 
     /// What the recordings library lists of `scratch`.

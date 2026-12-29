@@ -27,15 +27,18 @@
 //! and `dhlr` handlers with Pascal-string names, `nclc` colour and the
 //! QuickTime sound description, holding the `esds` the fragmented writer
 //! made.
+//!
+//! A recording that stays fragmented gets only its length, which its
+//! writer could not know: [`write_length_in_place`] (ADR-0433).
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use super::{
-    check_in_mdats, children, find, movie_box, read_fragment, read_movie, read_payload, read_top,
-    u32_at, Chunks, DefragmentError, Movie, Result, Run, Track, FRAGMENT_BRANDS, MAX_FRAGMENT_BOX,
-    MAX_MOVIE_BOX,
+    check_in_mdats, children, find, longest, movie_box, read_fragment, read_movie, read_payload,
+    read_top, track_durations, u32_at, Chunks, DefragmentError, Movie, Result, Run, Track,
+    FRAGMENT_BRANDS, MAX_FRAGMENT_BOX, MAX_MOVIE_BOX,
 };
 use crate::audio_entry::write_quicktime_sound;
 use crate::boxes::{write_box, write_full_box, Put};
@@ -162,6 +165,74 @@ pub fn finish_file<F: FinishFile>(file: &mut F, flavor: ClassicFlavor) -> Result
         movie_at: end,
         already: false,
     })
+}
+
+/// Write how long the fragmented MP4 recording at `path` plays in its
+/// header, in place.
+///
+/// # Errors
+///
+/// As [`write_length`].
+pub fn write_length_in_place(path: &Path) -> Result<()> {
+    let mut file = OpenOptions::new().read(true).write(true).open(path)?;
+    write_length(&mut file)
+}
+
+/// Write how long the fragmented MP4 recording `file` plays in its `mvhd`,
+/// in place (ADR-0433): the fragmented writer leaves 0 there, which Windows'
+/// player shows as a live video. The file keeps its length and stays
+/// fragmented, and every other byte is left as it was.
+///
+/// # Errors
+///
+/// What [`finish_file`] refuses, before anything is written; or a write
+/// that failed.
+pub fn write_length<F: FinishFile>(file: &mut F) -> Result<()> {
+    let len = file.seek(SeekFrom::End(0))?;
+    let ftyp = read_top(file, 0, len)?;
+    if &ftyp.kind != b"ftyp" {
+        return Err(DefragmentError::Unsupported("a file without ftyp"));
+    }
+    let head = read_top(file, ftyp.size, len)?;
+    if &head.kind != b"moov" {
+        return Err(DefragmentError::Unsupported("a file without fragments"));
+    }
+    let movie = read_movie(read_payload(file, &head, MAX_MOVIE_BOX)?)?;
+    let Fragments { end, tracks, .. } = fragments(file, head.at + head.size, len, movie.tracks)?;
+    if end != len {
+        return Err(DefragmentError::Truncated);
+    }
+    let movie = Movie { tracks, ..movie };
+    let duration = longest(&track_durations(&movie));
+    let (at, bytes) = duration_field(&movie.payload, duration)?;
+    file.seek(SeekFrom::Start(head.at + head.header_len + at))?;
+    file.write_all(&bytes)?;
+    file.sync()?;
+    Ok(())
+}
+
+/// Where the duration of the `mvhd` in the `moov` payload `movie` is, and
+/// `duration` in the bytes it has there: 32 bits, or 64 in version 1.
+fn duration_field(movie: &[u8], duration: u64) -> Result<(u64, Vec<u8>)> {
+    let mut at = 0;
+    for child in children(movie)? {
+        if &child.kind == b"mvhd" {
+            let (field, bytes) = if child.payload.first() == Some(&1) {
+                (24, duration.to_be_bytes().to_vec())
+            } else {
+                let short = u32::try_from(duration)
+                    .map_err(|_| DefragmentError::Unsupported("a length past 32 bits"))?;
+                (16, short.to_be_bytes().to_vec())
+            };
+            if child.payload.len() < field + bytes.len() {
+                return Err(DefragmentError::Malformed("mvhd"));
+            }
+            let header = child.whole.len() - child.payload.len();
+            return Ok(((at + header + field) as u64, bytes));
+        }
+        at += child.whole.len();
+    }
+    Err(DefragmentError::Malformed("no mvhd"))
 }
 
 /// Write `moov` at `end`, cut what follows it when `cut`, and sync.

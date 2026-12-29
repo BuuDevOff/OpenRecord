@@ -54,6 +54,17 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-29 — A finished recording says its length (ADR-0433)
+
+- **Found:** the owner's finished recordings opened as live videos in Media
+  Player. The header of a fragmented MP4 kept a length of 0.
+- **Fixed:** the length is written at a clean stop, for every part and replay. On
+  a copy of a real recording, Windows' media engine gave an endless length
+  before and 45.803 s after, and could seek; ffmpeg decoded all of it.
+- **Tests on Windows:** all of `openrecord-muxing`; `openrecord-desktop`, 536
+  passed and 18 ignored.
+- **Not done:** no new recording was made in the app. Older files, and copies
+  repaired after a crash, keep a length of 0.
 ### 2026-12-29 — Folders, journals, AAC on Linux and the licence decisions
 
 - Task / milestone: 2.4, 2.4c, 18.6b; parts of 6.1t, 6.10b and 7.9d; ADR-0421 to

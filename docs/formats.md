@@ -51,7 +51,8 @@ Opus and FLAC are published as free to use.
 
 - **Fragmented MP4** (`.mp4`) is what recordings use. If the program or
   the computer stops during a recording, everything up to the last
-  fragment (about two seconds) stays playable.
+  fragment (about two seconds) stays playable. When it stops cleanly,
+  its length is written in its header (ADR-0433).
 - **MP4** and **QuickTime** (`.mov`) are single-piece files with the index
   at the end, the form most editors expect. Written directly they are
   **not crash-safe**: a file whose writing stops early cannot be played.

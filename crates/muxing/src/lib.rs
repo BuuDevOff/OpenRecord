@@ -56,7 +56,8 @@ pub use matroska_scan::{
 };
 pub use remux::{
     finish_file, finish_in_place, plan_cut, plan_defragment, plan_matroska_remux,
-    write_defragmented, CutParts, DefragmentError, Defragmented, FinishFile, Finished,
+    write_defragmented, write_length, write_length_in_place, CutParts, DefragmentError,
+    Defragmented, FinishFile, Finished,
 };
 pub use remux_file::FileRemuxer;
 pub use scan::{scan_fragmented_mp4, FragmentScan, ScanError};
