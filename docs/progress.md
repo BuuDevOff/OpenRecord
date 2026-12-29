@@ -54,6 +54,26 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-29 — Real games, tried by the owner
+
+- **Read, with the owner's yes:** 11 clips of the owner's folder, nine of FiveM
+  and two of Counter-Strike 2 (2026-12-28 and 29), 1920x1080 at 60 fps with
+  NVENC. Asked at 15 s, they last 15.4 to 16.7 s, as a clip begins at a keyframe.
+  No black or frozen passage; one picture of 10,652 is the same as the one
+  before. Sound and picture end within 0.11 s of each other.
+- **Reported by the owner:** Valorant and Garry's Mod work too, with next to no
+  loss of frame rate, a low use of the computer and sound in sync. No clip of
+  those two was read, and nothing was measured. Ticked: 4.1c, its parent, and
+  the list of sources.
+- **Found:** with clips alone, the sound that tells a saved clip is recorded in
+  the clips saved just after (four clips hold it). It is silent during a
+  recording or a stream, as ADR-0364 says. Not repaired.
+- **Not known:** why the first six clips have no sound of the game (the routing
+  may not have had its device yet; those from 21:56 on have it), and which games
+  ran in full screen or borderless.
+- **Left:** the figures of 18.6a, and for 18.6b a full-screen and a borderless
+  game.
+
 ### 2026-12-29 — The Mobile canvas arranged by hand, a delay for each channel, and RTX 40 sessions
 
 - **Ticked:** 5.9 (5.9a to 5.9d) and 17.12 (17.12a to 17.12c), built after the

@@ -90,7 +90,7 @@ it has been checked.
 | Scenes, sources, filters, studio mode | Available | Displays, images and text; no real camera or game yet |
 | PC and Mobile canvases | Available | Automated tests, previews on screen |
 | Clipping (Replay) while recording or streaming | Available | Automated tests |
-| Clipping with F8, and without recording or streaming | Available | Clips saved with NVENC, F8 pressed over a full-screen window; no real game yet |
+| Clipping with F8, and without recording or streaming | Available | Clips saved with NVENC, F8 pressed over a full-screen window; clips of FiveM and Counter-Strike 2 saved by the owner; the game's frame rate not measured |
 | Mixer, routing, effects, multitrack | Available | Simulated devices |
 | Streaming | Available | Real streams to YouTube, Twitch and Kick, on one computer |
 | Multistreaming | Available | Local servers |
