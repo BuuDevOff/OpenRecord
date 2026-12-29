@@ -87,8 +87,9 @@ pub(super) struct Timing {
     /// How long the output may be missing before the source counts as
     /// closed.
     pub missing_grace: Duration,
-    /// The shortest time from one frame to the next acquisition. What
-    /// changes meanwhile, the pointer included, is in the next frame.
+    /// The shortest time from asking for one frame to asking for the next,
+    /// the copy of the first included. What changes meanwhile, the pointer
+    /// too, is in the next frame.
     pub between_frames: Duration,
 }
 
@@ -225,11 +226,11 @@ pub(super) fn run(
         if stop_requested(control) {
             return Exit::Stopped;
         }
+        let asked = Instant::now();
         let initial_delay = match duplicator.acquire(timing.acquire_timeout) {
             Ok(Acquired::Frame(frame)) => {
-                let next = Instant::now() + timing.between_frames;
                 shared.deliver(frame);
-                if pause_or_stop(control, next) {
+                if pause_or_stop(control, asked + timing.between_frames) {
                     return Exit::Stopped;
                 }
                 continue;
@@ -338,6 +339,8 @@ mod tests {
     #[derive(Debug)]
     enum Step {
         Frame(i64),
+        /// A frame whose copy takes this long.
+        Slow(i64, Duration),
         /// A frame of this width and height, every pixel [x, y, 0, 0xFF].
         Sized(u32, u32),
         Timeout,
@@ -377,6 +380,10 @@ mod tests {
             self.asked.push(Instant::now());
             match self.next() {
                 Some(Step::Frame(pts)) => Ok(Acquired::Frame(frame(pts))),
+                Some(Step::Slow(pts, copy)) => {
+                    std::thread::sleep(copy);
+                    Ok(Acquired::Frame(frame(pts)))
+                }
                 Some(Step::Sized(width, height)) => Ok(Acquired::Frame(sized(width, height))),
                 Some(Step::Timeout) | None => Ok(Acquired::NoNewFrame),
                 Some(Step::AccessLost) => Err(AcquireError::AccessLost),
@@ -547,6 +554,23 @@ mod tests {
         for (wait, paused) in waits.iter().zip([true, true, false, false, true]) {
             assert!(!paused || *wait >= timing.between_frames, "{waits:?}");
         }
+    }
+
+    #[test]
+    fn a_slow_copy_is_not_followed_by_a_pause() {
+        let timing = Timing {
+            between_frames: Duration::from_millis(400),
+            ..FAST
+        };
+        let copy = Duration::from_millis(450);
+        let begun = Instant::now();
+        let outcome = play(
+            vec![Step::Slow(1, copy), Step::Slow(2, copy), Step::Timeout],
+            &timing,
+        );
+        assert_eq!(outcome.pts, vec![1, 2]);
+        // Two copies are 0.9 s; with a pause after each, 1.7 s.
+        assert!(begun.elapsed() < Duration::from_millis(1_500));
     }
 
     #[test]
