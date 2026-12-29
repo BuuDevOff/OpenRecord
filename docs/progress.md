@@ -59,7 +59,7 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 - **Read, with the owner's yes:** 11 clips of the owner's folder, nine of FiveM
   and two of Counter-Strike 2 (2026-12-28 and 29), 1920x1080 at 60 fps with
   NVENC. Asked at 15 s, they last 15.4 to 16.7 s, as a clip begins at a keyframe.
-  No black or frozen passage; one picture of 10,652 is the same as the one
+  No black or frozen passage; one picture of 10,552 is the same as the one
   before. Sound and picture end within 0.11 s of each other.
 - **Reported by the owner:** Valorant and Garry's Mod work too, with next to no
   loss of frame rate, a low use of the computer and sound in sync. No clip of
