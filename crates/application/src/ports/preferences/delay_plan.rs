@@ -155,6 +155,44 @@ impl DelayPlanPreferences {
         true
     }
 
+    /// This plan with what changed from `before` to `after`, the rest as it
+    /// is here: a page that showed `before` for a while saves its change
+    /// without undoing what was saved elsewhere meanwhile.
+    #[must_use]
+    pub fn with_edit(&self, before: &Self, after: &Self) -> Self {
+        let mut next = self.clone();
+        if after.per_destination != before.per_destination {
+            next.per_destination = after.per_destination;
+        }
+        if after.minimum != before.minimum {
+            next.minimum = after.minimum;
+        }
+        for removed in &before.destinations {
+            if after.setting(removed.destination).is_none() {
+                next.forget(removed.destination);
+            }
+        }
+        for changed in &after.destinations {
+            let unset = DestinationDelaySetting::unset(changed.destination);
+            let was = before.setting(changed.destination).unwrap_or(&unset);
+            if was == changed {
+                continue;
+            }
+            let mut kept = *self.setting(changed.destination).unwrap_or(&unset);
+            if changed.delay != was.delay {
+                kept.delay = changed.delay;
+            }
+            if changed.below_minimum_allowed != was.below_minimum_allowed {
+                kept.below_minimum_allowed = changed.below_minimum_allowed;
+            }
+            if changed.protected != was.protected {
+                kept.protected = changed.protected;
+            }
+            next.set(kept);
+        }
+        next
+    }
+
     /// Drop what was set for `destination`. Returns whether anything was.
     pub fn forget(&mut self, destination: DestinationId) -> bool {
         let before = self.destinations.len();
@@ -213,6 +251,39 @@ mod tests {
             StreamDelay::OFF
         );
         assert_eq!(plan.longest(delay(30)), delay(300));
+    }
+
+    #[test]
+    fn an_edit_of_an_older_plan_keeps_what_was_saved_since() {
+        let id = DestinationId::from_raw;
+        let mut before = DelayPlanPreferences {
+            per_destination: true,
+            ..DelayPlanPreferences::DEFAULT
+        };
+        before.set(setting(1, 10));
+        before.set(setting(9, 10));
+        // Meanwhile: one delay for all again, and another one for channel 1.
+        let mut now = before.clone();
+        now.per_destination = false;
+        now.set(setting(1, 300));
+        now.set(setting(2, 60));
+        // The page: channel 1 allowed below a minimum, channel 9 gone.
+        let mut after = before.clone();
+        after.minimum = delay(120);
+        after.forget(id(9));
+        after.set(DestinationDelaySetting {
+            below_minimum_allowed: true,
+            ..setting(1, 10)
+        });
+        let saved = now.with_edit(&before, &after);
+        assert!(!saved.per_destination);
+        assert_eq!(saved.minimum, delay(120));
+        assert_eq!(saved.setting(id(1)).unwrap().delay, delay(300));
+        assert!(saved.below_minimum_allowed(id(1)));
+        assert_eq!(saved.setting(id(2)), now.setting(id(2)));
+        assert_eq!(saved.setting(id(9)), None);
+        assert_eq!(before.with_edit(&before, &after), after);
+        assert_eq!(now.with_edit(&before, &before), now);
     }
 
     #[test]

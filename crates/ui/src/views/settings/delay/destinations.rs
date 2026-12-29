@@ -37,6 +37,7 @@ use super::super::page::{error_note, note};
 use super::super::SettingsView;
 use super::draft::error_key;
 use super::moved::{moved, Moved};
+use super::note_saved;
 use crate::components::{
     button, choice, field, toggle, ButtonKind, FieldMessage, OnChange, TextInput, TextInputEvent,
     SWITCH_RADIUS,
@@ -922,7 +923,9 @@ impl SettingsView {
         }
     }
 
-    /// Save `plan` on the background executor; one save at a time.
+    /// Save `plan` on the background executor; one save at a time. What was
+    /// saved elsewhere since the page read the plan stays (ADR-0420), and
+    /// the quick control is told.
     fn persist_delay_plan(&mut self, plan: DelayPlanPreferences, cx: &mut Context<'_, Self>) {
         let Some((preferences, _)) = ports(cx) else {
             return;
@@ -932,20 +935,31 @@ impl SettingsView {
         }
         self.delay.plan.busy = true;
         cx.notify();
+        let before = self.delay.plan.shown.as_ref().map(|(shown, _)| shown);
+        let before = before.unwrap_or(&plan).clone();
         cx.spawn(async move |this, cx| {
-            let saving = plan.clone();
+            let edited = plan.clone();
             let result = cx
                 .background_executor()
-                .spawn(async move { preferences.save_delay_plan(&saving) })
+                .spawn(async move {
+                    let now = preferences.delay_plan()?.unwrap_or_default();
+                    let saving = now.with_edit(&before, &edited);
+                    preferences.save_delay_plan(&saving).map(|()| saving)
+                })
                 .await;
             this.update(cx, |view, cx| {
                 view.delay.plan.busy = false;
                 match result {
-                    Ok(()) => {
+                    Ok(saved) => {
                         view.delay.plan.problem = None;
+                        let changed_elsewhere = saved != plan;
                         if let Some((shown, _)) = view.delay.plan.shown.as_mut() {
-                            *shown = plan;
+                            *shown = saved;
                         }
+                        if changed_elsewhere {
+                            view.make_plan_fields(cx);
+                        }
+                        note_saved(cx);
                     }
                     Err(error) => {
                         view.delay.plan.problem = Some(fill(
