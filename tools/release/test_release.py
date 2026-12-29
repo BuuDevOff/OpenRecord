@@ -79,7 +79,11 @@ class Notes(unittest.TestCase):
             "not code-signed",
         ):
             self.assertIn(part, text)
-        self.assertNotIn("not code-signed", release.downloads("0.1.0", windows_signed=True))
+        signed = release.downloads("0.1.0", windows_signed=True)
+        self.assertNotIn("not code-signed", signed)
+        # The words and the link SignPath asks for on every download page.
+        self.assertIn("Free code signing provided by\n  [SignPath.io]", signed)
+        self.assertIn("docs/code-signing-policy.md", signed)
 
     def test_a_link_of_the_changelog_leads_somewhere_from_the_release_page(self):
         with tempfile.TemporaryDirectory() as folder:

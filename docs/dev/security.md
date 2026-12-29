@@ -82,7 +82,8 @@ The app connects only when the user asks, or for the update check:
   never in a development build or at version `0.0.0`. A downloaded
   installer must match the release's `SHA256SUMS.txt`
   ([ADR-0036](../adr/0036-update-check-against-github-releases.md)).
-  Releases are not code-signed yet.
+  Releases are not code-signed yet
+  ([policy](../code-signing-policy.md)).
 - **Platform sign-in**: OAuth with PKCE through the system's browser and
   a redirect listener that accepts plain HTTP only on a loopback
   address, opened when the user clicks Connect

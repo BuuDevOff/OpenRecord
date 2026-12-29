@@ -117,6 +117,7 @@ hardware.
    installed too, unless you turn it off.
 3. The app is not code-signed yet, so Windows shows a warning. Choose
    **More info**, then **Run anyway**.
+   ([Code signing policy](docs/code-signing-policy.md))
 
 An alpha or a beta opens only if you agree to send its crash and error reports
 and its statistics. Nothing is sent before you say yes, and never what you
@@ -176,6 +177,13 @@ See the [architecture page](docs/dev/architecture.md).
 
 Found a security problem? Report it privately, as [SECURITY.md](SECURITY.md)
 explains.
+
+## Code signing policy
+
+The Windows files are not signed yet. Once the project is accepted: free code
+signing provided by [SignPath.io](https://about.signpath.io), certificate by
+[SignPath Foundation](https://signpath.org). What is signed, by whom, and what
+the app sends are in the [code signing policy](docs/code-signing-policy.md).
 
 ## License
 

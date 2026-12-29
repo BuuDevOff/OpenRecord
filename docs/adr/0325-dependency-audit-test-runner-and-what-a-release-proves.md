@@ -9,7 +9,7 @@
   (updates in the app), `docs/security/threat-model.md` 5.8 and 7.
 - **Code:** `xtask/src/sbom.rs`, `xtask/src/program.rs`,
   `tools/release/windows/check-installer.ps1`,
-  `tools/release/windows/sign.ps1`, `tools/release/release.py`,
+  `tools/release/release.py`,
   `.github/workflows/release.yml`, `.github/workflows/ci.yml`.
 
 ## Context
@@ -73,7 +73,8 @@ Windows does not have, and nothing read the rights its manifest asks for.
    there is one, it is made on the spot from the same files with a
    program that differs. A rollback is therefore: download the older
    release's installer and run it.
-7. **Signing is ready and off.** `sign.ps1` signs the two Windows
+7. **Signing is ready and off.** (Replaced by
+   [ADR-0434](0434-windows-files-signed-through-signpath.md).) `sign.ps1` signs the two Windows
    programs and the installer when the repository has the secrets
    `WINDOWS_CERTIFICATE` (a `.pfx` in base64) and
    `WINDOWS_CERTIFICATE_PASSWORD`, and fails the build when a signature

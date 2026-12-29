@@ -13,6 +13,7 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- The virtual camera component says its name and version in Windows (ADR-0434).
 - The Sources panel has a list for the PC canvas and one for the Mobile canvas,
   each with its own order, groups, visibility and lock. **Add everywhere** adds a
   source to both, and the Add button of a list to that canvas only. A source can

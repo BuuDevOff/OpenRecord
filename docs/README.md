@@ -7,6 +7,7 @@
 | Choose a file format | [Formats](formats.md) |
 | See how it compares with OBS Studio | [Benchmarks](benchmarks.md) |
 | Know what the statistics I can send hold | [What the statistics hold](telemetry.md) |
+| Know who signs the Windows files | [Code signing policy](code-signing-policy.md) |
 | Know what has been tested, and on what | [Support matrix](testing/support-matrix.md) |
 | Write a plugin | [Plugin SDK](guide/plugin-sdk.md) |
 | Build it or change the code | [Developer guide](dev/README.md) |

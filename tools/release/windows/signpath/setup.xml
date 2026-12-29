@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The artifact configuration `setup` of the SignPath project: the
+     installer, made from the files `programs` signed. Paste it there;
+     SignPath does not read this copy (docs/dev/releasing.md, ADR-0434). -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="OpenRecord-*-windows-x64-setup.exe" product-name="Open Record" product-version="${version}">
+      <authenticode-sign description="Open Record" description-url="https://openrecord.studio" />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

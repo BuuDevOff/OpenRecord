@@ -142,10 +142,13 @@ def plan(event: str, sha: str, exists: str, root: Path = ROOT) -> dict[str, str]
     return out
 
 
-# What the notes say of signatures (ADR-0325).
+# What the notes say of signatures (ADR-0434).
 UNSIGNED = """- The program and its installer are not code-signed: Windows SmartScreen warns
   about an unknown publisher. Choose More info, then Run anyway."""
-WINDOWS_SIGNED = "- The program and its installer are code-signed."
+WINDOWS_SIGNED = """- The program and its installer are code-signed. Free code signing provided by
+  [SignPath.io](https://about.signpath.io), certificate by
+  [SignPath Foundation](https://signpath.org).
+  [Code signing policy](https://github.com/BuuDevOff/OpenRecord/blob/main/docs/code-signing-policy.md)"""
 
 
 def downloads(label: str, windows_signed: bool = False) -> str:

@@ -42,7 +42,7 @@ bill of materials per platform (CycloneDX, ADR-0325), the third-party
 notices in every package, and an attestation that the files were built by
 this repository's workflow from the tagged commit, checked with
 `gh attestation verify <file> --repo BuuDevOff/OpenRecord`. The Windows
-files are code-signed once the repository holds a certificate (ADR-0325);
+files are code-signed once SignPath is set up (ADR-0434);
 the release notes say whether they are.
 
 To check the build and the archives without publishing, run the workflow
@@ -58,7 +58,26 @@ that version's setup: it takes the place of the installed one. This holds
 from `0.1.0-alpha.3` on; an earlier setup installs a second copy in the
 person's own folder. An older version may not read what a newer one saved.
 
-Nothing is code-signed today. To sign the Windows files, add the
-repository secrets `WINDOWS_CERTIFICATE` (the `.pfx` file in base64) and
-`WINDOWS_CERTIFICATE_PASSWORD`; the notes then say so once the signatures
-verify.
+## Signing the Windows files
+
+Nothing is code-signed today. [SignPath Foundation](https://signpath.org) will
+sign once it has accepted the project
+([ADR-0434](../adr/0434-windows-files-signed-through-signpath.md),
+[policy](../code-signing-policy.md)). To turn it on:
+
+1. In SignPath, add the predefined **GitHub.com** trusted build system and link
+   it to the project.
+2. Add two artifact configurations, `programs` and `setup`, with the contents
+   of the two files of `tools/release/windows/signpath/`.
+3. Keep two signing policies: `test-signing`, and `release-signing` with
+   approval by hand.
+4. In the repository's settings, add the variables `SIGNPATH_ORGANIZATION_ID`
+   and `SIGNPATH_PROJECT_SLUG`, and the secret `SIGNPATH_API_TOKEN`: the token
+   of a SignPath user who may only submit.
+5. Run the release workflow by hand with **Sign the Windows files with
+   SignPath's test certificate** ticked. It publishes nothing.
+
+From then on, a release waits for two approvals in SignPath: the programs, then
+the installer made from them. Each waits two hours, after which the run fails and
+nothing is published; run its failed jobs again. The notes say the files are
+signed only if every signature verifies.

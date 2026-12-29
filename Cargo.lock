@@ -5243,6 +5243,7 @@ dependencies = [
  "openrecord-virtual-camera",
  "windows 0.101.0",
  "windows-core 0.101.0",
+ "winresource",
 ]
 
 [[package]]

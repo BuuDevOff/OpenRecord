@@ -17,7 +17,7 @@ name: release
 #   0.x version is published as a pre-release.
 # - Run by hand (Actions > release > Run workflow), it builds and packs the
 #   chosen branch as a dry run and keeps the files as the run's artifacts.
-#   A run by hand never publishes.
+#   A run by hand never publishes. It can ask SignPath for test signatures.
 #
 # The release is created as a draft, given its files, then published, so a
 # failure leaves nothing public. The tag is created when it is published.
@@ -30,7 +30,12 @@ on:
     workflows: [ci]
     types: [completed]
     branches: [main]
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      test-signing:
+        description: Sign the Windows files with SignPath's test certificate
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -84,7 +89,17 @@ jobs:
     needs: [plan, notices]
     if: needs.plan.outputs.build == 'true'
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      # SignPath reads which run made the files it signs.
+      actions: read
     env:
+      # The SignPath policy the Windows files are signed with (ADR-0434), or
+      # nothing: they are then not signed, and the release notes say so.
+      SIGNING_POLICY: >-
+        ${{ vars.SIGNPATH_ORGANIZATION_ID != '' &&
+        (needs.plan.outputs.publish == 'true' && 'release-signing' ||
+        inputs.test-signing && 'test-signing') || '' }}
       CARGO_TARGET_DIR: ${{ matrix.target-dir }}
       # LSMinimumSystemVersion of the bundle (tools/release/release.py);
       # the other systems do not read it.
@@ -237,20 +252,9 @@ jobs:
           cargo run --locked -p xtask -- check-program \
             stage/openrecord.exe stage/openrecord_virtual_camera_source.dll
 
-      # Before they go into the installer and the archive. Without a
-      # certificate this says so and changes nothing (ADR-0325).
-      - name: Sign the Windows programs
-        if: matrix.platform == 'windows-x64'
-        shell: pwsh
-        env:
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-        run: tools\release\windows\sign.ps1 stage\openrecord.exe stage\openrecord_virtual_camera_source.dll
-
       # Open Record's own installer (apps/setup, ADR-0371), built twice:
       # without files it is the uninstaller, which then goes with the files
-      # into the second one. Those are in a folder of their own: the staged
-      # folder becomes the portable archive, which has no uninstaller.
+      # into the second one.
       - name: Make the uninstaller
         if: matrix.platform == 'windows-x64'
         shell: bash
@@ -258,16 +262,59 @@ jobs:
           RUSTFLAGS: -C target-feature=+crt-static
         run: |
           cargo build --release --locked -p openrecord-setup
-          cp -r stage setup-files
-          cp "$CARGO_TARGET_DIR/release/openrecord-setup.exe" setup-files/unins000.exe
+          mkdir programs
+          cp stage/openrecord.exe stage/openrecord_virtual_camera_source.dll programs/
+          cp "$CARGO_TARGET_DIR/release/openrecord-setup.exe" programs/unins000.exe
 
-      - name: Sign the uninstaller
-        if: matrix.platform == 'windows-x64'
+      # SignPath signs the files of an artifact of this run, once a person
+      # approves the request (ADR-0434). The three programs go together,
+      # before they are put into the installer and the archive; the installer
+      # goes in a request of its own.
+      - name: Keep the programs to sign
+        id: unsigned-programs
+        if: matrix.platform == 'windows-x64' && env.SIGNING_POLICY != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-programs
+          path: programs/*
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Sign the Windows programs
+        if: matrix.platform == 'windows-x64' && env.SIGNING_POLICY != ''
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ env.SIGNING_POLICY }}
+          artifact-configuration-slug: programs
+          github-artifact-id: ${{ steps.unsigned-programs.outputs.artifact-id }}
+          parameters: |
+            version: ${{ toJSON(needs.plan.outputs.version) }}
+          # Two hours for a person to approve it.
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: signed-programs
+
+      - name: Check the signatures of the programs
+        if: matrix.platform == 'windows-x64' && env.SIGNING_POLICY != ''
         shell: pwsh
-        env:
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-        run: tools\release\windows\sign.ps1 setup-files\unins000.exe
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $names = (Get-ChildItem programs).Name
+          tools\release\windows\check-signatures.ps1 -Test:($env:SIGNING_POLICY -eq 'test-signing') `
+            $names.ForEach({ "signed-programs\$_" })
+          $names.ForEach({ Copy-Item "signed-programs\$_" programs })
+
+      # The installer's files are in a folder of their own: the staged folder
+      # becomes the portable archive, which has no uninstaller.
+      - name: Gather the files of the installer
+        if: matrix.platform == 'windows-x64'
+        shell: bash
+        run: |
+          cp programs/openrecord.exe programs/openrecord_virtual_camera_source.dll stage/
+          cp -r stage setup-files
+          cp programs/unins000.exe setup-files/
 
       - name: Make the Windows installer
         if: matrix.platform == 'windows-x64'
@@ -286,45 +333,43 @@ jobs:
         shell: bash
         run: cargo run --locked -p xtask -- check-program setup-files/unins000.exe dist/*-setup.exe
 
-      - name: Sign the Windows installer
-        id: signed-setup
-        if: matrix.platform == 'windows-x64'
-        shell: pwsh
-        env:
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-          LABEL: ${{ needs.plan.outputs.label }}
-        run: |
-          $signed = tools\release\windows\sign.ps1 "dist\OpenRecord-$env:LABEL-windows-x64-setup.exe"
-          $signed >> $env:GITHUB_OUTPUT
-          # Tells the package job what the notes may say.
-          if ($signed -contains 'signed=true') { New-Item dist\windows-signed | Out-Null }
+      - name: Keep the installer to sign
+        id: unsigned-setup
+        if: matrix.platform == 'windows-x64' && env.SIGNING_POLICY != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-setup
+          path: dist/*-setup.exe
+          if-no-files-found: error
+          retention-days: 1
 
-      # Without a certificate the signing script still has to work: a
-      # certificate made for this run, which nobody trusts, signs a copy.
-      - name: Try the signing script
-        if: matrix.platform == 'windows-x64' && steps.signed-setup.outputs.signed == 'false'
+      - name: Sign the Windows installer
+        if: matrix.platform == 'windows-x64' && env.SIGNING_POLICY != ''
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ env.SIGNING_POLICY }}
+          artifact-configuration-slug: setup
+          github-artifact-id: ${{ steps.unsigned-setup.outputs.artifact-id }}
+          parameters: |
+            version: ${{ toJSON(needs.plan.outputs.version) }}
+          # Two hours for a person to approve it.
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: signed-setup
+
+      - name: Check the signature of the installer
+        if: matrix.platform == 'windows-x64' && env.SIGNING_POLICY != ''
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $key = [Security.Cryptography.RSA]::Create(3072)
-          $request = [Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=Open Record trial', $key,
-            [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
-          $usage = [Security.Cryptography.OidCollection]::new()
-          # Code signing.
-          $usage.Add([Security.Cryptography.Oid]::new('1.3.6.1.5.5.7.3.3')) | Out-Null
-          $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($usage, $true))
-          $made = $request.CreateSelfSigned([DateTimeOffset]::Now.AddDays(-1), [DateTimeOffset]::Now.AddDays(1))
-          $env:WINDOWS_CERTIFICATE_PASSWORD = [guid]::NewGuid().ToString()
-          $env:WINDOWS_CERTIFICATE = [Convert]::ToBase64String($made.Export('Pfx', $env:WINDOWS_CERTIFICATE_PASSWORD))
-          $copy = Join-Path $env:RUNNER_TEMP 'trial.exe'
-          Copy-Item stage\openrecord.exe $copy
-          tools\release\windows\sign.ps1 -Trial $copy
-          if ((Get-AuthenticodeSignature $copy).SignerCertificate.Thumbprint -ne $made.Thumbprint) { throw 'signed with another certificate' }
-          # A certificate nobody trusts is not a signed release.
-          $refused = $false
-          try { tools\release\windows\sign.ps1 $copy } catch { $refused = $true; "Refused as it should be: $_" }
-          if (-not $refused) { throw 'an untrusted signature was taken for a valid one' }
+          $setup = (Get-ChildItem dist\*-setup.exe).Name
+          $test = $env:SIGNING_POLICY -eq 'test-signing'
+          tools\release\windows\check-signatures.ps1 -Test:$test "signed-setup\$setup"
+          Copy-Item "signed-setup\$setup" dist
+          # Tells the package job what the notes may say.
+          if (-not $test) { New-Item dist\windows-signed | Out-Null }
 
       # What the update starts from: the installer of the latest release.
       - name: Get the installer before this one

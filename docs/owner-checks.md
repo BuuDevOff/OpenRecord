@@ -275,10 +275,9 @@ Release and law:
 - [ ] The patent questions of H.264, HEVC and AAC, and four licence
   questions: [codecs](licensing/codec-patents-and-redistribution.md#owner-decisions),
   [dependencies](licensing/dependency-license-matrix.md#owner-decisions).
-- [ ] A Windows signing certificate, or a release that says it is unsigned.
-  With the secrets `WINDOWS_CERTIFICATE` and
-  `WINDOWS_CERTIFICATE_PASSWORD` in the repository, the release signs by
-  itself.
+- [ ] Windows signatures: apply to SignPath Foundation, then follow
+  [Releasing](dev/releasing.md#signing-the-windows-files). Until then a release
+  says it is unsigned.
 - [x] (Done on 2026-12-28.) `main` is protected: `tools/github/protect-main.sh`.
 - [ ] Updates are checked by SHA-256 but not signed, and the elevated
   camera setup trusts a folder the user can write to: accept both for the

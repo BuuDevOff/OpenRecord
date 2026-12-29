@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The artifact configuration `programs` of the SignPath project: what one
+     signing request may sign. Paste it there; SignPath does not read this
+     copy (docs/dev/releasing.md, ADR-0434). -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file-set product-name="Open Record" product-version="${version}">
+      <include path="openrecord.exe" />
+      <include path="openrecord_virtual_camera_source.dll" />
+      <include path="unins000.exe" />
+      <for-each>
+        <authenticode-sign description="Open Record" description-url="https://openrecord.studio" />
+      </for-each>
+    </pe-file-set>
+  </zip-file>
+</artifact-configuration>

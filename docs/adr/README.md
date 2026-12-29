@@ -340,6 +340,7 @@ supersede an earlier one; we never edit history.
 | [0430](0430-memory-of-stored-packets-follows-its-use.md) | The memory of stored packets follows its use | Proposed |
 | [0431](0431-silent-hidden-and-idle-work-rests.md) | Silent, hidden and idle work rests | Proposed |
 | [0433](0433-a-fragmented-recording-says-its-length.md) | A fragmented recording says its length | Proposed |
+| [0434](0434-windows-files-signed-through-signpath.md) | Windows files are signed through SignPath | Proposed |
 
 ## Writing a new ADR
 

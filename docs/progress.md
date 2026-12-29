@@ -54,6 +54,16 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-29 — Windows signing goes through SignPath (ADR-0434)
+
+- **Done:** the release workflow sends the Windows files to SignPath in two
+  requests and checks what comes back; the policy page, the notes and the steps
+  to turn it on are written. The camera component carries its name and version.
+- **Checked here:** actionlint, the tests of the release tools, and the
+  signature check on a signed, an unsigned and a changed file.
+- **Not done:** SignPath has not accepted the project, so nothing ran against
+  it and nothing is signed.
+
 ### 2026-12-29 — A finished recording says its length (ADR-0433)
 
 - **Found:** the owner's finished recordings opened as live videos in Media
