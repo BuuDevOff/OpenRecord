@@ -124,8 +124,21 @@ pub trait SlateSource: Send + Sync {
 /// is delayed.
 pub const SCHEDULER_THREAD: &str = "openrecord-delay-scheduler";
 
-/// How often the scheduler pumps the feeds: well under a frame at 60 fps.
+/// How often the scheduler pumps the feeds at most: well under a frame at
+/// 60 fps.
 const TICK: Duration = Duration::from_millis(5);
+
+/// The longest it waits for the next packet: a command, a stop or a channel
+/// that joins is seen this soon.
+const LONGEST_TICK: Duration = Duration::from_millis(10);
+
+/// How long the scheduler waits at `now_ns` for a packet due at `due_ns`:
+/// until then, between [`TICK`] and [`LONGEST_TICK`], and [`TICK`] when what
+/// comes next is not known. No packet is later than with a fixed [`TICK`].
+fn pause(now_ns: i64, due_ns: Option<i64>) -> Duration {
+    let left = due_ns.map_or(0, |due| due.saturating_sub(now_ns).max(0));
+    Duration::from_nanos(left.unsigned_abs()).clamp(TICK, LONGEST_TICK)
+}
 
 /// The video rate the storage is checked for before the stream's own is
 /// known, in kilobits per second: the highest rate the main platforms
@@ -944,8 +957,8 @@ impl InstantDelay {
     }
 }
 
-/// The scheduler thread's work: a step of `pumps` every [`TICK`] until the
-/// stream stops, and one after, for what was asked last. What is to be
+/// The scheduler thread's work: a step of `pumps` after each [`pause`] until
+/// the stream stops, and one after, for what was asked last. What is to be
 /// saved goes to `clips` once `keep` holds it in the store.
 fn schedule(
     pumps: &mut DelayPumps<DelayedLane>,
@@ -983,7 +996,8 @@ fn schedule(
         if stopping {
             return;
         }
-        std::thread::sleep(TICK);
+        let now_ns = clock.now().as_nanos().unwrap_or(i64::MAX);
+        std::thread::sleep(pause(now_ns, pumps.next_due_ns()));
     }
 }
 

@@ -162,6 +162,36 @@ fn lane() -> Arc<FakeLane> {
     Arc::new(FakeLane::default())
 }
 
+/// What the scheduler may wait for: the packet itself, never past it, and
+/// nothing while a lane does anything but play at its delay.
+#[test]
+fn the_next_packet_is_known_while_every_lane_plays_at_its_delay() {
+    let lanes = [lane(), lane()];
+    let mut rig = Rig::new(&lanes);
+    assert_eq!(rig.pumps.next_due_ns(), None);
+    rig.seconds(&lanes, 1);
+    assert_eq!(rig.pumps.next_due_ns(), None, "it fills");
+    rig.seconds(&lanes, 12);
+    let sent = |lanes: &[Arc<FakeLane>]| lanes[0].received().len();
+    for _ in 0..200 {
+        rig.run(&lanes, 1);
+        let due = rig.pumps.next_due_ns().expect("it plays");
+        assert!(due > rig.now);
+        let before = sent(&lanes);
+        for (at, more) in [(due - 1, false), (due, true)] {
+            lanes.iter().for_each(|lane| lane.set_now(at));
+            rig.pumps.step(rig.clock.at(at));
+            assert_eq!(sent(&lanes) > before, more);
+        }
+    }
+    // One lane alone builds more delay.
+    rig.mailbox(1)
+        .post_target(TargetCommand::to(StreamDelay::MAX).confirmed())
+        .expect("posted");
+    rig.run(&lanes, 1);
+    assert_eq!(rig.pumps.next_due_ns(), None);
+}
+
 #[test]
 fn every_lane_waits_for_the_delay_then_gets_only_content_at_least_the_delay_old() {
     let lanes = [lane(), lane()];

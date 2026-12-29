@@ -87,6 +87,8 @@ pub struct DelayPumps<L> {
     clips: Vec<ClipSpan>,
     /// Destinations whose output ended, not told yet.
     ended: Vec<DestinationId>,
+    /// See [`Self::next_due_ns`].
+    next_due_ns: Option<i64>,
 }
 
 impl<L> std::fmt::Debug for DelayPumps<L> {
@@ -154,6 +156,7 @@ impl<L: FedLane> DelayPumps<L> {
             failed: false,
             clips: Vec::new(),
             ended: Vec::new(),
+            next_due_ns: None,
         };
         for planned in lanes {
             pumps.add(planned, Start::WithStream, DelayMailbox::new(false));
@@ -239,10 +242,13 @@ impl<L: FedLane> DelayPumps<L> {
     /// Do what is due at `now` on the media clock, and say what the quick
     /// control shows.
     pub fn step(&mut self, now: Timestamp) -> DelayReadout {
+        self.next_due_ns = None;
         let Ok(now_ns) = now.as_nanos() else {
             return self.readout(now);
         };
         let mut asked: Option<ClipSpan> = None;
+        // Until a lane cannot tell.
+        let mut next_due_ns = (!self.lanes.is_empty()).then_some(i64::MAX);
         for lane in &mut self.lanes {
             // What is about to be skipped or left leaves the store as soon
             // as the controller lets go of it: held first, as long as the
@@ -263,7 +269,11 @@ impl<L: FedLane> DelayPumps<L> {
                 }
             }
             lane.controller.lane_mut().prepare();
-            lane.controller.tick(now_ns);
+            let due = lane.controller.tick(now_ns);
+            let plays = lane.controller.status(now_ns).state.output == OutputState::Delayed;
+            next_due_ns = next_due_ns
+                .zip(due.filter(|_| plays))
+                .map(|(next, due)| next.min(due));
             let events: Vec<DelayEvent> = lane.controller.events().collect();
             for event in events {
                 let (from, end) = match event {
@@ -305,7 +315,17 @@ impl<L: FedLane> DelayPumps<L> {
             info!("content the viewers do not see is to be saved");
             self.clips.push(clip);
         }
+        self.next_due_ns = next_due_ns;
         self.readout(now)
+    }
+
+    /// When the next packet is due, on the media clock, in nanoseconds,
+    /// while every lane plays at its delay. `None` when one does anything
+    /// else: it fills, catches up, waits or connects again, and is looked at
+    /// as often as before.
+    #[must_use]
+    pub fn next_due_ns(&self) -> Option<i64> {
+        self.next_due_ns
     }
 
     /// The spans to save since the last call.

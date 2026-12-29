@@ -6,6 +6,7 @@ use std::io;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use openrecord_domain::stream::delay::state::{OutputState, ProtectionState, StorageHealth};
 use openrecord_domain::stream::delay::StreamDelay;
@@ -14,8 +15,8 @@ use openrecord_media_core::{ManualMediaClock, Timestamp};
 use super::plan::StreamedDestination;
 use super::pumps::PlannedLane;
 use super::{
-    InstantDelay, SchedulerThreads, StreamShape, CHECK_VIDEO_KBPS, EMERGENCY_DELAY_SECONDS,
-    NOTHING_TO_HOLD, SET_BEFORE_LIVE,
+    pause, InstantDelay, SchedulerThreads, StreamShape, CHECK_VIDEO_KBPS, EMERGENCY_DELAY_SECONDS,
+    NOTHING_TO_HOLD, SET_BEFORE_LIVE, TICK,
 };
 use crate::in_memory::InMemoryPreferencesStore;
 use crate::ports::encoding::{EncodedPacket, PacketFraming, VideoCodec};
@@ -194,6 +195,24 @@ impl Rig {
         assert_eq!(self.schedulers.threads.running(), 0, "a scheduler runs");
         assert!(!self.delay.hook().status().active, "the store is awake");
     }
+}
+
+#[test]
+fn the_scheduler_waits_for_the_next_packet_between_two_bounds() {
+    let ms = |ms: i64| ms * 1_000_000;
+    for (due, waits) in [
+        (None, 5),
+        (Some(ms(90)), 5),
+        (Some(ms(103)), 5),
+        (Some(ms(108)), 8),
+        (Some(ms(110)), 10),
+        (Some(ms(5_000)), 10),
+        (Some(i64::MAX), 10),
+    ] {
+        assert_eq!(pause(ms(100), due), Duration::from_millis(waits), "{due:?}");
+    }
+    // A clock that cannot be read.
+    assert_eq!(pause(i64::MAX, Some(ms(1))), TICK);
 }
 
 #[test]
