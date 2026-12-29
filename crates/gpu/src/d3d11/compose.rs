@@ -579,9 +579,11 @@ pub struct ComposeEngine {
     scene_luma: ID3D11PixelShader,
     scene_chroma: ID3D11PixelShader,
     mix: ID3D11PixelShader,
-    fit_canvas: Target,
+    /// Made by the first [`fit`](Self::fit): a scene is never fitted.
+    fit_canvas: Option<Target>,
     scene_canvas: Option<Target>,
-    /// The incoming scene of a transition, and the two mixed.
+    /// The incoming scene of a transition, and the two mixed: made by the
+    /// first frame of one, and let go by the first frame after it.
     transition_canvases: Option<[Target; 2]>,
     timers: Option<PassTimers>,
 }
@@ -591,7 +593,9 @@ impl fmt::Debug for ComposeEngine {
         f.debug_struct("ComposeEngine")
             .field("device", &self.pipeline.device.id())
             .field("size", &(self.width, self.height))
+            .field("fit_canvas", &self.fit_canvas.is_some())
             .field("scene_canvas", &self.scene_canvas.is_some())
+            .field("transition_canvases", &self.transition_canvases.is_some())
             .field("timing", &self.timers.is_some())
             .finish_non_exhaustive()
     }
@@ -621,7 +625,6 @@ impl ComposeEngine {
         let scene_luma = pixel_shader(&device, PS_SCENE_LUMA)?;
         let scene_chroma = pixel_shader(&device, PS_SCENE_CHROMA)?;
         let mix = pixel_shader(&device, PS_MIX)?;
-        let fit_canvas = create_target(&device, width, height, DXGI_FORMAT_R8G8B8A8_UINT)?;
         // Fail now, not on the first frame, when NV12 planes cannot be
         // render targets through integer views.
         let probe = device.create_texture(2, 2, DXGI_FORMAT_NV12, nv12_bind_flags(), 0)?;
@@ -649,7 +652,7 @@ impl ComposeEngine {
             scene_luma,
             scene_chroma,
             mix,
-            fit_canvas,
+            fit_canvas: None,
             scene_canvas: None,
             transition_canvases: None,
             timers: None,
@@ -732,11 +735,22 @@ impl ComposeEngine {
             placement: [placement.x, placement.y, placement.width, placement.height],
             source: [source_width, source_height, 0, 0],
         };
+        if self.fit_canvas.is_none() {
+            self.fit_canvas = Some(create_target(
+                &self.pipeline.device,
+                width,
+                height,
+                DXGI_FORMAT_R8G8B8A8_UINT,
+            )?);
+        }
 
         let context = guard.context();
         let mut timers = self.timers.take();
         let mut open = None;
         let result = (|| {
+            let Some(canvas) = &self.fit_canvas else {
+                unreachable!("created above");
+            };
             open = begin(&mut timers, guard, Pass::Composite)?;
             self.pipeline.bind_common(guard);
             self.pipeline.write_constants(guard, &constants)?;
@@ -744,7 +758,7 @@ impl ComposeEngine {
             // device and outlives the call; the source view is not bound as
             // a target; the guard gives this thread the context.
             unsafe {
-                context.OMSetRenderTargets(Some(&[Some(self.fit_canvas.rtv.clone())]), None);
+                context.OMSetRenderTargets(Some(&[Some(canvas.rtv.clone())]), None);
                 context.RSSetViewports(Some(&[viewport(width, height)]));
                 context.RSSetScissorRects(Some(&[rect(0, 0, width, height)]));
                 context.PSSetShader(&self.fit_scale, None);
@@ -757,7 +771,7 @@ impl ComposeEngine {
             open = begin(&mut timers, guard, Pass::Convert)?;
             self.convert(
                 guard,
-                &self.fit_canvas.srv,
+                &canvas.srv,
                 [&self.luma, &self.chroma],
                 &luma_view,
                 &chroma_view,
@@ -788,6 +802,8 @@ impl ComposeEngine {
         let (width, height) = (self.width, self.height);
         let prepared = self.pipeline.prepare(layers, (width, height))?;
         let (luma_view, chroma_view) = self.output_views(output)?;
+        // At once: a scene that stands still may not be drawn again soon.
+        self.transition_canvases = None;
         if self.scene_canvas.is_none() {
             self.scene_canvas = Some(create_target(
                 &self.pipeline.device,
