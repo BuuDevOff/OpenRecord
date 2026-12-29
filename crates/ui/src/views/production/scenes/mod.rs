@@ -103,7 +103,7 @@ use self::keys::{
     Cancel, Duplicate, MoveDown, MoveUp, OpenMenu as OpenMenuAction, Redo, Remove,
     Rename as RenameAction, Undo, KEY_CONTEXT,
 };
-pub(super) use self::menus::canvas_name;
+pub(super) use self::menus::{canvas_name, on_canvas};
 use self::menus::{first_available, Command, MenuAnchor, MenuKind, OpenMenu};
 pub(super) use self::model::item_name;
 use self::model::{describe, scene_step_index};

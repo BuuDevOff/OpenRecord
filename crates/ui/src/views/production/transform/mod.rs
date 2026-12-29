@@ -7,10 +7,12 @@
 //! canvas, and Reset. For several items it shows where their extent lies
 //! and how large it is, and buttons that align them with each other;
 //! locked items stay where they are. The scale filter of the items that
-//! show a source is chosen here too (ADR-0293). It follows the selection while it is
-//! open, and the values follow the scene, whoever changes it.
+//! show a source is chosen here too (ADR-0293). It follows the selection
+//! while it is open, on the canvas it is on (ADR-0419): the numbers are in
+//! the pixels of the PC canvas or of the Mobile one, and the title says
+//! which when there are two. The values follow the scene, whoever changes it.
 //!
-//! Every change goes through `SceneService::set_item_transforms`, so it
+//! Every change goes through `SceneService::set_item_transforms_on`, so it
 //! is one undo step: a typed value (Enter), a press, and an arrow key held
 //! on a field (1 a press, 10 with Shift; 15 degrees for the rotation),
 //! whose values share one gesture. Numbers are written and read in the
@@ -34,12 +36,11 @@ use gpui::{
     KeyBinding, Keystroke, ParentElement as _, ScrollHandle, SharedString, Styled as _,
     Subscription, Task, Window,
 };
-use openrecord_application::services::program_preview::PreviewConfig;
-use openrecord_application::services::scene::{GestureId, SceneService};
-use openrecord_domain::canvas::Size;
+use openrecord_application::services::scene::{copied_ids, GestureId, SceneService};
 use openrecord_domain::ids::{SceneId, SceneItemId};
 use openrecord_domain::scene::{
-    Alignment, Bounds, BoundsFit, ItemContent, RectF, ScaleFilter, SceneError, Transform,
+    Alignment, Bounds, BoundsFit, ItemContent, RectF, ScaleFilter, SceneCollection, SceneError,
+    Transform,
 };
 use openrecord_domain::studio::StudioCanvas;
 
@@ -47,8 +48,9 @@ use self::draw::scale::{scaled, Scaled};
 use self::model::{item_name, parse, several_title, Field, One, Target};
 use super::arrange::{self, align_target, aligned, bounded, chosen, realigned, Align, Placed};
 use super::hotkeys::{follow_part_shortcuts, is_part_shortcut};
+use super::measures::Measures;
 use super::scenes::keys::{REDO_KEYS, UNDO_KEYS};
-use super::scenes::ScenesRail;
+use super::scenes::{on_canvas, ScenesRail};
 use crate::components::{FieldState, TextInput, TextInputEvent};
 use crate::locale::{self, text, Key, Language, Locale};
 use crate::services::UiServices;
@@ -60,9 +62,6 @@ pub(super) const EDIT_KEYS: &[&str] = &["cmd-e"];
 /// The keys that open and close the editor: Ctrl+E.
 #[cfg(not(target_os = "macos"))]
 pub(super) const EDIT_KEYS: &[&str] = &["ctrl-e"];
-
-/// The canvas the scenes are laid out on, as the stage lays them out.
-const CANVAS: Size = PreviewConfig::DEFAULT.canvas;
 
 /// Most bytes a number field takes.
 const NUMBER_BYTES: usize = 24;
@@ -146,6 +145,8 @@ enum Stop {
 /// What the editor shows.
 #[derive(Debug, Clone, PartialEq)]
 struct Shown {
+    /// The canvas the items are on.
+    on: StudioCanvas,
     scene: SceneId,
     /// The items selected, as the rail lists them.
     selected: Vec<SceneItemId>,
@@ -165,6 +166,8 @@ pub struct TransformEditor {
     /// collection switch closes it.
     opened: u64,
     shown: Option<Shown>,
+    /// The scenes that was read from.
+    read: Option<Arc<SceneCollection>>,
     /// The fields, made the first time the editor opens.
     inputs: HashMap<Field, Entity<TextInput>>,
     /// What each field was last filled with, to tell typing apart.
@@ -235,6 +238,7 @@ impl TransformEditor {
         let language = cx.observe_global::<Locale>(|editor: &mut Self, cx| editor.relabel(cx));
         Self {
             opened: service.opened(),
+            read: None,
             service,
             rail,
             open: false,
@@ -294,6 +298,7 @@ impl TransformEditor {
         if self.open {
             self.open = false;
             self.shown = None;
+            self.read = None;
             self.notice = None;
             self.invalid = None;
             self.order.clear();
@@ -348,14 +353,13 @@ impl TransformEditor {
 
     /// What the editor shows now, from the scene service and the rail.
     fn read_target(&self, cx: &App) -> Option<Shown> {
-        let scene = self.service.active()?;
+        let rail = self.rail.read(cx);
+        let on = rail.selected_canvas();
+        let scene = rail.scene_id_on(on)?;
         let snapshot = self.service.snapshot();
-        let selected = self.rail.read(cx).selected_on(StudioCanvas::Pc).to_vec();
-        let drawn = cx.global::<UiServices>().preview.drawn();
-        let sizes = drawn.map(|drawn| drawn.sizes);
-        let layout = arrange::layout(&snapshot, scene, CANVAS, &|source| {
-            sizes.as_ref().and_then(|sizes| sizes.get(&source).copied())
-        });
+        let selected = rail.selected_on(on).to_vec();
+        let sizes = Measures::read(on, cx);
+        let layout = arrange::layout(&snapshot, scene, on.stage(), &|source| sizes.get(source));
         let language = self.language;
         let one = |item: SceneItemId, placed: Option<&Placed>| {
             let found = snapshot.item(scene, item)?;
@@ -363,7 +367,9 @@ impl TransformEditor {
                 item_name(&snapshot, found, language),
                 Target::One(Box::new(One {
                     item,
-                    transform: found.transform,
+                    // As the canvas shows it: a chat can have a place of its
+                    // own on a Mobile canvas that follows the PC one.
+                    transform: placed.map_or(found.transform, |placed| placed.transform),
                     group: matches!(found.content, ItemContent::Group(_)),
                     locked: found.locked,
                     placed: placed.cloned(),
@@ -385,7 +391,13 @@ impl TransformEditor {
                 }
             }
         };
+        let title = if rail.lists(StudioCanvas::Mobile) {
+            on_canvas(&title, on)
+        } else {
+            title
+        };
         Some(Shown {
+            on,
             scale: scaled(&snapshot, scene, &selected, language),
             scene,
             selected,
@@ -404,15 +416,26 @@ impl TransformEditor {
             self.close(cx);
             return;
         }
+        // The rail reads the scenes first: the selection is its own.
+        self.rail.update(cx, ScenesRail::sync);
         let mut shown = self.read_target(cx);
-        let reselected = shown.as_ref().map(|shown| &shown.selected)
-            != self.shown.as_ref().map(|shown| &shown.selected);
+        let reselected = shown
+            .as_ref()
+            .map(|shown| (shown.on, shown.selected.clone()))
+            != self.shown.as_ref().map(|shown| {
+                let named = self.renamed(shown);
+                let ids = shown.selected.iter();
+                let ids = ids.map(|id| named.get(id).copied().unwrap_or(*id));
+                (shown.on, ids.collect())
+            });
         if reselected {
             self.end_held();
             self.invalid = None;
             self.notice = self.apply_typed(cx);
             self.written.clear();
-            // Read again: a member moves with its group.
+            // Read again: a member moves with its group, and the edit may
+            // have given the items of the Mobile canvas other identifiers.
+            self.rail.update(cx, ScenesRail::sync);
             shown = self.read_target(cx);
         }
         let language = self.language;
@@ -451,6 +474,7 @@ impl TransformEditor {
         if self.shown != shown {
             self.shown = shown;
         }
+        self.read = Some(self.service.snapshot());
         cx.notify();
     }
 
@@ -475,11 +499,7 @@ impl TransformEditor {
                 continue;
             };
             let changes = before.target.edit(field, value);
-            let made = !changes.is_empty()
-                && self
-                    .service
-                    .set_item_transforms(before.scene, &changes, None)
-                    .is_ok();
+            let made = !changes.is_empty() && self.edit(before, changes, None).is_ok();
             if !made {
                 refused = Some(text(Key::TransformNotApplied, self.language).into());
             }
@@ -597,19 +617,50 @@ impl TransformEditor {
             return;
         }
         self.invalid = None;
-        let scene = shown.scene;
-        self.change(scene, &changes, gesture, cx);
+        self.change(changes, gesture, cx);
     }
 
-    /// Make `changes` in `scene` as one step, or in `gesture`.
+    /// The identifiers the items of `shown` were given since they were
+    /// read, when their Mobile canvas got a list of its own meanwhile.
+    fn renamed(&self, shown: &Shown) -> HashMap<SceneItemId, SceneItemId> {
+        if shown.on == StudioCanvas::Pc {
+            return HashMap::new();
+        }
+        let now = self.service.snapshot();
+        self.read
+            .as_ref()
+            .and_then(|before| before.scene(shown.scene))
+            .and_then(|before| Some(copied_ids(before, now.scene(shown.scene)?)))
+            .unwrap_or_default()
+    }
+
+    /// Make `changes` to the items of `shown` as one step, or in `gesture`.
+    fn edit(
+        &self,
+        shown: &Shown,
+        mut changes: Vec<(SceneItemId, Transform)>,
+        gesture: Option<GestureId>,
+    ) -> Result<(), SceneError> {
+        let named = self.renamed(shown);
+        for (item, _) in &mut changes {
+            *item = named.get(item).copied().unwrap_or(*item);
+        }
+        self.service
+            .set_item_transforms_on(shown.scene, shown.on, &changes, gesture)
+            .map(|_| ())
+    }
+
+    /// Make `changes` to what is shown as one step, or in `gesture`.
     fn change(
         &mut self,
-        scene: SceneId,
-        changes: &[(SceneItemId, Transform)],
+        changes: Vec<(SceneItemId, Transform)>,
         gesture: Option<GestureId>,
         cx: &mut Context<'_, Self>,
     ) {
-        let result = self.service.set_item_transforms(scene, changes, gesture);
+        let Some(shown) = &self.shown else {
+            return;
+        };
+        let result = self.edit(shown, changes, gesture);
         self.report(result, cx);
     }
 
@@ -679,7 +730,6 @@ impl TransformEditor {
         let Some(shown) = &self.shown else {
             return;
         };
-        let scene = shown.scene;
         let changes = match (&shown.target, stop) {
             (Target::One(one), Stop::Pin(alignment)) => one
                 .placed
@@ -714,7 +764,7 @@ impl TransformEditor {
                     Target::One(one) => one.placed.iter().collect(),
                     Target::Several(items) => items.iter().collect(),
                 };
-                align_target(&items, CANVAS).map(|to: RectF| aligned(&items, align, to))
+                align_target(&items, shown.on.stage()).map(|to: RectF| aligned(&items, align, to))
             }
             _ => None,
         };
@@ -723,7 +773,7 @@ impl TransformEditor {
             Target::Several(items) => items.iter().all(|placed| placed.locked),
         };
         match changes {
-            Some(changes) if !locked => self.change(scene, &changes, None, cx),
+            Some(changes) if !locked => self.change(changes, None, cx),
             _ => cx.notify(),
         }
     }

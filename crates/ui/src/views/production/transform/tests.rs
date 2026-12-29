@@ -21,6 +21,7 @@ use openrecord_domain::scene::{
 };
 use openrecord_domain::source::{Source, SourceKind};
 
+mod mobile_tests;
 mod scale_tests;
 
 use super::model::Field;

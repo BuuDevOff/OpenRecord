@@ -291,7 +291,7 @@ pub(in crate::views::production) fn canvas_name(canvas: StudioCanvas) -> &'stati
 }
 
 /// `name`, and the canvas it is on.
-pub(super) fn on_canvas(name: &str, canvas: StudioCanvas) -> String {
+pub(in crate::views::production) fn on_canvas(name: &str, canvas: StudioCanvas) -> String {
     say_with(
         Key::RailNameOn,
         &[("name", name), ("canvas", canvas_name(canvas))],
@@ -493,13 +493,11 @@ fn canvas_lines(item: ItemOn, on_both: Option<bool>, selection: &[SceneItemId]) 
 /// Stretch, Center and Reset (ADR-0029, ADR-0272).
 fn transform_section(item: ItemOn, found: &SceneItem) -> Vec<MenuLine> {
     let mut lines = vec![MenuLine::Section(say(Key::RailTransform))];
-    if item.canvas == StudioCanvas::Pc {
-        lines.push(entry(
-            say(Key::RailEditTransform),
-            super::super::transform::EDIT_KEYS,
-            Command::EditTransform,
-        ));
-    }
+    lines.push(entry(
+        say(Key::RailEditTransform),
+        super::super::transform::EDIT_KEYS,
+        Command::EditTransform,
+    ));
     let arrange = |label, keys, how| {
         let locked = found.locked.then(|| say(Key::RailUnlockFirst).to_owned());
         entry_unless(say(label), keys, Command::Arrange(item, how), locked)
