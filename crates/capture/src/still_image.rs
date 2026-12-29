@@ -8,9 +8,11 @@
 //! EXIF orientation says. Errors never repeat the path: it is the user's
 //! content.
 
+mod shared;
+
 use std::fs;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageError, ImageFormat, ImageReader, Limits};
@@ -25,7 +27,7 @@ pub const MAX_SIDE: u32 = 16_384;
 pub const MAX_PIXELS: u64 = 100_000_000;
 
 /// Decodes image files into RGBA8 frames.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ImageFileLoader {
     largest_file: u64,
     largest_side: u32,
@@ -123,6 +125,15 @@ impl StillImageLoader for ImageFileLoader {
             color_space: ColorSpace::SRGB,
             pts: Timestamp::from_nanos(0),
         })
+    }
+
+    fn load_shown(&self, path: &Path) -> Result<VideoFrame, String> {
+        // Whatever loader the views were given.
+        static SHOWN: LazyLock<shared::Shown> = LazyLock::new(shared::Shown::default);
+        match shared::Key::of(path) {
+            Some(key) if *self == Self::default() => SHOWN.get(key, || self.load(path)),
+            _ => self.load(path),
+        }
     }
 }
 
@@ -318,6 +329,30 @@ mod tests {
             loader.load(&scratch.0).unwrap_err(),
             "Choose a file, not a folder."
         );
+    }
+
+    #[test]
+    fn two_loaders_show_one_picture_of_a_file() {
+        let scratch = Scratch::new("shown");
+        let path = png(&scratch, 3, 2);
+        let data = |frame: Result<VideoFrame, String>| match frame.unwrap() {
+            VideoFrame::Cpu { data, .. } => data,
+            VideoFrame::Gpu { .. } => panic!("a CPU frame"),
+        };
+        let first = data(ImageFileLoader::new().load_shown(&path));
+        let second = data(ImageFileLoader::new().load_shown(&path));
+        assert!(Arc::ptr_eq(&first, &second));
+        let alone = data(ImageFileLoader::new().load(&path));
+        assert!(!Arc::ptr_eq(&first, &alone));
+        assert_eq!(first, alone);
+        // Written again, it is decoded again.
+        png(&scratch, 5, 5);
+        assert_eq!(
+            data(ImageFileLoader::new().load_shown(&path)).len(),
+            5 * 5 * 4
+        );
+        fs::remove_file(&path).unwrap();
+        assert!(ImageFileLoader::new().load_shown(&path).is_err());
     }
 
     #[test]

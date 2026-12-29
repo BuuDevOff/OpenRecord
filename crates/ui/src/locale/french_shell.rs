@@ -1,12 +1,11 @@
 //! The French table of the window's frame and the smaller views around
 //! it: the title bar, the Marketplace tab, the System section of
 //! Settings > Advanced, the Appearance page, the Canvases and tracks
-//! section of Settings > Recording, the Devices panel of Settings >
-//! Audio, the shared menu and the text field (ADR-0207). The window
+//! section of Settings > Recording, what Settings > Audio says of each
+//! source's device, the shared menu and the text field (ADR-0207). The window
 //! buttons are named as Windows names them in French; the names of
 //! Windows interfaces (Desktop Duplication) and of the Mica material are
-//! kept as Microsoft writes them. The monitor is the "retour", as on the
-//! mixer.
+//! kept as Microsoft writes them.
 
 use super::Key;
 
@@ -269,39 +268,29 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::TextInputShowNamed, "Afficher {name}"),
     (Key::TextInputHideNamed, "Masquer {name}"),
     // Paramètres > Audio : le panneau Périphériques.
-    (Key::AudioDevicesTitle, "Périphériques"),
-    (Key::AudioDevicesCaption, "Le périphérique de chaque entrée et sa latence."),
-    (Key::AudioDevicesReading, "Lecture des périphériques audio…"),
-    (Key::AudioDevicesRefusedTitle, "Tenu hors du retour"),
-    (Key::AudioDevicesStateOpening, "Ouverture"),
-    (Key::AudioDevicesStatePresent, "Connecté"),
-    (Key::AudioDevicesStateReconnecting, "Reconnexion"),
-    (Key::AudioDevicesStateGone, "Déconnecté"),
-    (Key::AudioDevicesMeansOpening, "Le périphérique est en cours d’ouverture."),
-    (Key::AudioDevicesMeansPresent, "Le périphérique est là et son son arrive."),
-    (Key::AudioDevicesMeansReconnecting, "Le périphérique est toujours là mais son son s’est arrêté\u{a0}; il est rouvert."),
-    (Key::AudioDevicesMeansGone, "Ce qu’elle joue n’est pas là\u{a0}: un périphérique débranché ou désactivé, une application ou un son du réseau arrêté, ou une extension désactivée. Elle est entendue de nouveau dès son retour."),
-    (Key::AudioDevicesInputState, "{name}\u{a0}: {state}"),
-    (Key::AudioDevicesBufferDefault, "Tampon\u{a0}: {size}, la valeur par défaut du périphérique."),
-    (Key::AudioDevicesBuffer, "Tampon\u{a0}: {size}."),
+    (Key::AudioDevicesRefusedTitle, "Ce que vous ne pouvez pas écouter ici"),
+    (Key::AudioDevicesMeansOpening, "Ouverture…"),
+    (Key::AudioDevicesBufferLabel, "Tampon"),
+    (Key::AudioDevicesBufferName, "Tampon de {name}"),
+    (Key::AudioDevicesMeansReconnecting, "Reconnexion\u{a0}: le son s’est arrêté."),
+    (Key::AudioDevicesMeansGone, "Non connecté. Le son revient dès qu’il est de nouveau là."),
+    (Key::AudioDevicesMeansClosed, "Cette application n’est pas ouverte. Vous l’entendrez de nouveau quand elle le sera."),
     (Key::AudioDevicesBufferShared, "Il fonctionne à {size}\u{a0}: une autre entrée d’Open Record a déjà ouvert ce périphérique à {other}."),
     (Key::AudioDevicesBufferRefused, "Aucune taille de tampon ne peut être choisie\u{a0}: {reason}."),
-    (Key::AudioDevicesNotMonitored, "Pas dans le retour."),
     (Key::AudioDevicesInputNotOpen, "pas encore ouverte"),
     (Key::AudioDevicesProcessingWithEffects, "{processing} dont {effects} d’effets"),
-    (Key::AudioDevicesLatency, "{total} jusqu’au retour\u{a0}: entrée {input}, traitement {processing}, sortie {output}."),
-    (Key::AudioDevicesLatencyAtLeast, "Au moins {total} jusqu’au retour\u{a0}: entrée {input}, traitement {processing}\u{a0}; le périphérique du retour ne donne pas son tampon."),
+    (Key::AudioDevicesLatency, "Vous l’entendez {total} plus tard\u{a0}: entrée {input}, traitement {processing}, sortie {output}."),
+    (Key::AudioDevicesLatencyAtLeast, "Vous l’entendez au moins {total} plus tard\u{a0}: entrée {input}, traitement {processing}\u{a0}; le périphérique d’écoute ne donne pas son tampon."),
     (Key::AudioDevicesInputLate, "Son tampon est plus long que la latence du moteur audio, elle est donc entendue comme du silence."),
-    (Key::AudioDevicesFeedbackLoopback, "elle enregistre le périphérique où joue le retour, qui s’entendrait donc lui-même sans fin"),
-    (Key::AudioDevicesFeedbackSameDevice, "son micro est sur le périphérique où joue le retour, il y aurait donc un larsen"),
+    (Key::AudioDevicesFeedbackLoopback, "elle enregistre le périphérique d’écoute, vous l’entendriez donc sans fin"),
+    (Key::AudioDevicesFeedbackSameDevice, "son micro est sur le périphérique d’écoute, il y aurait donc un larsen"),
     (Key::AudioDevicesAnotherInput, "une autre entrée"),
-    (Key::AudioDevicesKeptOff, "{name} n’est pas dans le retour\u{a0}: {reason}."),
-    (Key::AudioDevicesSharesOne, "{names} partage un mixage avec elle, le retour ne l’entend donc pas non plus par ce mixage."),
-    (Key::AudioDevicesSharesMany, "{names} partagent un mixage avec elle, le retour ne les entend donc pas non plus par ce mixage."),
-    (Key::AudioDevicesMonitorOff, "Rien n’est dans le retour\u{a0}: aucun bus de retour ne joue sur un périphérique."),
-    (Key::AudioDevicesMonitorBuffer, "Le retour joue avec un tampon de {size}."),
-    (Key::AudioDevicesMonitorNoBuffer, "Le périphérique du retour ne donne pas la taille de son tampon."),
-    (Key::AudioDevicesMonitorUnusable, "Le périphérique du retour ne peut pas être utilisé\u{a0}: {reason}."),
+    (Key::AudioDevicesKeptOff, "Vous n’entendez pas {name}\u{a0}: {reason}."),
+    (Key::AudioDevicesSharesOne, "{names} partage un mixage avec elle, vous ne l’entendez donc pas non plus par ce mixage."),
+    (Key::AudioDevicesSharesMany, "{names} partagent un mixage avec elle, vous ne les entendez donc pas non plus par ce mixage."),
+    (Key::AudioDevicesMonitorBuffer, "Il joue avec un tampon de {size}."),
+    (Key::AudioDevicesMonitorNoBuffer, "Ce périphérique ne donne pas la taille de son tampon."),
+    (Key::AudioDevicesMonitorUnusable, "Le périphérique d’écoute ne peut pas être utilisé\u{a0}: {reason}."),
     (Key::AudioDevicesReadFailed, "Les périphériques audio ne peuvent pas être lus\u{a0}: {error}."),
     (Key::AudioDevicesBufferNotChanged, "La taille du tampon n’a pas été changée\u{a0}: {error}."),
     // Les onglets de la fenêtre.

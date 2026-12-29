@@ -112,6 +112,8 @@ impl MediaMeterReader {
     fn sample_at(&self, at: Duration) -> MediaSnapshot {
         if let Some(metrics) = self.audio.as_ref().and_then(|audio| audio()) {
             self.metrics.observe_audio_engine(&metrics);
+        } else if self.audio.is_some() {
+            self.metrics.no_audio_engine();
         }
         if let Some(streams) = &self.streams {
             self.metrics.observe_streams(at, &streams());

@@ -111,6 +111,14 @@ pub trait RenderMetrics: Send + Sync {
     /// A captured frame reached the screen in the preview
     /// `since_capture` after it was captured.
     fn capture_presented(&self, since_capture: Duration);
+
+    /// A captured frame has, in the program, a time `late` nanoseconds
+    /// after its capture (negative: before): the picture's place on the
+    /// timeline the sound follows too (ADR-0437). Recorded with
+    /// [`capture_composed`](Self::capture_composed).
+    fn picture_placed(&self, late: i64) {
+        let _ = late;
+    }
 }
 
 /// Render timings nobody keeps.

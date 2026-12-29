@@ -17,7 +17,9 @@
 //! lives.
 //!
 //! A file opened to be shown in some room is decoded and made to fit by
-//! the graphics card (`on_the_card`, ADR-0357).
+//! the graphics card (`on_the_card`, ADR-0357). One opened for a scene is
+//! decoded there too where the pictures are plain NV12, and converted here
+//! like the others (ADR-0432).
 //!
 //! COM and Media Foundation calls need `unsafe`; every block states why it
 //! is sound.
@@ -41,13 +43,13 @@ use windows::Win32::Foundation::{
     E_ACCESSDENIED,
 };
 use windows::Win32::Media::MediaFoundation::{
-    IMFAttributes, IMFMediaType, IMFSample, IMFSourceReader, MFCreateAttributes, MFCreateMediaType,
-    MFCreateSourceReaderFromURL, MFMediaType_Video, MFNominalRange_0_255, MFShutdown, MFStartup,
-    MFVideoFormat_AV1, MFVideoFormat_H264, MFVideoFormat_HEVC, MFVideoFormat_MP4V,
-    MFVideoFormat_MPEG2, MFVideoFormat_NV12, MFVideoFormat_P010, MFVideoFormat_RGB32,
-    MFVideoFormat_VP80, MFVideoFormat_VP90, MFVideoFormat_WMV3, MFVideoTransferMatrix_BT601,
-    MFVideoTransferMatrix_BT709, MFSTARTUP_FULL, MFSTARTUP_LITE, MF_E_INVALIDMEDIATYPE,
-    MF_E_INVALIDSTREAMNUMBER, MF_E_NO_MORE_TYPES, MF_E_TOPO_CODEC_NOT_FOUND,
+    IMFAttributes, IMFMediaBuffer, IMFMediaType, IMFSample, IMFSourceReader, MFCreateAttributes,
+    MFCreateMediaType, MFCreateSourceReaderFromURL, MFMediaType_Video, MFNominalRange_0_255,
+    MFShutdown, MFStartup, MFVideoFormat_AV1, MFVideoFormat_H264, MFVideoFormat_HEVC,
+    MFVideoFormat_MP4V, MFVideoFormat_MPEG2, MFVideoFormat_NV12, MFVideoFormat_P010,
+    MFVideoFormat_RGB32, MFVideoFormat_VP80, MFVideoFormat_VP90, MFVideoFormat_WMV3,
+    MFVideoTransferMatrix_BT601, MFVideoTransferMatrix_BT709, MFSTARTUP_FULL, MFSTARTUP_LITE,
+    MF_E_INVALIDMEDIATYPE, MF_E_INVALIDSTREAMNUMBER, MF_E_NO_MORE_TYPES, MF_E_TOPO_CODEC_NOT_FOUND,
     MF_E_UNSUPPORTED_BYTESTREAM_TYPE, MF_E_UNSUPPORTED_FORMAT, MF_MT_DEFAULT_STRIDE,
     MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_SUBTYPE,
     MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_YUV_MATRIX, MF_PD_DURATION,
@@ -65,11 +67,13 @@ use windows::Win32::System::Variant::{VT_I8, VT_UI8};
 pub(crate) mod edits;
 mod matroska;
 mod on_the_card;
+#[cfg(test)]
+mod scene_tests;
 mod ten_bit;
 pub(crate) mod yuv;
 
 use self::edits::Shifts;
-use self::on_the_card::Card;
+use self::on_the_card::{Card, Fetched};
 use self::yuv::{keep, nv12_to_bgra, opaque, Area, LetGo, Nv12, YuvMatrix};
 
 /// Media Foundation's time unit, in nanoseconds.
@@ -106,6 +110,17 @@ impl VideoFileReader for MediaFoundationVideoFiles {
     fn open_for(&self, path: &Path, room: (u32, u32)) -> Result<Box<dyn VideoFileStream>, String> {
         if path.is_file() {
             if let Some(stream) = MfVideoStream::on_the_card(path, room) {
+                return Ok(Box::new(stream));
+            }
+        }
+        self.open(path)
+    }
+
+    /// Decoded by the graphics card, converted here; as
+    /// [`open`](VideoFileReader::open) where the card cannot.
+    fn open_for_scene(&self, path: &Path) -> Result<Box<dyn VideoFileStream>, String> {
+        if path.is_file() {
+            if let Some(stream) = MfVideoStream::whole_on_the_card(path) {
                 return Ok(Box::new(stream));
             }
         }
@@ -188,6 +203,8 @@ struct Raw {
     duration_ns: Option<u64>,
     sample: IMFSample,
     geometry: Geometry,
+    /// The picture on its way back from the card that only decoded it.
+    fetched: Option<Fetched>,
 }
 
 /// An open video file.
@@ -201,8 +218,9 @@ struct MfVideoStream {
     shift: i64,
     /// After a seek: the picture showing at this time is the next one.
     seek_to: Option<u64>,
-    /// A sample read ahead while looking for the picture of a seek.
-    ahead: Option<Raw>,
+    /// What was read ahead: while looking for the picture of a seek, or to
+    /// have the card decode while a picture is converted.
+    ahead: Option<Result<Option<Raw>, String>>,
     /// The time of the last picture given since the last seek.
     given: Option<u64>,
     /// The graphics card that decodes, and the room its pictures fit.
@@ -326,11 +344,17 @@ fn open_url(
     if native.is_none() {
         return Err("This file has no video.".to_owned());
     }
+    if card.is_some_and(Card::is_whole) && !native.as_ref().is_some_and(is_exact) {
+        return Err(no_decoder(native.as_ref()));
+    }
     let audio = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0.cast_unsigned();
     // SAFETY: the reader is live; asking for a type selects nothing.
     let has_audio = unsafe { reader.GetNativeMediaType(audio, 0) }.is_ok();
     choose_output(&reader, native.as_ref())?;
     let geometry = geometry(&reader)?;
+    if !gives(card, &geometry) {
+        return Err(no_decoder(native.as_ref()));
+    }
     let info = VideoFileInfo {
         width: geometry.area.width,
         height: geometry.area.height,
@@ -342,6 +366,41 @@ fn open_url(
         info,
         geometry,
     })
+}
+
+/// Whether pictures of `geometry` are the ones wanted of `card`: for a
+/// scene, only plain NV12, which is converted here as the processor's is.
+fn gives(card: Option<&Card>, geometry: &Geometry) -> bool {
+    !card.is_some_and(Card::is_whole) || geometry.output == Output::Nv12
+}
+
+/// Whether every decoder gives the same bytes for a video of the type
+/// `native`: these formats leave nothing to round, where MPEG-2 and the
+/// older ones do.
+fn is_exact(native: &IMFMediaType) -> bool {
+    // SAFETY: a GUID attribute of a media type the reader returned.
+    let subtype = unsafe { native.GetGUID(&MF_MT_SUBTYPE) }.ok();
+    subtype.is_some_and(|subtype| {
+        [
+            MFVideoFormat_H264,
+            MFVideoFormat_HEVC,
+            MFVideoFormat_VP90,
+            MFVideoFormat_AV1,
+        ]
+        .contains(&subtype)
+    })
+}
+
+/// Whether the video of `path` is of a type the card may decode for a
+/// scene. Reads the file's header, and loads no decoder.
+fn may_be_whole(path: &Path) -> bool {
+    let url = HSTRING::from(path.as_os_str());
+    // SAFETY: `url` is NUL-terminated and outlives the call; no attributes.
+    let reader = unsafe { MFCreateSourceReaderFromURL(&url, None) };
+    // SAFETY: the reader is live; the first native type of its video track,
+    // if it has one.
+    let native = reader.and_then(|reader| unsafe { reader.GetNativeMediaType(stream_index(), 0) });
+    native.is_ok_and(|native| is_exact(&native) && !ten_bit::is_hdr(&native))
 }
 
 /// Open the video at the network address `address`, read from what the
@@ -408,11 +467,25 @@ impl MfVideoStream {
         stream.fit_in(room).then_some(stream)
     }
 
+    /// `path` decoded by the graphics card, its pictures left whole; `None`
+    /// where it cannot be, and where they would not be the processor's.
+    fn whole_on_the_card(path: &Path) -> Option<Self> {
+        let _runtime = MfRuntime::acquire().ok()?;
+        // Asked first: making the device takes longer than opening a file.
+        if !may_be_whole(path) {
+            return None;
+        }
+        Self::open(path, Some(Card::of_scenes()?)).ok()
+    }
+
     /// Have the card make the pictures fit `room`; `false` when it cannot.
     fn fit_in(&mut self, room: (u32, u32)) -> bool {
-        let Some((_, fitted)) = &mut self.card else {
+        let Some((card, fitted)) = &mut self.card else {
             return false;
         };
+        if card.is_whole() {
+            return false;
+        }
         let size = fit_size((self.info.width, self.info.height), room);
         if !on_the_card::fit_output(&self.reader, size) {
             return false;
@@ -451,7 +524,11 @@ impl MfVideoStream {
                 return Err("The video file could not be read.".to_owned());
             }
             if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0.cast_unsigned() != 0 {
-                self.geometry = geometry(&self.reader)?;
+                let geometry = geometry(&self.reader)?;
+                if !gives(self.card.as_ref().map(|(card, _)| card), &geometry) {
+                    return Err("The video file could not be read.".to_owned());
+                }
+                self.geometry = geometry;
             }
             if let Some(sample) = sample {
                 let time = time.saturating_add(self.shift);
@@ -467,6 +544,7 @@ impl MfVideoStream {
                     duration_ns: duration.map(ns),
                     sample,
                     geometry: self.geometry.clone(),
+                    fetched: None,
                 }));
             }
             if flags & MF_SOURCE_READERF_ENDOFSTREAM.0.cast_unsigned() != 0 {
@@ -478,14 +556,14 @@ impl MfVideoStream {
     /// The next sample in order: a sample read ahead first.
     fn next_raw(&mut self) -> Result<Option<Raw>, String> {
         match self.ahead.take() {
-            Some(raw) => Ok(Some(raw)),
+            Some(ahead) => ahead,
             None => self.read(),
         }
     }
 
     /// The picture showing at the time sought, else the next one.
     fn next_shown(&mut self) -> Result<Option<VideoFilePicture>, String> {
-        let raw = match self.seek_to.take() {
+        let mut raw = match self.seek_to.take() {
             None => self.next_raw()?,
             Some(target) => {
                 // Skip to the last picture that starts at or before the
@@ -495,7 +573,7 @@ impl MfVideoStream {
                     match self.read()? {
                         None => break,
                         Some(next) if next.at_ns > target => {
-                            self.ahead = Some(next);
+                            self.ahead = Some(Ok(Some(next)));
                             break;
                         }
                         Some(next) => held = Some(next),
@@ -504,7 +582,21 @@ impl MfVideoStream {
                 held
             }
         };
-        raw.map(|raw| picture(&raw)).transpose()
+        let whole = self.card.as_ref().is_some_and(|(card, _)| card.is_whole());
+        if let Some(raw) = raw.as_mut().filter(|_| whole) {
+            // The next picture is decoded and comes back while this one is
+            // converted.
+            if self.ahead.is_none() {
+                self.ahead = Some(self.read());
+            }
+            if let Some((card, _)) = &self.card {
+                fetch(card, raw)?;
+                if let Some(Ok(Some(next))) = &mut self.ahead {
+                    fetch(card, next)?;
+                }
+            }
+        }
+        raw.map(picture).transpose()
     }
 
     /// Go on without the graphics card, which took the file but does not
@@ -514,6 +606,8 @@ impl MfVideoStream {
         let Opened {
             reader, geometry, ..
         } = open_reader(&self.path, None)?;
+        // Skipping never goes back to a picture already given.
+        let sought = sought.filter(|&at| self.given.is_none_or(|given| at > given));
         self.ahead = None;
         // The reader goes before the card it decodes on.
         self.reader = reader;
@@ -554,14 +648,23 @@ impl VideoFileStream for MfVideoStream {
         // Foundation wants): the file is opened again and read from its
         // start up to the picture.
         if !set_position(&self.reader, at_ns, self.shift) {
+            let card = self.card.as_ref().map(|(card, _)| card);
+            let mut opened = open_reader(&self.path, card);
+            let leaves = opened.is_err() && card.is_some();
+            if leaves {
+                opened = open_reader(&self.path, None);
+            }
             let Opened {
                 reader,
                 info: _,
                 geometry,
-            } = open_reader(&self.path, self.card.as_ref().map(|(card, _)| card))
-                .map_err(|_| "The video file cannot be read from there.".to_owned())?;
+            } = opened.map_err(|_| "The video file cannot be read from there.".to_owned())?;
+            self.ahead = None;
             self.reader = reader;
             self.geometry = geometry;
+            if leaves {
+                self.card = None;
+            }
             if let Some((_, room)) = self.card {
                 // Whole pictures are right too, only dearer.
                 let _ = self.fit_in(room);
@@ -760,23 +863,29 @@ fn display_area(blob: &[u8; 16], coded: (u32, u32)) -> Option<Area> {
     inside.then_some(area)
 }
 
+/// Have the picture of `raw` come back from `card`, unless it does already.
+fn fetch(card: &Card, raw: &mut Raw) -> Result<(), String> {
+    if raw.fetched.is_none() {
+        let failed = "A picture of the video could not be read.";
+        // SAFETY: a live sample from the reader.
+        let buffer = unsafe { raw.sample.ConvertToContiguousBuffer() }.map_err(|_| failed)?;
+        raw.fetched = card.fetch(&buffer).map_err(|()| failed)?;
+    }
+    Ok(())
+}
+
 /// Convert a sample to a BGRA picture.
-fn picture(raw: &Raw) -> Result<VideoFilePicture, String> {
+fn picture(raw: Raw) -> Result<VideoFilePicture, String> {
     let failed = || "A picture of the video could not be read.".to_owned();
-    // SAFETY: a live sample from the reader.
-    let buffer = unsafe { raw.sample.ConvertToContiguousBuffer() }.map_err(|_| failed())?;
-    let mut data = std::ptr::null_mut();
-    let mut length = 0_u32;
-    // SAFETY: valid out-parameters; the buffer stays locked until Unlock
-    // below.
-    unsafe { buffer.Lock(&raw mut data, None, Some(&raw mut length)) }.map_err(|_| failed())?;
-    // SAFETY: a locked buffer exposes `length` bytes at `data` until
-    // Unlock.
-    let bytes = unsafe { std::slice::from_raw_parts(data, length as usize) };
-    let converted = convert(bytes, &raw.geometry);
-    // SAFETY: balances the Lock above; `bytes` is not used past here.
-    let _ = unsafe { buffer.Unlock() };
-    let pixels = converted.ok_or_else(failed)?;
+    let geometry = &raw.geometry;
+    let pixels = if let Some(fetched) = raw.fetched {
+        fetched.read(|bytes, pitch, rows| convert_nv12(bytes, pitch, rows, geometry))
+    } else {
+        // SAFETY: a live sample from the reader.
+        let buffer = unsafe { raw.sample.ConvertToContiguousBuffer() }.map_err(|_| failed())?;
+        in_memory(&buffer, geometry)
+    }
+    .ok_or_else(failed)?;
     let Area { width, height, .. } = raw.geometry.area;
     Ok(VideoFilePicture {
         at_ns: raw.at_ns,
@@ -793,6 +902,41 @@ fn picture(raw: &Raw) -> Result<VideoFilePicture, String> {
     })
 }
 
+/// BGRA rows of the display area of `buffer`, read from memory in one
+/// piece; `None` when it cannot be.
+fn in_memory(buffer: &IMFMediaBuffer, geometry: &Geometry) -> Option<Arc<[u8]>> {
+    let mut data = std::ptr::null_mut();
+    let mut length = 0_u32;
+    // SAFETY: valid out-parameters; the buffer stays locked until Unlock
+    // below.
+    unsafe { buffer.Lock(&raw mut data, None, Some(&raw mut length)) }.ok()?;
+    // SAFETY: a locked buffer exposes `length` bytes at `data` until
+    // Unlock.
+    let bytes = unsafe { std::slice::from_raw_parts(data, length as usize) };
+    let converted = convert(bytes, geometry);
+    // SAFETY: balances the Lock above; `bytes` is not used past here.
+    let _ = unsafe { buffer.Unlock() };
+    converted
+}
+
+/// BGRA rows of the display area of an NV12 picture whose luma is `rows`
+/// rows of `pitch` bytes, or `None` when `bytes` is too short.
+fn convert_nv12(bytes: &[u8], pitch: usize, rows: usize, geometry: &Geometry) -> Option<Arc<[u8]>> {
+    let (luma, chroma) = bytes.split_at((pitch * rows).min(bytes.len()));
+    let picture = Nv12 {
+        luma,
+        luma_pitch: pitch,
+        chroma,
+        chroma_pitch: pitch,
+    };
+    nv12_to_bgra(
+        &picture,
+        geometry.area,
+        geometry.matrix,
+        geometry.full_range,
+    )
+}
+
 /// BGRA rows of the display area of a locked buffer, or `None` when the
 /// buffer is too short.
 pub(crate) fn convert(bytes: &[u8], geometry: &Geometry) -> Option<Arc<[u8]>> {
@@ -805,20 +949,7 @@ pub(crate) fn convert(bytes: &[u8], geometry: &Geometry) -> Option<Arc<[u8]>> {
             } else {
                 coded_width
             };
-            let split = (pitch * coded_height).min(bytes.len());
-            let (luma, chroma) = bytes.split_at(split);
-            let picture = Nv12 {
-                luma,
-                luma_pitch: pitch,
-                chroma,
-                chroma_pitch: pitch,
-            };
-            nv12_to_bgra(
-                &picture,
-                geometry.area,
-                geometry.matrix,
-                geometry.full_range,
-            )
+            convert_nv12(bytes, pitch, coded_height, geometry)
         }
         Output::P010 => {
             let rows = coded_height + coded_height.div_ceil(2);

@@ -257,6 +257,17 @@ pub trait StillImageLoader: Send + Sync {
     /// Why the image cannot be shown, in one sentence for the user that
     /// does not repeat the path.
     fn load(&self, path: &Path) -> Result<VideoFrame, String>;
+
+    /// [`load`](Self::load) for a view that shows the image for as long as
+    /// its scene does: a picture another view shows already may be given
+    /// again instead of decoded (ADR-0432). The default is `load`.
+    ///
+    /// # Errors
+    ///
+    /// As [`load`](Self::load).
+    fn load_shown(&self, path: &Path) -> Result<VideoFrame, String> {
+        self.load(path)
+    }
 }
 
 /// Lists the image files of a folder, for slideshow sources (ADR-0165).

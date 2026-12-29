@@ -22,8 +22,10 @@ use crate::views::production::ProductionView;
 const FRAME: Duration = Duration::from_micros(16_667);
 
 /// The controls of a strip, by the start of their selectors.
-const CONTROLS: [&str; 9] = [
+const CONTROLS: [&str; 11] = [
     "mixer-effects-",
+    "mixer-device-",
+    "mixer-monitor-",
     "mixer-fader-",
     "mixer-mute-",
     "mixer-solo-",

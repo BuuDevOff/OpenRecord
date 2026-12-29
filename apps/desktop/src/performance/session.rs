@@ -253,6 +253,9 @@ impl Session {
             level: self.level,
             startup: readings.startup(),
             machine: readings.machine(),
+            card_refused: (!self.video.backend.as_str().starts_with("hardware."))
+                .then(|| readings.card_refused())
+                .flatten(),
             video: self.video,
             encodes: self.encodes,
             recording: self.recording,
@@ -328,6 +331,10 @@ fn timings(now: &Totals, began: &Totals, video: &EncodedVideo) -> Vec<(Figure, S
         ),
         (Figure::Encode, encode.since(&encoded(began)).spread()),
         (Figure::FrameInterval, paced(&pace, video)),
+        (
+            Figure::AudioSync,
+            now.audio_sync.since(&began_run.audio_sync).spread(),
+        ),
     ]
     .into_iter()
     .filter_map(|(figure, spread)| Some((figure, spread?)))

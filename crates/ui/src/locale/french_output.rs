@@ -11,7 +11,13 @@ pub(super) const SAME_AS_ENGLISH: &[Key] = &[];
 pub(super) const TABLE: &[(Key, &str)] = &[
     // Le codec des enregistrements, sur la page Enregistrement (ADR-0343).
     (Key::OutputCodecLabel, "Codec des enregistrements"),
-    (Key::OutputCodecUsual, "Habituel"),
+    (Key::OutputCodecAutomatic, "Automatique"),
+    (
+        Key::OutputCodecAutomaticHelp,
+        "Recommandé\u{a0}: AV1, encodé par cette carte graphique. Pendant un direct ou \
+         avec les clips activés, l’enregistrement partage leur encodeur, en H.264.",
+    ),
+    (Key::OutputCodecUsual, "Comme le direct"),
     (
         Key::OutputCodecAv1Help,
         "Encodé par la carte graphique, à part du direct, sans images B.",

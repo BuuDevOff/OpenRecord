@@ -108,7 +108,7 @@ impl Masks {
         let spawned = std::thread::Builder::new()
             .name("openrecord-preview-mask".into())
             .spawn(move || {
-                let _ = done.send(images.load(&path));
+                let _ = done.send(images.load_shown(&path));
                 waker.wake();
             });
         match spawned {

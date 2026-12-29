@@ -175,7 +175,7 @@ impl ProgramSide for SystemProgram {
         valve: Option<SpaceValve>,
     ) -> Option<Arc<dyn RecordingLauncher>> {
         match codec {
-            RecordingCodec::Usual => None,
+            RecordingCodec::Automatic | RecordingCodec::Usual => None,
             RecordingCodec::Av1 => self.records_in_av1(valve),
             RecordingCodec::Vp9 => self.records_in_vp9(valve),
         }
@@ -183,7 +183,7 @@ impl ProgramSide for SystemProgram {
 
     fn codec_setup(&self, codec: RecordingCodec) -> Option<Result<String, String>> {
         match codec {
-            RecordingCodec::Usual => None,
+            RecordingCodec::Automatic | RecordingCodec::Usual => None,
             RecordingCodec::Av1 => self.av1_setup(),
             RecordingCodec::Vp9 => (!self.lacks_vp9()).then(|| SystemProgram::vp9_setup(self)),
         }

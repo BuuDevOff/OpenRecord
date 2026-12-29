@@ -1,5 +1,6 @@
 //! The codec of recordings in the Output section of the Recording page
-//! (ADR-0343): the usual one, or VP9 or AV1 (ADR-0360) where the format
+//! (ADR-0343): AV1 where it costs the least without a choice (ADR-0435),
+//! the usual one, or VP9 or AV1 (ADR-0360) where the format
 //! chosen takes it and the computer has an encoder for it. Where it has
 //! none for VP9 the page says so and does not offer it; most graphics cards
 //! have none for AV1, which is said only once it was chosen. Which encoders there are is looked for off the
@@ -32,7 +33,7 @@ const MOST_ASKED: usize = 120;
 /// What the page shows of the codec.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::views::settings) struct Shown {
-    /// The codecs to choose from; empty where only the usual one is left.
+    /// The codecs to choose from; empty where all give the usual one.
     pub(in crate::views::settings) choices: Vec<RecordingCodec>,
     /// What is said under it.
     pub(in crate::views::settings) said: Option<Key>,
@@ -70,8 +71,9 @@ impl Found {
     /// Whether there is an encoder for `codec`.
     const fn has(self, codec: RecordingCodec) -> Option<bool> {
         match codec {
-            RecordingCodec::Usual => Some(true),
-            RecordingCodec::Av1 => self.av1,
+            RecordingCodec::Automatic => Some(true),
+            // Without AV1 the automatic choice is always the usual codec.
+            RecordingCodec::Usual | RecordingCodec::Av1 => self.av1,
             RecordingCodec::Vp9 => self.vp9,
         }
     }
@@ -99,25 +101,38 @@ pub(in crate::views::settings) fn shown(
     choices.retain(|choice| {
         takes(container, *choice) && (*choice == codec || found.has(*choice) == Some(true))
     });
-    if choices == [RecordingCodec::Usual] {
+    if found.av1 != Some(true)
+        && (choices == [RecordingCodec::Automatic]
+            || choices == [RecordingCodec::Automatic, RecordingCodec::Usual])
+    {
         choices.clear();
     }
     let no_vp9 = takes(container, RecordingCodec::Vp9) && found.vp9 == Some(false);
     let said = match codec {
         RecordingCodec::Av1 if found.av1 == Some(false) => Some(Key::OutputCodecNoAv1),
         RecordingCodec::Av1 => Some(Key::OutputCodecAv1Help),
-        _ if no_vp9 => Some(Key::OutputCodecNoVp9),
+        RecordingCodec::Usual | RecordingCodec::Vp9 if no_vp9 => Some(Key::OutputCodecNoVp9),
+        RecordingCodec::Automatic if no_vp9 && found.av1 != Some(true) => {
+            Some(Key::OutputCodecNoVp9)
+        }
         RecordingCodec::Vp9 => Some(Key::OutputCodecVp9Help),
-        RecordingCodec::Usual => None,
+        RecordingCodec::Automatic if found.av1 == Some(true) => Some(Key::OutputCodecAutomaticHelp),
+        RecordingCodec::Automatic | RecordingCodec::Usual => None,
     };
     Shown { choices, said }
 }
 
 impl OutputChoices {
-    /// Whether the next recordings are asked for in a codec of their own,
-    /// apart from the encoder Go Live streams from.
-    pub(super) fn in_own_codec(self) -> bool {
-        self.codec.in_container(self.container) != RecordingCodec::Usual
+    /// Whether the next recordings, alone, are in a codec of their own,
+    /// apart from the encoder Go Live streams from, on a computer whose
+    /// card encodes AV1 when `av1` holds. The automatic choice shares that
+    /// encoder while the clips run on it.
+    pub(super) fn in_own_codec(self, av1: bool) -> bool {
+        match self.codec.in_container(self.container) {
+            RecordingCodec::Usual => false,
+            RecordingCodec::Automatic => av1 && !self.clips,
+            RecordingCodec::Av1 | RecordingCodec::Vp9 => true,
+        }
     }
 
     /// Whether the next recordings are asked for in VP9.
@@ -129,6 +144,7 @@ impl OutputChoices {
 /// What the choice of `codec` is called.
 fn label(codec: RecordingCodec, language: Language) -> &'static str {
     match codec {
+        RecordingCodec::Automatic => text(Key::OutputCodecAutomatic, language),
         RecordingCodec::Usual => text(Key::OutputCodecUsual, language),
         RecordingCodec::Av1 => Codec::Video(VideoCodec::Av1).name(),
         RecordingCodec::Vp9 => Codec::Video(VideoCodec::Vp9).name(),

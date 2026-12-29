@@ -18,11 +18,11 @@ use crate::audio_routing::model::{
 /// Width of a node box.
 pub const NODE_WIDTH: f32 = 176.0;
 /// Height of a node box.
-pub const NODE_HEIGHT: f32 = 64.0;
-/// Height of a node's title bar, and of a group frame's.
+pub const NODE_HEIGHT: f32 = 48.0;
+/// Height of the title band of a group frame.
 pub const HEADER_HEIGHT: f32 = 24.0;
-/// Distance from a node's top to its ports.
-pub const PORT_OFFSET: f32 = 40.0;
+/// Distance from a node's top to its ports: its middle.
+pub const PORT_OFFSET: f32 = 24.0;
 /// Radius of a port's circle.
 pub const PORT_RADIUS: f32 = 6.0;
 /// Space between a group frame and its members.

@@ -133,7 +133,7 @@ impl AudioFileBackend {
                 continue;
             };
             if let Some(shared) = open.shared.upgrade() {
-                shared.looping.store(file.looping, Ordering::Release);
+                shared.set_looping(file.looping);
             }
         }
         library.files = files;

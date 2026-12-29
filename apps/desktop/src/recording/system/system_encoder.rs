@@ -16,13 +16,13 @@
 //! that Go Live makes. One that fails is left for the next, and the log
 //! says why.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use openrecord_application::ports::encoding::{
     BackendDescriptor, BackendId, EncoderError, RateControlMode, VideoCodec, VideoEncoderConfig,
 };
 use openrecord_application::ports::graphics_cards::CardChoice;
-use openrecord_application::services::encoder_settings::encoder_choice::PassedOver;
+use openrecord_application::services::encoder_settings::encoder_choice::{CardRefusal, PassedOver};
 use openrecord_application::services::encoder_settings::output::EncoderControls;
 use openrecord_application::services::program_output::ProgramRate;
 use tracing::info;
@@ -53,6 +53,58 @@ pub(super) fn backend(device: &Arc<Device>, hardware: bool) -> SystemEncoder {
     backend
 }
 
+/// Why the encoder of a graphics card was last passed over, for the reports
+/// (ADR-0436).
+static CARD_REFUSED: Mutex<Option<CardRefusal>> = Mutex::new(None);
+
+fn card_refused(why: Option<CardRefusal>) {
+    *CARD_REFUSED.lock().unwrap_or_else(PoisonError::into_inner) = why;
+}
+
+/// Why this run does not encode H.264 on a graphics card; `None` when it
+/// does, or when it never looked for one, as with NVENC.
+pub fn card_refusal() -> Option<CardRefusal> {
+    *CARD_REFUSED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What `passed` says of the cards when none gave an encoder.
+fn unlisted(passed: &[PassedOver]) -> CardRefusal {
+    if passed
+        .iter()
+        .any(|why| matches!(why, PassedOver::HardwareNoDevice(_)))
+    {
+        CardRefusal::NoDevice
+    } else {
+        CardRefusal::NotListed
+    }
+}
+
+/// Try `id` of `encoder`, and say how far a card's came.
+#[cfg(windows)]
+fn tried(
+    encoder: &SystemEncoder,
+    id: &BackendId,
+    config: VideoEncoderConfig,
+    then: RateControlMode,
+) -> Result<(), (Option<CardRefusal>, EncoderError)> {
+    encoder
+        .tried(id, config, then)
+        .map_err(|(step, error)| (Some(step), error))
+}
+
+/// Try `id` of `encoder`: this system's says no more than its error.
+#[cfg(not(windows))]
+fn tried(
+    encoder: &SystemEncoder,
+    id: &BackendId,
+    config: VideoEncoderConfig,
+    then: RateControlMode,
+) -> Result<(), (Option<CardRefusal>, EncoderError)> {
+    encoder
+        .trial(id, config, then)
+        .map_err(|error| (None, error))
+}
+
 /// An H.264 encoder of Media Foundation, and what it offers.
 type Candidate = (VideoPath, EncoderControls);
 
@@ -68,6 +120,7 @@ pub(super) fn h264_device(
     passed: &mut Vec<PassedOver>,
 ) -> Option<(VideoPath, Arc<Device>, EncoderControls)> {
     h264_on_a_card(|adapter| processing::may_encode(card, adapter), passed).or_else(|| {
+        card_refused(Some(unlisted(passed)));
         processing::said_of_the_card(card, passed);
         microsofts(processing::scene_adapter(card), passed)
     })
@@ -169,6 +222,9 @@ fn working(
 ) -> Option<Prepared> {
     let refusal = prepared.in_use().refusal()?;
     let device = prepared.device.as_ref()?;
+    if prepared.path == HARDWARE && !with_itself {
+        card_refused(Some(CardRefusal::Later));
+    }
     // Never back to an encoder that was not chosen.
     let left: Vec<Candidate> = candidates(&offered(device.adapter().luid))
         .into_iter()
@@ -190,7 +246,11 @@ fn working(
             Some((_, Some(asked))) => (asked.config.clone(), asked.then),
             _ => (config, then),
         };
-        backend(device, hardware).trial(id, config, then)
+        let trial = tried(&backend(device, hardware), id, config, then);
+        if hardware {
+            card_refused(trial.as_ref().err().and_then(|(step, _)| *step));
+        }
+        trial.map_err(|(_, error)| error)
     });
     if matches!(&found, Some((path, _)) if *path == prepared.path) {
         return None;

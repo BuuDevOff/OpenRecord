@@ -222,8 +222,8 @@ pub fn plan(config: &VideoEncoderConfig) -> EncodePlan {
             u32::from(config.gop.max_b_frames)
         }
     };
-    // Asked only when wanted: the property is optional for hardware
-    // MFTs, and none is needed to keep the default of no B-frames.
+    // The property is optional for hardware MFTs: it is needed only for
+    // the B-frames asked for.
     if b_frames > 0 {
         settings.push(required(CodecProperty::BPictureCount, b_frames));
     }
@@ -232,12 +232,19 @@ pub fn plan(config: &VideoEncoderConfig) -> EncodePlan {
         LatencyMode::LowLatency => b_frames == 0,
         LatencyMode::Balanced | LatencyMode::HighQuality => false,
     };
+    // Both hints: Windows does not ask a card's encoder for the low latency
+    // mode (ADR-0436). Without it, some would add B-frames of their own.
     if low_latency {
-        settings.push(CodecSetting {
-            property: CodecProperty::LowLatency,
-            value: CodecValue::Bool(true),
-            required: true,
-        });
+        for (property, value) in [
+            (CodecProperty::LowLatency, CodecValue::Bool(true)),
+            (CodecProperty::BPictureCount, CodecValue::U32(0)),
+        ] {
+            settings.push(CodecSetting {
+                property,
+                value,
+                required: false,
+            });
+        }
     }
     EncodePlan {
         settings,
@@ -314,7 +321,10 @@ mod tests {
         );
         assert_eq!(plan.profile, Some(H264_PROFILE_HIGH));
         assert!(plan.low_latency);
-        assert_eq!(value(&plan, CodecProperty::BPictureCount), None);
+        assert_eq!(
+            value(&plan, CodecProperty::BPictureCount),
+            Some(CodecValue::U32(0))
+        );
     }
 
     #[test]
@@ -424,10 +434,18 @@ mod tests {
             .find(|setting| setting.property == CodecProperty::QualityVsSpeed)
             .unwrap();
         assert!(!speed.required, "a hint");
-        assert!(plan
+        let hints = [
+            CodecProperty::QualityVsSpeed,
+            CodecProperty::LowLatency,
+            CodecProperty::BPictureCount,
+        ];
+        for setting in &plan.settings {
+            assert_eq!(setting.required, !hints.contains(&setting.property));
+        }
+        let b_frames = super::plan(&config(CBR, LatencyMode::Balanced, 2));
+        assert!(b_frames
             .settings
             .iter()
-            .filter(|setting| setting.property != CodecProperty::QualityVsSpeed)
-            .all(|setting| setting.required));
+            .any(|setting| setting.property == CodecProperty::BPictureCount && setting.required));
     }
 }

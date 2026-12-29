@@ -946,6 +946,9 @@ pub struct SourceSyncMetrics {
     /// Phase error at the last block, in microseconds: how far the audio
     /// rendered lags the capture time its pts claims (negative: ahead).
     pub phase_error_us: f64,
+    /// The same for sound the computer plays, while it plays some and is
+    /// corrected; `None` for a microphone, whose own delay nobody knows.
+    pub desktop_lag_us: Option<f64>,
     /// RMS distance of the averaged device timestamps from the fitted
     /// clock line, in microseconds.
     pub fit_residual_us: Option<f64>,

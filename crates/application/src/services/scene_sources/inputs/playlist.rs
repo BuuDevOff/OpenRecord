@@ -434,7 +434,7 @@ impl Walk<'_> {
         started_ns: u64,
         into_ns: u64,
     ) -> Result<Played, String> {
-        let mut stream = self.reader.open(Path::new(path))?;
+        let mut stream = self.reader.open_for_scene(Path::new(path))?;
         let info = stream.info();
         if info.width == 0 || info.height == 0 {
             return Err("This video has no picture.".to_owned());

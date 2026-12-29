@@ -22,6 +22,7 @@
 //! - [`clipboard`]: copy, cut, paste and duplicate;
 //! - [`catalog`]: the searchable node creation menu and node search;
 //! - [`minimap`]: the overview's transform;
+//! - [`path`]: the way a sound takes through a node or a link;
 //! - [`activity`]: the signal activity shown on links.
 //!
 //! Nothing here keeps a history: every change is a
@@ -38,6 +39,7 @@ pub mod edit;
 pub mod geometry;
 pub mod layout;
 pub mod minimap;
+pub mod path;
 pub mod scene;
 pub mod selection;
 pub mod snap;
@@ -51,6 +53,7 @@ pub use edit::{EditError, GROUP_COLOR};
 pub use geometry::{LinkCurve, Rect};
 pub use layout::auto_layout;
 pub use minimap::Minimap;
+pub use path::{signal_path, SignalPath};
 pub use scene::{GroupFrame, Hit, Item, NodeCategory, PortSide, Scene, SceneLink, SceneNode};
 pub use selection::Selection;
 pub use snap::{align, distribute, snap_point, Alignment, Axis, NodeDrag, GRID};

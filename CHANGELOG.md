@@ -13,6 +13,9 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- **Performance statistics tell two more things**, only if you turned them on: how
+  far the computer's sound is from the picture (ADR-0437), and why the graphics
+  card did not encode when the processor did (ADR-0436).
 - The virtual camera component says its name and version in Windows (ADR-0434).
 - The Sources panel has a list for the PC canvas and one for the Mobile canvas,
   each with its own order, groups, visibility and lock. **Add everywhere** adds a
@@ -33,7 +36,14 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   panel where you choose the delay for all your channels or for one of them,
   before you go live and while you stream. The other channels go on as they were
   (ADR-0420). Checked by automated tests, not yet on a platform.
-
+- **Stop listening.** The mixer always says who you hear and on which device, and
+  one press stops it all (ADR-0427).
+- A source is added from the mixer, and each strip names its device: change it,
+  mute it or remove it there. An unplugged device says so on its strip and offers
+  the others (ADR-0427).
+- The patchbay lights the whole way of the sound under the pointer and says it in
+  words. Two clicks, or Enter and the arrows, join two boxes or part them, and
+  buttons add, find, tidy up, fit and zoom (ADR-0427).
 - **From another program**, in Settings > Advanced (ADR-0428). It lists the scene
   collections of OBS Studio and Streamlabs found on the computer, and the
   profiles of OBS Studio. A profile brings its recording format, video bitrate,
@@ -49,6 +59,11 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Changed
 
+- **Recordings are in AV1 by default on a GeForce RTX 40 or later**, while neither a
+  stream nor the clips run; with them, the recording shares their H.264 encoder as
+  before. **Settings > Recording > Recording codec** has *Automatic* and *Same as
+  the stream* (ADR-0435). Not tried on such a card yet.
+- The Stats panel shows the encode time of a recording in AV1 or VP9 while it runs.
 - A scene where nothing moves is composed once a second instead of on every
   frame. The recording, the stream and the virtual camera still get every frame.
 - Fades, filters, previews and NVENC give graphics memory back once they no
@@ -60,8 +75,20 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   no longer copies the whole buffer.
 - Fewer system calls when recording to MKV and streaming over RTMPS.
 - Software encoders no longer hold the graphics card while a picture is read.
+- On Windows, the graphics card decodes the video files of a scene when it can,
+  which takes much less of the processor. An image shown in several views is loaded
+  once.
 - Pictures of a video file reuse their memory. Converting one of 1080p takes 3.2 ms
   instead of 4.5 ms (Ryzen 7 7800X3D, one short run).
+- Hearing a source is one headphones button on its strip: press to hear it, press
+  again to stop. Whether the stream has it too is in the button's menu. It
+  replaces Mon, Only and Mon+ (ADR-0427).
+- The patchbay is drawn like the rest of the app, with boxes that say what they
+  are. The arrows walk from box to box when one is selected; Shift with them moves
+  the view.
+- Settings > Audio has no Devices card any more: each source shows its own device,
+  buffer and delay, what you listen on is under **Listening**, and the stream mix
+  and the channels share a card.
 - Recordings go in the `Record` folder of your recordings folder, clips in
   `Replay` and pictures in `Screenshot`. Files made before stay where they are
   and are still listed (ADR-0421).

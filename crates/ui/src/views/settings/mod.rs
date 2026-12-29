@@ -21,6 +21,7 @@ mod accounts;
 mod adaptive;
 mod appearance;
 mod audio_channels;
+pub(in crate::views) mod audio_choices;
 mod audio_codecs;
 mod audio_devices;
 mod audio_inputs;

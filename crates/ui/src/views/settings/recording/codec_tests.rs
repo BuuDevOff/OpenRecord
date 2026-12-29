@@ -75,23 +75,31 @@ fn offered(view: &Entity<SettingsView>, cx: &VisualTestContext) -> bool {
 
 #[test]
 fn vp9_is_offered_where_the_format_and_the_computer_take_it() {
-    use RecordingCodec::{Usual, Vp9};
+    use RecordingCodec::{Automatic, Usual, Vp9};
     for container in RecordingContainer::ALL {
         let takes_vp9 = matches!(
             container,
             RecordingContainer::Matroska | RecordingContainer::WebM
         );
-        for codec in [Usual, Vp9] {
+        for codec in [Automatic, Usual, Vp9] {
             for vp9 in [None, Some(false), Some(true)] {
                 let av1 = Some(false);
                 let shown = shown(container, codec, Found { av1, vp9 });
-                let both = vec![Usual, Vp9];
+                // Without AV1 the usual codec is what the automatic choice
+                // gives: it is shown only where it was chosen.
+                let every = if codec == Usual {
+                    vec![Automatic, Usual, Vp9]
+                } else {
+                    vec![Automatic, Vp9]
+                };
                 let (choices, said) = match (takes_vp9, codec, vp9) {
-                    (false, ..) | (true, Usual, None) => (Vec::new(), None),
-                    (true, Usual, Some(false)) => (Vec::new(), Some(Key::OutputCodecNoVp9)),
-                    (true, Usual, Some(true)) => (both, None),
-                    (true, _, Some(false)) => (both, Some(Key::OutputCodecNoVp9)),
-                    (true, ..) => (both, Some(Key::OutputCodecVp9Help)),
+                    (false, ..) | (true, Automatic | Usual, None) => (Vec::new(), None),
+                    (true, Automatic | Usual, Some(false)) => {
+                        (Vec::new(), Some(Key::OutputCodecNoVp9))
+                    }
+                    (true, Automatic | Usual, Some(true)) => (every, None),
+                    (true, _, Some(false)) => (every, Some(Key::OutputCodecNoVp9)),
+                    (true, ..) => (every, Some(Key::OutputCodecVp9Help)),
                 };
                 assert_eq!(
                     shown,
@@ -105,22 +113,25 @@ fn vp9_is_offered_where_the_format_and_the_computer_take_it() {
 
 #[test]
 fn av1_is_offered_in_every_format_where_the_card_encodes_it() {
-    use RecordingCodec::{Av1, Usual, Vp9};
+    use RecordingCodec::{Automatic, Av1, Usual, Vp9};
     for container in RecordingContainer::ALL {
         let takes_vp9 = matches!(
             container,
             RecordingContainer::Matroska | RecordingContainer::WebM
         );
         let every = if takes_vp9 {
-            vec![Usual, Av1, Vp9]
+            vec![Automatic, Usual, Av1, Vp9]
         } else {
-            vec![Usual, Av1]
+            vec![Automatic, Usual, Av1]
         };
         let card = Found {
             av1: Some(true),
             vp9: Some(true),
         };
         assert_eq!(shown(container, Usual, card).choices, every, "{container}");
+        let automatic = shown(container, Automatic, card);
+        assert_eq!(automatic.choices, every);
+        assert_eq!(automatic.said, Some(Key::OutputCodecAutomaticHelp));
         let chosen = shown(container, Av1, card);
         assert_eq!(chosen.choices, every);
         assert_eq!(chosen.said, Some(Key::OutputCodecAv1Help));
@@ -133,7 +144,9 @@ fn av1_is_offered_in_every_format_where_the_card_encodes_it() {
                 ..card
             },
         );
-        assert_eq!(gone.choices, every, "it can be taken back");
+        let mut left = every;
+        left.retain(|codec| *codec != Usual);
+        assert_eq!(gone.choices, left, "it can be taken back");
         assert_eq!(gone.said, Some(Key::OutputCodecNoAv1));
     }
 }
@@ -150,15 +163,22 @@ fn av1_is_chosen_in_mp4_and_kept() {
     frame(&mut cx);
     let codec = control(&view, &cx, CODEC_FOCUS);
     tab_to(&mut cx, &codec, "the codec");
-    press(&mut cx, "right");
-    assert_eq!(preferences.recording_codec().unwrap(), RecordingCodec::Av1);
+    // Nobody chose: the next recording is in AV1, and says as much.
+    assert_eq!(
+        preferences.recording_codec().unwrap(),
+        RecordingCodec::Automatic
+    );
     assert!(cx.debug_bounds("recording-replay-stream-only").is_some());
-    assert!(cx.debug_bounds("recording-remux-not-vp9").is_none());
-    press(&mut cx, "left");
+    press(&mut cx, "right");
     assert_eq!(
         preferences.recording_codec().unwrap(),
         RecordingCodec::Usual
     );
+    assert!(cx.debug_bounds("recording-replay-stream-only").is_none());
+    press(&mut cx, "right");
+    assert_eq!(preferences.recording_codec().unwrap(), RecordingCodec::Av1);
+    assert!(cx.debug_bounds("recording-replay-stream-only").is_some());
+    assert!(cx.debug_bounds("recording-remux-not-vp9").is_none());
 }
 
 #[test]
@@ -180,7 +200,7 @@ fn vp9_is_chosen_from_the_keyboard_and_kept() {
     press(&mut cx, "left");
     assert_eq!(
         preferences.recording_codec().unwrap(),
-        RecordingCodec::Usual
+        RecordingCodec::Automatic
     );
     assert!(cx.debug_bounds("recording-replay-stream-only").is_none());
     assert!(cx.debug_bounds("recording-remux-not-vp9").is_none());

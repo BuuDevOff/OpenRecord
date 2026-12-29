@@ -15,7 +15,7 @@
 //! Escape closes the field and gives the focus back to the graph.
 
 use gpui::{
-    div, prelude::*, px, Context, Div, Entity, Focusable, MouseButton, SharedString, Subscription,
+    div, prelude::*, Context, Div, Entity, Focusable, MouseButton, SharedString, Subscription,
     Window,
 };
 use openrecord_domain::audio_routing::node_editor::{
@@ -23,11 +23,15 @@ use openrecord_domain::audio_routing::node_editor::{
 };
 use openrecord_domain::audio_routing::{GroupId, NodeRef, Point};
 
+use super::tools::TOOLS_HEIGHT;
 use super::PatchbayView;
-use crate::components::{TextInput, TextInputEvent};
+use crate::components::{menu_fill, rim, TextInput, TextInputEvent};
 use crate::locale::{self, fill, text, Key};
 use crate::theme::Palette;
+use crate::tokens::{font_size, line_height, px, radius, spacing};
 
+/// Width of the field's panel.
+const PANEL_WIDTH: f32 = 280.0;
 /// Rows of the creation menu shown.
 pub(super) const MENU_ROWS: usize = 8;
 /// Bytes a search or a group name may have; names are checked by the
@@ -306,19 +310,20 @@ impl PatchbayView {
         );
         let mut panel = div()
             .absolute()
-            .top(px(28.0))
-            .left(px(12.0))
-            .w(px(280.0))
-            .p(px(8.0))
+            .top(px(TOOLS_HEIGHT + spacing::S))
+            .left(px(spacing::S))
+            .w(px(PANEL_WIDTH))
+            .p(px(spacing::S))
             .flex()
             .flex_col()
-            .gap(px(4.0))
-            .rounded(px(8.0))
-            .bg(palette.panel_strong)
+            .gap(px(spacing::XS))
+            .rounded(px(radius::MD))
+            .bg(menu_fill(palette))
             .border_1()
             .border_color(palette.border)
+            .shadow(vec![rim(palette.specular)])
             .occlude()
-            .child(div().text_xs().text_color(palette.text_muted).child(title))
+            .child(caption(title, palette))
             .child(prompt.input.clone());
         match &prompt.kind {
             PromptKind::Find { matches, .. } => {
@@ -333,7 +338,7 @@ impl PatchbayView {
                         fill(key, language, &[("count", &n.to_string())]).into()
                     }
                 };
-                panel = panel.child(div().text_xs().text_color(palette.text_muted).child(found));
+                panel = panel.child(caption(found, palette));
             }
             PromptKind::Add { at, results } => {
                 let at = *at;
@@ -342,13 +347,14 @@ impl PatchbayView {
                     let row = div()
                         .id(("patchbay-add", index))
                         .debug_selector(move || format!("patchbay-add-{index}"))
-                        .px(px(6.0))
-                        .py(px(2.0))
-                        .rounded(px(4.0))
-                        .text_sm()
+                        .px(px(spacing::S))
+                        .py(px(spacing::XS))
+                        .rounded(px(radius::SM))
+                        .text_size(px(font_size::BODY))
+                        .line_height(px(line_height::BODY))
                         .text_color(palette.text)
-                        .when(index == 0, |row| row.bg(palette.raised))
-                        .hover(|row| row.bg(palette.raised))
+                        .when(index == 0, |row| row.bg(palette.selected))
+                        .hover(|row| row.bg(palette.raised_hover))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |view, _, window, cx| {
@@ -361,16 +367,20 @@ impl PatchbayView {
                     panel = panel.child(row);
                 }
                 if results.is_empty() {
-                    panel = panel.child(
-                        div()
-                            .text_xs()
-                            .text_color(palette.text_muted)
-                            .child(text(Key::PatchNothingToAdd, language)),
-                    );
+                    panel = panel.child(caption(text(Key::PatchNothingToAdd, language), palette));
                 }
             }
             PromptKind::Rename(_) | PromptKind::RenameNode(_) => {}
         }
         Some(panel)
     }
+}
+
+/// A quiet line of the panel.
+fn caption(words: impl Into<SharedString>, palette: &Palette) -> Div {
+    div()
+        .text_size(px(font_size::CAPTION))
+        .line_height(px(line_height::CAPTION))
+        .text_color(palette.text_muted)
+        .child(words.into())
 }

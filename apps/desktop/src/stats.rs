@@ -18,7 +18,8 @@
 //!   (ADR-0276). None of these reads waits for an engine or a pipeline
 //!   starting or stopping, and none starts anything.
 //! - A recording that runs on a pipeline of its own is read with them
-//!   ([`own_recordings`], ADR-0349), its encode latency at its stop.
+//!   ([`own_recordings`], ADR-0349), what its encoder did included
+//!   (ADR-0435).
 //!
 //! The transport bar's meters are completed here too (ADR-0162): the
 //! frames the running pipelines have lost so far join the free space the
@@ -178,11 +179,13 @@ impl Pipelines {
     }
 
     /// What the encoder of every pipeline that runs did so far, the
-    /// program's first (ADR-0369). Never waits.
+    /// program's first, then the recordings on their own (ADR-0369,
+    /// ADR-0435). Never waits.
     pub(crate) fn progress(&self) -> Vec<EncodeProgress> {
         self.all()
             .iter()
             .filter_map(|outputs| outputs.pipeline_encode_progress())
+            .chain(self.own.progress())
             .collect()
     }
 
@@ -245,6 +248,7 @@ impl Pipelines {
         self.all()
             .iter()
             .filter_map(|outputs| outputs.pipeline_encode_latency())
+            .chain(self.own.progress().into_iter().map(|done| done.latency))
             .reduce(|mut sum, more| {
                 sum.merge(&more);
                 sum

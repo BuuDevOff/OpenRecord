@@ -1,6 +1,8 @@
-//! Drawing the patchbay: grid, group frames, links, boxes, the gesture
-//! in progress and the minimap, in one canvas. Only what the scene's
-//! culling keeps in view is drawn.
+//! Drawing the patchbay: group frames, links, boxes, the gesture in
+//! progress and the minimap, in one canvas. Only what the scene's culling
+//! keeps in view is drawn. While a way is lit ([`super::lit`]), what is
+//! not on it is drawn faint; the grid shows only while boxes are moved
+//! on it.
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -8,24 +10,38 @@ use std::rc::Rc;
 
 use gpui::{
     fill, point as px_point, px, quad, size, App, BorderStyle, Bounds, ContentMask, Hsla,
-    PathBuilder, Pixels, SharedString, TextAlign, TextRun, Window,
+    PathBuilder, Pixels, ShapedLine, SharedString, TextAlign, TextRun, TruncateFrom, Window,
 };
-use openrecord_domain::audio_routing::node_editor::scene::{HEADER_HEIGHT, PORT_RADIUS};
+use openrecord_domain::audio_routing::node_editor::scene::{NODE_HEIGHT, PORT_RADIUS};
 use openrecord_domain::audio_routing::node_editor::{
-    link_activity, Activity, Camera, LinkCurve, Minimap, NodeCategory, Rect, Scene, Selection, Size,
+    link_activity, Activity, Camera, LinkCurve, Minimap, NodeCategory, Rect, Scene, SceneNode,
+    Selection, Size,
 };
-use openrecord_domain::audio_routing::{NodeRef, Point, Rgb, TapPoint, Viewport};
+use openrecord_domain::audio_routing::{BusKind, NodeRef, Point, Rgb, TapPoint, Viewport};
 
+use super::lit::LitPath;
 use super::PaintStats;
+use crate::components::menu_fill;
 use crate::locale::{self, text, Key, Language};
 use crate::theme::Palette;
+use crate::tokens::{font_size, radius, spacing};
 
 /// Canvas units between two grid lines drawn.
 const GRID_LINES: f32 = 64.0;
 /// Grid lines closer than this on screen are not drawn.
 const MIN_GRID_PIXELS: f32 = 12.0;
 /// Below this zoom, titles are not drawn.
-const MIN_TITLE_ZOOM: f32 = 0.4;
+const MIN_TITLE_ZOOM: f32 = 0.3;
+/// From this zoom on, a box says what it is under its title.
+const MIN_KIND_ZOOM: f32 = 0.8;
+/// Text is never drawn smaller, however far the view is zoomed out.
+const MIN_TEXT: f32 = 10.0;
+/// How much shows of what is not on the lit way.
+const FAINT: f32 = 0.3;
+/// The least difference in lightness between a colour and the surface.
+const MIN_APART: f32 = 0.15;
+/// Diameter of the dot in a box's colour, as on the strips.
+const DOT: f32 = 8.0;
 /// Size of the minimap.
 pub(super) const MINIMAP: Size = Size::new(180.0, 120.0);
 /// Space between the minimap and the view's edges.
@@ -34,14 +50,19 @@ pub(super) const MINIMAP_MARGIN: f32 = 12.0;
 /// A gesture to draw over the graph.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Preview {
-    /// A link being drawn, refused or not where it is.
-    Link {
-        from: Point,
-        to: Point,
-        refused: bool,
-    },
+    /// A link being made.
+    Link { from: Point, to: Point, fate: Fate },
     /// A selection rectangle.
     Rubber(Rect),
+}
+
+/// What becomes of the link being made if it ends where it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Fate {
+    Joins,
+    /// The boxes are joined: their link goes.
+    Cuts,
+    Refused,
 }
 
 /// Everything one frame draws.
@@ -51,7 +72,13 @@ pub(super) struct Frame {
     pub selection: Selection,
     pub preview: Option<Preview>,
     pub levels: BTreeMap<NodeRef, f32>,
-    pub minimap: bool,
+    /// The way shown apart, if one is.
+    pub lit: Option<Rc<LitPath>>,
+    /// The box a link being made would go to.
+    pub target: Option<NodeRef>,
+    pub grid: bool,
+    /// Where the minimap is in the view, when it shows.
+    pub minimap: Option<Rect>,
     pub palette: Palette,
     pub stats: Rc<Cell<PaintStats>>,
     /// The language of the words written on the links.
@@ -66,6 +93,17 @@ fn rgb(color: Rgb) -> Hsla {
         a: 1.0,
     }
     .into()
+}
+
+/// The colour of a node as the graph can show it: one too close to the
+/// surface, such as white on the light theme, gives way to a neutral.
+fn seen(color: Rgb, palette: &Palette) -> Hsla {
+    let color = rgb(color);
+    if (color.l - menu_fill(palette).l).abs() < MIN_APART {
+        palette.text_muted
+    } else {
+        color
+    }
 }
 
 struct Screen {
@@ -100,18 +138,25 @@ pub(super) fn paint(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, 
     let visible = screen.camera.visible();
     let mut stats = frame.stats.get();
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
-        grid(&screen, visible, bounds, &frame.palette, window);
+        if frame.grid {
+            grid(&screen, visible, bounds, &frame.palette, window);
+        }
         stats.frames = paint_frames(&screen, visible, frame, window, cx);
         (stats.links, stats.active) = paint_links(&screen, visible, frame, window);
         stats.gains = paint_gains(&screen, visible, frame, window, cx);
         stats.nodes = paint_nodes(&screen, visible, frame, window, cx);
         paint_preview(&screen, frame, window);
-        if frame.minimap {
-            minimap(&frame.scene, visible, bounds, &frame.palette, window);
+        if let Some(panel) = frame.minimap {
+            minimap(&frame.scene, visible, bounds, panel, &frame.palette, window);
         }
     });
     stats.paints += 1;
     frame.stats.set(stats);
+}
+
+/// A corner of `radius` at the view's zoom.
+fn corner(screen: &Screen, radius: f32) -> f32 {
+    (radius * screen.zoom()).min(radius)
 }
 
 fn link_width(screen: &Screen) -> f32 {
@@ -145,14 +190,27 @@ fn paint_frames(
         let color = rgb(group.color);
         window.paint_quad(quad(
             screen.rect(group.rect),
-            px(8.0),
+            px(corner(screen, radius::LG)),
             color.opacity(0.08),
             px(1.0),
-            color.opacity(0.6),
+            color.opacity(0.4),
             BorderStyle::Solid,
         ));
         let muted = frame.palette.text_muted;
-        title(screen, group.header(), &group.name, muted, window, cx);
+        let band = group.header();
+        let ink = Ink::new(screen, font_size::LABEL, muted);
+        let left = band.min.x + spacing::S;
+        let room = band.width() - 2.0 * spacing::S;
+        write(
+            screen,
+            left,
+            band.center().y,
+            room,
+            &group.name,
+            ink,
+            window,
+            cx,
+        );
     }
     count
 }
@@ -170,17 +228,27 @@ fn paint_links(
     let (mut count, mut active) = (0, 0);
     for link in frame.scene.visible_links(visible) {
         let level = frame.levels.get(&link.from).copied();
-        let base = link.color.map_or(palette.text_muted, rgb);
+        let base = link
+            .color
+            .map_or(palette.text_muted, |color| seen(color, palette));
         let activity = link_activity(level, link.gain, link.muted);
+        let on_way = |lit: &Rc<LitPath>| lit.links.contains(&link.connection);
+        let lit = frame.lit.as_ref().map(on_way);
         let (color, extra) = if frame.selection.has_link(link.connection) {
-            (palette.shared.accent, 1.0)
+            (palette.shared.accent, 1.5)
         } else if link.muted {
             (palette.text_faint, 0.0)
         } else {
             match activity {
                 Activity::Active(strength) => (base, 1.5 * strength),
+                Activity::Idle if lit == Some(true) => (base, 1.0),
                 Activity::Idle => (base.opacity(0.7), 0.0),
             }
+        };
+        let color = if lit == Some(false) {
+            color.opacity(FAINT)
+        } else {
+            color
         };
         // Counted once painted: a path that fails to build is not drawn.
         if let Ok(path) = stroke_curve(screen, &link.curve, width + extra, link.muted).build() {
@@ -212,16 +280,18 @@ fn paint_gains(
         let Some(label) = link_label(link.gain, link.tap, frame.language) else {
             continue;
         };
-        let middle = link.curve.at(0.5);
-        let band = Rect::new(
-            Point {
-                x: middle.x - 4.0,
-                y: middle.y - HEADER_HEIGHT,
-            },
-            64.0,
-            HEADER_HEIGHT,
+        let on_way = |lit: &Rc<LitPath>| lit.links.contains(&link.connection);
+        if !frame.lit.as_ref().is_none_or(on_way) {
+            continue;
+        }
+        tag(
+            screen,
+            link.curve.at(0.5),
+            &label,
+            &frame.palette,
+            window,
+            cx,
         );
-        title(screen, band, &label, frame.palette.text_muted, window, cx);
         count += 1;
     }
     count
@@ -265,6 +335,26 @@ fn sounding(frame: &Frame, members: &[NodeRef]) -> bool {
     })
 }
 
+/// What the box of `node` is, in words.
+fn kind(node: &SceneNode, language: Language) -> String {
+    let key = match node.category {
+        NodeCategory::Input => Key::PatchKindSource,
+        NodeCategory::Bus(BusKind::Monitor) => Key::PatchKindListening,
+        NodeCategory::Bus(BusKind::Output) => Key::PatchKindOutput,
+        NodeCategory::Bus(_) => Key::PatchKindMix,
+        NodeCategory::Track => Key::PatchKindTrack,
+        NodeCategory::Processor => Key::PatchKindEffect,
+        NodeCategory::Group => Key::PatchKindGroup,
+    };
+    let count = node.members.len().to_string();
+    let kind = locale::fill(key, language, &[("count", &count)]);
+    if node.muted {
+        locale::fill(Key::PatchKindMuted, language, &[("kind", &kind)])
+    } else {
+        kind
+    }
+}
+
 fn paint_nodes(
     screen: &Screen,
     visible: Rect,
@@ -272,72 +362,138 @@ fn paint_nodes(
     window: &mut Window,
     cx: &mut App,
 ) -> usize {
-    let palette = &frame.palette;
     let mut count = 0;
     for node in frame.scene.visible_nodes(visible) {
         count += 1;
-        let (border, border_width) = if frame.selection.has_item(node.item) {
-            (palette.shared.accent, 2.0)
-        } else {
-            (palette.border, 1.0)
-        };
-        let body = if node.muted {
-            palette.raised.opacity(0.6)
-        } else {
-            palette.raised
-        };
-        window.paint_quad(quad(
-            screen.rect(node.rect),
-            px((6.0 * screen.zoom()).min(10.0)),
-            body,
-            px(border_width),
-            border,
-            BorderStyle::Solid,
-        ));
-        let header = Rect::new(node.rect.min, node.rect.width(), HEADER_HEIGHT);
-        let tint = node
-            .color
-            .map_or_else(|| category_tint(node.category, palette), rgb);
-        window.paint_quad(fill(
-            screen.rect(header).inset(px(border_width)),
-            tint.opacity(0.35),
-        ));
-        title(screen, header, &node.title, palette.text, window, cx);
-        let radius = (PORT_RADIUS * screen.zoom()).max(3.0);
-        let lit = sounding(frame, &node.members);
-        for (port, output) in [(node.input_port(), false), (Some(node.output_port()), true)] {
-            let Some(port) = port else {
-                continue;
-            };
-            let well = if output && lit { tint } else { palette.well };
-            let centre = screen.at(port);
-            window.paint_quad(quad(
-                Bounds::new(
-                    px_point(centre.x - px(radius), centre.y - px(radius)),
-                    size(px(2.0 * radius), px(2.0 * radius)),
-                ),
-                px(radius),
-                well,
-                px(1.5),
-                tint,
-                BorderStyle::Solid,
-            ));
-        }
+        paint_node(screen, node, frame, window, cx);
     }
     count
+}
+
+fn paint_node(screen: &Screen, node: &SceneNode, frame: &Frame, window: &mut Window, cx: &mut App) {
+    let palette = &frame.palette;
+    let lit = frame.lit.as_ref().is_none_or(|lit| {
+        let mut members = node.members.iter();
+        members.any(|member| lit.nodes.contains(member))
+    });
+    let shown = |color: Hsla| {
+        if lit {
+            color
+        } else {
+            color.opacity(FAINT)
+        }
+    };
+    let selected = frame.selection.has_item(node.item);
+    let aimed = frame.target.is_some_and(|to| node.members.contains(&to)) && lit;
+    let (fill_over, edge, width) = if selected || aimed {
+        (palette.selected, palette.lit_edge, 1.5)
+    } else if frame.lit.is_some() && lit {
+        (palette.raised, palette.control_border, 1.0)
+    } else {
+        (palette.raised, palette.border, 1.0)
+    };
+    // Opaque: the links pass behind the boxes.
+    window.paint_quad(quad(
+        screen.rect(node.rect),
+        px(corner(screen, radius::MD)),
+        menu_fill(palette).blend(fill_over),
+        px(width),
+        edge,
+        BorderStyle::Solid,
+    ));
+    paint_words(screen, node, frame, &shown, window, cx);
+    let radius = (PORT_RADIUS * screen.zoom()).max(3.0);
+    let sounds = sounding(frame, &node.members);
+    for (port, output) in [(node.input_port(), false), (Some(node.output_port()), true)] {
+        let Some(port) = port else {
+            continue;
+        };
+        let (inside, ring) = if output && sounds {
+            (palette.shared.meter_ok, palette.shared.meter_ok)
+        } else if aimed && !output || selected && output {
+            (palette.shared.accent, palette.lit_edge)
+        } else {
+            (menu_fill(palette), palette.text_muted)
+        };
+        let centre = screen.at(port);
+        window.paint_quad(quad(
+            Bounds::new(
+                px_point(centre.x - px(radius), centre.y - px(radius)),
+                size(px(2.0 * radius), px(2.0 * radius)),
+            ),
+            px(radius),
+            if lit { inside } else { menu_fill(palette) },
+            px(1.5),
+            shown(ring),
+            BorderStyle::Solid,
+        ));
+    }
+}
+
+/// The title of a box after the dot of its colour and, near enough, what
+/// it is.
+fn paint_words(
+    screen: &Screen,
+    node: &SceneNode,
+    frame: &Frame,
+    shown: &impl Fn(Hsla) -> Hsla,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if screen.zoom() < MIN_TITLE_ZOOM {
+        return;
+    }
+    let palette = &frame.palette;
+    let middle = node.rect.center().y;
+    let near = screen.zoom() >= MIN_KIND_ZOOM;
+    let title_at = if near {
+        middle - NODE_HEIGHT * 0.17
+    } else {
+        middle
+    };
+    let mut left = node.rect.min.x + spacing::L;
+    if let Some(color) = node.color {
+        let dot = Rect::new(
+            Point {
+                x: left,
+                y: title_at - DOT * 0.5,
+            },
+            DOT,
+            DOT,
+        );
+        let round = px(DOT * 0.5 * screen.zoom());
+        window.paint_quad(fill(screen.rect(dot), shown(seen(color, palette))).corner_radii(round));
+        left += DOT + spacing::S;
+    }
+    let room = node.rect.max.x - spacing::L - left;
+    let color = if node.muted {
+        palette.text_muted
+    } else {
+        palette.text
+    };
+    let ink = Ink::new(screen, font_size::BODY, shown(color));
+    write(screen, left, title_at, room, &node.title, ink, window, cx);
+    if near {
+        let ink = Ink::new(screen, font_size::CAPTION, shown(palette.text_muted));
+        let said = kind(node, frame.language);
+        let at = middle + NODE_HEIGHT * 0.2;
+        write(screen, left, at, room, &said, ink, window, cx);
+    }
 }
 
 fn paint_preview(screen: &Screen, frame: &Frame, window: &mut Window) {
     let accent = frame.palette.shared.accent;
     match &frame.preview {
-        Some(Preview::Link { from, to, refused }) => {
+        Some(Preview::Link { from, to, fate }) => {
             let curve = LinkCurve::between(*from, *to);
-            let color = if *refused {
-                frame.palette.shared.danger
-            } else {
+            let color = if *fate == Fate::Joins {
                 accent
+            } else {
+                frame.palette.shared.danger
             };
-            if let Ok(path) = stroke_curve(screen, &curve, link_width(screen), false).build() {
+            let width = link_width(screen) + 1.0;
+            let dashed = *fate == Fate::Cuts;
+            if let Ok(path) = stroke_curve(screen, &curve, width, dashed).build() {
                 window.paint_path(path, color);
             }
         }
@@ -352,15 +508,6 @@ fn paint_preview(screen: &Screen, frame: &Frame, window: &mut Window) {
             ));
         }
         None => {}
-    }
-}
-
-fn category_tint(category: NodeCategory, palette: &Palette) -> Hsla {
-    match category {
-        NodeCategory::Input => palette.shared.meter_ok,
-        NodeCategory::Bus(_) | NodeCategory::Group => palette.shared.accent,
-        NodeCategory::Track => palette.shared.meter_warn,
-        NodeCategory::Processor => palette.text_muted,
     }
 }
 
@@ -407,44 +554,109 @@ fn grid(
     }
 }
 
-fn title(screen: &Screen, band: Rect, text: &str, color: Hsla, window: &mut Window, cx: &mut App) {
-    if screen.zoom() < MIN_TITLE_ZOOM || text.is_empty() {
-        return;
+/// The size and the colour of a text at the view's zoom.
+#[derive(Clone, Copy)]
+struct Ink {
+    size: Pixels,
+    color: Hsla,
+}
+
+impl Ink {
+    fn new(screen: &Screen, size: f32, color: Hsla) -> Self {
+        let size = px((size * screen.zoom()).clamp(MIN_TEXT, size * 1.5));
+        Self { size, color }
     }
-    let font_size = px((12.0 * screen.zoom()).clamp(8.0, 20.0));
-    let line_height = px(HEADER_HEIGHT * screen.zoom());
-    let run = TextRun {
-        len: text.len(),
-        font: window.text_style().font(),
-        color,
+}
+
+/// `text` shaped on one line, cut with an ellipsis after `room` pixels.
+fn shape(text: &str, room: Pixels, ink: Ink, window: &Window) -> ShapedLine {
+    let font = window.text_style().font();
+    let run = |len| TextRun {
+        len,
+        font: font.clone(),
+        color: ink.color,
         background_color: None,
         underline: None,
         strikethrough: None,
     };
-    let line = window.text_system().shape_line(
+    let system = window.text_system();
+    let (text, _) = system.line_wrapper(font.clone(), ink.size).truncate_line(
         SharedString::from(text.to_owned()),
-        font_size,
-        &[run],
-        None,
+        room,
+        "\u{2026}",
+        &[],
+        TruncateFrom::End,
     );
-    let at = screen.at(Point {
-        x: band.min.x + 8.0,
-        y: band.min.y,
-    });
-    let _ = line.paint(at, line_height, TextAlign::Left, None, window, cx);
+    let len = text.len();
+    system.shape_line(text, ink.size, &[run(len)], None)
+}
+
+/// Write `text` from canvas point `x` on, `room` canvas units wide, its
+/// middle at `y`.
+#[allow(clippy::too_many_arguments)] // where, how wide, what and how
+fn write(
+    screen: &Screen,
+    x: f32,
+    y: f32,
+    room: f32,
+    text: &str,
+    ink: Ink,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if screen.zoom() < MIN_TITLE_ZOOM || text.is_empty() {
+        return;
+    }
+    let line = shape(text, px(room * screen.zoom()), ink, window);
+    let height = ink.size * 1.4;
+    let at = screen.at(Point { x, y });
+    let at = px_point(at.x, at.y - height / 2.0);
+    let _ = line.paint(at, height, TextAlign::Left, None, window, cx);
+}
+
+/// A small tag saying `text`, centred on `middle`, over a link.
+fn tag(
+    screen: &Screen,
+    middle: Point,
+    text: &str,
+    palette: &Palette,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let ink = Ink::new(screen, font_size::CAPTION, palette.text_muted);
+    let line = shape(text, px(200.0), ink, window);
+    let height = ink.size * 1.4;
+    let at = screen.at(middle);
+    let width = line.width() + px(2.0 * spacing::XS);
+    let corner = px_point(at.x - width / 2.0, at.y - height / 2.0);
+    window.paint_quad(quad(
+        Bounds::new(corner, size(width, height)),
+        height / 2.0,
+        menu_fill(palette),
+        px(1.0),
+        palette.border,
+        BorderStyle::Solid,
+    ));
+    let start = px_point(corner.x + px(spacing::XS), corner.y);
+    let _ = line.paint(start, height, TextAlign::Left, None, window, cx);
 }
 
 fn minimap(
     scene: &Scene,
     visible: Rect,
     bounds: Bounds<Pixels>,
+    place: Rect,
     palette: &Palette,
     window: &mut Window,
 ) {
-    let map = Minimap::new(scene.bounds(), visible, MINIMAP);
+    let map = Minimap::new(
+        scene.bounds(),
+        visible,
+        Size::new(place.width(), place.height()),
+    );
     let origin = px_point(
-        bounds.origin.x + bounds.size.width - px(MINIMAP.width + MINIMAP_MARGIN),
-        bounds.origin.y + bounds.size.height - px(MINIMAP.height + MINIMAP_MARGIN),
+        bounds.origin.x + px(place.min.x),
+        bounds.origin.y + px(place.min.y),
     );
     let panel = |r: Rect| {
         Bounds::new(
@@ -453,9 +665,9 @@ fn minimap(
         )
     };
     window.paint_quad(quad(
-        Bounds::new(origin, size(px(MINIMAP.width), px(MINIMAP.height))),
-        px(6.0),
-        palette.panel_strong,
+        Bounds::new(origin, size(px(place.width()), px(place.height()))),
+        px(radius::SM),
+        menu_fill(palette),
         px(1.0),
         palette.border,
         BorderStyle::Solid,

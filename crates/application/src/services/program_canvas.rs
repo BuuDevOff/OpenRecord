@@ -805,7 +805,7 @@ impl Runner {
                         Ok(()) => {
                             self.counts.delivered.fetch_add(1, Ordering::Relaxed);
                             dropped_since_last = 0;
-                            self.record_delivered(&mut inputs, began);
+                            self.record_delivered(&mut inputs, began, slot_pts);
                         }
                         Err(TrySendError::Full(_)) => {
                             self.counts.dropped.fetch_add(1, Ordering::Relaxed);
@@ -835,17 +835,21 @@ impl Runner {
         info!("the program canvas stopped");
     }
 
-    /// Record a frame delivered: its frame time since `began`, and how
-    /// long ago each captured frame first in it was captured. A captured
+    /// Record a frame delivered: its frame time since `began`, how long
+    /// ago each captured frame first in it was captured, and how far that
+    /// is from the time `shown` it has. A captured
     /// frame not delivered yet (the queue was full, the compose failed)
     /// counts at the next frame delivered, which shows it.
-    fn record_delivered(&self, inputs: &mut Inputs, began: Instant) {
+    fn record_delivered(&self, inputs: &mut Inputs, began: Instant, shown: Timestamp) {
         self.metrics.frame_composed(began.elapsed());
         let now = self.clock.now();
         let metrics = &*self.metrics;
         inputs.take_captured(|captured| {
             if let Some(since) = since(captured, now) {
                 metrics.capture_composed(since);
+            }
+            if let (Ok(captured), Ok(shown)) = (captured.as_nanos(), shown.as_nanos()) {
+                metrics.picture_placed(shown.saturating_sub(captured));
             }
         });
     }

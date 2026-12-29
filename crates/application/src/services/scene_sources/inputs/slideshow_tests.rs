@@ -13,7 +13,7 @@ use openrecord_media_core::{
     ColorSpace, FrameRate, ManualMediaClock, MediaClock, PixelFormat, Timestamp, VideoFrame,
 };
 
-use super::slideshow::{elapsed_ms, first_size, fit, mix, LARGEST};
+use super::slideshow::{elapsed_ms, first_size, fit, Mixed, LARGEST};
 use super::{InputPorts, Inputs};
 use crate::ports::program::{ImageFolderReader, StillImageLoader};
 use crate::services::scene::SceneService;
@@ -436,17 +436,18 @@ fn fitting_keeps_the_aspect_and_converts_rgba() {
 #[test]
 fn mixing_weighs_both_images_by_their_alpha() {
     let red = uniform(1, 1, RED);
+    let mut mixed = Mixed::default();
     let clear = uniform(1, 1, [0, 0, 0, 0]);
     assert_eq!(
-        pixel(&mix(&red, &clear, 128).unwrap(), 0, 0),
+        pixel(&mixed.mix(&red, &clear, 128).unwrap(), 0, 0),
         [0, 0, 255, 128]
     );
-    assert_eq!(pixel(&mix(&red, &red, 200).unwrap(), 0, 0), RED);
+    assert_eq!(pixel(&mixed.mix(&red, &red, 200).unwrap(), 0, 0), RED);
     assert_eq!(
-        pixel(&mix(&red, &uniform(1, 1, BLUE), 0).unwrap(), 0, 0),
+        pixel(&mixed.mix(&red, &uniform(1, 1, BLUE), 0).unwrap(), 0, 0),
         RED
     );
-    assert!(mix(&red, &uniform(2, 1, RED), 128).is_none());
+    assert!(mixed.mix(&red, &uniform(2, 1, RED), 128).is_none());
 }
 
 #[test]

@@ -3,7 +3,7 @@
 
 #[cfg(target_os = "linux")]
 pub(super) mod cards;
-pub(super) mod support;
+pub(crate) mod support;
 
 use std::path::Path;
 

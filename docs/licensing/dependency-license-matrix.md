@@ -32,9 +32,9 @@ The per-crate data is also in [`dependencies.csv`](dependencies.csv).
 
 <!-- generated:summary -->
 
-- Made from the `Cargo.lock` whose SHA-256 is `846728a8f6e2f1c0…` (line ends as LF).
-- It holds 912 packages: 26 workspace crates and 886 third-party crates, 744 of them built for at least one of the six targets.
-- **612 third-party crates are linked** into what ships on at least one target: 398 on win-x64, 398 on win-arm64, 531 on linux-x64, 528 on linux-arm64, 452 on mac-x64, 449 on mac-arm64.
+- Made from the `Cargo.lock` whose SHA-256 is `3b5df9385ca08131…` (line ends as LF).
+- It holds 912 packages: 26 workspace crates and 886 third-party crates, 745 of them built for at least one of the six targets.
+- **613 third-party crates are linked** into what ships on at least one target: 401 on win-x64, 398 on win-arm64, 531 on linux-x64, 528 on linux-arm64, 452 on mac-x64, 449 on mac-arm64.
 - Crates whose only licence is a GPL, LGPL or AGPL one: none. Crates of the six targets that offer one beside another licence: `self_cell` 1.3.0.
 - Built crates with no licence of the `deny.toml` allow-list: none.
 - Linked crates under MPL-2.0: `option-ext` 0.2.0.
@@ -106,8 +106,8 @@ that ask for it in the lockfile.
 |---|---:|---|
 | `Cargo.lock` | 886 | `cargo metadata` without a platform filter |
 | Union over the six targets | 831 | `cargo metadata --filter-platform` |
-| Built for at least one target | 744 | `cargo tree`, and the build crates of a native macOS host |
-| Linked on at least one target | 612 | `cargo tree -e normal,no-proc-macro` on the two shipped crates |
+| Built for at least one target | 745 | `cargo tree`, and the build crates of a native macOS host |
+| Linked on at least one target | 613 | `cargo tree -e normal,no-proc-macro` on the two shipped crates |
 | cargo-deny's graph | 758 | `cargo deny list` |
 
 <!-- end:counts -->
@@ -119,13 +119,13 @@ under its strongest kind):
 
 | Target | In `cargo metadata` | Linked | Proc-macro | Build | Build, native macOS host | Dev only | Not built |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| win-x64 | 600 | 398 | 41 | 40 | 0 | 40 | 81 |
+| win-x64 | 601 | 401 | 41 | 40 | 0 | 40 | 79 |
 | win-arm64 | 598 | 398 | 40 | 40 | 0 | 41 | 79 |
 | linux-x64 | 710 | 531 | 56 | 38 | 0 | 18 | 67 |
 | linux-arm64 | 707 | 528 | 55 | 38 | 0 | 19 | 67 |
 | mac-x64 | 638 | 452 | 45 | 33 | 9 | 18 | 81 |
 | mac-arm64 | 635 | 449 | 44 | 33 | 9 | 19 | 81 |
-| At least one target | 831 | 612 | 62 | 44 | 9 | 17 | 87 |
+| At least one target | 831 | 613 | 62 | 44 | 9 | 17 | 86 |
 
 <!-- end:per-target -->
 
@@ -169,7 +169,7 @@ cargo-deny reads as `OR`.
 
 | Licence expression (as declared) | Linked | Proc-macro | Build | Build, native macOS host | Dev | Not built | Total |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `MIT OR Apache-2.0` | 271 | 24 | 19 | 7 | 8 | 40 | 369 |
+| `MIT OR Apache-2.0` | 272 | 24 | 19 | 7 | 8 | 39 | 369 |
 | `MIT` | 106 | 18 | 13 | 1 | 2 | 22 | 162 |
 | `Apache-2.0 OR MIT` | 66 | 5 | 1 |  |  | 6 | 78 |
 | `MIT/Apache-2.0` | 21 | 2 | 2 |  | 3 | 5 | 33 |
@@ -208,7 +208,7 @@ cargo-deny reads as `OR`.
 | `ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)` | 1 |  |  |  |  |  | 1 |
 | `MIT / Apache-2.0` | 1 |  |  |  |  |  | 1 |
 | `Zlib OR MIT OR Apache-2.0` |  | 1 |  |  |  |  | 1 |
-| **Total** | **612** | **62** | **44** | **9** | **17** | **87** | **831** |
+| **Total** | **613** | **62** | **44** | **9** | **17** | **86** | **831** |
 
 <!-- end:expressions -->
 
@@ -228,7 +228,7 @@ the linked total.
 
 | Licence kept | win-x64 | win-arm64 | linux-x64 | linux-arm64 | mac-x64 | mac-arm64 | Union |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| MIT | 326 | 326 | 452 | 449 | 378 | 375 | 528 |
+| MIT | 329 | 326 | 452 | 449 | 378 | 375 | 529 |
 | ISC | 5 | 5 | 6 | 6 | 6 | 6 | 6 |
 | BSD-2-Clause | 4 | 4 | 5 | 5 | 5 | 5 | 5 |
 | BSD-3-Clause | 10 | 10 | 10 | 10 | 9 | 9 | 10 |
@@ -238,7 +238,7 @@ the linked total.
 | Apache-2.0 WITH LLVM-exception | 19 | 19 | 19 | 19 | 19 | 19 | 19 |
 | Unicode-3.0 | 19 | 19 | 20 | 20 | 20 | 20 | 20 |
 | MPL-2.0 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
-| **Linked crates** | **398** | **398** | **531** | **528** | **452** | **449** | **612** |
+| **Linked crates** | **401** | **398** | **531** | **528** | **452** | **449** | **613** |
 
 <!-- end:kept -->
 
@@ -780,9 +780,9 @@ tool that requires strict SPDX expressions may reject them.
 | windows-core | 0.61.2 | `MIT OR Apache-2.0` | not built | Windows | windows, windows-collections, windows-future, windows-numerics |
 | windows-core | 0.62.2 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform |
 | windows-sys | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | dirs, fs4 |
-| windows-sys | 0.52.0 | `MIT OR Apache-2.0` | linked | Windows arm64 | ring, rustls, rustls-platform-verifier, ureq |
-| windows-sys | 0.61.2 | `MIT OR Apache-2.0` | linked | Windows | rustls-platform-verifier, tracing-subscriber, ureq, wasmtime, +1 |
-| windows-targets | 0.52.6 | `MIT OR Apache-2.0` | linked | Windows arm64 | ring, rustls, rustls-platform-verifier, ureq |
+| windows-sys | 0.52.0 | `MIT OR Apache-2.0` | linked | Windows | ring, rustls, rustls-platform-verifier, ureq, +1 |
+| windows-sys | 0.61.2 | `MIT OR Apache-2.0` | linked | Windows | tracing-subscriber, wasmtime, windows-native-keyring-store |
+| windows-targets | 0.52.6 | `MIT OR Apache-2.0` | linked | Windows | ring, rustls, rustls-platform-verifier, ureq, +1 |
 
 <!-- end:windows -->
 
@@ -851,7 +851,7 @@ tool that requires strict SPDX expressions may reject them.
 | rubato | 5.1.1 | `MIT OR Apache-2.0` | `openrecord-audio` | all six | 9 | 6 |
 | rustix | 1.1.6 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | `openrecord-audio-devices`, `openrecord-platform`, `openrecord-plugins`, `openrecord-storage` | Linux, macOS | 5 | 0 |
 | rustls | 0.23.49 | `Apache-2.0 OR ISC OR MIT` | `openrecord-capture`, `openrecord-streaming`, `openrecord-updates` | all six | 16 | 0 |
-| rustls-platform-verifier | 0.7.1 | `MIT OR Apache-2.0` | `openrecord-streaming` | all six | 26 | 0 |
+| rustls-platform-verifier | 0.7.1 | `MIT OR Apache-2.0` | `openrecord-streaming` | all six | 25 | 0 |
 | serde | 1.0.230 | `MIT OR Apache-2.0` | `openrecord-platform`, `openrecord-plugins`, `openrecord-recovery`, `openrecord-storage`, `openrecord-updates` | all six | 2 | 0 |
 | serde_json | 1.0.157 | `MIT OR Apache-2.0` | `openrecord-platform`, `openrecord-plugins`, `openrecord-recovery`, `openrecord-storage`, `openrecord-updates` | all six | 9 | 0 |
 | srt-protocol | 0.5.1 | `Apache-2.0` | `openrecord-streaming` | all six | 77 | 21 |
@@ -860,14 +860,14 @@ tool that requires strict SPDX expressions may reject them.
 | tracing | 0.1.44 | `MIT` | `openrecord-application`, `openrecord-audio`, `openrecord-audio-codecs`, `openrecord-audio-devices`, `openrecord-capture`, `openrecord-compositor`, `openrecord-desktop`, `openrecord-encoding`, `openrecord-gpu`, `openrecord-muxing`, `openrecord-nvenc`, `openrecord-platform`, `openrecord-plugins`, `openrecord-recovery`, `openrecord-storage`, `openrecord-streaming`, `openrecord-telemetry`, `openrecord-ui`, `openrecord-updates`, `openrecord-virtual-camera` | all six | 5 | 0 |
 | tracing-subscriber | 0.3.23 | `MIT` | `openrecord-desktop`, `openrecord-telemetry` | all six | 22 | 6 |
 | unicode-segmentation | 1.14.0 | `MIT OR Apache-2.0` | `openrecord-ui` | all six | 1 | 0 |
-| ureq | 3.6.0 | `MIT OR Apache-2.0` | `openrecord-capture`, `openrecord-updates` | all six | 35 | 4 |
-| wasmtime | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | `openrecord-plugins` | all six | 76 | 34 |
+| ureq | 3.6.0 | `MIT OR Apache-2.0` | `openrecord-capture`, `openrecord-updates` | all six | 34 | 4 |
+| wasmtime | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | `openrecord-plugins` | all six | 80 | 34 |
 | wgpu | 31.0.1 | `MIT OR Apache-2.0` | `openrecord-gpu` | Linux, macOS | 68 | 2 |
 | windows | 0.101.0 | `MIT OR Apache-2.0` | `openrecord-audio-codecs`, `openrecord-audio-devices`, `openrecord-capture`, `openrecord-encoding`, `openrecord-gpu`, `openrecord-nvenc`, `openrecord-platform`, `openrecord-virtual-camera`, `openrecord-virtual-camera-source` | Windows | 11 | 7 |
 | windows-core | 0.101.0 | `MIT OR Apache-2.0` | `openrecord-audio-devices`, `openrecord-capture`, `openrecord-virtual-camera-source` | Windows | 4 | 0 |
 | windows-native-keyring-store | 1.1.0 | `MIT OR Apache-2.0` | `openrecord-storage` | Windows | 8 | 1 |
 | x11rb | 0.13.2 | `MIT OR Apache-2.0` | `openrecord-capture`, `openrecord-platform` | Linux | 9 | 0 |
-| zbus | 6.9.0 | `MIT` | `openrecord-platform` | Linux | 28 | 0 |
+| zbus | 6.11.0 | `MIT` | `openrecord-platform` | Linux | 28 | 0 |
 | zbus-secret-service-keyring-store | 1.0.1 | `MIT OR Apache-2.0` | `openrecord-storage` | Linux | 89 | 2 |
 
 <!-- end:direct -->
@@ -1625,7 +1625,7 @@ dependency (the tables say "direct"). `in_cargo_deny_graph` says whether
 | windows-interface | 0.101.0 | `MIT OR Apache-2.0` | proc-macro | Windows | windows, windows-core |
 | windows-interface | 0.59.3 | `MIT OR Apache-2.0` | proc-macro | Windows | gpui, gpui_platform |
 | windows-link | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | dirs, fs4, windows, windows-core |
-| windows-link | 0.2.1 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform, rustls-platform-verifier, tracing-subscriber, +3 |
+| windows-link | 0.2.1 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform, tracing-subscriber, wasmtime, +1 |
 | windows-native-keyring-store | 1.1.0 | `MIT OR Apache-2.0` | linked | Windows | direct |
 | windows-numerics | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | windows |
 | windows-numerics | 0.3.1 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform |
@@ -1636,13 +1636,14 @@ dependency (the tables say "direct"). `in_cargo_deny_graph` says whether
 | windows-strings | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | windows, windows-core |
 | windows-strings | 0.5.1 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform |
 | windows-sys | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | dirs, fs4 |
-| windows-sys | 0.52.0 | `MIT OR Apache-2.0` | linked | Windows arm64 | ring, rustls, rustls-platform-verifier, ureq |
-| windows-sys | 0.61.2 | `MIT OR Apache-2.0` | linked | Windows | rustls-platform-verifier, tracing-subscriber, ureq, wasmtime, +1 |
-| windows-targets | 0.52.6 | `MIT OR Apache-2.0` | linked | Windows arm64 | ring, rustls, rustls-platform-verifier, ureq |
+| windows-sys | 0.52.0 | `MIT OR Apache-2.0` | linked | Windows | ring, rustls, rustls-platform-verifier, ureq, +1 |
+| windows-sys | 0.61.2 | `MIT OR Apache-2.0` | linked | Windows | tracing-subscriber, wasmtime, windows-native-keyring-store |
+| windows-targets | 0.52.6 | `MIT OR Apache-2.0` | linked | Windows | ring, rustls, rustls-platform-verifier, ureq, +1 |
 | windows-threading | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | windows |
 | windows-threading | 0.2.1 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform |
 | windows-time | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | windows |
-| windows_aarch64_msvc | 0.52.6 | `MIT OR Apache-2.0` | linked | Windows arm64 | ring, rustls, rustls-platform-verifier, ureq |
+| windows_aarch64_msvc | 0.52.6 | `MIT OR Apache-2.0` | linked | Windows arm64 | ring, rustls, rustls-platform-verifier, ureq, +1 |
+| windows_x86_64_msvc | 0.52.6 | `MIT OR Apache-2.0` | linked | Windows x64 | rustls-platform-verifier, ureq, wasmtime |
 | winnow | 0.7.15 | `MIT` | build (native macOS host) | macOS | toml_edit |
 | winnow | 1.0.5 | `MIT` | linked | Linux (build on Windows) | ashpd, gpui, gpui_platform, zbus, +1 |
 | winreg | 0.56.0 | `MIT` | build | Windows | gpui, gpui_platform |
@@ -1663,15 +1664,15 @@ dependency (the tables say "direct"). `in_cargo_deny_graph` says whether
 | yeslogic-fontconfig-sys | 6.0.2 | `MIT` | linked | Linux | gpui_platform |
 | yoke | 0.8.4 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
 | yoke-derive | 0.8.4 | `Unicode-3.0` | proc-macro | all six | gpui, gpui_platform, srt-protocol |
-| zbus | 5.19.0 | `MIT` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
-| zbus | 6.9.0 | `MIT` | linked | Linux | direct, ashpd, gpui_platform |
+| zbus | 5.19.2 | `MIT` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
+| zbus | 6.11.0 | `MIT` | linked | Linux | direct, ashpd, gpui_platform |
 | zbus-lockstep | 0.5.2 | `MIT` | linked | Linux | gpui_platform |
 | zbus-lockstep-macros | 0.5.2 | `MIT` | proc-macro | Linux | gpui_platform |
 | zbus-secret-service-keyring-store | 1.0.1 | `MIT OR Apache-2.0` | linked | Linux | direct |
-| zbus_macros | 5.19.0 | `MIT` | proc-macro | Linux | gpui_platform, zbus-secret-service-keyring-store |
-| zbus_macros | 6.9.0 | `MIT` | proc-macro | Linux | ashpd, gpui_platform, zbus |
+| zbus_macros | 5.19.2 | `MIT` | proc-macro | Linux | gpui_platform, zbus-secret-service-keyring-store |
+| zbus_macros | 6.11.0 | `MIT` | proc-macro | Linux | ashpd, gpui_platform, zbus |
 | zbus_names | 4.3.5 | `MIT` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
-| zbus_utils | 6.2.0 | `MIT` | linked | Linux | ashpd, gpui_platform, zbus |
+| zbus_utils | 6.2.1 | `MIT` | linked | Linux | ashpd, gpui_platform, zbus |
 | zbus_xml | 5.2.1 | `MIT` | linked | Linux | gpui_platform |
 | zcheapstr | 1.4.0 | `MIT` | linked | Linux | ashpd, gpui_platform, zbus, zbus-secret-service-keyring-store |
 | zed-font-kit | 0.3.0 | `MIT OR Apache-2.0` | linked | Linux, macOS | gpui_platform |
@@ -1693,14 +1694,14 @@ dependency (the tables say "direct"). `in_cargo_deny_graph` says whether
 | zgvariant | 2.0.0 | `MIT` | linked | Linux | gpui_platform |
 | zgvariant_derive | 2.0.0 | `MIT` | proc-macro | Linux | gpui_platform |
 | zmij | 1.0.23 | `MIT` | linked | all six | gpui, gpui_platform, oxideav-aac, oxideav-core, +1 |
-| zocket | 0.2.1 | `MIT` | linked | Linux | ashpd, gpui_platform, zbus |
-| zruntime | 0.2.5 | `MIT` | linked | Linux | ashpd, gpui_platform, zbus |
+| zocket | 0.3.0 | `MIT` | linked | Linux | ashpd, gpui_platform, zbus |
+| zruntime | 0.3.1 | `MIT` | linked | Linux | ashpd, gpui_platform, zbus |
 | zune-core | 0.5.4 | `MIT OR Apache-2.0 OR Zlib` | linked | all six | gpui, gpui_platform, image, resvg |
 | zune-inflate | 0.2.54 | `MIT OR Apache-2.0 OR Zlib` | linked | all six | gpui, gpui_platform, image |
 | zune-jpeg | 0.5.15 | `MIT OR Apache-2.0 OR Zlib` | linked | all six | gpui, gpui_platform, image, resvg |
-| zvariant | 5.15.1 | `MIT` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
+| zvariant | 5.15.2 | `MIT` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
 | zvariant_derive | 5.15.1 | `MIT` | proc-macro | Linux | gpui_platform, zbus-secret-service-keyring-store |
-| zvariant_utils | 4.2.0 | `MIT` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
+| zvariant_utils | 4.2.1 | `MIT` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
 
 <!-- end:appendix-a -->
 
@@ -1793,13 +1794,12 @@ targets, and in none of the trees.
 | windows-result | 0.3.4 | `MIT OR Apache-2.0` | not built | Windows | windows-core |
 | windows-strings | 0.4.2 | `MIT OR Apache-2.0` | not built | Windows | windows-core |
 | windows-threading | 0.1.0 | `MIT OR Apache-2.0` | not built | Windows | windows-future |
-| windows_x86_64_msvc | 0.52.6 | `MIT OR Apache-2.0` | not built | Windows x64 | windows-targets |
 | x11 | 2.21.0 | `MIT` | not built | Linux | xcb, zed-scap |
 | x509-parser | 0.18.1 | `MIT OR Apache-2.0` | not built | all six | rcgen |
 | xcb | 1.7.1 | `MIT` | not built | Linux | zed-scap |
 | zed-scap | 0.3.0 | `MIT` | not built | Windows, Linux | gpui, gpui_platform_linux |
 | zlib-rs | 0.6.9 | `Zlib` | not built | all six | flate2 |
-| zoter | 0.3.0 | `MIT` | not built | Linux | zbus |
+| zoter | 0.3.1 | `MIT` | not built | Linux | zbus |
 
 <!-- end:appendix-b -->
 

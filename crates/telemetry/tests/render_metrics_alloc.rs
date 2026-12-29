@@ -71,6 +71,7 @@ fn recording_render_timings_allocates_nothing() {
         sink.frame_composed(took);
         sink.capture_composed(took * 3);
         sink.capture_presented(took * 5);
+        sink.picture_placed(16_000_000);
     }
     let made = allocations() - before;
     assert_eq!(made, 0, "{made} allocations for 30 000 records");

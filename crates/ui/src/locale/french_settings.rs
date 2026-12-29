@@ -43,7 +43,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::CategoryAudio, "Audio"),
     (
         Key::CategoryAudioSummary,
-        "Périphériques, pistes, routage et retour.",
+        "Périphériques, écoute, pistes et routage.",
     ),
     (Key::CategoryVirtualCamera, "Caméra virtuelle"),
     (

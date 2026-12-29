@@ -273,6 +273,7 @@ impl SourceRuntime {
         sync.residual_known.store(false, Ordering::Relaxed);
         store_f64(&sync.correction_ppm, 0.0);
         sync.phase_error_ns.store(0, Ordering::Relaxed);
+        sync.desktop_steered.store(false, Ordering::Relaxed);
         let runtime = Self {
             key,
             mode,
@@ -481,6 +482,10 @@ impl SourceRuntime {
         }
         self.state = State::Waiting;
         self.resume = resume;
+        self.counters
+            .sync
+            .desktop_steered
+            .store(false, Ordering::Relaxed);
     }
 
     /// Device position captured at `time_ns` according to the
@@ -527,6 +532,10 @@ impl SourceRuntime {
             .sync
             .phase_error_ns
             .store(nanos, Ordering::Relaxed);
+        self.counters
+            .sync
+            .desktop_steered
+            .store(self.mode == StreamMode::Loopback, Ordering::Relaxed);
         let nominal = f64::from(self.input_rate);
         let steer = self.controller.update(error, rate / nominal, BLOCK_SECONDS);
         if let Steer::Rate { ratio, clamped } = steer {
@@ -1114,9 +1123,30 @@ mod tests {
         assert!((ppm - 500.0).abs() < 0.5, "{sync:?}");
         assert!((sync.correction_ppm - 500.0).abs() < 2.0, "{sync:?}");
         assert!(sync.phase_error_us.abs() < 5.0, "{sync:?}");
+        assert_eq!(sync.desktop_lag_us, None, "a microphone's delay is its own");
         assert_eq!(read(&rig.counters.resyncs), 0);
         assert_eq!(read(&rig.counters.underrun_blocks), 0);
         assert_eq!(sync.clamped_blocks, 0);
+    }
+
+    #[test]
+    fn the_computers_sound_says_its_lag_while_it_plays() {
+        let mut rig = rig_with(StreamMode::Loopback, 48_000, &AudioEngineConfig::default());
+        let lag = |rig: &Rig| rig.counters.sync.snapshot().desktop_lag_us;
+        assert_eq!(lag(&rig), None);
+        let mut device = Drifting {
+            ppm: 500.0,
+            position: 0,
+            time_shift_ns: 0,
+        };
+        let first = ns_to_samples_floor(1_000_000_000);
+        run_blocks(&mut rig, &mut device, first, 3000);
+        assert!(lag(&rig).unwrap().abs() < 5.0, "{:?}", lag(&rig));
+        // Nothing plays any more: nothing to compare the picture with.
+        for k in 3000..3010 {
+            rig.runtime.render(first + 480 * k);
+        }
+        assert_eq!(lag(&rig), None);
     }
 
     #[test]

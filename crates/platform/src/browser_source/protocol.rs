@@ -244,6 +244,37 @@ impl Opening {
     }
 }
 
+/// Most pictures of a page whose memory is kept for the next ones: the one
+/// shown, and those the views still hold.
+const KEPT: usize = 3;
+
+/// The memory of the last pictures of a page that moves.
+#[derive(Debug, Default)]
+pub struct Pictures(Vec<Arc<[u8]>>);
+
+impl Pictures {
+    /// Memory for `length` bytes, not cleared: that of a picture nothing
+    /// shows any more, else new.
+    fn room(&mut self, length: usize) -> Arc<[u8]> {
+        self.0.retain(|kept| kept.len() == length);
+        let free = self
+            .0
+            .iter_mut()
+            .position(|kept| Arc::get_mut(kept).is_some());
+        match free {
+            Some(at) => self.0.swap_remove(at),
+            // One allocation, the one the frame keeps.
+            None => std::iter::repeat_n(0, length).collect(),
+        }
+    }
+
+    fn keep(&mut self, picture: &Arc<[u8]>) {
+        if self.0.len() < KEPT {
+            self.0.push(Arc::clone(picture));
+        }
+    }
+}
+
 impl FromHost {
     /// Write the message.
     pub fn write(&self, output: &mut impl Write) -> io::Result<()> {
@@ -271,6 +302,16 @@ impl FromHost {
     /// Read the next message of a process asked for pictures of
     /// `picture` bytes; `None` once it closed the pipe.
     pub fn read(input: &mut impl Read, picture: usize) -> Result<Option<Self>, ProtocolError> {
+        Self::read_into(input, picture, &mut Pictures::default())
+    }
+
+    /// [`read`](Self::read), a picture taking the memory of one of `kept`
+    /// nothing shows any more. A page that stands still has none kept.
+    pub fn read_into(
+        input: &mut impl Read,
+        picture: usize,
+        kept: &mut Pictures,
+    ) -> Result<Option<Self>, ProtocolError> {
         let Some((tag, length)) = read_head(input)? else {
             return Ok(None);
         };
@@ -278,17 +319,21 @@ impl FromHost {
             if length != picture {
                 return Err(ProtocolError::Malformed);
             }
-            // One allocation, the one the frame keeps.
-            let mut rows: Arc<[u8]> = std::iter::repeat_n(0, length).collect();
+            let mut rows = kept.room(length);
             if let Some(rows) = Arc::get_mut(&mut rows) {
                 input.read_exact(rows)?;
             }
+            kept.keep(&rows);
             return Ok(Some(Self::Picture(rows)));
         }
         let body = read_body(input, length)?;
         match (tag, body.as_slice()) {
             (READY, GREETING) => Ok(Some(Self::Ready)),
-            (ALIVE, []) => Ok(Some(Self::Alive)),
+            (ALIVE, []) => {
+                // Nothing changed for a while.
+                *kept = Pictures::default();
+                Ok(Some(Self::Alive))
+            }
             (LOADED, []) => Ok(Some(Self::Loaded)),
             (PROBLEM, [0]) => Ok(Some(Self::Problem(HostProblem::RuntimeMissing))),
             (PROBLEM, [1]) => Ok(Some(Self::Problem(HostProblem::NotLoaded))),
@@ -391,6 +436,33 @@ mod tests {
                 Err(ProtocolError::Malformed)
             ));
         }
+    }
+
+    #[test]
+    fn a_picture_takes_the_memory_of_one_nobody_shows() {
+        let mut said = Vec::new();
+        for value in 1..=4_u8 {
+            FromHost::write_picture(&mut said, &[value; 8]).unwrap();
+        }
+        FromHost::Alive.write(&mut said).unwrap();
+        let mut input = said.as_slice();
+        let mut kept = Pictures::default();
+        let mut next = || match FromHost::read_into(&mut input, 8, &mut kept) {
+            Ok(Some(FromHost::Picture(rows))) => rows,
+            other => panic!("a picture: {other:?}"),
+        };
+        let (shown, second) = (next(), next());
+        let at = second.as_ptr();
+        drop(second);
+        let third = next();
+        assert_eq!((third.as_ptr(), &*third), (at, &[3; 8][..]));
+        assert_eq!(*shown, [1; 8], "still shown");
+        assert_eq!(*next(), [4; 8]);
+        assert!(matches!(
+            FromHost::read_into(&mut input, 8, &mut kept),
+            Ok(Some(FromHost::Alive))
+        ));
+        assert_eq!(Arc::strong_count(&shown), 1, "none is kept");
     }
 
     #[test]

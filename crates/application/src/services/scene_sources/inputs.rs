@@ -765,7 +765,7 @@ impl Input {
                 let images = Arc::clone(&ports.images);
                 let path = PathBuf::from(path);
                 helper("openrecord-preview-image", move || {
-                    images.load(&path).map(Opened::Image)
+                    images.load_shown(&path).map(Opened::Image)
                 })
             }
             SourceKind::Display { target: None, .. } => State::Problem("Choose a display.".into()),

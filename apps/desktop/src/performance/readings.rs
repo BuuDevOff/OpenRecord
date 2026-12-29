@@ -17,6 +17,7 @@ use openrecord_application::ports::performance_reports::{
 use openrecord_application::ports::preferences::{AppearanceTheme, ClipLength, PreferencesStore};
 use openrecord_application::ports::resources::{MediaMeters, ResourceMonitor};
 use openrecord_application::ports::streaming::{LinkStatus, StreamStatusPort};
+use openrecord_application::services::encoder_settings::encoder_choice::CardRefusal;
 use openrecord_application::services::plugin_catalog::PluginCatalog;
 use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::studio::StudioService;
@@ -200,10 +201,11 @@ impl Readings for AppReadings {
             .page_faults();
         Totals {
             run: self.metrics.counts_with(&running),
-            // A recording on a pipeline of its own tells at its end only.
+            // With a recording on a pipeline of its own beside others, the
+            // first encoder may not be the one of the video told.
             first_frames: encoders
                 .first()
-                .filter(|_| !self.pipelines.any_own())
+                .filter(|_| encoders.len() == 1 || !self.pipelines.any_own())
                 .map(|encoder| encoder.frames_encoded),
             page_faults,
         }
@@ -288,6 +290,10 @@ impl Readings for AppReadings {
                 .and_then(|plugins| plugins.installed().ok())
                 .and_then(|installed| u32::try_from(installed.len()).ok()),
         }
+    }
+
+    fn card_refused(&mut self) -> Option<CardRefusal> {
+        crate::recording::card_refusal()
     }
 
     fn startup(&mut self) -> Option<Duration> {

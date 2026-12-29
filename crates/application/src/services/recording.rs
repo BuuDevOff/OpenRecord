@@ -37,7 +37,7 @@ use crate::services::canvas_loop::{
     CanvasLoop, CanvasLoopExit, CanvasLoopReport, PacingConfig, PacingMeter, PacingMode,
 };
 use crate::services::encode_loop::{
-    spawn_encode_loop_with, EncodeLoopExit, EncodeLoopOptions, EncodeLoopReport,
+    spawn_encode_loop_metered, EncodeLoopExit, EncodeLoopOptions, EncodeLoopReport, EncodeMeter,
 };
 use crate::services::multitrack_mux::spawn_multitrack_mux_loop;
 use crate::services::mux_loop::timestamp_guard::TimestampGuard;
@@ -536,16 +536,18 @@ impl Recording {
             }
             None => spawn_multitrack_mux_loop("openrecord-mux", writer, inputs, durability, token),
         };
+        let encode_meter = Arc::new(EncodeMeter::new());
         let (encode, mux, audio_runtime) = if let Some(opened) = audio_side {
             let (events_tx, events_rx) = timeline();
             let probe = OriginProbe::new(encoder, plan.encoder.frame_rate, events_tx);
-            let encode = spawn_encode_loop_with(
+            let encode = spawn_encode_loop_metered(
                 "openrecord-encode",
                 PausedSession::new(probe, Arc::clone(&pause)),
                 canvas_rx,
                 packets_tx,
                 token.clone(),
                 encode_options,
+                Arc::clone(&encode_meter),
             )
             .map_err(thread_error)?;
             let (runtime, audio_packets) = opened
@@ -561,13 +563,14 @@ impl Recording {
             let mux = spawn_mux(inputs, token).map_err(thread_error)?;
             (encode, mux, Some(runtime))
         } else {
-            let encode = spawn_encode_loop_with(
+            let encode = spawn_encode_loop_metered(
                 "openrecord-encode",
                 PausedSession::new(encoder, Arc::clone(&pause)),
                 canvas_rx,
                 packets_tx,
                 token.clone(),
                 encode_options,
+                Arc::clone(&encode_meter),
             )
             .map_err(thread_error)?;
             let mux = spawn_mux(vec![(0, packets_rx)], token).map_err(thread_error)?;
@@ -592,6 +595,7 @@ impl Recording {
             capture: live_meter::MeteredCapture::new(
                 capture,
                 pacing,
+                encode_meter,
                 EncodedVideo::of(&plan.encoder_backend, &plan.encoder),
             ),
             events,
@@ -618,7 +622,8 @@ impl Recording {
         &self.events
     }
 
-    /// Reads the frames lost so far, for as long as the recording runs.
+    /// Reads the frames lost and what was encoded so far, for as long as
+    /// the recording runs.
     #[must_use]
     pub fn meter(&self) -> RecordingMeter {
         self.capture.meter()

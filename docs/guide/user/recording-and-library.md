@@ -69,8 +69,13 @@ covered by tests.
     by name before anything is written: MKV takes everything, MP4 the
     sound in AAC or Opus, MOV in AAC only, and WebM an AV1 or VP9 picture
     with Opus sound.
-  - **Recording codec**, shown for MKV and WebM: **Usual**, the codec of
-    the encoder Go Live uses too, or **VP9**. VP9 is encoded on the
+  - **Recording codec**, shown where there is a choice. **Automatic**, the
+    default, records in AV1 when the graphics card encodes it (GeForce
+    RTX 40 and later) and neither a stream nor the clips run; with them
+    the recording shares their encoder, in H.264. **Same as the stream**
+    always records in the codec Go Live uses, which more video editors
+    read. **AV1** records in it beside a stream too. A recording in AV1
+    does not fill the replay buffer. **VP9**, for MKV and WebM, is encoded on the
     processor, 1280×720 at 30 frames per second at most; Go Live keeps its
     usual codec, and such a recording neither fills the replay buffer nor
     is converted to classic MP4. It needs Microsoft's **VP9 Video

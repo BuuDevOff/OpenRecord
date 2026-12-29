@@ -122,6 +122,7 @@ The settings asked of the first video encoded, the program's when it is.
 | `latency` | `zero`, `low`, `balanced`, `quality` |
 | `keyframe_frames`, `b_frames` | whole |
 | `pixel_format` | `nv12`, `p010`, `other` |
+| `card_refused` | Why the graphics card's encoder, tried first, is not used: `not_listed`, `no_device`, `activate`, `device`, `settings`, `types`, `frames`, `rate_change`, `later`. Null when a card encodes, or when none was tried. From 0.9.0-alpha.5 |
 
 ### `scene`
 
@@ -207,6 +208,7 @@ its range, and null past the last one, 250 ms, or 60 pictures for
 | `capture_to_preview` | `ms` | From a capture to the preview picture with it, before the screen shows it | Preview |
 | `encode` | `ms` | From giving a picture to the encoder to its packet, reordering included | Encode loop |
 | `frame_interval` | `ms` | Between two pictures given to the encoder. The 99th percentile gives the "1 % low" | Encode loop |
+| `audio_sync` | `ms` | How far the sound the computer plays is from the picture it goes with, before the encoders, one value for each new picture of a display or a window. Null without such a picture or such a sound. The offset you set, a microphone's delay and what a screen or a platform adds are not in it. From 0.9.0-alpha.5 | Program canvas and audio engine |
 
 One reading takes milliseconds on a thread of its own, as the counters of
 the graphics card cover every process. None waits for the video, the sound

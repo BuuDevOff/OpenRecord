@@ -104,7 +104,7 @@ use self::inspector::SourceInspector;
 use self::library::LibraryView;
 use self::light::PointerLight;
 use self::live::{LiveDelay, LiveState};
-use self::mixer::MixerPanel;
+use self::mixer::{MixerEvent, MixerPanel};
 use self::panels::Panels;
 use self::readout::ResourceReadout;
 use self::record::RecordState;
@@ -249,6 +249,8 @@ pub struct ProductionView {
     studio: Entity<StudioBar>,
     /// The strips of the audio mixer (ADR-0074).
     mixer: Entity<MixerPanel>,
+    /// Who the user hears, in the mixer's header (ADR-0427).
+    listen_bar: Entity<mixer::ListenBar>,
     /// The mixer dock's tab and its patchbay (ADR-0151).
     mixer_dock: mixer::DockTabs,
     /// The blend mode and filters of the selected item (ADR-0144).
@@ -370,6 +372,20 @@ impl ProductionView {
         .detach();
     }
 
+    /// The mixer's strips and its listening line, whose menus may ask for
+    /// every device.
+    fn mixer(cx: &mut Context<'_, Self>) -> (Entity<MixerPanel>, Entity<mixer::ListenBar>) {
+        let mixer = cx.new(MixerPanel::new);
+        cx.subscribe(&mixer, |view: &mut Self, _, event: &MixerEvent, cx| {
+            if *event == MixerEvent::AllDevices {
+                view.open_devices(cx);
+            }
+        })
+        .detach();
+        let listen_bar = cx.new(|cx| mixer::ListenBar::new(mixer.clone(), cx));
+        (mixer, listen_bar)
+    }
+
     /// A Production view that redraws when the appearance changes. Window
     /// observers are installed by the first render.
     pub fn new(cx: &mut Context<'_, Self>) -> Self {
@@ -396,7 +412,7 @@ impl ProductionView {
         });
         let scenes = cx.new(ScenesRail::new);
         let stage = cx.new(|cx| PreviewStage::new(scenes.clone(), cx));
-        let mixer = cx.new(MixerPanel::new);
+        let (mixer, listen_bar) = Self::mixer(cx);
         let inspector = cx.new(SourceInspector::new);
         let transform = cx.new(|cx| TransformEditor::new(scenes.clone(), cx));
         let studio = cx.new(StudioBar::new);
@@ -437,6 +453,7 @@ impl ProductionView {
             stage,
             studio,
             mixer,
+            listen_bar,
             mixer_dock: mixer::DockTabs::default(),
             inspector,
             transform,

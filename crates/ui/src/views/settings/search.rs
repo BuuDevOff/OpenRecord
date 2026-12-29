@@ -336,11 +336,6 @@ pub(super) const ENTRIES: &[Entry] = &[
     section(C::Audio, Text::Key(Key::AudioRoutingTitle), None),
     section(C::Audio, Text::Key(Key::AudioOutputsTitle), None),
     section(C::Audio, Text::Key(Key::MonitorDeviceTitle), None),
-    section(
-        C::Audio,
-        Text::Key(super::audio_devices::TITLE),
-        Some(Key::SearchWordsDevices),
-    ),
     // Virtual camera.
     section(C::VirtualCamera, Text::Key(Key::CameraNameSection), None),
     section(C::VirtualCamera, Text::Key(Key::CameraComponent), None),

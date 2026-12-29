@@ -393,7 +393,7 @@ fn play(
     sender: &Sender<Delivery>,
     (behind, ending, passes, stop): (&Behind, &Ending, &Passes, &AtomicBool),
 ) -> Result<(), String> {
-    let mut stream = reader.open(file)?;
+    let mut stream = reader.open_for_scene(file)?;
     let info = stream.info();
     if info.width == 0 || info.height == 0 {
         return Err("This video has no picture.".to_owned());

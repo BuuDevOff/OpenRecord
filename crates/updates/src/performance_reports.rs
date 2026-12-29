@@ -18,6 +18,7 @@ use openrecord_application::ports::performance_reports::{
 };
 use openrecord_application::ports::system_capabilities::{OsFamily, OsVersion};
 use openrecord_application::ports::usage_reports::{UsageReport, Used};
+use openrecord_application::services::encoder_settings::encoder_choice::CardRefusal;
 use openrecord_domain::platform::PlatformCategory;
 use openrecord_domain::stream::Protocol;
 use openrecord_media_core::PixelFormat;
@@ -128,6 +129,7 @@ impl HttpsPerformanceReports {
             "destinations": report.destinations,
         });
         body["video"] = video(&report.video);
+        body["video"]["card_refused"] = json!(report.card_refused.map(CardRefusal::name));
         body["scene"] = report.scene.as_ref().map_or(Value::Null, |scene| {
             json!({
                 "scenes": scene.scenes,

@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use openrecord_application::ports::capture::VideoCaptureMetricsSnapshot;
 use openrecord_application::ports::performance_reports::EncodedVideo;
 use openrecord_application::services::canvas_loop::PacingStats;
+use openrecord_application::services::encode_loop::EncodeProgress;
 use openrecord_application::services::recording::RecordingMeter;
 
 /// The meters of the recordings that run.
@@ -34,6 +35,14 @@ impl OwnRecordings {
         let mut meters = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         meters.retain(|meter| !meter.is_over());
         meters.iter().filter_map(RecordingMeter::read).collect()
+    }
+
+    /// What the encoder of each recording that runs did so far. Never waits
+    /// for one that is stopping.
+    pub fn progress(&self) -> Vec<EncodeProgress> {
+        let mut meters = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        meters.retain(|meter| !meter.is_over());
+        meters.iter().filter_map(RecordingMeter::encoded).collect()
     }
 }
 
