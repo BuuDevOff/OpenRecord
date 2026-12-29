@@ -12,6 +12,7 @@
 //!
 //! See the type documentation for threading.
 
+mod canvases;
 mod collections;
 mod copying;
 mod edit;
@@ -27,6 +28,7 @@ mod service;
 pub mod sounds;
 mod transforms;
 
+pub use canvases::Placed;
 pub use collections::{CollectionError, OpenedCollections, SceneCollections};
 pub use edit::Edit;
 pub use files::sources_missing_files;
