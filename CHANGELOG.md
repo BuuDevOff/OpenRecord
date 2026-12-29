@@ -60,6 +60,9 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   no longer copies the whole buffer.
 - Fewer system calls when recording to MKV and streaming over RTMPS.
 - Software encoders no longer hold the graphics card while a picture is read.
+- On Windows, the graphics card decodes the video files of a scene when it can,
+  which takes much less of the processor. An image shown in several views is loaded
+  once.
 - Pictures of a video file reuse their memory. Converting one of 1080p takes 3.2 ms
   instead of 4.5 ms (Ryzen 7 7800X3D, one short run).
 - Recordings go in the `Record` folder of your recordings folder, clips in

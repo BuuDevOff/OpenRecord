@@ -141,6 +141,28 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
   missing from an input; the report keeps the rate a recording began with when
   a stream joins it, and told a bit rate that its own total contradicts.
 
+### 2026-12-29 — Less processor, memory and graphics memory (ADR-0429 to 0432)
+
+- **How:** ten studies of the code gave 51 findings, some of them twice. They
+  were applied in four lots; the ones left out, and why, are below.
+- **Done:** a still scene is composed once a second; fades, filters, previews and
+  NVENC give graphics memory back; silent AAC tracks and covered panels rest; a
+  mono microphone is treated once; a short clip copies only its own seconds; packet
+  memory follows its use; MKV and RTMPS make fewer system calls; scene videos are
+  decoded on the card; images are shared between views.
+- **Measured, in test programs, not in the app, on the RTX 3090 Ti computer with
+  other work running:** one 1080p60 H.264 file in one view took 52 % of a core
+  decoded on the card, 105 % on the processor; in four views 218 % against 514 %.
+  Ten AAC encoders held about 5.5 MB unfed, 97 MB once fed (unoptimised build). One
+  MKV test file took 205 writes instead of 725, with the same bytes.
+- **Not measured:** everything else, and the app as a whole against OBS Studio.
+  Intel and AMD cards, and NVENC with its smaller packet memory, were not tried.
+- **To watch:** one Instant Delay test timed out once on a busy computer, then
+  passed several hundred times; no cause was found.
+- **Left out:** composing while paused, and one network connection or one video
+  decode for all views, need a design decision; pacing of the capture before
+  Windows 11 24H2 needs such a computer; webcam filters on the card change pixels.
+
 ### 2026-12-29 — First AV1 recording on an RTX 40, told by a report
 
 - **Reports read:** two new sessions of 0.9.0-alpha.4. An RTX 4090 with an
