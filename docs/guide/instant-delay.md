@@ -50,8 +50,8 @@ the quick control changes the delay. The page keeps:
   left out and may stay at 0. Each channel's **Competitive Protection**
   switch changes that. **Allow below the minimum** lets a covered channel
   play less, and the page then warns about it in words. A change that lowers a channel's
-  delay a lot asks first. While each channel has its own delay, the quick
-  control does not set one for all and says why.
+  delay a lot asks first. A delay chosen in the quick control is for all the
+  channels, and ends the separate delays.
 - **Storage**: the profile, where the delayed stream waits and how much
   room it may take. **Competitive**, the default, keeps it on disk with a
   few MB of memory. **Balanced** lets you choose: **On disk**, **On disk
@@ -165,8 +165,9 @@ The connections, the encoder and the stream go on through every change.
   file only once it is made, the control reads **Degraded: no storage**:
   the longer delay cannot build. Choose it again to make another file, or
   go back to the delay you had.
-- While each channel has its own delay, the menu only returns them all to
-  live; change them in Settings for the next Go Live.
+- The menu and the shortcuts change every channel. While each channel has its
+  own delay, a delay chosen there, or a return to live, is for all of them and
+  ends the separate delays. In Settings you set them for the next Go Live.
 - A stream whose channels stream other canvases, or an encode of their
   own, cannot be delayed once it runs.
 

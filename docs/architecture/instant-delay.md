@@ -983,8 +983,17 @@ storage for the longest delay. The relay is public and plays the
 longest delay asked. A plan that delays none of the starting channels
 leaves each on its own canvas. The Channels section of the Instant Delay
 page sets the plan and warns in words; the quick control's menu counts
-the public channels below the minimum and the suspended ones. Exposure
-cannot be overridden per destination.
+the public channels below the minimum and the suspended ones. The user can
+say for each channel whether the minimum covers it (ADR-0314).
+
+As built (17.12a, ADR-0420, proposed): `InstantDelayControl::set_channel`
+changes the delay of one channel, before a stream (`live/delay/next.rs`) and
+while it runs (`live/delay/change/channel.rs`). Then only that channel is
+resolved again, and only its controller is told or its lane taken over; the
+storage is made longer first when it needs to be. The first separate delay
+seeds every channel with the one it is asked, in the same save
+(`plan::with_own_delay`). A command for all ends the separate delays. No
+control of the app uses it yet (17.12b).
 
 ## 10. Audio
 

@@ -7,9 +7,10 @@
   ADR-0282 (a delay per destination), ADR-0300 (the delay changed while the
   stream runs), ADR-0302 (emergency protection), ADR-0314 (which channels
   Competitive Protection covers).
-- **Code:** none yet. It will be in
-  `crates/application/src/ports/instant_delay.rs`,
-  `crates/application/src/services/live/delay` and
+- **Code:** the port and the service are built (17.12a):
+  `crates/application/src/ports/instant_delay.rs` and, in
+  `crates/application/src/services/live/delay`, `change/channel.rs`, `next.rs`,
+  `plan.rs` and `readouts.rs`. The panel (17.12b) will be in
   `crates/ui/src/views/production/delay_control.rs`.
 - **Supersedes / superseded by:** once built, amends ADR-0282 and ADR-0300: the
   delay of one channel can change from Production, and while the stream runs.
@@ -45,7 +46,16 @@ only, never on a source.
   in the same save, so that no channel loses its protection. A delay set on all
   the channels ends the separate delays: the common delay is saved first, then
   the mode, which are two saves, so that a failure between them leaves the
-  separate delays in force.
+  separate delays in force. A channel that Competitive Protection raises only
+  to keep it in step with the others keeps the delay it plays, since on its own
+  it would drop to what it is asked.
+- **What is for all is for all.** The shortcuts, the presets, Off and Return to
+  live act on every channel, also while each has its own delay: they end the
+  separate delays, as the owner's mockup of 2026-12-29 shows, and are no longer
+  refused. The Competitive Protection minimum still applies. One case stays as
+  ADR-0302 has it: a delay that ends Emergency protection puts each channel at
+  that delay or at its own when that is longer, and the separate delays stay.
+  Return to live ends both.
 - **The delay is saved** for the next Go Live, as the delay for all is today.
 - **The slider and the field send once**, on release or on Enter, not at each
   step: a longer delay may need a larger file.
@@ -61,9 +71,13 @@ only, never on a source.
 ## Consequences
 
 - `InstantDelayControl` gets methods with a default, so other implementations
-  still build.
-- Settings and the panel edit the same plan. Each must read it again before it
-  saves, and tell the other.
+  still build: `set_channel`, `channels` (every channel, on or off, in the
+  stream or not, with the delay asked and the delay played) and `would_play`
+  (what the question of a large drop names).
+- The service reads the list of channels and the relay's settings, so it can
+  answer before a stream too.
+- Settings and the panel edit the same plan. Each reads it again before it
+  saves, changes only what the user changed, and tells the other.
 - With a minimum, Return to live does not always bring a channel to 0. The panel
   shows the delay really played.
 
@@ -79,10 +93,20 @@ only, never on a source.
 1. ADR-0243 lets the user keep chosen audio inputs live, in Settings, behind a
    warning. It sets no delay, but it is a choice made per source. This ADR
    leaves it as it is and out of the panel. Should it stay?
-2. While channels have separate delays, the shortcuts and the user's presets are
-   refused, as today. Should they act on every channel, or on the one chosen in
-   the panel?
+
+Answered: the shortcuts and the presets act on every channel (see the
+decision).
 
 ## Verification
 
-Nothing is built yet. The tests to write are named in `TASK.md` 17.12.
+- `crates/streaming/tests/instant_delay_one_channel.rs`, over RTMP to two
+  loopback servers with a simulated clock: one channel taken over while it
+  streams live, raised, lowered and turned off, on one connection each, no frame
+  before its capture time plus its channel's delay, and no frame missing on the
+  other channel; separate delays that start from the delay in force; a delay for
+  all and a return to live that end them; the minimum; the question of a large
+  drop.
+- `live/delay/tests/channel.rs`, `live/delay/plan.rs`, `live/delay_tests.rs` and
+  `live/canvases/tests.rs`: every refusal in words, the relay, a failure between
+  the two saves, settings saved for the next stream, and what the panel reads.
+- Not verified: a real platform, and anything on screen. The panel is not built.
