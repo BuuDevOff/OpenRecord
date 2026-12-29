@@ -12,7 +12,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use crossbeam_channel::{Receiver, Sender, TrySendError};
+use crossbeam_channel::{select, Receiver, Sender, TrySendError};
 use openrecord_application::ports::audio_engine::TapId;
 use openrecord_application::ports::capture::{CaptureSourceId, CapturedAudioFrame};
 use openrecord_media_core::{AudioFrame, ChannelLayout, SampleFormat, Timestamp};
@@ -185,6 +185,25 @@ impl TapPump {
         closed
     }
 
+    /// While no tap is open, sleep until one comes, which the next
+    /// [`run_once`](Self::run_once) moves like the others, or until `stop`
+    /// closes. Returns at once while a tap is open.
+    pub fn wait_for_a_tap(&mut self, stop: &Receiver<()>) {
+        if !self.is_empty() {
+            return;
+        }
+        select! {
+            recv(self.incoming) -> reader => match reader {
+                Ok(reader) => self.readers.push(reader),
+                // No tap can come any more: nothing but the stop is left.
+                Err(_) => {
+                    let _ = stop.recv();
+                }
+            },
+            recv(stop) -> _ => {}
+        }
+    }
+
     /// Number of open taps.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -264,6 +283,58 @@ mod tests {
         assert_eq!(crate::metrics::read(&counters.overflow_blocks), 1);
         assert_eq!(crate::metrics::read(&counters.filled_blocks), 1);
         assert_eq!(crate::metrics::read(&counters.frames_delivered), 4);
+    }
+
+    #[test]
+    fn a_pump_without_a_tap_sleeps_until_one_comes_or_it_is_stopped() {
+        let counters = Arc::new(TapCounters::default());
+        let (mut writer, ring) = tap_ring(
+            TapId::Master,
+            MIX_CHANNELS,
+            BLOCK_FRAMES,
+            4,
+            Arc::clone(&counters),
+        );
+        let (tx, rx) = bounded(4);
+        let (pump_tx, pump_rx) = bounded(1);
+        let (stop_tx, stop_rx) = bounded::<()>(1);
+        let mut pump = TapPump::new(pump_rx);
+        writer.write(0, &block(0.5));
+        let reader = TapReader::new(
+            TapId::Master,
+            0,
+            ChannelLayout::Stereo,
+            ring,
+            tx,
+            Arc::clone(&counters),
+        );
+        let opening = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            pump_tx.send(reader).unwrap();
+            pump_tx
+        });
+        pump.wait_for_a_tap(&stop_rx);
+        assert_eq!(pump.len(), 1, "woken by the tap");
+        pump.run_once();
+        assert_eq!(rx.try_iter().count(), 1);
+        // An open tap is not waited for.
+        pump.wait_for_a_tap(&stop_rx);
+
+        // Without a tap, closing `stop` ends the wait, also once no tap can
+        // come any more.
+        drop(rx);
+        writer.write(480, &block(0.5));
+        assert_eq!(pump.run_once(), vec![0]);
+        let pump_tx = opening.join().unwrap();
+        let stopping = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            drop(stop_tx);
+        });
+        pump.wait_for_a_tap(&stop_rx);
+        assert!(pump.is_empty());
+        drop(pump_tx);
+        pump.wait_for_a_tap(&stop_rx);
+        stopping.join().unwrap();
     }
 
     #[test]

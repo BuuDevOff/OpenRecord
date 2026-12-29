@@ -437,6 +437,8 @@ fn the_threaded_engine_runs_and_shuts_down() {
     )
     .unwrap();
     engine.apply(MixPlan::desktop_audio()).unwrap();
+    // The tap thread sleeps by then; the tap opened below wakes it.
+    std::thread::sleep(Duration::from_millis(50));
     let tap = engine
         .open_tap(TapId::Master, TapConfig::default())
         .unwrap();
@@ -461,6 +463,9 @@ fn the_threaded_engine_runs_and_shuts_down() {
     }
     let metrics = engine.metrics();
     assert!(!metrics.mixer.realtime);
+    // Without a tap again, the engine still stops.
+    drop(tap);
+    std::thread::sleep(Duration::from_millis(50));
     engine.shutdown();
     assert!(stream.is_stopped());
     assert!(engine.apply(MixPlan::desktop_audio()).is_err());

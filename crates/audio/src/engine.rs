@@ -87,6 +87,8 @@ struct Threads {
     mixer: JoinHandle<Processor>,
     control: JoinHandle<()>,
     taps: JoinHandle<()>,
+    /// Dropped to wake the tap thread, which sleeps while no tap is open.
+    stop_taps: crossbeam_channel::Sender<()>,
 }
 
 /// The real-time audio engine.
@@ -266,13 +268,18 @@ impl AudioEngine {
         let tap_inner = Arc::clone(&inner);
         let tap_period = config.tap_period;
         let mut pump = parts.pump;
+        let (stop_taps, taps_stopped) = crossbeam_channel::bounded(1);
         let taps = spawn("openrecord-audio-taps", move || {
             while !tap_inner.stop.load(Ordering::Acquire) {
                 let closed = pump.run_once();
                 if !closed.is_empty() {
                     tap_inner.core().close_taps(&closed);
                 }
-                std::thread::sleep(tap_period);
+                if pump.is_empty() {
+                    pump.wait_for_a_tap(&taps_stopped);
+                } else {
+                    std::thread::sleep(tap_period);
+                }
             }
         })?;
 
@@ -287,6 +294,7 @@ impl AudioEngine {
                 mixer,
                 control,
                 taps,
+                stop_taps,
             })),
         })
     }
@@ -328,6 +336,7 @@ impl AudioEngine {
             // dropped here, not on the real-time thread.
             let processor = threads.mixer.join();
             let _ = threads.control.join();
+            drop(threads.stop_taps);
             let _ = threads.taps.join();
             drop(processor);
             info!("audio engine stopped");
