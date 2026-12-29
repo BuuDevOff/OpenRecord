@@ -801,5 +801,37 @@ fn the_items_of_a_list_just_made_are_found_by_what_the_canvas_showed() {
         show.service.redo().unwrap();
         let again = scene_now(&show.service, show.main);
         assert_eq!(copied_ids(&before, &again), copied, "{name}");
+        // And the other way, for whoever saw it undone.
+        let back = renamed_ids(&after, &before);
+        assert_eq!(back.len(), copied.len(), "{name}");
+        assert!(copied.iter().all(|(old, new)| back.get(new) == Some(old)));
+        assert_eq!(renamed_ids(&before, &after), copied, "{name}");
+    }
+}
+
+#[test]
+fn of_two_items_showing_a_source_the_one_removed_is_told_from_the_other() {
+    let show = show();
+    show.service
+        .remove_items(show.main, &[show.overlay_in_main])
+        .unwrap();
+    let copy = show
+        .service
+        .duplicate_item(show.main, show.backdrop_item)
+        .unwrap();
+    show.service
+        .set_item_transform(show.main, copy, at(300.0, 0.0), None)
+        .unwrap();
+    let before = scene_now(&show.service, show.main);
+    for (gone, left) in [(show.backdrop_item, copy), (copy, show.backdrop_item)] {
+        show.service
+            .remove_items_on(show.main, MOBILE, &[gone])
+            .unwrap();
+        let after = scene_now(&show.service, show.main);
+        let copied = copied_ids(&before, &after);
+        assert_eq!(copied.get(&gone), None);
+        let kept = after.item(copied[&left]).unwrap();
+        assert_eq!(kept.transform, before.item(left).unwrap().transform);
+        show.service.undo().unwrap();
     }
 }

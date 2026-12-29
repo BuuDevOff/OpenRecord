@@ -290,22 +290,56 @@ pub fn copied_ids(before: &Scene, after: &Scene) -> HashMap<SceneItemId, SceneIt
     let alike = |one: &SceneItem, other: &SceneItem| {
         one.content == other.content || (one.is_group() && other.is_group())
     };
-    let copies = |first: u64| -> Option<HashMap<SceneItemId, SceneItemId>> {
+    // With the number of items the edit left as they were.
+    let copies = |first: u64| -> Option<(usize, HashMap<SceneItemId, SceneItemId>)> {
         let mut copies = HashMap::new();
+        let mut same = 0;
         for (item, id) in shown.iter().zip(first..) {
             if let Some(copy) = own.get(&id) {
                 if !alike(item, copy) {
                     return None;
                 }
+                let untouched = SceneItem {
+                    id: item.id,
+                    ..(*copy).clone()
+                };
+                same += usize::from(untouched == **item);
                 copies.insert(item.id, copy.id);
             }
         }
-        Some(copies)
+        Some((same, copies))
     };
-    (0..shown.len() as u64)
-        .filter_map(|gone| lowest.checked_sub(gone))
-        .find_map(copies)
-        .unwrap_or(none)
+    // When several items show the same source, those left alone tell which
+    // one was removed.
+    let removed = (shown.len() as u64).saturating_sub(own.len() as u64);
+    let mut best: Option<(usize, HashMap<SceneItemId, SceneItemId>)> = None;
+    for gone in 0..shown.len() as u64 {
+        if gone > removed && best.is_some() {
+            break;
+        }
+        let found = lowest.checked_sub(gone).and_then(copies);
+        if let Some(found) = found {
+            if best.as_ref().is_none_or(|best| found.0 > best.0) {
+                best = Some(found);
+            }
+        }
+    }
+    best.map_or(none, |(_, copies)| copies)
+}
+
+/// The identifiers the items the Mobile canvas showed in `before` have in
+/// `after`: those of a list just made ([`copied_ids`]), or those of the PC
+/// items once the edit that made it is undone. Empty when neither happened.
+#[must_use]
+pub fn renamed_ids(before: &Scene, after: &Scene) -> HashMap<SceneItemId, SceneItemId> {
+    if before.has_own_mobile_items() && !after.has_own_mobile_items() {
+        copied_ids(after, before)
+            .into_iter()
+            .map(|(shown, copy)| (copy, shown))
+            .collect()
+    } else {
+        copied_ids(before, after)
+    }
 }
 
 /// Where a source or a nested scene starts on `canvas`: at the top left
