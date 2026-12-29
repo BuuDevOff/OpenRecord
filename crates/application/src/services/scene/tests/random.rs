@@ -1061,6 +1061,18 @@ fn an_edit_of_one_canvas_leaves_every_picture_of_the_other() {
         let mut rng = Rng::new(seed);
         let service = seeded_service();
         let file = service.document();
+        // In every scene, a chat widget with a place of its own on a tall
+        // canvas, in a group in one of them: a list made later keeps it there.
+        let widget = SourceKind::ChatWidget(ChatWidget {
+            portrait: Some(PortraitPlace::Bottom),
+            ..ChatWidget::default()
+        });
+        for (index, scene) in service.snapshot().scenes().iter().enumerate() {
+            let (_, item) = service.add_source(scene.id, widget.clone(), None).unwrap();
+            if index == 0 {
+                service.group_items(scene.id, &[item]).unwrap();
+            }
+        }
         let mut gesture = None;
         let mut stats = Stats::default();
         for step in 0..12 {
