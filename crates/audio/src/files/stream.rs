@@ -44,8 +44,8 @@ pub const PACKET_SECONDS_DIVISOR: u32 = 100;
 /// debugger) jumps to the present instead of catching up.
 const MAX_BEHIND_NS: i64 = 500_000_000;
 
-/// Longest sleep of the pacer thread, so a stop is seen quickly.
-const MAX_SLEEP: Duration = Duration::from_millis(5);
+/// Longest sleep of the pacer thread: a packet. A stop wakes it.
+const MAX_SLEEP: Duration = Duration::from_millis(1_000 / PACKET_SECONDS_DIVISOR as u64);
 
 /// How long a manually delivered packet waits for the reader.
 const MANUAL_WAIT: Duration = Duration::from_secs(5);
@@ -422,7 +422,10 @@ pub fn run_paced(mut pacer: Pacer, clock: &dyn MediaClock) -> Box<dyn AudioInput
         }
         pacer.deliver_due(now, false);
         let wait = pacer.next_ready_ns().saturating_sub(now_ns(clock));
-        if wait > 0 || pacer.has_ended() {
+        if pacer.has_ended() {
+            // Until the stream is closed.
+            std::thread::park_timeout(MAX_SLEEP);
+        } else if wait > 0 {
             let nanos = u64::try_from(wait.max(0)).unwrap_or(0);
             std::thread::park_timeout(Duration::from_nanos(nanos).min(MAX_SLEEP));
         }
