@@ -270,6 +270,14 @@ pub trait AudioDeviceSettings: Send + Sync {
     /// The backend's error when its devices cannot be listed.
     fn report(&self) -> Result<AudioDeviceReport, AudioDeviceError>;
 
+    /// Whether every input streams, without listing a device: what may be
+    /// asked every few seconds for as long as the mixer is open, the
+    /// [`report`](Self::report) being read only when the answer is no
+    /// (ADR-0427). A port that cannot tell says no.
+    fn all_streaming(&self) -> bool {
+        false
+    }
+
     /// Give the device of `source` buffers of `frames` (`None` for its
     /// default), checked as [`buffer_choice`] offers them.
     ///
@@ -296,6 +304,11 @@ impl NoAudioDeviceSettings {
 impl AudioDeviceSettings for NoAudioDeviceSettings {
     fn report(&self) -> Result<AudioDeviceReport, AudioDeviceError> {
         Err(Self::unavailable())
+    }
+
+    /// There is no input to lose.
+    fn all_streaming(&self) -> bool {
+        true
     }
 
     fn set_buffer_size(

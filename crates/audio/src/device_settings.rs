@@ -245,6 +245,14 @@ impl AudioDeviceSettings for EngineDeviceSettings {
         Ok(AudioDeviceReport { inputs, monitor })
     }
 
+    fn all_streaming(&self) -> bool {
+        // Without an engine no report can be read either.
+        self.engine().map_or(true, |engine| {
+            let sources = engine.metrics().sources;
+            sources.iter().all(|m| m.status == SourceStatus::Running)
+        })
+    }
+
     fn set_buffer_size(
         &self,
         source: SourceKey,

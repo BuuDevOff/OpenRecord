@@ -8,15 +8,17 @@
 
 use std::collections::BTreeMap;
 
-use super::geometry::point;
-use super::scene::{NODE_HEIGHT, NODE_WIDTH};
+use super::geometry::{add, point, LinkCurve};
+use super::scene::{NODE_HEIGHT, NODE_WIDTH, PORT_OFFSET};
 use super::snap::GRID;
 use crate::audio_routing::model::{NodeRef, Point, RoutingDocument};
 
 /// Horizontal space between two columns.
 pub const COLUMN_GAP: f32 = 6.0 * GRID;
 /// Vertical space between two nodes of a column.
-pub const ROW_GAP: f32 = 2.0 * GRID;
+pub const ROW_GAP: f32 = GRID;
+/// Pieces a link is cut into to see which heights it crosses a column at.
+const CROSSING_STEPS: u8 = 32;
 /// Ordering passes over the columns, alternately forward and backward.
 const SWEEPS: usize = 4;
 
@@ -41,7 +43,16 @@ pub fn auto_layout(document: &RoutingDocument) -> Vec<(NodeRef, Point)> {
             predecessors[to].push(from);
         }
     }
-    let columns = columns(&successors, &predecessors);
+    let floors = floors(&nodes);
+    let mut columns = columns(&successors, &predecessors, &floors);
+    // What nothing leaves is a destination: the tracks line up on the
+    // right, whatever the way to them.
+    let last = columns.iter().copied().max().unwrap_or(0);
+    for (index, (node, column)) in nodes.iter().zip(&mut columns).enumerate() {
+        if matches!(node, NodeRef::Track(_)) && successors[index].is_empty() {
+            *column = last;
+        }
+    }
     let width = columns.iter().copied().max().map_or(0, |c| c + 1);
     let mut order: Vec<Vec<usize>> = vec![Vec::new(); width];
     for (node, &column) in columns.iter().enumerate() {
@@ -77,25 +88,86 @@ pub fn auto_layout(document: &RoutingDocument) -> Vec<(NodeRef, Point)> {
             order[column] = keyed.into_iter().map(|(_, node)| node).collect();
         }
     }
-    let mut positions = vec![point(0.0, 0.0); count];
+    let positions = place(&order, &columns, &successors);
+    nodes.into_iter().zip(positions).collect()
+}
+
+/// Where every node goes: each column from the top down in its `order`,
+/// past the links that cross it, so that no link runs behind a box it
+/// does not join and seems to.
+fn place(order: &[Vec<usize>], columns: &[usize], successors: &[Vec<usize>]) -> Vec<Point> {
+    let step = NODE_HEIGHT + ROW_GAP;
+    let mut positions = vec![point(0.0, 0.0); columns.len()];
     for (column, members) in order.iter().enumerate() {
         for (row, &node) in members.iter().enumerate() {
             #[allow(clippy::cast_precision_loss)] // At most MAX_NODES.
-            let at = point(
-                column as f32 * (NODE_WIDTH + COLUMN_GAP),
-                row as f32 * (NODE_HEIGHT + ROW_GAP),
-            );
+            let at = point(column as f32 * (NODE_WIDTH + COLUMN_GAP), row as f32 * step);
             positions[node] = at;
         }
     }
-    nodes.into_iter().zip(positions).collect()
+    for (column, members) in order.iter().enumerate() {
+        let Some(&first) = members.first() else {
+            continue;
+        };
+        let left = positions[first].x;
+        let mut crossed = Vec::new();
+        for (from, targets) in successors.iter().enumerate() {
+            for &to in targets {
+                if columns[from] < column && column < columns[to] {
+                    let link = LinkCurve::between(
+                        add(positions[from], point(NODE_WIDTH, PORT_OFFSET)),
+                        add(positions[to], point(0.0, PORT_OFFSET)),
+                    );
+                    crossed.extend(heights(&link, left));
+                }
+            }
+        }
+        let mut y = 0.0;
+        for &node in members {
+            while crossed.iter().any(|&(top, bottom)| {
+                let clear = GRID / 2.0;
+                top < y + NODE_HEIGHT + clear && bottom > y - clear
+            }) {
+                y += GRID;
+            }
+            positions[node].y = y;
+            y += step;
+        }
+    }
+    positions
+}
+
+/// Between which heights `link` runs, piece by piece, over the boxes of
+/// the column at `left`.
+fn heights(link: &LinkCurve, left: f32) -> Vec<(f32, f32)> {
+    let points: Vec<Point> = (0..=CROSSING_STEPS)
+        .map(|step| link.at(f32::from(step) / f32::from(CROSSING_STEPS)))
+        .collect();
+    points
+        .windows(2)
+        .filter(|pair| pair[1].x >= left && pair[0].x <= left + NODE_WIDTH)
+        .map(|pair| (pair[0].y.min(pair[1].y), pair[0].y.max(pair[1].y)))
+        .collect()
+}
+
+/// The first column each node may take: only sources start on the left,
+/// and the tracks come after the mixes.
+fn floors(nodes: &[NodeRef]) -> Vec<usize> {
+    let between = |node: &NodeRef| matches!(node, NodeRef::Bus(_) | NodeRef::Processor(_));
+    let mixes = nodes.iter().any(between);
+    let floor = |node: &NodeRef| match node {
+        NodeRef::Input(_) => 0,
+        NodeRef::Bus(_) | NodeRef::Processor(_) => 1,
+        NodeRef::Track(_) => 1 + usize::from(mixes),
+    };
+    nodes.iter().map(floor).collect()
 }
 
 /// The column of every node: Kahn's order, where a node whose
 /// predecessors are all placed goes one column after the last of them;
 /// when only nodes in loops remain, the first of them in document order
 /// is placed from the predecessors placed so far.
-fn columns(successors: &[Vec<usize>], predecessors: &[Vec<usize>]) -> Vec<usize> {
+fn columns(successors: &[Vec<usize>], predecessors: &[Vec<usize>], floors: &[usize]) -> Vec<usize> {
     let count = successors.len();
     let mut waiting: Vec<usize> = predecessors.iter().map(Vec::len).collect();
     let mut placed = vec![false; count];
@@ -120,7 +192,8 @@ fn columns(successors: &[Vec<usize>], predecessors: &[Vec<usize>]) -> Vec<usize>
             .filter(|&&p| placed[p])
             .map(|&p| column[p] + 1)
             .max()
-            .unwrap_or(0);
+            .unwrap_or(0)
+            .max(floors[node]);
         for &next in &successors[node] {
             waiting[next] = waiting[next].saturating_sub(1);
             if waiting[next] == 0 && !placed[next] {
@@ -151,10 +224,47 @@ mod tests {
     use super::*;
     use crate::audio_routing::defaults::default_document;
     use crate::audio_routing::model::{BusKind, TapPoint};
+    use crate::audio_routing::node_editor::Scene;
     use crate::audio_routing::ChannelLayout;
 
     fn position(layout: &[(NodeRef, Point)], node: NodeRef) -> Point {
         layout.iter().find(|(n, _)| *n == node).expect("placed").1
+    }
+
+    #[test]
+    fn sources_are_on_the_left_and_every_track_on_the_right() {
+        let mut document = default_document();
+        document
+            .add_bus_command("Alone", BusKind::Aux, ChannelLayout::Stereo)
+            .apply(&mut document)
+            .unwrap();
+        // Straight into a track, past the mixes.
+        let input = NodeRef::Input(document.inputs[0].id);
+        let direct = NodeRef::Track(document.tracks[1].id);
+        document
+            .connect_command(input, direct, TapPoint::PostFader)
+            .apply(&mut document)
+            .unwrap();
+        let layout = auto_layout(&document);
+        let x = |node| position(&layout, node).x;
+        let right = layout.iter().map(|(_, p)| p.x).fold(0.0, f32::max);
+        for track in &document.tracks {
+            assert_eq!(x(NodeRef::Track(track.id)), right);
+        }
+        let alone = NodeRef::Bus(document.buses.last().unwrap().id);
+        assert!(x(input) < x(alone) && x(alone) < right);
+        // The link past the mixes runs behind none of them.
+        document.editor.positions = layout;
+        let scene = Scene::build(&document, &[]);
+        for link in scene.links() {
+            for t in 0..=100_u8 {
+                let at = link.curve.at(f32::from(t) / 100.0);
+                let boxes = scene.nodes().iter();
+                let mut others =
+                    boxes.filter(|b| b.item != link.from_item && b.item != link.to_item);
+                assert!(others.all(|b| !b.rect.contains(at)), "{link:?}");
+            }
+        }
     }
 
     #[test]
