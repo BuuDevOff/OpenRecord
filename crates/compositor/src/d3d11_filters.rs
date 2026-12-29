@@ -23,7 +23,7 @@ use crate::d3d11::{gpu_source, upload};
 use crate::engine_params::gpu_error;
 use crate::filters::{
     image_mask_params, mask_image, ChromaKey, ChromaKeyConstants, ColorConstants, ColorCorrection,
-    ImageMask, MaskChannel, MaskConstants, KEPT_CALLS,
+    ImageMask, MaskChannel, MaskConstants,
 };
 use crate::kept_uploads::FrameKey;
 
@@ -32,10 +32,11 @@ const POOL_CAPACITY: usize = 2;
 /// Pools kept, one per pixel format and size; the least recently used
 /// goes past this.
 const MAX_POOLS: usize = 16;
-/// Scenes filtered without a pool before its textures are released: a
-/// second or two, so that a window going between two sizes does not make
-/// them again and again.
-const KEPT_POOL_CALLS: u64 = 120;
+/// Scenes filtered without a mask image or an output pool before its
+/// textures are released: a second or two, so that a window going between
+/// two sizes does not make them again and again, nor one drawn from its
+/// kept copy (ADR-0429) upload its mask again at each of its frames.
+const KEPT_TEXTURE_CALLS: u64 = 120;
 /// Output textures of one format and size alive at once, in use or free.
 /// A scene holds one per filtered GPU layer (both scenes, in a
 /// transition) plus the one a chain is writing, so this bounds the
@@ -139,18 +140,17 @@ impl D3d11SourceFilters {
         })
     }
 
-    /// Another scene is filtered: the mask images no scene of the last
-    /// calls used are let go, as [`FilterCache`](crate::filters::FilterCache)
-    /// lets go its copies, and so are the output textures of a size that no
-    /// source has had for a while. A frame still held keeps its texture.
+    /// Another scene is filtered: the mask images no scene has used for a
+    /// while are let go, and so are the output textures of a size no source
+    /// has had. A frame still held keeps its texture.
     pub(crate) fn next_call(&mut self) {
         self.masks.call += 1;
         let call = self.masks.call;
         self.masks
             .kept
-            .retain(|kept| call - kept.used <= KEPT_CALLS);
+            .retain(|kept| call - kept.used <= KEPT_TEXTURE_CALLS);
         self.pools
-            .retain(|pool| call - pool.used <= KEPT_POOL_CALLS);
+            .retain(|pool| call - pool.used <= KEPT_TEXTURE_CALLS);
     }
 
     /// The device the filters run on.
@@ -407,7 +407,7 @@ mod tests {
         let held = filters.color_correct(&bright, &sources[0]).unwrap();
         let before = pixels(&held);
         // Then it stays at the last one.
-        for _ in 0..KEPT_POOL_CALLS {
+        for _ in 0..KEPT_TEXTURE_CALLS {
             filters.next_call();
             filters.color_correct(&bright, &sources[9]).unwrap();
         }

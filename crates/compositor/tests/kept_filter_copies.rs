@@ -147,3 +147,83 @@ fn kept_copies_draw_as_fresh_ones_on_warp() {
     let renderer = D3d11PreviewRenderer::new(device).unwrap();
     draw_the_same(&renderer);
 }
+
+/// A capture on the graphics card, keyed then masked by an image on the CPU,
+/// drawn many times between two of its frames: its copy is kept, each new
+/// frame of it is filtered, and both are what a new compositor draws.
+#[cfg(windows)]
+#[test]
+fn a_kept_copy_of_a_texture_is_what_filtering_it_anew_gives_on_warp() {
+    use openrecord_application::ports::compositor::CanvasFormat;
+    use openrecord_compositor::D3d11Compositor;
+    use openrecord_gpu::d3d11::{
+        read_texture, upload_image, AdapterPreference, D3d11Device, PooledTexture,
+    };
+
+    let device = D3d11Device::create(AdapterPreference::Warp).expect("WARP ships with Windows");
+    let canvas = CanvasFormat {
+        width: 32,
+        height: 18,
+        pixel_format: PixelFormat::Nv12,
+        color_space: ColorSpace::BT709_SDR,
+    };
+    let make = || D3d11Compositor::new(Arc::clone(&device), canvas).unwrap();
+    let on_the_card = |salt| {
+        let VideoFrame::Cpu {
+            data, stride, pts, ..
+        } = camera(24, 14, salt)
+        else {
+            unreachable!("a CPU frame");
+        };
+        let format = PixelFormat::Bgra8;
+        let texture = upload_image(&device.lock_context(), 24, 14, format, &data, stride).unwrap();
+        VideoFrame::Gpu {
+            format,
+            width: 24,
+            height: 14,
+            handle: texture.into_handle(),
+            color_space: ColorSpace::SRGB,
+            pts,
+        }
+    };
+    let scene = Scene {
+        layers: vec![Layer::new(0, Rect::new(0.0, 0.0, 24.0, 14.0))],
+        ..Scene::default()
+    };
+    let chains = [vec![
+        LayerFilter::ChromaKey(ChromaKey::default()),
+        LayerFilter::ImageMask {
+            mask: 1,
+            channel: MaskChannel::Luma,
+            invert: false,
+        },
+    ]];
+    // The filtered copy: its texture's address, and its pixels.
+    let filter = |compositor: &mut D3d11Compositor, sources: &[VideoFrame]| {
+        let (_, all) = compositor.filter_scene(&scene, &chains, sources).unwrap();
+        let Some(VideoFrame::Gpu { handle, .. }) = all.last() else {
+            panic!("a copy on the card");
+        };
+        let texture = PooledTexture::from_handle(handle, &device).unwrap();
+        let image = read_texture(&device.lock_context(), texture.texture()).unwrap();
+        (Arc::as_ptr(&handle.resource).cast::<u8>(), image.data)
+    };
+    let mut kept = make();
+    let still = ramp();
+    let mut before = Vec::new();
+    for salt in 0..4 {
+        let sources = [on_the_card(salt), still.clone()];
+        let (texture, pixels) = filter(&mut kept, &sources);
+        assert_ne!(pixels, before, "a new frame is filtered");
+        assert_eq!(pixels, filter(&mut make(), &sources).1);
+        for _ in 0..5 {
+            assert_eq!(filter(&mut kept, &sources), (texture, pixels.clone()));
+        }
+        before = pixels;
+    }
+    // The mask is still on the card, though most calls did not read it.
+    let sources = [on_the_card(9), still];
+    let uploads = device.transfers().uploads;
+    filter(&mut kept, &sources);
+    assert_eq!(device.transfers().uploads, uploads);
+}

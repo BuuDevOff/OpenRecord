@@ -46,6 +46,10 @@ images, texts or a window where nothing moves costs the same graphics work,
 - When only part of a scene moves, the filtered copy of a texture that did not
   change is kept as ADR-0198 keeps those of CPU frames. It is let go before a
   call that no longer has that texture filters anything.
+- What is held on the graphics card for something past is let go: the filter
+  textures of ADR-0127 after 120 calls without their size, all of them once no
+  layer has a filter, the canvases of a fade once it has ended, and a texture
+  registered with NVENC (ADR-0018) after 600 pictures without it.
 
 ## Consequences
 

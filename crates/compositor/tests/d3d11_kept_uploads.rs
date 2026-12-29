@@ -247,14 +247,14 @@ fn the_mask_images_of_captures_are_uploaded_once() {
         pixels(&device, &fresh)
     );
 
-    // Unused for two scenes, a mask is let go: used again, it is uploaded.
+    // Unused for 120 scenes, a mask is let go: used again, it is uploaded.
     let plain = [vec![key()], vec![key()]];
-    for frame in 5..8 {
+    for frame in 5..126 {
         kept.compose_filtered(&scene, &plain, &sources, pts(frame))
             .expect("a frame");
     }
     let before = device.transfers();
-    kept.compose_filtered(&scene, &chains, &sources, pts(8))
+    kept.compose_filtered(&scene, &chains, &sources, pts(126))
         .expect("a frame");
     assert_eq!(device.transfers().since(&before).uploads, 2);
 }

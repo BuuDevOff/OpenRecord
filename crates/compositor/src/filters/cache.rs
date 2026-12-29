@@ -38,7 +38,7 @@ use super::layer::{apply_chain, filter_scene_chains};
 
 /// Calls an entry outlives its last use: a transition filters both of its
 /// scenes on every frame, one call each.
-pub(crate) const KEPT_CALLS: u64 = 2;
+const KEPT_CALLS: u64 = 2;
 
 /// Filtered copies of the last calls' sources (see the module).
 #[derive(Default)]
