@@ -54,6 +54,21 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-29 — AV1 by default where the card encodes it (ADR-0435)
+
+- **Asked by the owner:** AV1 by default for recordings on GeForce RTX 40 and
+  later. Thirty reports were read first. The card looks four times busier on the
+  RTX 5070 (32.4 %) than on the RTX 4080 (8.2 %) because the 5070 recorded 1440p at
+  120 fps and the 4080 1080p at 60: 3.6 times the pixels.
+- **Done:** a recording nobody chose a codec for is in AV1 when the card encodes
+  it and neither a stream nor the clips run. Its pictures a second, bit rate and
+  encode time are read while it runs, and are in its report.
+- **Tests on Windows:** `openrecord-desktop`, 542 passed and 18 ignored; all of
+  `openrecord-ui`, `openrecord-storage` and `openrecord-application`; the upgrade of
+  preferences from version 36.
+- **Not checked:** the choice on a real RTX 40 or 50, and that an AV1 file made
+  there plays. The gain rests on one session in each codec on one RTX 4090.
+
 ### 2026-12-29 — Windows signing goes through SignPath (ADR-0434)
 
 - **Done:** the release workflow sends the Windows files to SignPath in two

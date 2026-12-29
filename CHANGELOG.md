@@ -56,6 +56,11 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Changed
 
+- **Recordings are in AV1 by default on a GeForce RTX 40 or later**, while neither a
+  stream nor the clips run; with them, the recording shares their H.264 encoder as
+  before. **Settings > Recording > Recording codec** has *Automatic* and *Same as
+  the stream* (ADR-0435). Not tried on such a card yet.
+- The Stats panel shows the encode time of a recording in AV1 or VP9 while it runs.
 - A scene where nothing moves is composed once a second instead of on every
   frame. The recording, the stream and the virtual camera still get every frame.
 - Fades, filters, previews and NVENC give graphics memory back once they no

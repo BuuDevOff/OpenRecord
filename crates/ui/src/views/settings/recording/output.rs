@@ -565,6 +565,17 @@ impl SettingsView {
         column
     }
 
+    /// Whether the next recordings, alone, have an encoder of their own,
+    /// which does not fill the replay buffer.
+    fn next_in_own_codec(&self, cx: &Context<'_, Self>) -> bool {
+        self.recording.output.shown().is_some_and(|choices| {
+            let av1 = cx
+                .try_global::<UiServices>()
+                .and_then(|services| services.output_encoder.records_av1());
+            choices.in_own_codec(av1 == Some(true))
+        })
+    }
+
     /// The replay buffer's two fields and their buttons.
     fn replay_fields(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
         let language = locale::language(cx);
@@ -599,10 +610,8 @@ impl SettingsView {
         let can_reset = idle
             && !(parsed == Ok(ReplayPreferences::DEFAULT)
                 && saved == Some(ReplayPreferences::DEFAULT));
-        // Such a recording has an encoder of its own.
-        let own_codec = output.shown().is_some_and(OutputChoices::in_own_codec);
         let source = program_facts::replay_source(program_facts::current(cx))
-            .or(own_codec.then_some(Key::ReplayStreamOnly));
+            .or(self.next_in_own_codec(cx).then_some(Key::ReplayStreamOnly));
         let stream_only = source.map(|key| {
             note(text(key, language), palette)
                 .debug_selector(|| "recording-replay-stream-only".to_owned())

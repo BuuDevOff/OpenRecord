@@ -343,6 +343,7 @@ supersede an earlier one; we never edit history.
 | [0432](0432-scene-videos-decoded-on-the-card.md) | The videos of a scene are decoded on the graphics card | Proposed |
 | [0433](0433-a-fragmented-recording-says-its-length.md) | A fragmented recording says its length | Proposed |
 | [0434](0434-windows-files-signed-through-signpath.md) | Windows files are signed through SignPath | Proposed |
+| [0435](0435-av1-where-it-costs-the-least.md) | Recordings are in AV1 where the card encodes it | Proposed |
 
 ## Writing a new ADR
 

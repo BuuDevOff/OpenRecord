@@ -1,10 +1,14 @@
 //! What the preferences file keeps of the video codec of recordings
 //! (ADR-0343): the field `recording_codec`, added in version 31, which may
-//! be AV1 since version 32 (ADR-0360).
+//! be AV1 since version 32 (ADR-0360) and the usual one by name since
+//! version 37 (ADR-0435).
 
 use openrecord_application::ports::recorder::RecordingCodec;
 
 use super::DecodeError;
+
+/// What the usual codec is stored as.
+const USUAL: &str = "usual";
 
 /// What AV1 is stored as.
 const AV1: &str = "av1";
@@ -12,10 +16,11 @@ const AV1: &str = "av1";
 /// What VP9 is stored as.
 const VP9: &str = "vp9";
 
-/// `codec` as stored, `None` for the usual one.
+/// `codec` as stored, `None` for the automatic choice.
 pub(super) fn encode_recording_codec(codec: RecordingCodec) -> Option<String> {
     match codec {
-        RecordingCodec::Usual => None,
+        RecordingCodec::Automatic => None,
+        RecordingCodec::Usual => Some(USUAL.to_owned()),
         RecordingCodec::Av1 => Some(AV1.to_owned()),
         RecordingCodec::Vp9 => Some(VP9.to_owned()),
     }
@@ -25,7 +30,8 @@ pub(super) fn encode_recording_codec(codec: RecordingCodec) -> Option<String> {
 /// every other field.
 pub(super) fn decode_recording_codec(stored: Option<&str>) -> Result<RecordingCodec, DecodeError> {
     match stored {
-        None => Ok(RecordingCodec::Usual),
+        None => Ok(RecordingCodec::Automatic),
+        Some(USUAL) => Ok(RecordingCodec::Usual),
         Some(AV1) => Ok(RecordingCodec::Av1),
         Some(VP9) => Ok(RecordingCodec::Vp9),
         Some(_) => Err(DecodeError::Corrupt),
@@ -60,7 +66,7 @@ mod tests {
         )
         .unwrap();
         let store = open(&path);
-        assert_eq!(store.recording_codec().unwrap(), RecordingCodec::Usual);
+        assert_eq!(store.recording_codec().unwrap(), RecordingCodec::Automatic);
 
         store.save_recording_codec(RecordingCodec::Vp9).unwrap();
         // Another format keeps the choice for when WebM comes back.
@@ -82,8 +88,15 @@ mod tests {
         let store = open(&path);
         assert_eq!(store.recording_codec().unwrap(), RecordingCodec::Av1);
 
-        // The usual codec is kept as no choice.
         store.save_recording_codec(RecordingCodec::Usual).unwrap();
+        drop(store);
+        let store = open(&path);
+        assert_eq!(store.recording_codec().unwrap(), RecordingCodec::Usual);
+
+        // The automatic choice is kept as none.
+        store
+            .save_recording_codec(RecordingCodec::Automatic)
+            .unwrap();
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.contains("\"recording_codec\": null"), "{text}");
     }

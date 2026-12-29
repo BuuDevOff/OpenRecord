@@ -139,7 +139,7 @@ fn a_recording_its_encoder_does_not_keep_up_with_is_told_and_keeps_its_sound() {
     let (reports_tx, reports) = mpsc::channel::<AudioRecordingReport>();
     let recorder = recorder(
         AvLauncher::new(SlowVideo, Some(Arc::clone(&audio)), Arc::clone(&clock))
-            .counted_in(own)
+            .counted_in(Arc::clone(&own))
             .with_audio_reports(reports_tx),
         &scratch.0,
     );
@@ -162,9 +162,15 @@ fn a_recording_its_encoder_does_not_keep_up_with_is_told_and_keeps_its_sound() {
     };
     println!("{}% of the pictures are left out", behind.percent);
     assert!(behind.percent > 50, "{behind:?}");
+    // The encoder's own figures move while it records, not at its end only.
+    let encoded = own.progress();
+    assert_eq!(encoded.len(), 1, "one recording runs");
+    assert!(encoded[0].frames_encoded > 0, "{encoded:?}");
+    assert!(encoded[0].latency.max() >= Some(EACH), "{encoded:?}");
     let DroppedFrames { lost, .. } = dropped().unwrap();
     let file = recorder.stop().expect("the recording stops");
     assert_eq!(dropped(), None, "it stopped");
+    assert_eq!(own.progress().len(), 0, "nothing encodes any more");
     drop(feeder);
 
     // The file is whole, and says no fewer pictures lost than the bar did.

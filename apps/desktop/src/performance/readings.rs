@@ -200,10 +200,11 @@ impl Readings for AppReadings {
             .page_faults();
         Totals {
             run: self.metrics.counts_with(&running),
-            // A recording on a pipeline of its own tells at its end only.
+            // With a recording on a pipeline of its own beside others, the
+            // first encoder may not be the one of the video told.
             first_frames: encoders
                 .first()
-                .filter(|_| !self.pipelines.any_own())
+                .filter(|_| encoders.len() == 1 || !self.pipelines.any_own())
                 .map(|encoder| encoder.frames_encoded),
             page_faults,
         }

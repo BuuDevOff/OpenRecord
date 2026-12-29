@@ -11,6 +11,12 @@
 //! records as usual and says so rather than losing the recording. Where
 //! the container does not take the usual codec either, the start is
 //! refused for the missing encoder.
+//!
+//! Without a choice the recording is in AV1 where the card encodes it and
+//! nothing runs on the program's encoder yet (ADR-0435): with a stream or
+//! the clips on it, a second encoder would cost more than sharing that one.
+//! An AV1 encoder that does not open is then replaced by the usual one
+//! without a word, as nobody asked for it.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -26,9 +32,10 @@ use openrecord_application::services::program_output::ProgramOutputs;
 use tracing::{info, warn};
 
 use super::super::plan::container_refusal;
+use super::super::system::SETTING_REFUSED;
 use super::canvases::Beside;
 use super::encoder_place::is_live;
-use super::ProgramRecorder;
+use super::{ProgramRecorder, ProgramSide};
 
 /// Under Record while live, when the recording is in VP9.
 pub const VP9_BESIDE_STREAM: &str = "Recording in VP9 on an encoder of its own.";
@@ -60,10 +67,10 @@ struct Words {
 }
 
 /// The words for `codec`; `None` for the usual one, which has no encoder
-/// of its own.
+/// of its own, and for the automatic choice, which is settled first.
 const fn words(codec: RecordingCodec) -> Option<Words> {
     match codec {
-        RecordingCodec::Usual => None,
+        RecordingCodec::Automatic | RecordingCodec::Usual => None,
         RecordingCodec::Av1 => Some(Words {
             beside_stream: AV1_BESIDE_STREAM,
             not_used: AV1_NOT_USED,
@@ -102,7 +109,7 @@ impl ProgramRecorder {
             return RecordingCodec::Usual;
         };
         let chosen = preferences.recording_codec().unwrap_or_else(|error| {
-            warn!(%error, "the codec of recordings could not be read; the usual one is used");
+            warn!(%error, "the codec of recordings could not be read; it is chosen automatically");
             RecordingCodec::default()
         });
         chosen.in_container(container)
@@ -112,8 +119,11 @@ impl ProgramRecorder {
     /// own; `None` when it is not, or when there is no encoder for it.
     pub(super) fn chosen_setup(&self) -> Option<Result<String, String>> {
         let container = self.codecs.as_ref()?.recording_container().ok()?;
-        match self.asked_codec(container.unwrap_or_default()) {
+        let container = container.unwrap_or_default();
+        match self.asked_codec(container) {
             RecordingCodec::Usual => None,
+            RecordingCodec::Automatic => takes_av1(&*self.program, &self.outputs, container)
+                .then(|| self.program.codec_setup(RecordingCodec::Av1))?,
             codec => self.program.codec_setup(codec),
         }
     }
@@ -128,12 +138,23 @@ impl ProgramRecorder {
         usual: impl FnOnce() -> Launched,
     ) -> Launched {
         let codec = self.asked_codec(container);
-        let Some(words) = words(codec) else {
+        if codec == RecordingCodec::Usual {
             return usual();
-        };
+        }
         let (program, outputs) = match beside {
             Some((program, outputs)) => (Arc::clone(program), Arc::clone(outputs)),
             None => self.on_program(),
+        };
+        let chosen = codec != RecordingCodec::Automatic;
+        let codec = if chosen {
+            codec
+        } else if takes_av1(&*program, &outputs, container) {
+            RecordingCodec::Av1
+        } else {
+            RecordingCodec::Usual
+        };
+        let Some(words) = words(codec) else {
+            return usual();
         };
         if let Some(own) = program.codec_launcher(codec, self.valve.clone()) {
             // The launcher's own picture is that canvas's.
@@ -145,10 +166,16 @@ impl ProgramRecorder {
                 Err(LaunchError::Failed(reason)) if reason == ENCODER_NOT_STARTED => {
                     warn!(?codec, "the encoder of the recording did not open");
                 }
+                Err(LaunchError::Failed(reason)) if !chosen && reason == SETTING_REFUSED => {
+                    info!(?codec, "a saved setting is not for this encoder");
+                }
                 launched => {
                     return launched.map(|run| Noted::over(run, words.beside_stream, Some(outputs)))
                 }
             }
+        }
+        if !chosen {
+            return usual();
         }
         info!(
             ?codec,
@@ -163,6 +190,21 @@ impl ProgramRecorder {
             Err(error) => Err(error),
         }
     }
+}
+
+/// Whether a recording nobody chose a codec for asks `program` for AV1:
+/// while nothing runs on its shared encoder, or when `container` does not
+/// take what that one makes. Outputs held by a start or a stop count as
+/// running. Never waits.
+fn takes_av1(
+    program: &dyn ProgramSide,
+    outputs: &ProgramOutputs,
+    container: RecordingContainer,
+) -> bool {
+    let idle = outputs
+        .pipeline_now()
+        .is_some_and(|now| now.video.is_none());
+    idle || container.check(program.video_codec(), &[]).is_err()
 }
 
 /// Whether `reason` is that `container` does not take the picture of the

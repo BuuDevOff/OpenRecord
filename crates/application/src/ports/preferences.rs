@@ -792,8 +792,8 @@ pub trait PreferencesStore: Send + Sync {
         Err(ApplicationError::NotImplemented(NOT_KEPT))
     }
 
-    /// The video codec of the recordings (ADR-0343): the usual one until
-    /// the user chooses another, and for a store that does not keep it.
+    /// The video codec of the recordings (ADR-0343): the automatic
+    /// choice (ADR-0435) until the user makes another, and for a store that does not keep it.
     fn recording_codec(&self) -> Result<RecordingCodec, ApplicationError> {
         Ok(RecordingCodec::default())
     }

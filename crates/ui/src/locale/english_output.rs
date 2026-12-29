@@ -7,7 +7,13 @@ use super::Key;
 pub(super) const TABLE: &[(Key, &str)] = &[
     // The codec of recordings, on the Recording page (ADR-0343).
     (Key::OutputCodecLabel, "Recording codec"),
-    (Key::OutputCodecUsual, "Usual"),
+    (Key::OutputCodecAutomatic, "Automatic"),
+    (
+        Key::OutputCodecAutomaticHelp,
+        "Recommended: AV1, encoded by this graphics card. While a stream or the clips run, \
+         the recording shares their encoder instead, in H.264.",
+    ),
+    (Key::OutputCodecUsual, "Same as the stream"),
     (
         Key::OutputCodecAv1Help,
         "Encoded on the graphics card, apart from the stream, without B-frames.",

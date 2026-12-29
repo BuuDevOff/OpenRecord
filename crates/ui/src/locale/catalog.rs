@@ -1482,7 +1482,11 @@ keys! {
     OutputWebmHelp = "settings.recording.output.webm_help",
     /// The title of the codec of recordings (ADR-0343).
     OutputCodecLabel = "settings.recording.output.codec_label",
-    /// The codec recordings have without a choice.
+    /// The codec is chosen for the user (ADR-0435).
+    OutputCodecAutomatic = "settings.recording.output.codec_automatic",
+    /// Under the codec, on a card that encodes AV1, without a choice.
+    OutputCodecAutomaticHelp = "settings.recording.output.codec_automatic_help",
+    /// The codec of the encoder Record and Go Live share.
     OutputCodecUsual = "settings.recording.output.codec_usual",
     /// Under the codec, when AV1 is chosen (ADR-0360).
     OutputCodecAv1Help = "settings.recording.output.codec_av1_help",

@@ -32,4 +32,6 @@ These cards encode AV1 (ADR-0360).
   played back. Recorded once (2026-12-29, a performance report of
   0.9.0-alpha.4): 295 s at 1080p60 on an RTX 4090, 18,189 pictures, none skipped
   by the encoder. Left: someone plays such a file.
+- [ ] The same with nothing chosen: the default is AV1 there (ADR-0435). With the
+  clips on, the recording is in H.264.
 - [ ] One stream in AV1 to a server that takes it.

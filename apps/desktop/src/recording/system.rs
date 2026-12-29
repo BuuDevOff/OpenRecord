@@ -145,7 +145,7 @@ use encoder_fallback::NotReady;
 use prepared::{PreparedSlot, SceneDevice};
 
 pub use encoder_fallback::launched;
-pub use output_settings::ProgramEncoder;
+pub use output_settings::{ProgramEncoder, SETTING_REFUSED};
 pub use processing::SystemCards;
 pub use stream_encode::stream_launchers;
 pub use system_encoder::listed_backend;
