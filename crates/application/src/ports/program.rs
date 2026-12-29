@@ -38,8 +38,9 @@ pub struct PreviewFrame {
     pub width: u32,
     /// Height in pixels.
     pub height: u32,
-    /// Opaque BGRA8 rows, `width * 4` bytes each, top to bottom.
-    pub bgra: Arc<[u8]>,
+    /// Opaque BGRA8 rows, `width * 4` bytes each, top to bottom. The
+    /// buffer the picture was read back into, never copied to share it.
+    pub bgra: Arc<Vec<u8>>,
     /// Grows by one with every frame the preview publishes.
     pub sequence: u64,
 }

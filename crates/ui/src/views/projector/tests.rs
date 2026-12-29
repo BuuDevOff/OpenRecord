@@ -78,7 +78,7 @@ impl ProgramPreview for Feed {
         Some(Arc::new(PreviewFrame {
             width,
             height,
-            bgra: Arc::from(vec![255_u8; bytes]),
+            bgra: Arc::new(vec![255_u8; bytes]),
             sequence: 1 + self.published.load(Ordering::SeqCst) as u64,
         }))
     }

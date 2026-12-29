@@ -22,7 +22,7 @@ pub struct Fitted {
     /// Height in pixels.
     pub height: u32,
     /// The rows, top to bottom.
-    pub bgra: Arc<[u8]>,
+    pub bgra: Arc<Vec<u8>>,
 }
 
 impl std::fmt::Debug for Fitted {
@@ -112,7 +112,7 @@ pub fn fitted(frame: &VideoFrame, room: (u32, u32)) -> Option<Fitted> {
     Some(Fitted {
         width: fit_width,
         height: fit_height,
-        bgra: Arc::from(out),
+        bgra: Arc::new(out),
     })
 }
 
@@ -141,7 +141,7 @@ fn as_it_is(
     Fitted {
         width: u32::try_from(width).unwrap_or(u32::MAX),
         height: u32::try_from(height).unwrap_or(u32::MAX),
-        bgra: Arc::from(out),
+        bgra: Arc::new(out),
     }
 }
 

@@ -79,7 +79,7 @@ impl ProgramPreview for FakePreview {
             frame: Arc::new(PreviewFrame {
                 width: 1,
                 height: 1,
-                bgra: Arc::from(vec![0; 4]),
+                bgra: Arc::new(vec![0; 4]),
                 sequence: 1,
             }),
             collection,

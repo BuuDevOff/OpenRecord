@@ -333,7 +333,7 @@ impl Scene {
             width: frame.width,
             height: frame.height,
             stride: frame.width * 4,
-            data: Arc::clone(&frame.bgra),
+            data: Arc::from(frame.bgra.as_slice()),
             color_space: ColorSpace::SRGB,
             pts: Timestamp::new(0, 1),
         })

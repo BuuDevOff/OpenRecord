@@ -1095,7 +1095,7 @@ impl Inner {
                 frame: Arc::new(PreviewFrame {
                     width: size.width,
                     height: size.height,
-                    bgra: Arc::from(bgra.into_boxed_slice()),
+                    bgra: Arc::new(bgra),
                     sequence: shared.sequence,
                 }),
                 collection: Arc::clone(collection),

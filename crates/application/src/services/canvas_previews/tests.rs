@@ -68,7 +68,7 @@ impl ProgramPreview for Counting {
             Arc::new(PreviewFrame {
                 width: 2,
                 height: 2,
-                bgra: Arc::from(vec![0_u8; 16]),
+                bgra: Arc::new(vec![0_u8; 16]),
                 sequence: 1,
             })
         })

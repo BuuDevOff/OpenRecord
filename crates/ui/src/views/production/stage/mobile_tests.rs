@@ -233,7 +233,7 @@ impl ProgramPreview for Drawing {
             frame: Arc::new(PreviewFrame {
                 width,
                 height,
-                bgra: Arc::from(vec![0x80; 16 * 9 * 4].into_boxed_slice()),
+                bgra: Arc::new(vec![0x80; 16 * 9 * 4]),
                 sequence: self.sequence.fetch_add(1, Ordering::SeqCst),
             }),
             collection: self.service.snapshot(),

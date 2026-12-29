@@ -972,13 +972,13 @@ mod tests {
         let frame = PreviewFrame {
             width: 2,
             height: 1,
-            bgra: Arc::from(vec![1, 2, 3, 255, 4, 5, 6, 255].into_boxed_slice()),
+            bgra: Arc::new(vec![1, 2, 3, 255, 4, 5, 6, 255]),
             sequence: 7,
         };
         let image = render_image(&frame).unwrap();
         assert_eq!(image.as_bytes(0), Some(&[1, 2, 3, 255, 4, 5, 6, 255][..]));
         let short = PreviewFrame {
-            bgra: Arc::from(vec![0; 4].into_boxed_slice()),
+            bgra: Arc::new(vec![0; 4]),
             ..frame
         };
         assert!(render_image(&short).is_none(), "rows shorter than the size");
@@ -1028,7 +1028,7 @@ mod tests {
             frame: Arc::new(PreviewFrame {
                 width: 1,
                 height: 1,
-                bgra: Arc::from(vec![0; 4].into_boxed_slice()),
+                bgra: Arc::new(vec![0; 4]),
                 sequence: 3,
             }),
             collection: drawn_from,

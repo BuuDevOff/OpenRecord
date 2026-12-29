@@ -346,7 +346,7 @@ struct Picture {
     at_ns: u64,
     width: u32,
     height: u32,
-    bgra: Arc<[u8]>,
+    bgra: Arc<Vec<u8>>,
 }
 
 /// What moves the position.
