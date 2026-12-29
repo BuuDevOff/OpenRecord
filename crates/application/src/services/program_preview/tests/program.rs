@@ -148,10 +148,14 @@ fn a_fade_and_a_stinger_without_frames_show_as_a_cut() {
         s.clock.set_ms(10);
         s.service.pick_scene(CanvasTarget::Both, s.second).unwrap();
         drawn_from(&s, s.second, 3);
-        // Drawn once, not on every tick of the transition.
-        let count = s.f.renderer.count();
-        std::thread::sleep(Duration::from_millis(30));
-        assert_eq!(s.f.renderer.count(), count);
+        // Not drawn on every tick of the transition: a tick is 5 ms, and
+        // the drawing stops. One frame more may come first, when the
+        // preview looked between the change of the scenes and the studio's.
+        wait_for("the drawing to stop", || {
+            let count = s.f.renderer.count();
+            std::thread::sleep(Duration::from_millis(30));
+            s.f.renderer.count() == count
+        });
         s.preview.stop();
     }
 }
