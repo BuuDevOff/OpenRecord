@@ -51,7 +51,9 @@ use windows::Win32::UI::Shell::{
     SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowThreadProcessId, SW_HIDE,
+    GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow, SetWindowPos,
+    HWND_NOTOPMOST, HWND_TOPMOST, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SW_HIDE,
 };
 
 use super::registry::{read_multi_string, wide};
@@ -532,10 +534,11 @@ fn launch_and_wait(executable: &Path, parameters: &str, timeout: u32) -> Result<
         .collect();
     let verb = wide("runas");
     let parameters = wide(parameters);
+    let front = KeptInFront::take(own_foreground_window());
     let mut info = SHELLEXECUTEINFOW {
         cbSize: u32::try_from(size_of::<SHELLEXECUTEINFOW>()).map_err(|_| LaunchError::Failed)?,
         fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
-        hwnd: own_foreground_window(),
+        hwnd: front.0,
         lpVerb: PCWSTR(verb.as_ptr()),
         lpFile: PCWSTR(file.as_ptr()),
         lpParameters: PCWSTR(parameters.as_ptr()),
@@ -564,6 +567,43 @@ fn launch_and_wait(executable: &Path, parameters: &str, timeout: u32) -> Result<
     // SAFETY: a valid process handle; `code` is a valid out pointer.
     unsafe { GetExitCodeProcess(process.0, &raw mut code) }.map_err(|_| LaunchError::Failed)?;
     Ok(code)
+}
+
+/// Keeps a window above the others while the step runs. Once the prompt is
+/// answered Windows gives the foreground to the step, whose window is
+/// hidden, and the window that asked goes behind whatever was open.
+struct KeptInFront(HWND);
+
+impl KeptInFront {
+    /// Keep `window`; nothing is done for a null one.
+    fn take(window: HWND) -> Self {
+        let kept = Self(window);
+        kept.place(HWND_TOPMOST);
+        kept
+    }
+
+    fn place(&self, after: HWND) {
+        if self.0.is_invalid() {
+            return;
+        }
+        // Asked of the window's thread without waiting for it.
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+        // SAFETY: a window of this process, or one that closed since, which
+        // the call refuses; no pointer is passed.
+        let _ = unsafe { SetWindowPos(self.0, Some(after), 0, 0, 0, 0, flags) };
+    }
+}
+
+impl Drop for KeptInFront {
+    fn drop(&mut self) {
+        // No longer above every other window, but still first among the
+        // ordinary ones, and with the keyboard when Windows allows it.
+        self.place(HWND_NOTOPMOST);
+        if !self.0.is_invalid() {
+            // SAFETY: as above.
+            let _ = unsafe { SetForegroundWindow(self.0) };
+        }
+    }
 }
 
 /// The foreground window if it is ours, so that the prompt comes to the
