@@ -133,5 +133,10 @@ capture for both canvases), `delay_fillers/tests.rs`, `source_status/tests.rs`
 and `audio_routing/scene_files_tests.rs`. In the app: `recording/system/camera.rs`
 and `canvases/tests.rs`, `scene_audio_tests.rs`, `video_sound_tests.rs`.
 
-Not built: the interface (5.9c, 5.9d). Nothing was looked at on screen, recorded,
-streamed or heard on a device.
+The Sources panel is built (5.9d): `crates/ui/src/views/production/selection.rs`
+(what is selected, and on which canvas) and
+`crates/ui/src/views/production/scenes/{canvases,canvas_lists,items}.rs`, tested
+without a window by `scenes/canvas_lists_tests.rs`.
+
+Not built: arranging on the Mobile canvas of the stage (5.9c). Nothing was looked
+at on screen, recorded, streamed or heard on a device.

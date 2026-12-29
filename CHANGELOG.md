@@ -11,6 +11,15 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ## [Unreleased]
 
+### Added
+
+- The Sources panel has a list for the PC canvas and one for the Mobile canvas,
+  each with its own order, groups, visibility and lock. **Add everywhere** adds a
+  source to both, and the Add button of a list to that canvas only. A source can
+  be put on the other canvas too, kept on one only, or removed from one
+  (ADR-0419).
+- **Fill the canvas** in the menu of a source.
+
 ### Fixed
 
 - Recordings and streams keep pictures that were composed and then replaced by

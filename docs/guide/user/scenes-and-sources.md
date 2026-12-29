@@ -45,8 +45,16 @@ Go Live and the virtual camera show.
 
 ## Adding a source
 
-The Add button of the source tree opens **Add to the scene**: the kinds
-of source, then, under **Scene**, the other scenes of the collection,
+With a Mobile canvas on in the settings, the Sources panel has two lists,
+**PC** then **Mobile**, and three buttons:
+
+- **Add everywhere** adds to both canvases;
+- the **Add** button of a list adds to that canvas only. Its menu first
+  offers the sources that only the other canvas shows (**Already on PC**
+  or **Already on Mobile**).
+
+Without a Mobile canvas there is one list and one **Add** button. Each menu
+lists the kinds of source, then, under **Scene**, the other scenes of the collection,
 which can be placed in the current one as a **Nested scene** (a scene
 cannot contain itself, and scenes nest only so deep). A source that needs
 a choice (a display, a window, a file, an address) opens its menu as soon
@@ -117,6 +125,30 @@ often hold a private token.
 
 This has not been tried with real overlays yet.
 
+## PC and Mobile lists
+
+At first the Mobile canvas follows the PC one: its list shows the same
+sources, and what you change on PC changes there too. The first change made
+for Mobile, or the first source added everywhere, gives the scene a Mobile
+list of its own. From then on each list has its order, its groups, and what
+is shown, locked and selected. **Undo** takes a change back, that first one
+too.
+
+Under each source, a line says where it is: **PC and Mobile**, **PC only**
+or **Mobile only**. The **⋯** button of a row, or a right click, opens its
+menu, which has:
+
+- **Put on Mobile too** (or **on PC too**): shows the source on the other
+  canvas as well. The source is opened once for both;
+- **Keep on PC only** (or **on Mobile only**): takes it off the other
+  canvas;
+- **Remove from PC…** (or **from Mobile…**): takes it off this canvas,
+  after a question. The other one keeps it.
+
+The settings of a source, such as its text or its camera, are the same on
+both canvases. In studio mode the Mobile list is that of the scene prepared
+for the Mobile canvas.
+
 ## Organising items
 
 Items can be grouped and ungrouped, shown or hidden (Ctrl+Shift+H),
@@ -127,7 +159,8 @@ the Menu key opens the menu of the focused row. Every edit can be undone
 with Ctrl+Z and redone with Ctrl+Y or Ctrl+Shift+Z.
 
 **To another scene.** **Copy** in an item's menu, then **Paste** in the
-menu of another scene, or under **Add** for the scene shown. It copies all
+menu of another scene, or in the menu of an **Add** button for the canvas
+shown. Pasting in another scene places the copy in its PC list. It copies all
 the selected items when the item is one of them. The copy shows the same
 source, so a camera stays opened once, and has its own place and filters.
 **Copy filters** and **Paste filters** give a source the filters of
@@ -155,8 +188,10 @@ On the PC canvas:
 
 The item's menu (right click, Shift+F10 or the Menu key) has a
 **Transform** section: **Edit transform…** (Ctrl+E), **Fit to canvas**
-(Ctrl+F), **Stretch to canvas**, **Center** and **Reset transform**
-(Ctrl+R).
+(Ctrl+F), **Fill the canvas**, **Stretch to canvas**, **Center** and
+**Reset transform** (Ctrl+R). Fit shows the whole source; Fill covers the
+canvas and lets the edges pass outside it. They use the canvas of the list
+the item is in. **Edit transform…** is there for the PC canvas only.
 
 **The transform editor.** **Edit transform…** opens the **Transform**
 panel for the items selected in the source tree. For one item it shows

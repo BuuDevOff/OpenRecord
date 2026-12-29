@@ -60,7 +60,8 @@ The window has its own title bar with four tabs: **Production**,
 sound, record and go live. It holds:
 
 - the **scenes rail** on the left: the scene list, the scene collection
-  button under it, and the source tree of the scene you picked;
+  button under it, and the sources of the scene you picked, in a list for
+  the PC canvas and one for the Mobile canvas;
 - the **preview stage** in the middle: the PC canvas (labelled
   "PC · 16:9") and the Mobile canvas ("Mobile · 9:16") side by side,
   each with the scene laid out for it;
