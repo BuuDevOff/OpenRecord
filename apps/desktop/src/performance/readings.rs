@@ -20,8 +20,9 @@ use openrecord_application::ports::streaming::{LinkStatus, StreamStatusPort};
 use openrecord_application::services::plugin_catalog::PluginCatalog;
 use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::studio::StudioService;
+use openrecord_domain::ids::SceneId;
 use openrecord_domain::platform;
-use openrecord_domain::scene::{ItemContent, SceneCollection, SceneItem};
+use openrecord_domain::scene::{Scene, SceneCollection};
 use openrecord_domain::source::SourceKindTag;
 use openrecord_domain::studio::StudioCanvas;
 use openrecord_platform::{Computer, SystemResourceMonitor};
@@ -265,11 +266,7 @@ impl Readings for AppReadings {
             || self.parts.scenes.on_air(),
             |studio| studio.now_on_air(StudioCanvas::Pc),
         );
-        let items = on_air.and_then(|scene| scenes.scene(scene));
-        Some(counted(
-            &scenes,
-            items.map_or(&[], |scene| &scene.items[..]),
-        ))
+        Some(counted(&scenes, on_air))
     }
 
     fn features(&mut self) -> Features {
@@ -319,8 +316,9 @@ impl Readings for AppReadings {
     }
 }
 
-/// What `scenes` hold, and the `items` of the scene on air. Counts only.
-fn counted(scenes: &SceneCollection, items: &[SceneItem]) -> SceneCounts {
+/// What `scenes` hold, and the items of the scene `on_air`, on both
+/// canvases once the Mobile one has its own (ADR-0419). Counts only.
+fn counted(scenes: &SceneCollection, on_air: Option<SceneId>) -> SceneCounts {
     let count = |all: usize| u32::try_from(all).unwrap_or(u32::MAX);
     let mut found = SceneCounts {
         scenes: count(scenes.scenes().len()),
@@ -333,14 +331,11 @@ fn counted(scenes: &SceneCollection, items: &[SceneItem]) -> SceneCounts {
             *count += 1;
         }
     }
-    let mut left: Vec<&SceneItem> = items.iter().collect();
-    while let Some(item) = left.pop() {
+    let on_air = on_air.and_then(|scene| scenes.scene(scene));
+    for item in on_air.into_iter().flat_map(Scene::walk) {
         found.items += 1;
         found.hidden += u32::from(!item.visible);
         found.filters += count(item.filters.len());
-        if let ItemContent::Group(items) = &item.content {
-            left.extend(items);
-        }
     }
     found
 }
@@ -404,19 +399,39 @@ fn with_graphics_card(machine: Machine) -> Machine {
 #[cfg(test)]
 mod tests {
     use openrecord_domain::ids::SceneItemId;
+    use openrecord_domain::scene::{ItemContent, SceneItem};
 
     use super::*;
 
     #[test]
     fn a_scene_is_told_by_counts_alone() {
-        let mut inside = SceneItem::new(SceneItemId::from_raw(2), ItemContent::Group(Vec::new()));
-        inside.visible = false;
-        let mut group = SceneItem::new(SceneItemId::from_raw(1), ItemContent::Group(vec![inside]));
-        group.name = Some("my secret group".into());
-        let found = counted(&SceneCollection::empty("Mine").unwrap(), &[group]);
+        let empty = SceneId::from_raw(8);
+        let group_of = |id, inside| {
+            let inside = SceneItem {
+                visible: false,
+                ..SceneItem::new(SceneItemId::from_raw(inside), ItemContent::Scene(empty))
+            };
+            SceneItem::new(SceneItemId::from_raw(id), ItemContent::Group(vec![inside]))
+        };
+        let id = SceneId::from_raw(9);
+        let mut scene = Scene::new(id, "my secret scene");
+        scene.items = vec![group_of(1, 2)];
+        scene.items[0].name = Some("my secret group".into());
+        let mut scenes = SceneCollection::empty("Mine").unwrap();
+        scenes.insert_scene(0, Scene::new(empty, "Empty")).unwrap();
+        scenes.insert_scene(1, scene).unwrap();
+        let found = counted(&scenes, Some(id));
         assert_eq!((found.items, found.hidden, found.filters), (2, 1, 0));
         assert_eq!(found.sources.len(), SceneCounts::KINDS.len());
         assert!(!format!("{found:?}").contains("secret"));
+        assert_eq!(counted(&scenes, None).items, 0);
+
+        // The items the Mobile canvas has of its own are counted too.
+        scenes
+            .replace_mobile_items(id, Some(vec![group_of(3, 4)]))
+            .unwrap();
+        let found = counted(&scenes, Some(id));
+        assert_eq!((found.items, found.hidden), (4, 2));
     }
 
     #[test]
