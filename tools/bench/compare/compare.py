@@ -7,6 +7,10 @@ both with a system-wide shortcut (Ctrl+Shift+F24 and F23) and never reads
 or writes the settings of an installed copy. No microphone, no camera, no
 sound device; nothing is sent anywhere.
 
+An alpha or a beta of Open Record opens only when its statistics are allowed
+(ADR-0380), and this refuses them: measure a build whose version in Cargo.toml
+has no "-alpha" part, made for this and not published.
+
   python compare.py --work DIR --openrecord openrecord.exe --obs OBSDIR
       --clip CLIP --display DISPLAY3 --slots=X,Y/X,Y solo start both uhd
   python compare.py --work DIR table
@@ -211,6 +215,9 @@ def setup(W_,H,Kb):
             one=lambda i,name,mode,w,h:{"id":i,"name":name,"mode":mode,"width":w,"height":h,"frame_rate":{"num":60,"den":1},"color":col,"enabled":True}
             j['canvases']={"next_id":3,"canvases":[one(1,"PC","pc",W_,H),one(2,"Mobile","mobile",1080,1920)]}
         json.dump(j,open(f'{c}/{n}.json','w',encoding='utf-8'))
+    # The first steps seen, and every statistic and report refused.
+    open(c+'/welcome.json','w').write('{ "format": "openrecord.welcome", "version": 1, "seen": true }\n')
+    for n in('telemetry','performance','usage'): open(f'{c}/{n}-consent.txt','w').write('off\n')
     o=OBS+'/config/obs-studio'; T=HERE+'/../obs-profile'
     f=o+'/basic/profiles/Bench'; os.makedirs(f,exist_ok=True); os.makedirs(o+'/basic/scenes',exist_ok=True)
     for n in os.listdir(T):
