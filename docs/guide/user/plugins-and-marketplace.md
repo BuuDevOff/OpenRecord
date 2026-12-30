@@ -133,7 +133,10 @@ one.
 
 - **Read the list**, then **Refresh the list**, connects to the registry.
   Nothing connects before you press it, at the start or when you open the
-  tab.
+  tab. With Open Record's registry, the same press also reads the pictures, the
+  longer texts, the number of downloads and what is trending from
+  openrecord.studio. They stay on your computer, 64 MB of pictures at most, so
+  the tab shows them again without connecting. Your own registry has none.
 - **Search plugins** looks in names, publishers, descriptions and
   identifiers. The categories, **All**, **Sources**, **Audio effects**,
   **Widgets**, **Destinations** and **Themes**, narrow the list.
