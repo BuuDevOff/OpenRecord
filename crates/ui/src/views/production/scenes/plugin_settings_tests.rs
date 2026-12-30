@@ -185,7 +185,7 @@ fn the_settings_of_a_plugin_follow_it_with_the_ones_in_use_marked() {
         lines[8..],
         ["(mine.png)", "Remove this picture", "Choose image…"]
     );
-    let problems = [("C:\\Me\\mine.png".to_owned(), PictureProblem::TooLarge)].into();
+    let problems = [("C:/Me/mine.png".to_owned(), PictureProblem::TooLarge)].into();
     let lines = labels(&setting_lines(SOURCE, &offered(), &set, &problems));
     assert_eq!(
         lines[8..10],
@@ -235,18 +235,18 @@ fn a_picture_that_cannot_be_used_is_refused_when_chosen_and_said_in_the_menu() {
     opened.rail.update(&mut opened.cx, |rail, cx| {
         rail.choose_target(source, 0, cx);
     });
-    choose(&mut opened, "C:\\gone.png");
+    choose(&mut opened, "C:/gone.png");
     let notice = |rail: &ScenesRail| rail.notice.as_ref().map(|(_, text)| text.to_string());
     let shown = opened.rail.read_with(&opened.cx, |rail, _| notice(rail));
     assert_eq!(shown.as_deref(), Some(said));
     assert!(!opened.lines().contains(&"(gone.png)".to_owned()));
-    choose(&mut opened, "C:\\mine.png");
+    choose(&mut opened, "C:/mine.png");
     assert!(opened.lines().contains(&"(mine.png)".to_owned()));
 
     // One kept from before that went meanwhile.
     opened.rail.update(&mut opened.cx, |rail, cx| {
         let (plugin, key) = ("org.example.clock", "logo".to_owned());
-        rail.keep_plugin_setting(source, plugin, key, "C:\\gone.png".into(), cx);
+        rail.keep_plugin_setting(source, plugin, key, "C:/gone.png".into(), cx);
     });
     opened.refresh();
     let lines = opened.lines();

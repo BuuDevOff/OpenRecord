@@ -75,10 +75,21 @@ pub struct RegistryListing {
 }
 
 impl RegistryListing {
-    /// What it does, in the language of `tag`, or else as it is.
+    /// What it does, in the language `code`, such as `fr`, or else as it
+    /// is. A list may name the language with a region, as in `fr-FR`.
     #[must_use]
-    pub fn summary_in(&self, tag: &str) -> &str {
-        self.local_summary.get(tag).unwrap_or(&self.summary)
+    pub fn summary_in(&self, code: &str) -> &str {
+        let of_language = |tag: &str| {
+            let language = tag.split(['-', '_']).next().unwrap_or(tag);
+            language.eq_ignore_ascii_case(code)
+        };
+        self.local_summary
+            .get(code)
+            .or_else(|| {
+                let mut tagged = self.local_summary.iter();
+                tagged.find_map(|(tag, text)| of_language(tag).then_some(text))
+            })
+            .unwrap_or(&self.summary)
     }
 }
 
@@ -187,4 +198,30 @@ pub trait PluginRegistryPort: Send + Sync {
         id: &PluginId,
         version: PluginVersion,
     ) -> Result<PathBuf, PluginRegistryError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_summary_is_found_by_its_language_whatever_its_region() {
+        let mut listing = RegistryListing {
+            id: PluginId::parse("org.example.notes").unwrap(),
+            name: "Notes".into(),
+            publisher: String::new(),
+            summary: "Notes.".into(),
+            local_summary: BTreeMap::from([("fr-FR".into(), "Des notes.".into())]),
+            category: None,
+            version: PluginVersion::new(1, 0, 0),
+            asks: Vec::new(),
+        };
+        assert_eq!(listing.summary_in("fr"), "Des notes.");
+        assert_eq!(listing.summary_in("en"), "Notes.");
+        assert_eq!(listing.summary_in("f"), "Notes.");
+        listing
+            .local_summary
+            .insert("fr".into(), "Notes, en français.".into());
+        assert_eq!(listing.summary_in("fr"), "Notes, en français.");
+    }
 }
