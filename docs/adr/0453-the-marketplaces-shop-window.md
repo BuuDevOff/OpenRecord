@@ -1,7 +1,6 @@
 # ADR-0453: The Marketplace's shop window
 
-- **Status:** Proposed. The owner asked for the pictures, the figures and the
-  trends of the site's page in the app's Marketplace.
+- **Status:** Proposed.
 - **Date:** 2026-12-30
 - **Authors:** BuuDevOff
 - **Related:** ADR-0320 (browsing the registry), ADR-0422 (one folder for
@@ -25,7 +24,8 @@ it was downloaded, and what is new or trending. The Marketplace had none of it.
    `plugins`, then `plugins/picture/<number>/<name>` for each picture that is
    not on the disk yet. `<name>` is `logo`, `banner` or `image-1` to `image-5`.
    A reference of any other form is refused, so the answer cannot send the app
-   elsewhere. No redirect is followed.
+   elsewhere. No redirect is followed. The long texts are read from `plugins`
+   too: when the site leaves them out there, the app shows none.
 2. **It is not signed, and decides nothing.** Which plugins exist, their names,
    versions, permissions and files come from the signed list alone. What the
    shop window says of a plugin that list does not hold is not shown.
