@@ -4,6 +4,7 @@
 
 use std::path::Path;
 
+use openrecord_domain::plugin::settings::names_a_picture;
 use openrecord_domain::scene::{ItemContent, SceneCollection, SourceFilter};
 use openrecord_domain::source::{BrowserPage, Slides, SourceKind};
 
@@ -22,6 +23,10 @@ fn files_of(kind: &SourceKind) -> Vec<&str> {
             Some(BrowserPage::File(file)) => vec![file],
             Some(BrowserPage::Address(_)) | None => Vec::new(),
         },
+        SourceKind::Plugin { settings, .. } => {
+            let values = settings.values().map(String::as_str);
+            values.filter(|value| names_a_picture(value)).collect()
+        }
         SourceKind::Display { .. }
         | SourceKind::Window { .. }
         | SourceKind::VideoDevice { .. }
@@ -29,8 +34,7 @@ fn files_of(kind: &SourceKind) -> Vec<&str> {
         | SourceKind::Text { .. }
         | SourceKind::ChatWidget(_)
         | SourceKind::AlertWidget(_)
-        | SourceKind::Network(_)
-        | SourceKind::Plugin { .. } => Vec::new(),
+        | SourceKind::Network(_) => Vec::new(),
     }
 }
 

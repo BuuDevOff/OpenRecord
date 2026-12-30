@@ -53,6 +53,16 @@ fn every_source_with_a_file_that_is_not_here_is_named_once() {
         }),
         "Site",
     );
+    let plugin = |logo| SourceKind::Plugin {
+        plugin: None,
+        settings: [
+            ("logo".to_owned(), logo),
+            ("platform".to_owned(), "twitch".to_owned()),
+        ]
+        .into(),
+    };
+    add(plugin(there("mine.png")), "Counter");
+    add(plugin(gone("mine.png")), "Other counter");
     let masked = add(color(), "Masked");
     service
         .add_item_filter(
@@ -67,6 +77,14 @@ fn every_source_with_a_file_that_is_not_here_is_named_once() {
     let missing = sources_missing_files(&service.snapshot(), |path| path.starts_with("C:/here"));
     assert_eq!(
         missing,
-        ["Old logo", "Intro", "Loop", "Slides", "Page", "Masked"]
+        [
+            "Old logo",
+            "Intro",
+            "Loop",
+            "Slides",
+            "Page",
+            "Other counter",
+            "Masked"
+        ]
     );
 }

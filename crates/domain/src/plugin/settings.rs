@@ -15,6 +15,9 @@ pub const MAX_KEY_BYTES: usize = 32;
 /// Longest value of a setting, in bytes: the longest path of a picture.
 pub const MAX_VALUE_BYTES: usize = 4096;
 
+/// The kinds of picture a setting may name, by the end of their name.
+pub const PICTURE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
+
 /// Longest label, in characters.
 pub const MAX_LABEL_CHARS: usize = 64;
 
@@ -151,6 +154,27 @@ pub fn is_setting_value(value: &str) -> bool {
     value.len() <= MAX_VALUE_BYTES && !value.chars().any(char::is_control)
 }
 
+/// Whether `value` is the whole path of a picture, of this system or of
+/// another, for who does not know which settings are pictures.
+#[must_use]
+pub fn names_a_picture(value: &str) -> bool {
+    let drive =
+        matches!(value.as_bytes(), [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic());
+    let extension = value.rsplit_once('.').map_or("", |(_, end)| end);
+    (drive || value.starts_with(['/', '\\']))
+        && PICTURE_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str())
+}
+
+/// Keep `value` under `key` in `values`. When they become too many, the
+/// ones that are not among the `offered` go: a plugin that changed its
+/// settings does not keep the user from setting the new ones.
+pub fn keep(values: &mut SettingValues, key: String, value: String, offered: &[SourceSetting]) {
+    values.insert(key, value);
+    if values.len() > MAX_SETTINGS {
+        values.retain(|key, _| offered.iter().any(|setting| setting.key == *key));
+    }
+}
+
 /// Whether a source may keep `values`.
 #[must_use]
 pub fn may_be_kept(values: &SettingValues) -> bool {
@@ -228,6 +252,44 @@ mod tests {
             *default = "none".into();
         }
         assert!(!may_be_offered(&[broken]), "a first value not offered");
+    }
+
+    #[test]
+    fn a_path_of_a_picture_is_known_from_other_values() {
+        for path in [
+            "C:\\Me\\logo.PNG",
+            "d:/logo.webp",
+            "/home/me/a.jpg",
+            "\\\\nas\\a.gif",
+        ] {
+            assert!(names_a_picture(path), "{path}");
+        }
+        for other in ["", "twitch", "logo.png", "C:\\notes.txt", "true", "/"] {
+            assert!(!names_a_picture(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn settings_not_offered_any_more_make_room_for_the_new_ones() {
+        let mut values: SettingValues = (0..MAX_SETTINGS)
+            .map(|n| (format!("old{n}"), String::new()))
+            .collect();
+        values.remove("old0");
+        values.insert("platform".into(), "all".into());
+        let offered = [
+            platform(),
+            SourceSetting {
+                key: "name".into(),
+                label: text("Name"),
+                kind: SettingKind::Toggle { default: true },
+            },
+        ];
+        keep(&mut values, "platform".into(), "twitch".into(), &offered);
+        assert_eq!(values.len(), MAX_SETTINGS, "nothing goes without need");
+        keep(&mut values, "name".into(), "false".into(), &offered);
+        let left = [("name", "false"), ("platform", "twitch")];
+        assert_eq!(values, left.map(|(k, v)| (k.into(), v.into())).into());
+        assert!(may_be_kept(&values));
     }
 
     #[test]
