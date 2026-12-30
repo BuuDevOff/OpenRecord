@@ -36,7 +36,7 @@ use openrecord_application::ports::graphics_cards::GraphicsCards;
 use openrecord_application::ports::instant_delay::InstantDelayControl;
 use openrecord_application::ports::live::GoLive;
 use openrecord_application::ports::notifications::SystemNotifier;
-use openrecord_application::ports::plugin_registry::PluginRegistryPort;
+use openrecord_application::ports::plugin_registry::{AddedPluginsPort, PluginRegistryPort};
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::program::{CaptureTargets, ProgramPreview};
 use openrecord_application::ports::projector::ProjectorFeeds;
@@ -524,6 +524,9 @@ pub struct UiServices {
     /// The plugin registry the user's trust file names, browsed in the
     /// Marketplace (ADR-0320); `None` without one.
     pub plugin_registry: Option<Arc<dyn PluginRegistryPort>>,
+    /// The plugins the user added to the Marketplace's list with
+    /// `or plugin add` (ADR-0448); `None` without a plugin host.
+    pub added_plugins: Option<Arc<dyn AddedPluginsPort>>,
     /// Where background events (a replay saved, a remux finished, a
     /// channel that dropped, a recording stopped for low disk space) are
     /// told outside the window while it is not in front (ADR-0247), such
@@ -664,6 +667,7 @@ impl UiServices {
             plugins: None,
             plugins_folder: None,
             plugin_registry: None,
+            added_plugins: None,
             system_notifier: None,
             system_permissions: Arc::new(InMemorySystemPermissions::default()),
             global_hotkeys: Arc::new(NoGlobalHotkeys),

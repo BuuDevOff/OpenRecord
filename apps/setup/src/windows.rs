@@ -33,7 +33,9 @@ use openrecord_virtual_camera::windows::{
     current_user_sid, Environment, SystemEnvironment, WindowsVirtualCamera,
 };
 use windows::core::{Interface, GUID, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, ERROR_SHARING_VIOLATION, ERROR_SUCCESS, HANDLE};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_SHARING_VIOLATION, ERROR_SUCCESS, HANDLE, LPARAM, WPARAM,
+};
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_DELAY_UNTIL_REBOOT};
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
@@ -48,7 +50,9 @@ use windows::Win32::System::LibraryLoader::{
     SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32,
 };
 use windows::Win32::System::Registry::{
-    RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
+    RegCloseKey, RegGetValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
+    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_EXPAND_SZ, REG_SZ,
+    REG_VALUE_TYPE, RRF_RT_REG_SZ,
 };
 use windows::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
 use windows::Win32::System::Threading::{
@@ -59,10 +63,14 @@ use windows::Win32::UI::Shell::{
     FOLDERID_CommonPrograms, FOLDERID_Desktop, FOLDERID_ProgramFiles, FOLDERID_PublicDesktop,
     IShellLinkW, SHGetKnownFolderPath, ShellLink, KF_FLAG_DEFAULT,
 };
+use windows::Win32::UI::WindowsAndMessaging::{
+    SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_SETTINGCHANGE,
+};
 
 use crate::arguments::{parse, Choice, CommandLine, Start, Step};
 use crate::files;
 use crate::pack;
+use crate::path_list;
 use crate::start::{self, Choices, Desk, OwnCopy, UPDATE_WAIT};
 use crate::step::{self, Camera, Entry, Host, Install, Outcome, Place, PROGRAM, UNINSTALLER};
 
@@ -290,6 +298,111 @@ fn is_open(path: &Path) -> bool {
         })
 }
 
+/// The environment every account starts from, open.
+struct EnvironmentKey(HKEY);
+
+impl EnvironmentKey {
+    fn open() -> io::Result<Self> {
+        let name = wide("SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment");
+        let mut key = HKEY::default();
+        // SAFETY: a null-ended name that outlives the call, and a valid
+        // local for the key, closed on drop.
+        let status = unsafe {
+            RegOpenKeyExW(
+                HKEY_LOCAL_MACHINE,
+                PCWSTR(name.as_ptr()),
+                None,
+                KEY_QUERY_VALUE | KEY_SET_VALUE,
+                &raw mut key,
+            )
+        };
+        if status == ERROR_SUCCESS {
+            Ok(Self(key))
+        } else {
+            Err(failed("the environment"))
+        }
+    }
+
+    /// The PATH as it is written, and the type of its value. An error for
+    /// anything that could not be written back as it was read.
+    fn path(&self) -> io::Result<(String, REG_VALUE_TYPE)> {
+        let name = wide("Path");
+        // Longer than an environment variable can be.
+        let mut bytes = vec![0_u8; 128 * 1024];
+        let mut size = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
+        let mut kind = REG_VALUE_TYPE::default();
+        // SAFETY: the key is open to read; `size` is the size of `bytes`,
+        // and every pointer is to a local that outlives the call.
+        let status = unsafe {
+            RegQueryValueExW(
+                self.0,
+                PCWSTR(name.as_ptr()),
+                None,
+                Some(&raw mut kind),
+                Some(bytes.as_mut_ptr()),
+                Some(&raw mut size),
+            )
+        };
+        if status != ERROR_SUCCESS || (kind != REG_SZ && kind != REG_EXPAND_SZ) {
+            return Err(failed("the PATH"));
+        }
+        let mut units: Vec<u16> = bytes[..size as usize]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect();
+        while units.last() == Some(&0) {
+            units.pop();
+        }
+        let list = String::from_utf16(&units).map_err(|_| failed("the PATH"))?;
+        if list.contains('\0') {
+            return Err(failed("the PATH"));
+        }
+        Ok((list, kind))
+    }
+
+    fn set_path(&self, list: &str, kind: REG_VALUE_TYPE) -> io::Result<()> {
+        let name = wide("Path");
+        let bytes: Vec<u8> = wide(list).into_iter().flat_map(u16::to_le_bytes).collect();
+        // SAFETY: the key is open to write; the name and the bytes, both
+        // null-ended, outlive the call.
+        let status =
+            unsafe { RegSetValueExW(self.0, PCWSTR(name.as_ptr()), None, kind, Some(&bytes)) };
+        if status == ERROR_SUCCESS {
+            Ok(())
+        } else {
+            Err(failed("the PATH"))
+        }
+    }
+}
+
+impl Drop for EnvironmentKey {
+    fn drop(&mut self) {
+        // SAFETY: opened by `open`, closed once.
+        let _ = unsafe { RegCloseKey(self.0) };
+    }
+}
+
+/// Have the programs that follow it, Explorer first, read the environment
+/// again: a terminal opened from now on has the new PATH.
+fn tell_environment_changed() {
+    let what = wide("Environment");
+    // SAFETY: a null-ended text that outlives the call, which waits for
+    // each window no longer than the time given.
+    unsafe {
+        SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_SETTINGCHANGE,
+            WPARAM(0),
+            LPARAM(what.as_ptr() as isize),
+            SMTO_ABORTIFHUNG,
+            500,
+            None,
+        );
+    }
+}
+
 impl Host for System {
     fn runs(&self, path: &Path) -> bool {
         let start = Instant::now();
@@ -357,6 +470,23 @@ impl Host for System {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
             _ => Ok(()),
         }
+    }
+
+    fn set_on_path(&mut self, dir: &Path, on: bool) -> io::Result<()> {
+        let dir = dir.to_str().ok_or_else(|| failed("the folder's name"))?;
+        let key = EnvironmentKey::open()?;
+        let (list, kind) = key.path()?;
+        let changed = if on {
+            path_list::with(&list, dir)
+        } else {
+            path_list::without(&list, dir)
+        };
+        let Some(list) = changed else {
+            return Ok(());
+        };
+        key.set_path(&list, kind)?;
+        tell_environment_changed();
+        Ok(())
     }
 
     fn has_camera(&self) -> bool {

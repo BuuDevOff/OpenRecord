@@ -5,7 +5,9 @@
 # 1. Install, install again over it, uninstall: every file, the shortcuts,
 #    the entry in Windows' list of programs and the camera come and go as
 #    asked, and the shortcut carries the app user model id Windows shows the
-#    program's notifications by. A running Open Record is left alone, and a
+#    program's notifications by. The folder comes and goes on the machine's
+#    PATH, whose other entries stay as they are, and a new process finds the
+#    `or` command by its name. A running Open Record is left alone, and a
 #    command line that is not one of the installer's is refused.
 # 2. Update the installer in -Previous as Open Record does, with the very
 #    command of crates/updates/src/installer.rs, while the old program still
@@ -44,6 +46,14 @@ $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 if (-not $env:CI) { throw 'only a CI runner may run this: it installs and removes Open Record' }
 if ((Test-Path $dir) -or (Test-Path $ownDir)) { throw 'Open Record is already installed' }
 
+# The machine's PATH as it is written, its %NAMES% not replaced.
+function Get-MachinePath {
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment')
+    try { "$($key.GetValueKind('Path'))|$($key.GetValue('Path', '', 'DoNotExpandEnvironmentNames'))" } finally { $key.Close() }
+}
+$pathBefore = Get-MachinePath
+if ($pathBefore -like "*$dir*") { throw 'the PATH already names the installation folder' }
+
 function Assert([bool]$holds, [string]$what) { if (-not $holds) { throw $what } }
 
 # Not Start-Process -Wait, which also waits for the programs it opens.
@@ -67,6 +77,17 @@ function Assert-Installed([bool]$withCamera, [bool]$onDesktop) {
     Assert (Test-Path $link) 'no Start menu shortcut'
     Assert ((Test-Path $desktop) -eq $onDesktop) "desktop shortcut: wanted $onDesktop"
     Assert ((Test-Path $camera) -eq $withCamera) "camera: wanted $withCamera"
+    $path = Get-MachinePath
+    Assert ($path -ceq "$($pathBefore.TrimEnd(';'));$dir") "the PATH is '$path', it was '$pathBefore'"
+    # As a terminal opened from now on: only what the registry gives it.
+    $start = [Diagnostics.ProcessStartInfo]::new("$env:SystemRoot\System32\cmd.exe", '/D /C where or && or --version')
+    $start.Environment['PATH'] = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    $start.RedirectStandardOutput = $true
+    $start.UseShellExecute = $false
+    $run = [Diagnostics.Process]::Start($start)
+    $said = $run.StandardOutput.ReadToEnd()
+    $run.WaitForExit()
+    Assert ($run.ExitCode -eq 0 -and $said -like "$dir\or.exe*or *(Open Record)*") "the or command answered '$said'"
     $listed = Get-ItemProperty $entry
     Assert ($listed.DisplayName -eq 'Open Record' -and $listed.DisplayVersion) 'not in the list of programs'
     Assert ($listed.UninstallString -eq "`"$dir\unins000.exe`"") "uninstalls with $($listed.UninstallString)"
@@ -83,6 +104,8 @@ function Uninstall-Program {
     foreach ($path in $dir, $link, $desktop, $entry, $camera) {
         Assert (-not (Test-Path $path)) "left after uninstall: $path"
     }
+    $path = Get-MachinePath
+    Assert ($path.TrimEnd(';') -ceq $pathBefore.TrimEnd(';')) "the PATH is '$path' after the uninstall, it was '$pathBefore'"
 }
 
 function Install-With([string]$withCamera, [string]$onDesktop) {

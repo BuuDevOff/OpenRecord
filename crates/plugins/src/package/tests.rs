@@ -1,5 +1,6 @@
 use std::fs;
 
+use openrecord_domain::plugin::PluginKind;
 use openrecord_domain::plugin::{Capability, PluginId, PluginLimits, PluginManifest, VersionRange};
 
 use super::*;
@@ -89,7 +90,7 @@ fn checks<'a>(trust: &'a TrustStore, index: Option<&'a RegistryIndex>) -> Checks
     Checks {
         trust,
         index,
-        developer_mode: false,
+        unvouched: Unvouched::Refuse,
         host_api: HOST_API_VERSION,
         target: Target::current(),
     }
@@ -107,6 +108,8 @@ fn index(revoked: bool, key: &SigningKey) -> RegistryIndex {
                 version: PluginVersion::new(1, 0, 0),
                 manifest_sha256: sha256(&manifest_bytes(PluginKind::MediaProcess)),
                 revoked,
+                asks: Vec::new(),
+                file: None,
             }],
         }],
     );
@@ -271,30 +274,68 @@ fn a_signature_must_cover_these_exact_manifest_bytes_with_the_context() {
 }
 
 #[test]
-fn unsigned_packages_are_refused_except_components_in_developer_mode() {
-    let scratch = Scratch::new("unsigned");
+fn a_package_nobody_vouches_for_is_read_only_when_asked_for() {
+    let stranger = SigningKey::from_seed(&[6; 32]);
     let store = trust(None);
-    let mut developer = checks(&store, None);
-    developer.developer_mode = true;
-    let folder = package(&scratch, PluginKind::MediaProcess, None);
-    assert_eq!(
-        check(&folder, &checks(&store, None), None),
-        Err(PackageError::Unsigned)
-    );
-    // Developer mode never allows an unsigned process plugin.
-    assert_eq!(
-        check(&folder, &developer, None),
-        Err(PackageError::Unsigned)
-    );
-    let scratch = Scratch::new("unsigned-component");
-    let folder = package(&scratch, PluginKind::Component, None);
-    assert_eq!(
-        check(&folder, &checks(&store, None), None),
-        Err(PackageError::Unsigned)
-    );
-    // What is in its file is the host's to check, before it is shown.
-    let accepted = check(&folder, &developer, None).unwrap();
-    assert_eq!(accepted.signature, SignatureState::DeveloperUnsigned);
+    for (key, refused, state) in [
+        (None, PackageError::Unsigned, SignatureState::Unsigned),
+        (
+            Some(&stranger),
+            PackageError::Untrusted,
+            SignatureState::UnknownKey,
+        ),
+    ] {
+        let scratch = Scratch::new("unvouched");
+        let folder = package(&scratch, PluginKind::MediaProcess, key);
+        let with = |unvouched| Checks {
+            unvouched,
+            ..checks(&store, None)
+        };
+        assert_eq!(check(&folder, &checks(&store, None), None), Err(refused));
+        let shown = check(&folder, &with(Unvouched::Show), None).unwrap();
+        assert_eq!(shown.signature, state);
+        assert!(!state.is_vouched());
+        let glanced = glance(&folder, &with(Unvouched::Show)).unwrap();
+        assert_eq!(glanced.manifest_sha256, shown.manifest_sha256);
+        // Accepted, for that manifest and no other.
+        let accepted = with(Unvouched::Accepted(shown.manifest_sha256));
+        assert!(check(&folder, &accepted, None).is_ok());
+        assert_eq!(
+            check(&folder, &with(Unvouched::Accepted([1; 32])), None),
+            Err(refused)
+        );
+        let listed = index(false, &publisher());
+        // Nor does it stop once the registry gives the name to another.
+        let taken = Checks {
+            index: Some(&listed),
+            ..with(Unvouched::Accepted(shown.manifest_sha256))
+        };
+        assert!(check(&folder, &taken, None).is_ok());
+        // Never one the registry withdrew, nor under another's identifier.
+        let revoked = index(true, &stranger);
+        for (index, refused) in [
+            (&revoked, PackageError::Revoked),
+            (&listed, PackageError::Untrusted),
+        ] {
+            let checks = Checks {
+                index: Some(index),
+                ..with(Unvouched::Show)
+            };
+            assert_eq!(check(&folder, &checks, None), Err(refused));
+        }
+    }
+    // A signature that does not match is not one of an unknown key.
+    let scratch = Scratch::new("unvouched-forged");
+    let folder = package(&scratch, PluginKind::MediaProcess, Some(&stranger));
+    let path = folder.join(SIGNATURE_FILE_NAME);
+    let mut signature = fs::read(&path).unwrap();
+    signature[0] ^= 1;
+    fs::write(&path, signature).unwrap();
+    let show = Checks {
+        unvouched: Unvouched::Show,
+        ..checks(&store, None)
+    };
+    assert_eq!(check(&folder, &show, None), Err(PackageError::Untrusted));
 }
 
 #[test]

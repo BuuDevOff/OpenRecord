@@ -1,14 +1,14 @@
 //! Marketplace tab (TASK.md 11.9, §12, ADR-0290, ADR-0320): the plugins
-//! of the registry the user's trust file names ([`browse`]), or what
-//! stands between this build and browsing, and the way to install a plugin
-//! that is already on the computer.
+//! of Open Record's registry or of the one the user's trust file names
+//! ([`browse`]), those the user added with `or plugin add` ([`added`],
+//! ADR-0448), or what stands between this build and browsing, and the way
+//! to install a plugin that is already on the computer.
 //!
-//! Open Record has no registry of its own yet (ADR-0233). The tab says so
-//! when none is set up, from what the plugin catalog holds in memory; it
-//! opens no connection and reads no file by itself. Its button opens
+//! It opens no connection by itself, and reads only the user's own list. Its button opens
 //! Settings > Plugins, where a plugin is installed from its files and
 //! where installed ones are updated, taken back and uninstalled.
 
+mod added;
 mod browse;
 mod news;
 
@@ -123,6 +123,7 @@ impl Render for MarketplaceView {
         let palette = cx.global::<Appearance>().settings.palette();
         let language = locale::language(cx);
         let browsed = self.browse_panel(&palette, window, cx);
+        let added = self.added_panel(&palette, window, cx);
         let standing = Standing::of(cx.try_global::<UiServices>());
         let (title, lines) = if browsed.is_some() {
             (
@@ -207,6 +208,7 @@ impl Render for MarketplaceView {
                     .child(text(Key::MarketplaceTitle, language)),
             )
             .children(browsed)
+            .children(added)
             .child(panel)
             .when(!browsing, |page| {
                 page.child(

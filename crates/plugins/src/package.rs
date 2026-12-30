@@ -33,10 +33,14 @@
 //! Nothing is copied before steps 1 to 3 pass. When a staging folder is
 //! given, each file is hashed while it is copied there, and the copy is
 //! what counts: a file changed in the source after it was read does not
-//! reach the installed plugin. An unsigned package passes step 2 only
-//! when it is a component in developer mode — and then stops at the
-//! runtime check, since this build runs no components. An unsigned
-//! process plugin is never accepted.
+//! reach the installed plugin.
+//!
+//! A package nobody vouches for, unsigned or signed by an unknown key, is
+//! refused at step 2 unless the caller asks for it ([`Unvouched`]): to show
+//! it to the user with a warning, or because the user accepted that very
+//! manifest (ADR-0448). Even then a signature that does not match, a
+//! withdrawn version and an identifier the registry gives to another key
+//! are refused.
 //!
 //! Errors carry no path and no text from the package.
 
@@ -48,7 +52,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
 use openrecord_application::ports::plugin_host::{PluginHostError, SignatureState};
-use openrecord_domain::plugin::{PluginKind, PluginVersion};
+use openrecord_domain::plugin::PluginVersion;
 use thiserror::Error;
 
 use crate::compatibility::{entry_to_run, CompatibilityError};
@@ -81,12 +85,12 @@ pub enum PackageError {
     /// 256 MiB.
     #[error("the package is too large")]
     TooLarge,
-    /// No signature, and the package is not a component in developer
-    /// mode.
+    /// No signature, and the caller takes none without.
     #[error("the package is not signed")]
     Unsigned,
-    /// The key is not trusted for this plugin, or the signature does not
-    /// match or is not 96 bytes.
+    /// The key is not trusted for this plugin, the registry gives its
+    /// identifier to another key, or the signature does not match or is not
+    /// 96 bytes.
     #[error("the package is not signed by a trusted key")]
     Untrusted,
     /// The registry index revoked this version.
@@ -131,6 +135,21 @@ impl PackageError {
     }
 }
 
+/// What becomes of a package nobody vouches for: not signed, or signed by a
+/// key neither the user nor the registry knows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Unvouched {
+    /// It is refused.
+    #[default]
+    Refuse,
+    /// It is read, for the user to be shown it with a warning. Never enough
+    /// to run it.
+    Show,
+    /// It is taken when its manifest has this SHA-256: the user was warned
+    /// about that one and accepted it.
+    Accepted([u8; 32]),
+}
+
 /// What a package is checked against.
 #[derive(Debug, Clone, Copy)]
 pub struct Checks<'a> {
@@ -138,8 +157,8 @@ pub struct Checks<'a> {
     pub trust: &'a TrustStore,
     /// The last registry index accepted, if any and not expired.
     pub index: Option<&'a RegistryIndex>,
-    /// Developer mode (Settings > Advanced, off by default).
-    pub developer_mode: bool,
+    /// What becomes of a package nobody vouches for.
+    pub unvouched: Unvouched,
     /// The host API this build provides.
     pub host_api: PluginVersion,
     /// This system, if a manifest can name it.
@@ -177,6 +196,22 @@ pub fn folder_of(picked: &Path) -> Result<&Path, PackageError> {
         Some(folder) if named => Ok(folder),
         _ => Err(PackageError::Unreadable),
     }
+}
+
+/// What the package the user picked says it is: its manifest and who
+/// vouches for it, as [`check`]'s first steps read them. Its other files are
+/// neither read nor hashed: nothing may be installed on this alone.
+pub fn glance(picked: &Path, checks: &Checks<'_>) -> Result<CheckedPackage, PackageError> {
+    if archive::is_one_file(picked) {
+        let mut file = File::open(picked).map_err(|_| PackageError::Unreadable)?;
+        let (manifest, signature) = archive::read_head(&mut file)?;
+        return check_head(&manifest, Some(&signature), checks);
+    }
+    let folder = folder_of(picked)?;
+    let manifest = read_capped(&folder.join(MANIFEST_FILE_NAME), MAX_MANIFEST_BYTES)?
+        .ok_or(PackageError::Unreadable)?;
+    let signature = read_capped(&folder.join(SIGNATURE_FILE_NAME), SIGNATURE_FILE_BYTES)?;
+    check_head(&manifest, signature.as_deref(), checks)
 }
 
 /// Check the package the user picked, one file or a folder (see
@@ -269,7 +304,7 @@ fn check_head(
                     .iter()
                     .any(|plugin| plugin.publisher_key == key)
             });
-        if !may_sign {
+        if !may_sign && checks.unvouched == Unvouched::Refuse {
             return Err(PackageError::Untrusted);
         }
         signature
@@ -313,15 +348,32 @@ fn vouch(
     if listed == Some(Vouch::Revoked) {
         return Err(PackageError::Revoked);
     }
+    if let Some(key) = key {
+        if listed == Some(Vouch::Listed) {
+            return Ok(SignatureState::Registry);
+        }
+        if checks.trust.publisher_for(key, &manifest.id).is_some() {
+            return Ok(SignatureState::TrustedKey);
+        }
+    }
+    // Never offered under an identifier the registry gave to another key; a
+    // copy accepted before that keeps running.
+    let taken = checks.index.is_some_and(|index| {
+        index
+            .plugins()
+            .iter()
+            .any(|plugin| plugin.id == manifest.id && Some(plugin.publisher_key) != key)
+    });
+    let taken_in = match checks.unvouched {
+        Unvouched::Refuse => false,
+        Unvouched::Show => true,
+        Unvouched::Accepted(digest) => digest == manifest_sha256,
+    };
     match key {
-        None if checks.developer_mode && manifest.kind == PluginKind::Component => {
-            Ok(SignatureState::DeveloperUnsigned)
-        }
+        _ if taken && checks.unvouched == Unvouched::Show => Err(PackageError::Untrusted),
+        None if taken_in => Ok(SignatureState::Unsigned),
+        Some(_) if taken_in => Ok(SignatureState::UnknownKey),
         None => Err(PackageError::Unsigned),
-        Some(_) if listed == Some(Vouch::Listed) => Ok(SignatureState::Registry),
-        Some(key) if checks.trust.publisher_for(key, &manifest.id).is_some() => {
-            Ok(SignatureState::TrustedKey)
-        }
         Some(_) => Err(PackageError::Untrusted),
     }
 }

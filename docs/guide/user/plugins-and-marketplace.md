@@ -3,9 +3,10 @@
 Part of the [Open Record user guide](../user-guide.md).
 
 **In short: Settings > Plugins installs a plugin you already have as
-files, signed by a publisher you trust, and updates, takes back or
-uninstalls it. The Marketplace tab browses a plugin registry you name
-yourself; Open Record has none of its own.**
+files, and updates, takes back or uninstalls it. The Marketplace tab
+installs those of Open Record's registry, and those you add with the
+[`or` command](#the-or-command). You are warned before a plugin nobody checked
+is installed.**
 
 ## What a plugin is
 
@@ -31,19 +32,18 @@ it on, then add it in Settings > Audio > **Sources**
 ([Audio routing and the mixer](audio.md#inputs)). In this build a plugin
 cannot add an audio effect or a destination to the app yet.
 
-## Whom you trust
+## Who checked a plugin
 
-Open Record accepts only plugins signed by a publisher you trust, and it
-trusts nobody by itself. The publishers you trust are listed, each with a
-name and a key, in `plugin-trust.json` in the plugins folder
-(**Open plugins folder**, in Settings > Plugins, opens it); the
-[plugin SDK guide](../plugin-sdk.md#signing-and-trust) shows its format.
-There is no page for it yet: you edit the file, then start Open Record
-again. Take a publisher's key from a place you know is theirs. While the
-file is missing or lists nobody, the Plugins page says that every plugin
-will be refused. When the file has a mistake in it, the page says that it
-could not be read: nobody is trusted until you correct it, and the plugins
-that were on are turned off at that start.
+- **The registry.** Plugins of <https://openrecord.studio/plugins/> were checked
+  and accepted by a person. The Marketplace tab installs them.
+- **A publisher you trust.** Their keys are listed in `plugin-trust.json`, in the
+  plugins folder (**Open plugins folder**, in Settings > Plugins, opens it); the
+  [plugin SDK guide](../plugin-sdk.md#signing-and-trust) shows its format. You
+  edit the file, then start Open Record again. When it has a mistake in it, the
+  Plugins page says that it could not be read: nobody is trusted until you
+  correct it.
+- **Nobody.** Open Record warns you before it installs such a plugin. Install it
+  only if you know where it comes from.
 
 ## Installing a plugin
 
@@ -59,13 +59,14 @@ folder. A folder sent to you in a zip has to be extracted first; an
    notifications** or **Provide a video source**). Nothing has been
    written yet.
 3. Tick **I understand and want to allow this**, then **Allow and
-   install**. **Cancel** or Escape installs nothing.
+   install**. **Cancel** or Escape installs nothing. For a plugin nobody
+   checked, a warning says so and the box is **I understand the risk and want to
+   install it**.
 
 The plugin is installed turned off.
 
-A package is refused, with the reason, when it is not signed, when it is
-not signed with a key you trust, when its signature does not match, when
-a file is missing, was added or was
+A package is refused, with the reason, when its signature does not match, when
+the registry gives its identifier to another publisher, when a file is missing, was added or was
 changed after it was signed, when the registry withdrew its version, when
 it is in a newer format than this version reads, or when it needs another
 version of Open Record or another system.
@@ -108,8 +109,7 @@ says so, no plugin runs, and Open Record leaves the files as they are.
 
 ## News from your registry
 
-With a [registry named](#the-marketplace-tab), the Plugins page has a
-panel **News from your registry**. It says which of your plugins have a
+The Plugins page has a panel **News from your registry**. It says which of your plugins have a
 newer version and which the registry withdrew, from the list last read.
 
 - **Check for updates** reads the list again. Opening the page does not:
@@ -121,14 +121,11 @@ newer version and which the registry withdrew, from the list last read.
 
 ## The Marketplace tab
 
-Browsing plugins needs a registry, an online list of them signed by who
-runs it. Open Record has none of its own. A company, a community or you
-can run one; it is named, with its address and key, in
-`plugin-trust.json` ([the format](../plugin-sdk.md#signing-and-trust)).
-Without one the tab says so.
-
-With a registry named, the tab shows the plugins of the last list it
-read:
+The tab shows the plugins of Open Record's registry, from the last list it
+read, with the permissions each asks for. A company or a community can run its
+own registry: named in `plugin-trust.json`
+([the format](../plugin-sdk.md#signing-and-trust)), it takes the place of this
+one.
 
 - **Read the list**, then **Refresh the list**, connects to the registry.
   Nothing connects before you press it, at the start or when you open the
@@ -140,7 +137,11 @@ read:
   > Plugins with the same question as for a file: what it is, who signed
   it and what it may do. Nothing is installed before you allow it.
 
-A list that is not signed with the key you gave, is older than the last
+**Added by you**, under the list, shows the plugins you added with
+`or plugin add`, where each comes from and what it asks for. **Install…** asks
+the same question, with the warning.
+
+A list that is not signed with the registry's key, is older than the last
 one or has expired is refused, and the tab says why. A plugin the registry
 withdraws is turned off at the next refresh. Above the list, the tab says
 which plugins you have were withdrawn or have an update.
@@ -148,5 +149,30 @@ which plugins you have were withdrawn or have an update.
 **Open Settings > Plugins** leads to the installed plugins: their
 permissions, updates from a file, going back and uninstalling.
 
-Not checked by hand for this guide: a real registry over the Internet,
-and the tab on screen.
+## The `or` command
+
+The Windows installer adds the `or` command. In a terminal opened after the
+installation:
+
+```
+or plugin add https://github.com/owner/name
+or plugin add C:\path\to\my-plugin
+or plugin list
+or plugin delete "My plugin"
+```
+
+- **`add`** puts a plugin in the Marketplace, from a GitHub repository, one of
+  its releases, an `.orplugin` file or a folder. It shows who made it and what
+  it asks for, and warns when nobody checked it. It installs nothing: you do
+  that in the Marketplace tab.
+- **`delete`** takes it out again, by its title, identifier, link or path. A
+  plugin already installed stays: uninstall it in Settings > Plugins.
+- **`list`** shows the plugins you added.
+
+In the Linux archive, `or` is beside `openrecord`; on macOS it is in
+`Open Record.app/Contents/MacOS`. Neither is on the PATH: link it there
+yourself. In the fish shell, type `command or plugin`, as `or` is a word of its
+own there.
+
+Not checked by hand for this guide: the tab on screen, and the `or` command after
+a real installation.

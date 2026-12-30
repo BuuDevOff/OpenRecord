@@ -24,6 +24,9 @@ use thiserror::Error;
 /// The program every platform ships.
 const PROGRAM: &str = "openrecord-desktop";
 
+/// The `or` command, beside it on every platform (ADR-0448).
+const COMMAND: &str = "openrecord-cli";
+
 /// The component shipped beside it on Windows (ADR-0033).
 const CAMERA: &str = "openrecord-virtual-camera-source";
 
@@ -225,7 +228,7 @@ fn document(
             .ok_or(SbomError::NoProgram(name))
     };
     let program = find(PROGRAM)?;
-    let mut roots = vec![program.id.as_str()];
+    let mut roots = vec![program.id.as_str(), find(COMMAND)?.id.as_str()];
     if target.contains("windows") {
         roots.push(find(CAMERA)?.id.as_str());
         roots.push(find(SETUP)?.id.as_str());
@@ -336,6 +339,7 @@ mod tests {
         serde_json::from_value(json!({
             "packages": [
                 package("app", PROGRAM, json!("LicenseRef-Own"), "bin", false),
+                package("cli", COMMAND, json!("LicenseRef-Own"), "bin", false),
                 package("cam", CAMERA, json!("LicenseRef-Own"), "cdylib", false),
                 package("set", SETUP, json!("LicenseRef-Own"), "bin", false),
                 package("lib", "linked", json!("MIT/Apache-2.0"), "lib", true),
@@ -377,6 +381,7 @@ mod tests {
         assert_eq!(
             scopes(&linux),
             [
+                (COMMAND, "required"),
                 ("derive", "excluded"),
                 ("linked", "required"),
                 ("parser", "excluded")
@@ -393,13 +398,14 @@ mod tests {
     #[test]
     fn a_registry_crate_carries_its_url_checksum_and_spdx_license() {
         let bill = document(&graph(), &sums(), "x86_64-unknown-linux-gnu").unwrap();
-        let linked = &bill["components"][1];
+        let components = bill["components"].as_array().unwrap();
+        let linked = components.iter().find(|c| c["name"] == "linked").unwrap();
         assert_eq!(linked["purl"], "pkg:cargo/linked@1.2.3%2Bx");
         assert_eq!(linked["bom-ref"], linked["purl"]);
         assert_eq!(linked["hashes"][0]["content"], "linked00");
         assert_eq!(linked["licenses"][0]["expression"], "MIT OR Apache-2.0");
         assert_eq!(
-            bill["dependencies"][0],
+            bill["dependencies"][1],
             json!({
                 "ref": format!("{PROGRAM}@1.2.3+x"),
                 "dependsOn": ["pkg:cargo/linked@1.2.3%2Bx"],
@@ -414,7 +420,7 @@ mod tests {
         let error = document(&graph(), &missing, "x86_64-unknown-linux-gnu").unwrap_err();
         assert!(matches!(error, SbomError::NoChecksum(_)), "{error}");
         let mut unlicensed = graph();
-        unlicensed.packages[3].license = None;
+        unlicensed.packages[4].license = None;
         let error = document(&unlicensed, &sums(), "x86_64-unknown-linux-gnu").unwrap_err();
         assert!(matches!(error, SbomError::NoLicense(_)), "{error}");
     }

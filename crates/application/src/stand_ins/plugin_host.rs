@@ -234,6 +234,7 @@ impl PluginHostPort for InMemoryPluginHost {
             signature,
             digest: state.digest,
             staged,
+            accepted: false,
         })
     }
 
@@ -251,6 +252,9 @@ impl PluginHostPort for InMemoryPluginHost {
             .ok_or(PluginHostError::Invalid)?;
         if !review.manifest.consent_covers(granted) {
             return Err(PluginHostError::NotGranted);
+        }
+        if !review.signature.is_vouched() && !review.accepted {
+            return Err(PluginHostError::Untrusted);
         }
         state.staged.remove(staged_at);
         let manifest = review.manifest;

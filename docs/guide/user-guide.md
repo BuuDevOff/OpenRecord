@@ -31,7 +31,7 @@ To build it yourself, see the [README](../../README.md#build).
 | [Recording and the library](user/recording-and-library.md) | Formats, encoder, replays (clips), screenshots |
 | [Streaming](user/streaming.md) | Destinations, several channels at once, chat, virtual camera |
 | [Instant Delay](instant-delay.md) | Delaying the stream, and what that can't protect |
-| [Plugins](user/plugins-and-marketplace.md) | Installing `.orplugin` files, permissions, the Marketplace tab |
+| [Plugins](user/plugins-and-marketplace.md) | Installing `.orplugin` files, permissions, the Marketplace tab, the `or` command |
 | [Hotkeys](user/hotkeys.md) | Every shortcut, and which work in the background |
 | [Recovery](user/recovery.md) | Recordings cut short by a crash, safe mode |
 | [Appearance](user/appearance.md) | Themes, interface scale, layouts |
@@ -106,10 +106,9 @@ Updates. Ctrl+F moves to the **Search settings** field above the rail:
 it finds pages, their sections and the settings of several pages, and
 Enter opens the result.
 
-**Marketplace** browses the plugin registry you name in your settings
-folder, with a search and categories; Open Record has no registry of its
-own, and the tab says so when none is named. It leads to Settings >
-Plugins, where a plugin is installed from its files
+**Marketplace** browses the plugins of Open Record's registry, with a
+search and categories, and those you added with the `or` command. It leads
+to Settings > Plugins, where a plugin is installed
 ([Plugins and the marketplace](user/plugins-and-marketplace.md)).
 
 Every control of the Production tab can be reached with Tab and

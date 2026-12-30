@@ -115,12 +115,14 @@ connect only to 127.0.0.1.
   ([ADR-0311](../adr/0311-component-plugins-in-a-wasmtime-sandbox.md)).
   Both pass the same checks: a malformed frame stops the plugin, a
   malformed call is refused.
-- Packages are signed with Ed25519; unsigned packages are refused, a
+- Packages are signed with Ed25519; one nobody vouches for installs only
+  after a warning and a box to tick
+  ([ADR-0448](../adr/0448-unvouched-plugins-and-the-or-command.md)), a
   publisher key signs only identifiers under its prefix, and files and
   signature are checked again at every start
   ([ADR-0233](../adr/0233-plugin-packages-trust-and-registry.md)).
-  Open Record ships no trusted key: the user's `plugin-trust.json`
-  decides.
+  Open Record is built with the public key of the site's registry; the
+  user's `plugin-trust.json` adds publishers or names another registry.
 - The user grants a plugin's capabilities in a permission prompt before
   it is turned on
   ([ADR-0256](../adr/0256-plugins-run-in-the-app-after-a-permission-prompt.md));

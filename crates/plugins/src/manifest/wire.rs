@@ -77,7 +77,7 @@ pub(super) const NAMED_CAPABILITIES: [Capability; 12] = [
 ];
 
 /// The key of the storage capability's object.
-pub(super) const STORAGE: &str = "storage";
+pub(crate) const STORAGE: &str = "storage";
 
 /// The key of the one entry of a component.
 pub(super) const ANY_TARGET: &str = "any";

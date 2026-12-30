@@ -43,10 +43,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::MarketplaceThemes, "Thèmes"),
     (Key::MarketplacePlanned, "Les catégories dans lesquelles un registre rangera les extensions\u{a0}:"),
     (Key::MarketplaceNoRegistry, "Aucun registre d’extensions n’est configuré"),
-    (Key::MarketplaceNoRegistryBody, "Un registre est une liste d’extensions en ligne. Open Record n’en a pas encore et aucun n’est configuré sur cet ordinateur\u{a0}: il n’y a rien à parcourir, à chercher ou à mettre à jour ici."),
+    (Key::MarketplaceNoRegistryBody, "Un registre est une liste d’extensions en ligne. Aucun n’est configuré sur cet ordinateur\u{a0}: il n’y a rien à parcourir, à chercher ou à mettre à jour ici."),
     (Key::MarketplaceCannotBrowse, "Cette version ne sait pas parcourir un registre"),
     (Key::MarketplaceCannotBrowseBody, "Votre fichier plugin-trust.json nomme un registre, mais cette version ne se connecte à aucun. Rien ne lui a été envoyé."),
-    (Key::MarketplaceFromFile, "Vous pouvez installer une extension que vous avez sous forme de fichiers, signée par un éditeur de confiance, depuis Paramètres > Extensions."),
+    (Key::MarketplaceFromFile, "Vous pouvez installer une extension que vous avez sous forme de fichiers depuis Paramètres > Extensions."),
     (Key::MarketplaceRights, "Une extension s’exécute comme un programme, avec vos droits, ou dans un bac à sable, avec les seules autorisations qu’elle demande. Open Record dit lequel, vérifie ses fichiers et la signature de son éditeur, et vous demande avant de l’exécuter."),
     (Key::MarketplaceOpenPlugins, "Ouvrir Paramètres > Extensions"),
     // Paramètres > Avancé : la section Système.

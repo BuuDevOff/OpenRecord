@@ -39,6 +39,7 @@ use std::time::Duration;
 
 use gpui::{div, prelude::*, AnyElement, Context, Div, FontWeight, Role, SharedString};
 use openrecord_application::ports::plugin_host::{InstalledPlugin, PluginHostError, PluginStatus};
+use openrecord_application::ports::plugin_registry::AskedPermission;
 use openrecord_application::services::plugin_catalog::PluginCatalog;
 use openrecord_application::services::plugin_news;
 use openrecord_domain::plugin::{Capability, PluginId, PluginKind};
@@ -558,6 +559,17 @@ pub(super) fn permission_text(capability: Capability, language: Language) -> Str
             &[("size", &size_text(quota_bytes, language))],
         ),
         other => text(consent_key(other), language).to_owned(),
+    }
+}
+
+/// The same for a permission a list names (`marketplace.browse.ask_*`).
+pub(in crate::views) fn asked_text(asked: &AskedPermission, language: Language) -> String {
+    match asked {
+        AskedPermission::Known(capability) => permission_text(*capability, language),
+        AskedPermission::Storage => text(Key::MarketplaceAskStorage, language).to_owned(),
+        AskedPermission::Unknown(word) => {
+            fill(Key::MarketplaceAskUnknown, language, &[("word", word)])
+        }
     }
 }
 

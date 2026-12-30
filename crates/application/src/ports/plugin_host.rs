@@ -44,8 +44,20 @@ pub enum SignatureState {
     Registry,
     /// Signed by a key in the local trust store.
     TrustedKey,
-    /// Not signed: a component package accepted in developer mode only.
-    DeveloperUnsigned,
+    /// Not signed: nobody vouches for it (ADR-0448).
+    Unsigned,
+    /// Signed by a key neither the user nor the registry knows: nobody
+    /// vouches for it either. The signature itself matches.
+    UnknownKey,
+}
+
+impl SignatureState {
+    /// Whether the registry or a key the user trusts stands behind it.
+    /// Otherwise the user is warned, and must accept that very package.
+    #[must_use]
+    pub const fn is_vouched(self) -> bool {
+        matches!(self, Self::Registry | Self::TrustedKey)
+    }
 }
 
 /// A package verified and staged, waiting for the user's decision.
@@ -59,6 +71,9 @@ pub struct PackageReview {
     pub digest: [u8; 32],
     /// Opaque handle to the verified, unpacked files.
     pub staged: StagedPackage,
+    /// Whether the user was warned that nobody vouches for it, and accepted
+    /// it. False from the host.
+    pub accepted: bool,
 }
 
 /// A package verified where it is, before anything is written: what the
@@ -192,7 +207,9 @@ pub trait PluginHostPort: Send + Sync {
 
     /// Install or update from a review, with the user's grants. A new
     /// plugin is installed disabled; an update keeps its status, a
-    /// running plugin being stopped first and started again after.
+    /// running plugin being stopped first and started again after. One
+    /// nobody vouches for is refused unless the review is `accepted`; the
+    /// host then remembers that very package.
     fn install(
         &self,
         review: PackageReview,

@@ -13,6 +13,14 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- **The Marketplace installs the plugins accepted on the site.** Their list is
+  signed, each plugin shows its permissions before you download it, and its file
+  comes from GitHub (ADR-0448).
+- **Plugins nobody checked can be installed**, after a warning and a box to tick.
+  They were refused until now.
+- **The `or` command.** `or plugin add` puts a plugin of GitHub, a folder or a file
+  in the Marketplace, `or plugin delete` takes it out and `or plugin list` shows
+  yours. The Windows installer puts the command on the PATH.
 - **Blurred background**, in the menu of a source: what it leaves empty of its
   canvas, above and below or at the sides, is filled with its own picture,
   enlarged and blurred (ADR-0446). Scenes saved from now on cannot be opened by an

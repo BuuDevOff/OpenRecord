@@ -44,6 +44,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod added;
 pub mod compatibility;
 pub mod component;
 mod durable;

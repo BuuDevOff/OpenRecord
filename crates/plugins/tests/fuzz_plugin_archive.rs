@@ -20,7 +20,7 @@ use openrecord_domain::plugin::{
 };
 use openrecord_plugins::compatibility::HOST_API_VERSION;
 use openrecord_plugins::manifest::{encode, Entry, PackageFile, PackagePath, Target};
-use openrecord_plugins::package::{archive, write_package, Checks};
+use openrecord_plugins::package::{archive, write_package, Checks, Unvouched};
 use openrecord_plugins::signature::SigningKey;
 use openrecord_plugins::trust::{Publisher, TrustStore};
 
@@ -131,7 +131,7 @@ fn a_malformed_package_in_one_file_is_refused_and_leaves_nothing() {
             let checks = Checks {
                 trust: &trust,
                 index: None,
-                developer_mode: false,
+                unvouched: Unvouched::Refuse,
                 host_api: HOST_API_VERSION,
                 target: Target::current(),
             };

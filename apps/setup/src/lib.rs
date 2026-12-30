@@ -19,6 +19,8 @@
 pub mod arguments;
 pub mod files;
 pub mod pack;
+#[cfg(any(windows, test))]
+mod path_list;
 pub mod start;
 pub mod step;
 

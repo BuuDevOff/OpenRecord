@@ -1,0 +1,26 @@
+[package]
+name = "openrecord-cli"
+description = "The `or` command, installed with Open Record (ADR-0448)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "or"
+path = "src/main.rs"
+
+[dependencies]
+openrecord-domain.workspace = true
+openrecord-plugins.workspace = true
+openrecord-storage.workspace = true
+openrecord-updates.workspace = true
+
+[build-dependencies]
+winresource.workspace = true
+
+[lints]
+workspace = true

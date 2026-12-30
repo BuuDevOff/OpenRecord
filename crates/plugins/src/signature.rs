@@ -11,6 +11,9 @@
 //! for the [`crate::trust::TrustStore`] or the registry index to say.
 
 use std::fmt;
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
 
 use ring::digest::{Context, SHA256};
 use ring::signature::{Ed25519KeyPair, KeyPair, UnparsedPublicKey, ED25519};
@@ -148,6 +151,28 @@ impl Signature {
             .verify(&what.message(document), &self.signature)
             .map_err(|_| SignatureError::Mismatch)
     }
+}
+
+/// The SHA-256 of the file at `path`, read a part at a time; `None` when it
+/// cannot be read or does not hold exactly `size` bytes.
+#[must_use]
+pub fn sha256_of_file(path: &Path, size: u64) -> Option<[u8; 32]> {
+    let mut file = File::open(path).ok()?.take(size.saturating_add(1));
+    let mut context = Context::new(&SHA256);
+    let mut part = vec![0; 64 * 1024];
+    let mut read = 0_u64;
+    loop {
+        match file.read(&mut part).ok()? {
+            0 => break,
+            count => {
+                read += count as u64;
+                context.update(&part[..count]);
+            }
+        }
+    }
+    let mut digest = [0; 32];
+    digest.copy_from_slice(context.finish().as_ref());
+    (read == size).then_some(digest)
 }
 
 /// An Ed25519 signing key, for publishers' packaging tools and for tests.

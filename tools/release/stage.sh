@@ -3,15 +3,18 @@
 # ADR-0035). Every platform gets the documents: LICENSE, NOTICE,
 # README.md, CHANGELOG.md and THIRD-PARTY-NOTICES.html.
 #
-#   windows-x64   openrecord.exe, the virtual camera component
+#   windows-x64   openrecord.exe, or.exe (the command, apps/cli, ADR-0448), the virtual camera component
 #                 (openrecord_virtual_camera_source.dll, built next to the
 #                 program by `cargo run -p xtask -- camera-source`; the app
 #                 installs it from there, ADR-0033) and the documents (the
 #                 icon is embedded by apps/desktop/build.rs)
-#   linux-x64     openrecord, openrecord.png, fr.buudevoff.openrecord.desktop and the
+#   linux-x64     openrecord, or, openrecord.png, fr.buudevoff.openrecord.desktop and the
 #                 documents
 #   macos-arm64   Open Record.app with the documents in Contents/Resources,
-#                 ad-hoc signed (needs macOS: codesign, plutil)
+#                 ad-hoc signed (needs macOS: codesign, plutil); `or` is
+#                 beside the program, in Contents/MacOS
+#
+# `or` is taken from next to the built program.
 #
 # Usage: stage.sh <platform> <built program> <version> <notices.html> <output folder>
 set -euo pipefail
@@ -25,6 +28,12 @@ out=$5
 root=$(cd "$(dirname "$0")/../.." && pwd)
 assets="$root/apps/desktop/assets"
 docs=("$root/LICENSE" "$root/NOTICE" "$root/README.md" "$root/CHANGELOG.md" "$notices")
+case "$platform" in windows-*) command=or.exe ;; *) command=or ;; esac
+command="$(dirname "$program")/$command"
+if [ ! -f "$command" ]; then
+  echo "missing $command: run cargo build --release -p openrecord-cli" >&2
+  exit 1
+fi
 mkdir -p "$out"
 
 case "$platform" in
@@ -35,12 +44,14 @@ case "$platform" in
       exit 1
     fi
     cp "$program" "$out/openrecord.exe"
+    cp "$command" "$out/or.exe"
     cp "$camera" "$out/"
     cp "${docs[@]}" "$out/"
     ;;
   linux-x64)
     cp "$program" "$out/openrecord"
-    chmod 755 "$out/openrecord"
+    cp "$command" "$out/or"
+    chmod 755 "$out/openrecord" "$out/or"
     cp "$assets/openrecord.png" "$root/tools/release/fr.buudevoff.openrecord.desktop" "$out/"
     cp "${docs[@]}" "$out/"
     ;;
@@ -48,7 +59,8 @@ case "$platform" in
     app="$out/Open Record.app"
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
     cp "$program" "$app/Contents/MacOS/openrecord"
-    chmod 755 "$app/Contents/MacOS/openrecord"
+    cp "$command" "$app/Contents/MacOS/or"
+    chmod 755 "$app/Contents/MacOS/openrecord" "$app/Contents/MacOS/or"
     cp "$assets/openrecord.icns" "$app/Contents/Resources/openrecord.icns"
     cp "${docs[@]}" "$app/Contents/Resources/"
     python3 "$root/tools/release/release.py" plist --version "$version" > "$app/Contents/Info.plist"

@@ -25,3 +25,6 @@
 *.flac binary
 *.mp4 binary
 *.mkv binary
+*.orplugin binary
+*.sig binary
+crates/plugins/tests/fixtures/site/index.json -text

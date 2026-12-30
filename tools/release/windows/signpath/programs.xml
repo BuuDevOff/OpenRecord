@@ -9,6 +9,7 @@
   <zip-file>
     <pe-file-set product-name="Open Record" product-version="${version}">
       <include path="openrecord.exe" />
+      <include path="or.exe" />
       <include path="openrecord_virtual_camera_source.dll" />
       <include path="unins000.exe" />
       <for-each>

@@ -15,7 +15,7 @@
 The owner asked for a public registry of plugins, with a listing file and a
 way to submit one on the site (2026-12-30), and decided that the files stay
 on GitHub. A registry (ADR-0320) serves whole package folders itself and is
-signed with a key that nobody holds yet.
+signed with a key that nobody held.
 
 ## Decision
 
@@ -33,15 +33,12 @@ signed with a key that nobody holds yet.
 5. **An owner accepts each version**, with their passkey, and can withdraw
    it. The file on GitHub is read again every day; one that is not the file
    reviewed is withdrawn.
-6. **The list grants nothing in the app.** Open Record still installs only
-   what a trusted publisher or a trusted registry signed (ADR-0064).
+6. **What the list grants in the app** is ADR-0448: the site signs it.
 
 ## Consequences
 
 - An author can replace a file on GitHub after the review. For up to a day
   the site then links to a file it has not seen, with the digest of the one
   it has.
-- **Needs the owner:** who holds the registry's key. The Marketplace can
-  install from the list only once an index is signed with it, and needs a
-  way to fetch one file from GitHub, which redirects: point 3 of ADR-0320
-  follows no redirect.
+- The owner decided who holds the registry's key: the site's server
+  (ADR-0448).

@@ -55,6 +55,9 @@ pub struct PlannedInstall {
     /// Whether the installed version is on: it is stopped first, and the
     /// new one is started.
     pub restarts: bool,
+    /// Whether the user was warned that nobody vouches for the package and
+    /// takes it all the same (ADR-0448). False until they say so.
+    pub accepted: bool,
 }
 
 /// Why a package is not offered for installation.
@@ -120,11 +123,13 @@ impl PluginCatalog {
             change,
             added,
             restarts,
+            accepted: false,
         })
     }
 
     /// Install `plan`'s package with every capability it asks for, which
-    /// the user was shown and allowed. The host checks the package again
+    /// the user was shown and allowed. One nobody
+    /// vouches for is refused unless the plan is `accepted`. The host checks the package again
     /// and copies it: [`PluginHostError::Damaged`] when it is no longer
     /// the one shown, or no longer there, and nothing is installed. A new
     /// plugin stays off; one that was on is stopped first and started
@@ -133,7 +138,7 @@ impl PluginCatalog {
         &self,
         plan: &PlannedInstall,
     ) -> Result<InstalledPlugin, PluginHostError> {
-        let review = self.review(&plan.package).map_err(|error| match error {
+        let mut review = self.review(&plan.package).map_err(|error| match error {
             // It was a plugin when it was shown: its files went, such as
             // with the drive that held them.
             PluginHostError::Invalid => PluginHostError::Damaged,
@@ -149,6 +154,7 @@ impl PluginCatalog {
             self.host.discard(staged);
             return Err(PluginHostError::Damaged);
         }
+        review.accepted = plan.accepted;
         let granted = plan.shown.manifest.capabilities.clone();
         let installed = self.install(review, &granted);
         if installed.is_err() {

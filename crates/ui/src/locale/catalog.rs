@@ -1849,8 +1849,14 @@ keys! {
     PluginsReviewSignedByPublisher = "settings.plugins.review.signed_key",
     /// Listed by the registry the user trusts.
     PluginsReviewSignedRegistry = "settings.plugins.review.signed_registry",
-    /// A sandboxed package accepted unsigned in developer mode.
+    /// An unsigned package (ADR-0448).
     PluginsReviewUnsigned = "settings.plugins.review.unsigned",
+    /// Signed by a key nobody knows (ADR-0448).
+    PluginsReviewUnknownKey = "settings.plugins.review.unknown_key",
+    /// The warning about a plugin nobody vouches for.
+    PluginsReviewUnvouched = "settings.plugins.review.unvouched",
+    /// The box to tick before such a plugin is installed.
+    PluginsReviewUnvouchedBox = "settings.plugins.review.unvouched_box",
     /// A permission the installed version did not ask for.
     PluginsReviewAdded = "settings.plugins.review.added",
     /// A new plugin is not started by its installation.
@@ -5499,6 +5505,18 @@ keys! {
     MarketplaceNothingFound = "marketplace.browse.nothing_found",
     /// `{count}` plugins found and not drawn.
     MarketplaceMore = "marketplace.browse.more",
+    /// What a plugin asks for, as the list says: `{list}`.
+    MarketplaceAsks = "marketplace.browse.asks",
+    /// The permission to keep files, whose size the list does not say.
+    MarketplaceAskStorage = "marketplace.browse.ask_storage",
+    /// A permission of a later version, `{word}` as the list writes it.
+    MarketplaceAskUnknown = "marketplace.browse.ask_unknown",
+    /// The plugins the user added with `or plugin add` (ADR-0448).
+    MarketplaceAdded = "marketplace.added.title",
+    /// What that list is.
+    MarketplaceAddedBody = "marketplace.added.body",
+    /// The package of `{name}` was not found where it was added from.
+    MarketplaceAddedFailed = "marketplace.added.failed",
     /// The button that installs a plugin.
     MarketplaceInstall = "marketplace.browse.install",
     /// The same, for a screen reader: `{name}`, `{version}`.

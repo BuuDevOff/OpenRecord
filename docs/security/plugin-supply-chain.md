@@ -6,14 +6,13 @@ plugin may do once it runs is in
 [`../architecture/plugins.md`](../architecture/plugins.md), section 10;
 the rest of Open Record is in [`threat-model.md`](threat-model.md).
 
-**Where things stand (2026-12-22).** Open Record installs signed packages
-the user already has as files (ADR-0290). It ships no plugin, trusts no
-publisher and names no registry. The Marketplace browses one only when the
-user names its `https` address and key in `plugin-trust.json`, and reads
-it only when they press a button there (ADR-0320); this was tested with a
-mirror in a folder and a server on the loopback interface, never over the
-Internet. Open Record runs no registry, so the rules of the last section
-but one are requirements for whoever runs one, not a description.
+**Where things stand (2026-12-30, ADR-0448).** Open Record installs packages
+the user has as files, or adds with `or plugin add`, and those of its registry.
+It ships no plugin and is built with the address and public key of one registry,
+the site's; another can be named in `plugin-trust.json`. The list is read only
+when the user presses a button (ADR-0320). A package nobody vouches for installs
+after a warning. The last section but one says how the site's registry stands
+against each requirement.
 
 ## The chain
 
@@ -30,9 +29,10 @@ but one are requirements for whoever runs one, not a description.
 ```
 
 Everything left of *inspect* is outside Open Record's control. The design
-assumes any of it can be hostile and asks two things: did a key **the
-user** chose sign these exact bytes, and did the user say yes to what the
-manifest asks for.
+assumes any of it can be hostile and asks two things: did a key of the
+registry or one **the user** chose sign these exact bytes, or did the user
+accept them after a warning; and did the user say yes to what the manifest asks
+for.
 
 ## Threats at each step
 
@@ -46,14 +46,15 @@ The tests named are in `crates/plugins` (`src/host/tests.rs`,
 | Publisher key | The key is stolen or sold | A key signs only identifiers under its prefix (`only_a_trusted_key_signs_and_only_for_its_prefix`), so one publisher's key does not sign another's plugin | Without a registry, only the user can stop trusting it, by taking it out of `plugin-trust.json`: a plugin whose key is gone does not start again (`enabling_checks_the_installed_files_and_the_trust_again`) |
 | Package | A file is changed, added, left out or replaced by a link | Every file has its size and SHA-256 in the signed manifest; anything else in the folder is refused (`a_changed_missing_or_extra_file_is_refused_and_nothing_stays_staged`, `a_link_in_a_package_is_refused`) | None known |
 | Package | A package in one file names a path outside its folder, holds a link, lies about a size or unpacks without end | The file is an uncompressed tar in one exact form. Every header is compared with the one the signed manifest gives, no name of the archive is used as a path, and the file's length and the 256 MiB limit are checked before anything is written (`an_entry_that_leaves_the_folder_lies_or_is_not_listed_is_refused`, `a_package_that_says_it_is_larger_than_allowed_is_refused_before_it_is_read`; ADR-0346) | None known |
-| Package | It is not signed, or signed by somebody else | Refused, with a reason of its own (`each_refusal_has_its_own_reason_and_changes_nothing`). Developer mode, which the app does not have, would accept an unsigned component, never a program (`an_unsigned_package_never_installs_a_process_plugin`) | None known |
+| Package | It is not signed, or signed by somebody else | It is shown as such, with a warning and a box to tick. The host installs nothing without that answer, keeps the hash of the manifest accepted and starts no other in its place (`one_nobody_vouches_for_installs_only_when_accepted_and_only_as_accepted`). Refused outright when its signature does not match, or under an identifier the registry gave to another key (`a_package_nobody_vouches_for_is_read_only_when_asked_for`) | A user who accepts a hostile program runs it with their rights |
 | Package | The folder or the file changes between the question and the install | It is checked again while it is copied, and the copy is what is installed; a package that is no longer the one shown is refused, by the hash of its manifest, so another one signed by the same key that shows the same is refused too (`a_file_changed_between_the_question_and_the_install_is_not_installed`) | None known |
 | Name | A plugin takes the name or look of a known one | The question shows the identifier and the name the user gave the signing key, not only what the manifest says of itself; format characters are refused in names | Letters of other scripts that look alike are not caught. The key's prefix is what binds an identifier to a publisher |
 | Version | An old version with a known hole is offered as an update | The question says that it replaces a newer version (`InstallChange::Older`) | A user can agree. A registry revokes the old version |
 | Update | An update asks for more than the version it replaces | It needs every permission again, the added ones marked as new, and nothing updates by itself (`a_running_plugin_is_updated_from_its_row_with_its_new_permissions_marked`, UI) | None known |
 | Registry index | It is forged, or signed by a publisher's key | Only a registry key of the user's trust file signs an index, in a context of its own, so a signature cannot move from a manifest to an index (`an_old_expired_or_foreign_index_is_refused`, `a_signature_verifies_only_its_document_and_context`) | The registry key itself (below) |
 | Registry index | An old index is served, to hide a revocation | The sequence only grows, and an index expires: past that it vouches for nothing new, while the revocations already seen still count (`a_refresh_that_revokes_disables_the_plugin_and_an_old_index_is_refused`) | The list is read only when the user presses Read the list or Refresh the list, so a plugin withdrawn since goes on running until they do, there or with Check for updates in Settings > Plugins, which then says what was withdrawn: nothing refreshes by itself, and an expired index stops new installs only |
-| Hosting | The server or the network changes a package | The index names the manifest's SHA-256, and the package is checked as any other (`the_registry_vouches_for_fetched_packages_and_is_kept_across_starts`) | The host sees the address of who downloads what. The app follows no redirect and sends no cookie, token or version (`a_file_is_read_under_the_address_within_its_size`, `crates/updates`) |
+| User's own list | `added.json` names a hostile package | It gives no trust: the package is asked about as any nobody vouches for, and a file from the web is refused when its size or hash is no longer the one added (`what_the_user_added_is_listed_and_given_to_be_reviewed`) | A program of the same user can add an entry; installing it still needs the user |
+| Hosting | The server or the network changes a package | The index names the file's size and SHA-256 and the manifest's, and the package is checked as any other (`the_registry_vouches_for_fetched_packages_and_is_kept_across_starts`) | The host sees the address of who downloads what. The app sends no cookie or token, and follows a redirect only to download a file of GitHub (`a_file_is_read_under_the_address_within_its_size`, `crates/updates`) |
 | Installed files | They are changed on the disk | They are hashed and their signature checked each time the plugin is turned on and at each launch (`at_start_a_changed_plugin_is_disabled_and_reported`); a program plugin cannot write there on Windows | A restart after a crash, within seconds, does not hash them again. Whoever can write there as the user can already run programs as the user |
 | Trust file | A program adds its own key to `plugin-trust.json` | Nothing: same user | Same answer. It is not a boundary |
 
@@ -79,13 +80,16 @@ A new plugin is installed off
 one starts nothing. Install and Update in the Marketplace download the
 package and ask the same question as a file
 (`a_plugin_from_the_registry_is_asked_about_in_settings_before_it_is_installed`,
-UI). There is no install from a web link, a file association or the
-command line, no automatic update, and no package scripts: a
+UI). `or plugin add` writes a list and installs nothing. There is no install
+from a web link, a file association or the command line, no automatic update, and no package scripts: a
 package holds files, and nothing in it runs because it was installed.
 
 ## What a registry has to do before Open Record names one
 
-Requirements for the operator, to be settled by the owner, who names it:
+Requirements for the operator, written before there was one. The site's registry
+departs from two, by the owner's decision (ADR-0448): its key is on the server
+(1), so whoever takes over the server can sign a list, and an index lives 30 days
+(3). It is signed again every day.
 
 1. **Keep the index key off every server.** The index is signed on a
    computer that is not the web host, by at least two people if there are

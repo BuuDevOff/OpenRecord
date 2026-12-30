@@ -8,14 +8,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{px, size, Entity, Modifiers, TestAppContext, VisualTestContext, Window};
-use openrecord_application::ports::plugin_host::{InstalledPlugin, PluginStatus, SignatureState};
+use openrecord_application::ports::plugin_host::{
+    InstalledPlugin, PluginHostPort, PluginStatus, SignatureState,
+};
 use openrecord_application::ports::plugin_registry::{
-    PluginCategory, PluginRegistryError, RegistryListing, RegistryShelf,
+    AddedPlugin, AddedPluginsPort, AskedPermission, PluginCategory, PluginRegistryError,
+    RegistryListing, RegistryShelf,
 };
 use openrecord_application::services::plugin_catalog::PluginCatalog;
 use openrecord_application::stand_ins::{InMemoryPluginHost, InMemoryPluginRegistry};
 use openrecord_domain::plugin::{
-    PluginId, PluginKind, PluginLimits, PluginManifest, PluginVersion, VersionRange,
+    Capability, PluginId, PluginKind, PluginLimits, PluginManifest, PluginVersion, VersionRange,
 };
 
 use super::{SettingsCategory, Shell, Tab};
@@ -34,6 +37,8 @@ fn listing(id: &str, name: &str, category: PluginCategory) -> RegistryListing {
         summary: format!("What {name} does."),
         category: Some(category),
         version: PluginVersion::new(1, 2, 0),
+        local_summary: std::collections::BTreeMap::new(),
+        asks: Vec::new(),
     }
 }
 
@@ -73,6 +78,19 @@ impl Rig {
     /// The shell on the Marketplace tab, `kept` being the last list
     /// accepted by an earlier run.
     fn open(kept: Option<RegistryShelf>, installed: &[PluginManifest]) -> Self {
+        Self::set_up(kept, installed, None)
+    }
+
+    /// [`Rig::open`] with the user's own list.
+    fn open_with(kept: Option<RegistryShelf>, installed: &[PluginManifest], mine: Mine) -> Self {
+        Self::set_up(kept, installed, Some(Arc::new(mine)))
+    }
+
+    fn set_up(
+        kept: Option<RegistryShelf>,
+        installed: &[PluginManifest],
+        added_plugins: Option<Arc<dyn AddedPluginsPort>>,
+    ) -> Self {
         let registry = Arc::new(InMemoryPluginRegistry::default());
         if let Some(kept) = kept {
             registry.set_shelf(kept);
@@ -93,6 +111,7 @@ impl Rig {
                 HOST_API,
             ))),
             plugin_registry: Some(Arc::clone(&registry) as _),
+            added_plugins,
             ..UiServices::in_memory()
         });
         let window = app.open_window(size(px(1440.0), px(900.0)), |window, cx| {
@@ -341,4 +360,57 @@ fn nothing_is_installed_from_a_list_out_of_date_or_a_download_that_failed() {
     assert!(rig.drawn("marketplace-status"));
     rig.shell
         .read_with(&rig.cx, |shell, _| assert_eq!(shell.tab, Tab::Marketplace));
+}
+
+/// The user's own list: one plugin, whose package is `PACKAGE` or gone.
+struct Mine(Result<PathBuf, PluginRegistryError>);
+
+impl AddedPluginsPort for Mine {
+    fn added(&self) -> Vec<AddedPlugin> {
+        vec![AddedPlugin {
+            id: PluginId::parse("org.b.mine").expect("an identifier"),
+            name: "Mine".into(),
+            publisher: "Me".into(),
+            version: PluginVersion::new(0, 1, 0),
+            origin: "https://github.com/me/mine".into(),
+            asks: vec![
+                AskedPermission::Known(Capability::Notify),
+                AskedPermission::Unknown("fly".into()),
+            ],
+        }]
+    }
+
+    fn package(&self, _: &PluginId) -> Result<PathBuf, PluginRegistryError> {
+        self.0.clone()
+    }
+}
+
+#[test]
+fn a_plugin_the_user_added_installs_after_a_warning_and_a_ticked_box() {
+    let mut rig = Rig::open_with(Some(shelf(false)), &[], Mine(Ok(PathBuf::from(PACKAGE))));
+    rig.host.add_package(
+        PACKAGE,
+        manifest("org.b.mine", "Mine", PluginVersion::new(0, 1, 0)),
+        SignatureState::UnknownKey,
+    );
+    assert!(rig.drawn("marketplace-added-org.b.mine"));
+    let tree = rig.tree();
+    assert!(tree.contains("Install Mine 0.1.0"), "{tree}");
+    rig.click("marketplace-added-get-org.b.mine");
+    assert!(rig.tree().contains("Nobody has checked this plugin"));
+    rig.click("plugin-question-confirm");
+    assert_eq!(rig.host.calls().installs, 0, "the box is not ticked");
+    rig.click("plugin-question-check");
+    rig.click("plugin-question-confirm");
+    assert_eq!(rig.host.calls().installs, 1);
+    assert_eq!(rig.host.installed().map(|plugins| plugins.len()), Ok(1));
+}
+
+#[test]
+fn a_package_the_user_added_that_is_gone_is_said() {
+    let gone = Mine(Err(PluginRegistryError::Unreadable));
+    let mut rig = Rig::open_with(Some(shelf(false)), &[], gone);
+    rig.click("marketplace-added-get-org.b.mine");
+    assert!(rig.tree().contains("The package of Mine could not be read"));
+    assert!(!rig.drawn("plugin-question"));
 }

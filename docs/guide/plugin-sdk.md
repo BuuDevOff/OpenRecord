@@ -292,7 +292,8 @@ tool writes, so make it with the tool, not with `tar`. The signature is the
 folder's: nothing is signed again. A file name over 100 bytes, or a folder
 path over 155, does not fit.
 
-A registry serves the folder, not this file.
+A list of version 2 gives the address of this file; one of version 1 serves
+the folder ([The registry](#the-registry)).
 
 ## Signing and trust
 
@@ -320,10 +321,18 @@ Plugins, opens it):
 ```
 
 A publisher key signs only packages whose identifier starts with its
-`id_prefix`; a registry key signs only the index. Unsigned packages are
-refused, except a component in developer mode, which the app does not
-offer. Open Record ships no key: who holds the registry's key is
-the owner's decision (ADR-0064).
+`id_prefix`; a registry key signs only the index. Without `registry`, Open
+Record uses its own, <https://openrecord.studio/plugins/>.
+
+A package nobody vouches for, unsigned or signed with an unknown key, installs
+after a warning and a box to tick (ADR-0448). It is refused when its signature
+does not match, or when the registry gives its identifier to another key.
+
+To try yours, add its folder to the Marketplace:
+
+```
+or plugin add ./my-plugin
+```
 
 ## The registry
 
@@ -333,7 +342,7 @@ text `openrecord-plugin-index-v1`, in `index.sig`:
 ```json
 {
   "format": "openrecord.plugin-index",
-  "version": 1,
+  "version": 2,
   "sequence": 12,
   "expires": <a time still to come>,
   "plugins": [
@@ -345,7 +354,17 @@ text `openrecord-plugin-index-v1`, in `index.sig`:
       "summary": "Notes beside the preview.",
       "category": "widget",
       "versions": [
-        {"version": "1.0.0", "manifest_sha256": "<64 hex>", "revoked": false}
+        {
+          "version": "1.0.0",
+          "manifest_sha256": "<64 hex>",
+          "revoked": false,
+          "asks": ["notify", "storage"],
+          "file": {
+            "url": "https://github.com/example/notes/releases/download/v1.0.0/notes.orplugin",
+            "size": 48128,
+            "sha256": "<64 hex>"
+          }
+        }
       ]
     }
   ]
@@ -361,11 +380,15 @@ refresh, disabled where installed.
 
 `name`, `publisher`, `summary` and `category` (`source`, `audio-effect`,
 `widget`, `destination` or `theme`) are what the Marketplace shows and
-searches; each is optional, and they grant nothing.
+searches; each is optional, and they grant nothing. `local_summary` gives the
+summary for a language, and `asks` the permissions shown before the download.
+A version without `file` is not offered, and stays good where it is installed.
+Fields a build does not know are passed over.
 
 A registry is a plain folder served over HTTPS at the address the trust
-file gives (ADR-0320): `index.json` and `index.sig` at its root, and each
-package folder at `packages/<id>/<version>/`. No redirect is followed.
+file gives (ADR-0320): `index.json` and `index.sig` at its root. An index of
+version 1 has no `file`: each package folder is then at
+`packages/<id>/<version>/`. Only the download of a `file` follows a redirect.
 The same folder on a disk is a mirror (`FolderRegistry`).
 
 ## List your plugin on the site
@@ -413,8 +436,8 @@ repository: a later version needs the same two and a higher number. Do not
 replace the file in a release once it is accepted: the site then withdraws
 it. Publish a new version instead.
 
-Being listed does not make the app trust your key: until the Marketplace
-installs from this list, users add it [themselves](#signing-and-trust).
+An accepted version is signed into the list the Marketplace reads (ADR-0448):
+users install it there, without your key.
 
 ## Install, update, roll back, uninstall
 

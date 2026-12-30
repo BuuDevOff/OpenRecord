@@ -30,6 +30,8 @@ pub enum FolderError {
     Refused,
     /// The file is larger than asked for.
     TooLarge,
+    /// The file could not be written on this computer.
+    Storage,
 }
 
 impl fmt::Display for FolderError {
@@ -38,6 +40,7 @@ impl fmt::Display for FolderError {
             Self::Network => "the server could not be reached",
             Self::Refused => "the server did not give the file",
             Self::TooLarge => "the file is larger than expected",
+            Self::Storage => "the file could not be written",
         })
     }
 }

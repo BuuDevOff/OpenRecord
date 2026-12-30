@@ -64,6 +64,8 @@ fn each_refusal_has_its_own_reason_and_changes_nothing() {
         .refresh_registry(&mirror(&rig, 1, &publisher(), true))
         .unwrap();
     let caps = || vec![Capability::Notify];
+    // Nobody vouches for these two, and the registry gave their identifier
+    // to another key.
     let unsigned = rig.package(1, caps(), &registry_key());
     fs::remove_file(unsigned.join(SIGNATURE_FILE_NAME)).unwrap();
     let strange = rig.package(1, caps(), &stranger());
@@ -77,7 +79,7 @@ fn each_refusal_has_its_own_reason_and_changes_nothing() {
     write_package(&newer, later, &[], Some(&publisher())).unwrap();
     let before = listing(&rig.data());
     for (package, why) in [
-        (unsigned, PluginHostError::Unsigned),
+        (unsigned, PluginHostError::Untrusted),
         (strange, PluginHostError::Untrusted),
         (revoked, PluginHostError::Revoked),
         (damaged, PluginHostError::Damaged),

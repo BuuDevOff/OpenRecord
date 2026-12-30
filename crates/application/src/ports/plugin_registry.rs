@@ -9,9 +9,10 @@
 //! package's folder, which the user then reviews and allows like one
 //! picked from the disk (ADR-0290).
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use openrecord_domain::plugin::{PluginId, PluginVersion};
+use openrecord_domain::plugin::{Capability, PluginId, PluginVersion};
 use thiserror::Error;
 
 /// What a plugin brings, as the Marketplace sorts them.
@@ -40,6 +41,18 @@ impl PluginCategory {
     ];
 }
 
+/// A permission a list says a plugin asks for. What the plugin may do is
+/// what its package asks for and the user allows, never this.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AskedPermission {
+    /// One this build knows.
+    Known(Capability),
+    /// To keep files of its own; the package says how large.
+    Storage,
+    /// A word of a later version, as written.
+    Unknown(String),
+}
+
 /// One plugin of the registry, as the signed index describes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegistryListing {
@@ -51,10 +64,22 @@ pub struct RegistryListing {
     pub publisher: String,
     /// What it does; may be empty.
     pub summary: String,
+    /// The same in some languages, by their tag, such as `fr`.
+    pub local_summary: BTreeMap<String, String>,
     /// Its category, if the index gives one this build knows.
     pub category: Option<PluginCategory>,
     /// The newest version offered: never one the registry withdrew.
     pub version: PluginVersion,
+    /// What it asks for, as the list says; empty when it does not.
+    pub asks: Vec<AskedPermission>,
+}
+
+impl RegistryListing {
+    /// What it does, in the language of `tag`, or else as it is.
+    #[must_use]
+    pub fn summary_in(&self, tag: &str) -> &str {
+        self.local_summary.get(tag).unwrap_or(&self.summary)
+    }
 }
 
 /// The last index accepted, as the user browses it.
@@ -96,7 +121,41 @@ pub enum PluginRegistryError {
     Storage,
 }
 
-/// The registry the user's trust file names.
+/// A plugin the user put in the Marketplace's list themself, with
+/// `or plugin add` (ADR-0448). Nobody vouches for it by being there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddedPlugin {
+    /// Its identifier.
+    pub id: PluginId,
+    /// Its name, as its package said when it was added.
+    pub name: String,
+    /// Who publishes it, as its package said.
+    pub publisher: String,
+    /// The version it was added at.
+    pub version: PluginVersion,
+    /// Where it comes from: a page of the web, or a path.
+    pub origin: String,
+    /// What it asks for.
+    pub asks: Vec<AskedPermission>,
+}
+
+/// The plugins the user added to the Marketplace's list.
+pub trait AddedPluginsPort: Send + Sync {
+    /// Them all, in the order they were added. Reads one small file; none
+    /// when there is no list or it cannot be read.
+    fn added(&self) -> Vec<AddedPlugin>;
+
+    /// The package of `id`, for it to be checked, shown and installed as
+    /// one picked from the disk: downloaded if it comes from the web, as
+    /// [`PluginRegistryPort::download`] does. Blocks.
+    ///
+    /// # Errors
+    ///
+    /// See [`PluginRegistryError`]; nothing is left behind.
+    fn package(&self, id: &PluginId) -> Result<PathBuf, PluginRegistryError>;
+}
+
+/// The registry the user's trust file names, or Open Record's.
 pub trait PluginRegistryPort: Send + Sync {
     /// The last index accepted, from memory; `None` before the first.
     fn shelf(&self) -> Option<RegistryShelf>;
@@ -115,8 +174,8 @@ pub trait PluginRegistryPort: Send + Sync {
     /// See [`PluginRegistryError`]; the last index accepted is kept.
     fn refresh(&self) -> Result<Vec<PluginId>, PluginRegistryError>;
 
-    /// Download version `version` of `id` into a folder of its own and
-    /// give that folder, for the package to be checked, shown and
+    /// Download version `version` of `id` and give its package, a folder or
+    /// one file, for the package to be checked, shown and
     /// installed as one picked from the disk. A later download, or the
     /// next start, removes it.
     ///

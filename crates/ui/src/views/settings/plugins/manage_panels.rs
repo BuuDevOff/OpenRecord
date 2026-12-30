@@ -6,7 +6,8 @@
 //! version, its identifier, who vouches for its signature and every
 //! permission it asks for, elevated first, with those the installed
 //! version did not ask for marked. For a plugin that runs as a program it
-//! says so, and waits for the box to be ticked. Cancel, or Escape, closes
+//! says so, and waits for the box to be ticked, as it does for one nobody
+//! vouches for, after a warning (ADR-0448). Cancel, or Escape, closes
 //! a question and changes nothing.
 
 use crate::views::settings::page::{section_title, settings_panel};
@@ -20,7 +21,7 @@ use openrecord_application::ports::plugin_host::{InstalledPlugin, PluginTrust, S
 use openrecord_application::services::plugin_catalog::{is_on, InstallChange, PlannedInstall};
 use openrecord_domain::plugin::{PluginId, PluginVersion};
 
-use super::manage::{may_confirm, prompt_of, Question, Row, Task};
+use super::manage::{may_confirm, needs_check_box, prompt_of, Question, Row, Task};
 use super::permission_text;
 use crate::components::{button, ButtonKind};
 use crate::locale::{fill, text, Key, Language};
@@ -106,7 +107,8 @@ fn signature_text(plan: &PlannedInstall, language: Language) -> String {
                     .unwrap_or(&plan.shown.manifest.publisher),
             )],
         ),
-        SignatureState::DeveloperUnsigned => text(Key::PluginsReviewUnsigned, language).to_owned(),
+        SignatureState::Unsigned => text(Key::PluginsReviewUnsigned, language).to_owned(),
+        SignatureState::UnknownKey => text(Key::PluginsReviewUnknownKey, language).to_owned(),
     }
 }
 
@@ -569,8 +571,21 @@ impl SettingsView {
             let sandboxed = sandboxed.debug_selector(|| "plugin-question-sandboxed".to_owned());
             body = body.child(sandboxed);
         }
-        if prompt.needs_check_box {
-            let label = text(Key::PluginsConsentCheckBox, language);
+        let vouched = plan.shown.signature.is_vouched();
+        if !vouched {
+            let warning = text(Key::PluginsReviewUnvouched, language);
+            let warning = error_note("plugin-question-unvouched", warning, palette);
+            body = body.child(warning.aria_label(text(Key::PluginsReviewUnvouched, language)));
+        }
+        if needs_check_box(plan) {
+            let label = text(
+                if vouched {
+                    Key::PluginsConsentCheckBox
+                } else {
+                    Key::PluginsReviewUnvouchedBox
+                },
+                language,
+            );
             body = body.child(self.question_box(label, ticked, palette, cx));
         }
         body

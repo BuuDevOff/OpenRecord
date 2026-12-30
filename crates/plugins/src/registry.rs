@@ -48,7 +48,7 @@
 //! without network sees: every registry action fails with
 //! [`RegistryError::Offline`] there and changes nothing.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use openrecord_application::ports::plugin_registry::PluginCategory;
@@ -72,8 +72,10 @@ pub const INDEX_SIGNATURE_FILE_NAME: &str = "index.sig";
 /// The envelope's `format`.
 pub const INDEX_FORMAT: &str = "openrecord.plugin-index";
 
-/// The format version this build reads.
-pub const INDEX_VERSION: u64 = 1;
+/// The newest format version this build reads. Version 1 is a mirror, its
+/// packages in folders beside the index; version 2 says where the file of
+/// each version is (ADR-0448).
+pub const INDEX_VERSION: u64 = 2;
 
 /// Largest index, in bytes.
 pub const MAX_INDEX_BYTES: usize = 8 * 1024 * 1024;
@@ -86,6 +88,15 @@ pub const MAX_INDEX_VERSIONS: usize = 256;
 
 /// Longest name or publisher an index gives a plugin, in characters.
 pub const MAX_INDEX_NAME: usize = 80;
+
+/// Longest address of a package, in bytes.
+const MAX_FILE_URL: usize = 2048;
+
+/// Largest package in one file: the files and the headers around them.
+pub const MAX_FILE_BYTES: u64 = crate::package::MAX_PACKAGE_BYTES + 2 * 1024 * 1024;
+
+/// Most permissions kept of a version, and the longest word for one.
+const MAX_ASKS: (usize, usize) = (64, 64);
 
 /// Longest summary an index gives a plugin, in characters.
 pub const MAX_INDEX_SUMMARY: usize = 300;
@@ -143,6 +154,25 @@ pub struct Accepted {
     pub sha256: [u8; 32],
 }
 
+/// A package in one file, somewhere on the web.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseFile {
+    /// Its address, in `https`.
+    pub url: String,
+    /// Its size, in bytes.
+    pub size: u64,
+    /// Its SHA-256.
+    pub sha256: [u8; 32],
+}
+
+impl ReleaseFile {
+    /// Whether the file at `path` is this one.
+    #[must_use]
+    pub fn is(&self, path: &Path) -> bool {
+        crate::signature::sha256_of_file(path, self.size) == Some(self.sha256)
+    }
+}
+
 /// One version an index lists.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexVersion {
@@ -152,6 +182,12 @@ pub struct IndexVersion {
     pub manifest_sha256: [u8; 32],
     /// Withdrawn by the registry.
     pub revoked: bool,
+    /// The permissions it asks for, in the manifest's words. A word this
+    /// build does not know is kept: it is shown, and grants nothing.
+    pub asks: Vec<String>,
+    /// Where its package is. Without one, an index of version 2 still
+    /// vouches for the version where it is installed, and offers it no more.
+    pub file: Option<ReleaseFile>,
 }
 
 /// One plugin an index lists.
@@ -177,6 +213,8 @@ pub struct IndexListing {
     pub publisher: String,
     /// What it does, in a sentence.
     pub summary: String,
+    /// The same in some languages, by their tag, such as `fr`.
+    pub local_summary: BTreeMap<String, String>,
     /// The Marketplace category it is under.
     pub category: Option<PluginCategory>,
 }
@@ -193,6 +231,13 @@ impl IndexListing {
             name: take(&mut plugin.name, MAX_INDEX_NAME)?,
             publisher: take(&mut plugin.publisher, MAX_INDEX_NAME)?,
             summary: take(&mut plugin.summary, MAX_INDEX_SUMMARY)?,
+            // One that breaks a rule is left out: the summary is shown.
+            local_summary: std::mem::take(&mut plugin.local_summary)
+                .into_iter()
+                .filter(|(_, text)| {
+                    text.chars().count() <= MAX_INDEX_SUMMARY && !text.chars().any(char::is_control)
+                })
+                .collect(),
             category: plugin.category.as_deref().and_then(category_of),
         })
     }
@@ -218,14 +263,17 @@ fn category_of(word: &str) -> Option<PluginCategory> {
 pub struct RegistryIndex {
     sequence: u64,
     expires: u64,
+    /// Its packages are in folders beside it: version 1.
+    folders: bool,
     plugins: Vec<IndexPlugin>,
     /// What it says of each of `plugins`, in their order.
     listings: Vec<IndexListing>,
     accepted: Accepted,
 }
 
+// A field this build does not know is passed over: the index is signed by
+// a key the user trusts, and may say more to a later build.
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Wire {
     format: String,
     version: u64,
@@ -235,7 +283,6 @@ struct Wire {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct WirePlugin {
     id: String,
     publisher_key: String,
@@ -247,18 +294,54 @@ struct WirePlugin {
     publisher: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     summary: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    local_summary: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     category: Option<String>,
     versions: Vec<WireVersion>,
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct WireVersion {
     version: String,
     manifest_sha256: String,
     #[serde(default)]
     revoked: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    asks: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    file: Option<WireFile>,
+}
+
+/// A package in one file, as the index and the user's list write it.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct WireFile {
+    url: String,
+    size: u64,
+    sha256: String,
+}
+
+impl WireFile {
+    pub(crate) fn of(file: &ReleaseFile) -> Self {
+        Self {
+            url: file.url.clone(),
+            size: file.size,
+            sha256: hex(&file.sha256),
+        }
+    }
+
+    /// The file, or `None` when a rule is broken.
+    pub(crate) fn read(self) -> Option<ReleaseFile> {
+        let plain = self.url.starts_with("https://")
+            && self.url.len() <= MAX_FILE_URL
+            && self.url.bytes().all(|byte| byte.is_ascii_graphic());
+        (plain && self.size <= MAX_FILE_BYTES).then_some(())?;
+        Some(ReleaseFile {
+            url: self.url,
+            size: self.size,
+            sha256: crate::manifest::digest(&self.sha256)?,
+        })
+    }
 }
 
 impl RegistryIndex {
@@ -338,6 +421,16 @@ impl RegistryIndex {
                             manifest_sha256: crate::manifest::digest(&version.manifest_sha256)
                                 .ok_or(RegistryError::Malformed)?,
                             revoked: version.revoked,
+                            asks: version
+                                .asks
+                                .into_iter()
+                                .take(MAX_ASKS.0)
+                                .filter(|ask| {
+                                    ask.len() <= MAX_ASKS.1
+                                        && ask.bytes().all(|byte| byte.is_ascii_graphic())
+                                })
+                                .collect(),
+                            file: version.file.and_then(WireFile::read),
                         })
                     })
                     .collect::<Result<_, _>>()?;
@@ -353,6 +446,7 @@ impl RegistryIndex {
         Ok(Self {
             sequence: wire.sequence,
             expires: wire.expires,
+            folders: wire.version == 1,
             plugins,
             listings,
             accepted,
@@ -375,6 +469,13 @@ impl RegistryIndex {
     #[must_use]
     pub const fn accepted(&self) -> Accepted {
         self.accepted
+    }
+
+    /// Whether `version`, one this index lists, can be downloaded: neither
+    /// it nor its `plugin` is withdrawn, and the index says where it is.
+    #[must_use]
+    pub const fn offers(&self, plugin: &IndexPlugin, version: &IndexVersion) -> bool {
+        !plugin.revoked && !version.revoked && (self.folders || version.file.is_some())
     }
 
     /// Every plugin listed.
@@ -467,35 +568,44 @@ fn encode<'a>(
     plugins: impl Iterator<Item = (&'a IndexPlugin, &'a IndexListing)>,
 ) -> Vec<u8> {
     let said = |text: &str| (!text.is_empty()).then(|| text.to_owned());
-    let wire = Wire {
-        format: INDEX_FORMAT.to_owned(),
-        version: INDEX_VERSION,
-        sequence,
-        expires,
-        plugins: plugins
-            .map(|(plugin, listing)| WirePlugin {
-                id: plugin.id.as_str().to_owned(),
-                publisher_key: plugin.publisher_key.to_hex(),
-                revoked: plugin.revoked,
-                name: said(&listing.name),
-                publisher: said(&listing.publisher),
-                summary: said(&listing.summary),
-                category: listing.category.and_then(|category| {
-                    CATEGORY_WORDS
-                        .iter()
-                        .find_map(|(known, word)| (*known == category).then(|| (*word).to_owned()))
-                }),
-                versions: plugin
-                    .versions
+    let mut files = false;
+    let plugins = plugins
+        .map(|(plugin, listing)| WirePlugin {
+            id: plugin.id.as_str().to_owned(),
+            publisher_key: plugin.publisher_key.to_hex(),
+            revoked: plugin.revoked,
+            name: said(&listing.name),
+            publisher: said(&listing.publisher),
+            summary: said(&listing.summary),
+            local_summary: listing.local_summary.clone(),
+            category: listing.category.and_then(|category| {
+                CATEGORY_WORDS
                     .iter()
-                    .map(|version| WireVersion {
+                    .find_map(|(known, word)| (*known == category).then(|| (*word).to_owned()))
+            }),
+            versions: plugin
+                .versions
+                .iter()
+                .map(|version| {
+                    files |= version.file.is_some();
+                    WireVersion {
                         version: version.version.to_string(),
                         manifest_sha256: hex(&version.manifest_sha256),
                         revoked: version.revoked,
-                    })
-                    .collect(),
-            })
-            .collect(),
+                        asks: version.asks.clone(),
+                        file: version.file.as_ref().map(WireFile::of),
+                    }
+                })
+                .collect(),
+        })
+        .collect();
+    let wire = Wire {
+        format: INDEX_FORMAT.to_owned(),
+        // A mirror stays readable by the builds that know version 1 only.
+        version: if files { INDEX_VERSION } else { 1 },
+        sequence,
+        expires,
+        plugins,
     };
     // Strings, numbers and booleans only: serialising cannot fail.
     serde_json::to_vec_pretty(&wire).unwrap_or_default()
@@ -514,6 +624,13 @@ pub trait RegistrySource {
         version: PluginVersion,
         into: &Path,
     ) -> Result<(), RegistryError>;
+
+    /// Write `file` as the new file `into`. What was written is checked by
+    /// the caller.
+    fn file(&self, file: &ReleaseFile, into: &Path) -> Result<(), RegistryError> {
+        let _ = (file, into);
+        Err(RegistryError::Offline)
+    }
 }
 
 /// A machine without network: every call is [`RegistryError::Offline`].
@@ -631,11 +748,15 @@ mod tests {
                     version: PluginVersion::new(1, 0, 0),
                     manifest_sha256: [0xaa; 32],
                     revoked: revoked_version,
+                    asks: Vec::new(),
+                    file: None,
                 },
                 IndexVersion {
                     version: PluginVersion::new(1, 1, 0),
                     manifest_sha256: [0xbb; 32],
                     revoked: false,
+                    asks: Vec::new(),
+                    file: None,
                 },
             ],
         }]
@@ -675,6 +796,7 @@ mod tests {
             name: "Notes".into(),
             publisher: "Example".into(),
             summary: "Notes beside the preview.".into(),
+            local_summary: [("fr".to_owned(), "Des notes.".to_owned())].into(),
             category: Some(PluginCategory::Widget),
         };
         let listed = [(plugins(false, false).remove(0), notes.clone())];
@@ -703,6 +825,70 @@ mod tests {
             let odd = text.replace("\"Notes\"", &format!("\"{broken}\""));
             assert_eq!(read(odd.as_bytes()), Err(RegistryError::Malformed));
         }
+    }
+
+    /// What `server/registry.mjs` of the site signed, with a key of its test:
+    /// the format the app reads is the one the site writes.
+    #[test]
+    fn the_list_the_site_signs_is_read_with_what_a_later_site_adds() {
+        let files = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/site");
+        let read = |name: &str| std::fs::read(files.join(name)).unwrap();
+        let trust = TrustStore::new(
+            Some(Registry {
+                url: "https://plugins.example.org/".into(),
+                keys: vec![SigningKey::from_seed(&[7; 32]).public_key()],
+            }),
+            Vec::new(),
+        )
+        .unwrap();
+        let (bytes, signature) = (read("index.json"), read("index.sig"));
+        let index = RegistryIndex::verify(&bytes, &signature, &trust, NOW, None).unwrap();
+        let [notes, later] = index.plugins() else {
+            panic!("two plugins")
+        };
+        let version = &notes.versions[0];
+        assert!(index.offers(notes, version));
+        let file = version.file.as_ref().unwrap();
+        assert!(file.is(&files.join("notes.orplugin")));
+        assert!(!file.is(&files.join("index.json")));
+        let said = index.browsed().next().unwrap().1;
+        assert_eq!(said.local_summary["fr"], "Garde des notes.");
+        // No file: still vouched for where it is installed, not offered.
+        assert_eq!(later.versions[0].asks, ["notify", "see-the-future"]);
+        assert!(!index.offers(later, &later.versions[0]));
+        let vouch = |version: &IndexVersion| {
+            index.vouch(
+                &later.id,
+                version.version,
+                &version.manifest_sha256,
+                Some(later.publisher_key),
+            )
+        };
+        assert_eq!(vouch(&later.versions[0]), Vouch::Listed);
+        assert_eq!(vouch(&later.versions[1]), Vouch::Revoked);
+        // A field of a later site is passed over.
+        let text = String::from_utf8(bytes).unwrap();
+        let more = text.replacen("\"plugins\"", "\"news\":[1],\"plugins\"", 1);
+        let signature = SigningKey::from_seed(&[7; 32])
+            .sign(Signed::Index, more.as_bytes())
+            .encode();
+        assert!(RegistryIndex::verify(more.as_bytes(), &signature, &trust, NOW, None).is_ok());
+    }
+
+    #[test]
+    fn a_package_is_only_taken_from_a_plain_https_address() {
+        let file = |url: &str, size| {
+            WireFile {
+                url: url.to_owned(),
+                size,
+                sha256: hex(&[1; 32]),
+            }
+            .read()
+        };
+        assert!(file("https://github.com/a/b/c.orplugin", 10).is_some());
+        assert_eq!(file("http://github.com/a", 10), None);
+        assert_eq!(file("https://github.com/a b", 10), None);
+        assert_eq!(file("https://github.com/a", MAX_FILE_BYTES + 1), None);
     }
 
     #[test]
@@ -807,14 +993,9 @@ mod tests {
                 RegistryError::Malformed,
             ),
             (
-                r#"{"format":"openrecord.plugin-index","version":2,"sequence":1,"expires":9999999999,"plugins":[]}"#
+                r#"{"format":"openrecord.plugin-index","version":3,"sequence":1,"expires":9999999999,"plugins":[]}"#
                     .into(),
                 RegistryError::Newer,
-            ),
-            (
-                r#"{"format":"openrecord.plugin-index","version":1,"sequence":1,"expires":9999999999,"plugins":[],"x":1}"#
-                    .into(),
-                RegistryError::Malformed,
             ),
             (
                 format!(

@@ -16,6 +16,8 @@ use crate::pack::File;
 
 /// The program that is installed.
 pub const PROGRAM: &str = "openrecord.exe";
+/// The command, found by its name once its folder is on the PATH (ADR-0448).
+pub const COMMAND: &str = "or.exe";
 /// Its uninstaller. Open Record knows by this name that a setup installed
 /// it (`installed_by_setup`, ADR-0036), so it stays the one Inno Setup gave.
 pub const UNINSTALLER: &str = "unins000.exe";
@@ -174,6 +176,12 @@ pub trait Host {
     ///
     /// When it is still there.
     fn remove_shortcut(&mut self, place: Place) -> io::Result<()>;
+    /// Put `dir` on the machine's PATH, once, or take it off.
+    ///
+    /// # Errors
+    ///
+    /// When it could not be read or written; it is then as it was.
+    fn set_on_path(&mut self, dir: &Path, on: bool) -> io::Result<()>;
     /// Whether the virtual camera is installed.
     fn has_camera(&self) -> bool;
     /// Have the installed `program` set up the camera for `user`, or
@@ -258,6 +266,10 @@ pub fn install(host: &mut dyn Host, dir: &Path, asked: &Install<'_>) -> Outcome 
         Choice::Keep | Choice::On => host.add_shortcut(Place::Desktop, &program),
     };
 
+    // `or` can still be started by its whole path.
+    let command = asked.files.iter().any(|file| file.name == COMMAND);
+    let _ = host.set_on_path(dir, command);
+
     let camera = match (asked.camera, host.has_camera()) {
         // An installed camera is brought up to this version.
         (Choice::On, _) | (Choice::Keep, true) => host.camera(&program, Some(asked.user)),
@@ -271,8 +283,8 @@ pub fn install(host: &mut dyn Host, dir: &Path, asked: &Install<'_>) -> Outcome 
     }
 }
 
-/// Remove what is installed in `dir`: its files, its shortcuts, the camera
-/// and its place in Windows' list. Settings and recordings are elsewhere
+/// Remove what is installed in `dir`: its files, its shortcuts, the camera,
+/// its place on the PATH and in Windows' list. Settings and recordings are elsewhere
 /// and stay. The entry of the list goes last, so that a removal that fails
 /// can be started again.
 pub fn uninstall(host: &mut dyn Host, dir: &Path) -> Outcome {
@@ -294,6 +306,8 @@ pub fn uninstall(host: &mut dyn Host, dir: &Path) -> Outcome {
             return Outcome::Failed;
         }
     }
+    // An entry left behind leads nowhere: not worth stopping a removal.
+    let _ = host.set_on_path(dir, false);
     let mut names = files::listed(dir);
     names.remove(UNINSTALLER);
     // Last, as it says what is left to remove.
@@ -332,6 +346,8 @@ mod tests {
         camera: Option<String>,
         listed: Option<Entry>,
         shortcuts: Vec<Place>,
+        path: Vec<PathBuf>,
+        path_fails: bool,
     }
 
     impl Host for Pc {
@@ -359,6 +375,16 @@ mod tests {
         }
         fn remove_shortcut(&mut self, place: Place) -> io::Result<()> {
             self.shortcuts.retain(|kept| *kept != place);
+            Ok(())
+        }
+        fn set_on_path(&mut self, dir: &Path, on: bool) -> io::Result<()> {
+            if self.path_fails {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            self.path.retain(|kept| kept != dir);
+            if on {
+                self.path.push(dir.to_owned());
+            }
             Ok(())
         }
         fn has_camera(&self) -> bool {
@@ -398,7 +424,7 @@ mod tests {
     }
 
     fn version(text: &str) -> Vec<File> {
-        [PROGRAM, UNINSTALLER, "LICENSE"]
+        [PROGRAM, UNINSTALLER, COMMAND, "LICENSE"]
             .map(|name| File {
                 name: name.into(),
                 bytes: text.into(),
@@ -438,6 +464,7 @@ mod tests {
             })
         );
         assert!(pc.has_camera());
+        assert_eq!(pc.path, std::slice::from_ref(&folder.0));
 
         // An update keeps the camera and the shortcut as they are.
         let two = version("two");
@@ -445,10 +472,26 @@ mod tests {
         assert_eq!(install(&mut pc, &folder.0, &update), Outcome::Done);
         assert_eq!(folder.program().as_deref(), Some("two"));
         assert!(pc.has_camera() && pc.has_shortcut(Place::Desktop));
+        assert_eq!(pc.path, std::slice::from_ref(&folder.0));
 
         assert_eq!(uninstall(&mut pc, &folder.0), Outcome::Done);
         assert!(!folder.0.exists());
         assert!(pc.listed.is_none() && pc.shortcuts.is_empty() && !pc.has_camera());
+        assert_eq!(pc.path, [] as [PathBuf; 0]);
+    }
+
+    #[test]
+    fn a_path_that_cannot_be_written_stops_neither_the_program_nor_its_removal() {
+        let folder = Folder::new("path");
+        let mut pc = Pc {
+            path_fails: true,
+            ..Pc::default()
+        };
+        let files = version("one");
+        let asked = asking(&files, "1.0.0", Choice::Off, Choice::Off);
+        assert_eq!(install(&mut pc, &folder.0, &asked), Outcome::Done);
+        assert_eq!(uninstall(&mut pc, &folder.0), Outcome::Done);
+        assert!(!folder.0.exists());
     }
 
     /// The setup of an earlier version takes the place of a later one, as

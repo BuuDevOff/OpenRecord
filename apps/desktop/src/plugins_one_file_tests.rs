@@ -176,6 +176,8 @@ fn the_interface_is_told_of_an_update_and_a_withdrawal_by_the_last_list_read() {
         version: v(minor),
         manifest_sha256: sha256(b"not looked at here"),
         revoked,
+        asks: Vec::new(),
+        file: None,
     };
     let listed = |name, versions| IndexPlugin {
         id: id(name),

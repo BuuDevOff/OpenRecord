@@ -54,6 +54,24 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-30 — Plugins from the site, plugins nobody checked, and `or` (ADR-0448)
+
+- **Asked by the owner:** the site signs its list of plugins, permissions are
+  shown, an unsigned plugin installs after a warning, and `or plugin add` and
+  `or plugin delete` are installed with Open Record.
+- **Done:** the Marketplace reads the site's signed list and downloads the file
+  from GitHub. A plugin nobody vouches for asks for a tick, and only the package
+  accepted starts. `or` keeps a list the Marketplace shows under **Added by you**.
+  The Windows installer writes the machine's PATH, the uninstaller cleans it.
+- **Tests on Windows:** all of `openrecord-ui`, `openrecord-application`,
+  `openrecord-plugins`, `openrecord-updates`, `openrecord-setup` and
+  `openrecord-cli`, `openrecord-desktop`. By hand: `or` with a file and a folder, in
+  a folder of its own; the site's real list read by the app's code; a file of a
+  real release downloaded from GitHub.
+- **Not checked:** a real plugin accepted on the site, as there is none; the
+  Marketplace on screen; the PATH, which a run of the release workflow is
+  to check.
+
 ### 2026-12-29 — Sound against picture, and why Intel's encoder is passed over (ADR-0436, ADR-0437)
 
 - **Asked by the owner:** the offset between sound and picture measured and in the

@@ -9,6 +9,7 @@ use super::*;
 use crate::compatibility::HOST_API_VERSION;
 use crate::manifest::{encode, Entry, PackageFile, PackagePath, Target};
 use crate::package::write_package;
+use crate::package::Unvouched;
 use crate::scratch::Scratch;
 use crate::signature::SigningKey;
 use crate::trust::{Publisher, TrustStore};
@@ -34,7 +35,7 @@ fn checks(trust: &TrustStore) -> Checks<'_> {
     Checks {
         trust,
         index: None,
-        developer_mode: false,
+        unvouched: Unvouched::Refuse,
         host_api: HOST_API_VERSION,
         target: Target::current(),
     }

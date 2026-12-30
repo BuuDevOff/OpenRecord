@@ -207,7 +207,7 @@ jobs:
           OPENRECORD_TWITCH_CLIENT_ID: ${{ vars.OPENRECORD_TWITCH_CLIENT_ID }}
           OPENRECORD_YOUTUBE_CLIENT_ID: ${{ vars.OPENRECORD_YOUTUBE_CLIENT_ID }}
           OPENRECORD_KICK_CLIENT_ID: ${{ vars.OPENRECORD_KICK_CLIENT_ID }}
-        run: cargo build --release --locked -p openrecord-desktop
+        run: cargo build --release --locked -p openrecord-desktop -p openrecord-cli
 
       # The virtual camera component, with the static C runtime, next to
       # the program: the app installs it from there (ADR-0033).
@@ -250,7 +250,7 @@ jobs:
         shell: bash
         run: |
           cargo run --locked -p xtask -- check-program \
-            stage/openrecord.exe stage/openrecord_virtual_camera_source.dll
+            stage/openrecord.exe stage/or.exe stage/openrecord_virtual_camera_source.dll
 
       # Open Record's own installer (apps/setup, ADR-0371), built twice:
       # without files it is the uninstaller, which then goes with the files
@@ -263,11 +263,11 @@ jobs:
         run: |
           cargo build --release --locked -p openrecord-setup
           mkdir programs
-          cp stage/openrecord.exe stage/openrecord_virtual_camera_source.dll programs/
+          cp stage/openrecord.exe stage/or.exe stage/openrecord_virtual_camera_source.dll programs/
           cp "$CARGO_TARGET_DIR/release/openrecord-setup.exe" programs/unins000.exe
 
       # SignPath signs the files of an artifact of this run, once a person
-      # approves the request (ADR-0434). The three programs go together,
+      # approves the request (ADR-0434). The four programs go together,
       # before they are put into the installer and the archive; the installer
       # goes in a request of its own.
       - name: Keep the programs to sign
@@ -312,7 +312,7 @@ jobs:
         if: matrix.platform == 'windows-x64'
         shell: bash
         run: |
-          cp programs/openrecord.exe programs/openrecord_virtual_camera_source.dll stage/
+          cp programs/openrecord.exe programs/or.exe programs/openrecord_virtual_camera_source.dll stage/
           cp -r stage setup-files
           cp programs/unins000.exe setup-files/
 

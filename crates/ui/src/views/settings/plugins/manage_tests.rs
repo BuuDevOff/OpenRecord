@@ -205,7 +205,7 @@ fn each_refused_package_is_said_with_its_reason_and_never_asked_about() {
         (PluginHostError::Unsigned, "it is not signed"),
         (
             PluginHostError::Untrusted,
-            "it is not signed with a key you trust",
+            "its signature does not match its files",
         ),
         (
             PluginHostError::Revoked,

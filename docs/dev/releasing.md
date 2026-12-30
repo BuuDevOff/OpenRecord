@@ -68,7 +68,8 @@ sign once it has accepted the project
 1. In SignPath, add the predefined **GitHub.com** trusted build system and link
    it to the project.
 2. Add two artifact configurations, `programs` and `setup`, with the contents
-   of the two files of `tools/release/windows/signpath/`.
+   of the two files of `tools/release/windows/signpath/`. Paste them again when
+   they change: `or.exe` is in `programs` since ADR-0448.
 3. Keep two signing policies: `test-signing`, and `release-signing` with
    approval by hand.
 4. In the repository's settings, add the variables `SIGNPATH_ORGANIZATION_ID`

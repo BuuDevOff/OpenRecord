@@ -17,6 +17,11 @@
 //! }
 //! ```
 //!
+//! A version nobody vouches for, which the user accepted after a warning,
+//! has `"accepted": "<SHA-256 of its manifest>"` beside its folder. A state
+//! that holds one is written as version 2, so that a build that knows
+//! nothing of it does not take the plugin for a vouched one (ADR-0448).
+//!
 //! Written to a temporary file then renamed over the old one, so a crash
 //! leaves the old state or the new, never half of one. Read strictly; a
 //! state this build cannot read stops the host rather than being
@@ -38,7 +43,7 @@ use crate::signature::hex;
 pub(crate) const STATE_FILE_NAME: &str = "plugins.json";
 
 const STATE_FORMAT: &str = "openrecord.plugins";
-const STATE_VERSION: u64 = 1;
+const STATE_VERSION: u64 = 2;
 const MAX_STATE_BYTES: u64 = 4 * 1024 * 1024;
 
 /// One installed version and the folder that holds it.
@@ -47,6 +52,9 @@ pub(crate) struct Installed {
     pub(crate) version: PluginVersion,
     /// The folder's name under `plugins/<id>/`.
     pub(crate) folder: String,
+    /// The SHA-256 of its manifest, when nobody vouches for it and the
+    /// user accepted that very one.
+    pub(crate) accepted: Option<[u8; 32]>,
 }
 
 /// One installed plugin.
@@ -98,6 +106,8 @@ struct WireEntry {
 struct WireInstalled {
     version: String,
     folder: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    accepted: Option<String>,
 }
 
 impl State {
@@ -117,7 +127,7 @@ impl State {
             return None;
         }
         let wire: Wire = serde_json::from_slice(bytes).ok()?;
-        if wire.format != STATE_FORMAT || wire.version != STATE_VERSION {
+        if wire.format != STATE_FORMAT || !(1..=STATE_VERSION).contains(&wire.version) {
             return None;
         }
         let registry = match wire.registry {
@@ -162,9 +172,13 @@ impl State {
     }
 
     pub(crate) fn encode(&self) -> Vec<u8> {
+        let accepted = self.plugins.iter().any(|entry| {
+            let previous = entry.previous.as_ref();
+            entry.active.accepted.is_some() || previous.is_some_and(|kept| kept.accepted.is_some())
+        });
         let wire = Wire {
             format: STATE_FORMAT.to_owned(),
-            version: STATE_VERSION,
+            version: if accepted { STATE_VERSION } else { 1 },
             registry: self.registry.map(|accepted| WireRegistry {
                 sequence: accepted.sequence,
                 sha256: hex(&accepted.sha256),
@@ -220,6 +234,10 @@ fn installed(wire: WireInstalled) -> Option<Installed> {
     Some(Installed {
         version: PluginVersion::parse(&wire.version).ok()?,
         folder: wire.folder,
+        accepted: match wire.accepted {
+            Some(digest) => Some(crate::manifest::digest(&digest)?),
+            None => None,
+        },
     })
 }
 
@@ -227,6 +245,7 @@ fn wire_installed(installed: &Installed) -> WireInstalled {
     WireInstalled {
         version: installed.version.to_string(),
         folder: installed.folder.clone(),
+        accepted: installed.accepted.as_ref().map(|digest| hex(digest)),
     }
 }
 
@@ -245,10 +264,12 @@ mod tests {
                 active: Installed {
                     version: PluginVersion::new(1, 1, 0),
                     folder: "1.1.0".into(),
+                    accepted: None,
                 },
                 previous: Some(Installed {
                     version: PluginVersion::new(1, 0, 0),
                     folder: "1.0.0".into(),
+                    accepted: None,
                 }),
                 granted: vec![Capability::Notify, Capability::Storage { quota_bytes: 10 }],
                 enabled: true,
@@ -263,6 +284,19 @@ mod tests {
             State::decode(&State::default().encode()),
             Some(State::default())
         );
+    }
+
+    #[test]
+    fn an_accepted_version_needs_the_second_format_and_no_other_does() {
+        let before = String::from_utf8(state().encode()).unwrap();
+        assert!(before.contains("\"version\": 1,") && !before.contains("accepted"));
+        let mut state = state();
+        state.plugins[0].active.accepted = Some([9; 32]);
+        let text = String::from_utf8(state.encode()).unwrap();
+        assert!(text.contains("\"version\": 2,"));
+        assert_eq!(State::decode(text.as_bytes()), Some(state));
+        let broken = text.replacen("0909", "09", 1);
+        assert_eq!(State::decode(broken.as_bytes()), None);
     }
 
     #[test]

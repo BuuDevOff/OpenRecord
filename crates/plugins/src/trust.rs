@@ -22,10 +22,13 @@
 //! one scope: a registry key signs only the index, a publisher key only
 //! packages, and only those whose identifier starts with its
 //! `id_prefix` when it has one. A missing file is an empty store: no
-//! registry and no publisher, so only developer mode installs anything.
+//! registry and no publisher.
 //!
-//! Open Record ships no registry key until the owner decides who holds
-//! it (ADR-0064); the store is the user's file.
+//! A file that names no registry gets Open Record's
+//! ([`TrustStore::or_open_record`], ADR-0448): the list at
+//! openrecord.studio, signed there with a key that never leaves the server.
+//! The file's own registry wins, and a file that cannot be read trusts
+//! nobody.
 
 use std::collections::HashSet;
 use std::io::ErrorKind;
@@ -60,6 +63,13 @@ const MAX_URL_BYTES: usize = 2048;
 
 /// Most registry keys (a current one and the next, during a rotation).
 const MAX_REGISTRY_KEYS: usize = 4;
+
+/// Where the list of Open Record's own registry is.
+pub const OPEN_RECORD_REGISTRY: &str = "https://openrecord.studio/api/plugins/registry/v2/";
+
+/// The key that signs it.
+pub const OPEN_RECORD_REGISTRY_KEY: &str =
+    "b20392291de039b83cd5c8d2e4249636dde1e2d89a7461c4703999d4d4d56a95";
 
 /// The registry the user trusts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -166,6 +176,23 @@ impl TrustStore {
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(Self::default()),
             Err(_) => Err(TrustError::Unreadable),
         }
+    }
+
+    /// The store with Open Record's registry when it names none.
+    #[must_use]
+    pub fn or_open_record(self) -> Self {
+        let Some(key) = PublicKey::from_hex(OPEN_RECORD_REGISTRY_KEY) else {
+            return self;
+        };
+        if self.registry.is_some() {
+            return self;
+        }
+        let registry = Registry {
+            url: OPEN_RECORD_REGISTRY.to_owned(),
+            keys: vec![key],
+        };
+        // Refused only when the user gave that key to a publisher.
+        Self::new(Some(registry), self.publishers.clone()).unwrap_or(self)
     }
 
     /// Read a store from the bytes of its file.
@@ -376,6 +403,26 @@ mod tests {
     fn a_missing_file_is_an_empty_store() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("no-such-trust-store.json");
         assert_eq!(TrustStore::load(&path), Ok(TrustStore::default()));
+    }
+
+    #[test]
+    fn the_open_record_registry_stands_in_for_none_and_never_for_the_users() {
+        let own = store();
+        assert_eq!(own.clone().or_open_record(), own);
+        let given = TrustStore::new(None, own.publishers().to_vec()).unwrap();
+        let given = given.or_open_record();
+        assert_eq!(given.registry().unwrap().url, OPEN_RECORD_REGISTRY);
+        assert_eq!(given.publishers(), own.publishers());
+        let key = PublicKey::from_hex(OPEN_RECORD_REGISTRY_KEY).unwrap();
+        assert!(given.signs_index(key));
+        // A key has one scope: the user gave this one to a publisher.
+        let publisher = Publisher {
+            name: "Odd".into(),
+            key,
+            id_prefix: None,
+        };
+        let odd = TrustStore::new(None, vec![publisher]).unwrap();
+        assert_eq!(odd.clone().or_open_record(), odd);
     }
 
     #[test]

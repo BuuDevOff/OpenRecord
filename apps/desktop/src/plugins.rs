@@ -14,8 +14,9 @@
 //! no process, no network. Dropping the [`RunningPlugins`] at exit stops
 //! every plugin and keeps what the user turned on for the next launch.
 //!
-//! With a registry named in the trust store, the Marketplace browses it
-//! over HTTPS (ADR-0320), when the user asks and never at launch.
+//! The Marketplace browses Open Record's registry over HTTPS, or the one the
+//! trust store names (ADR-0320, ADR-0448), when the user asks and never at
+//! launch, with the plugins the user added with `or plugin add`.
 //!
 //! On Windows the host starts each plugin process through the system's
 //! launcher, in a job object with its memory limit and processor share,
@@ -30,6 +31,7 @@ use openrecord_application::ports::plugin_host::PluginHostPort;
 use openrecord_application::ports::plugin_registry::PluginRegistryPort;
 use openrecord_application::services::plugin_catalog::{PluginCatalog, PluginEvents};
 use openrecord_application::services::safe_mode::StartupMode;
+use openrecord_plugins::added::HostAdded;
 use openrecord_plugins::compatibility::HOST_API_VERSION;
 use openrecord_plugins::host::layout::bring_over;
 use openrecord_plugins::host::{HostConfig, HostRegistry, PackageHost};
@@ -37,7 +39,7 @@ use openrecord_plugins::registry::{RegistryError, RegistryFiles, WebRegistry};
 use openrecord_plugins::runtime::PluginRuntime;
 use openrecord_plugins::trust::{TrustStore, TRUST_FILE_NAME};
 use openrecord_ui::UiServices;
-use openrecord_updates::{FolderError, HttpsFolder};
+use openrecord_updates::{FolderError, HttpsFolder, ReleaseFiles};
 use tracing::{info, warn};
 
 /// The plugin runtime of the run, if the host opened: dropped at exit,
@@ -86,7 +88,7 @@ pub fn with_plugins(
         }
     };
     let (trust, unreadable) = match TrustStore::load(&folder.join(TRUST_FILE_NAME)) {
-        Ok(trust) => (trust, false),
+        Ok(trust) => (trust.or_open_record(), false),
         Err(error) => {
             warn!(%error, "plugin trust store not read; no key is trusted");
             // The Plugins page says so: the user edits that file by hand.
@@ -104,6 +106,10 @@ pub fn with_plugins(
         }
     };
     services.plugins_folder = Some(folder);
+    services.added_plugins = Some(Arc::new(HostAdded::new(
+        Arc::clone(&host),
+        WebRegistry::new(RegistryFolder::new("")),
+    )));
     services.plugin_registry = registry.map(|address| browsed(Arc::clone(&host), &address));
     let events = Arc::new(PluginEvents::default());
     let runtime = Arc::new(PluginRuntime::new(host, Arc::clone(&events)));
@@ -135,21 +141,43 @@ pub(crate) fn write_trust(config: &Path, text: impl AsRef<[u8]>) {
 }
 
 /// The files of the registry at an `https` address.
-struct RegistryFolder(HttpsFolder);
+struct RegistryFolder {
+    folder: HttpsFolder,
+    packages: ReleaseFiles,
+}
+
+impl RegistryFolder {
+    /// The registry at `address`. Connects to nothing.
+    fn new(address: &str) -> Self {
+        Self {
+            folder: HttpsFolder::new(address),
+            packages: ReleaseFiles::new(),
+        }
+    }
+}
+
+const fn registry_error(error: FolderError) -> RegistryError {
+    match error {
+        FolderError::Network | FolderError::Refused => RegistryError::Offline,
+        FolderError::TooLarge => RegistryError::Malformed,
+        FolderError::Storage => RegistryError::Storage,
+    }
+}
 
 impl RegistryFiles for RegistryFolder {
     fn read(&self, path: &str, most: u64) -> Result<Vec<u8>, RegistryError> {
-        self.0.read(path, most).map_err(|error| match error {
-            FolderError::Network | FolderError::Refused => RegistryError::Offline,
-            FolderError::TooLarge => RegistryError::Malformed,
-        })
+        self.folder.read(path, most).map_err(registry_error)
+    }
+
+    fn save(&self, url: &str, most: u64, into: &Path) -> Result<(), RegistryError> {
+        self.packages.save(url, most, into).map_err(registry_error)
     }
 }
 
 /// The registry at `address` for `host`, for the Marketplace to browse
 /// (ADR-0320). Connects to nothing.
 fn browsed(host: Arc<PackageHost>, address: &str) -> Arc<dyn PluginRegistryPort> {
-    let files = RegistryFolder(HttpsFolder::new(address));
+    let files = RegistryFolder::new(address);
     Arc::new(HostRegistry::new(host, WebRegistry::new(files)))
 }
 

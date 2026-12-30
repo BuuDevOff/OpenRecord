@@ -14,6 +14,8 @@
 //!   chat API is HTTPS (ADR-0305).
 //! - [`HttpsFolder`] reads the files of the plugin registry the user's
 //!   trust file names, when the user asks (ADR-0320).
+//! - [`ReleaseFiles`] finds and downloads a plugin's package among the
+//!   files of a GitHub release (ADR-0448).
 //! - [`HttpsFaultReports`] sends crash and error reports, once the user
 //!   allowed them (ADR-0367).
 //! - [`HttpsPerformanceReports`] sends how a recording or a stream
@@ -42,6 +44,7 @@ pub mod oauth;
 mod performance_reports;
 pub mod platform_api;
 pub mod portable;
+mod release_file;
 #[cfg(test)]
 mod test_server;
 
@@ -55,3 +58,4 @@ pub use github::GithubReleases;
 pub use installer::{installed_by_setup, DownloadingInstaller};
 pub use kept_installers::KeptInstallers;
 pub use performance_reports::HttpsPerformanceReports;
+pub use release_file::{is_link, FindError, ReleaseFiles};

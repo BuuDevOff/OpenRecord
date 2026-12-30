@@ -87,6 +87,8 @@ mod tests {
             summary: format!("What {name} does."),
             category,
             version: PluginVersion::new(1, 2, 0),
+            local_summary: std::collections::BTreeMap::new(),
+            asks: Vec::new(),
         }
     }
 

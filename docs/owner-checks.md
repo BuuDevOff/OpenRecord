@@ -185,6 +185,9 @@ Virtual camera and installer:
   Recording): the toast shows. Then uninstall. Only an installed copy
   can show a toast (ADR-0247); the installer's whole life is checked in
   CI only.
+- [ ] The `or` command (ADR-0448), after an installation: open a new
+  terminal, type `or plugin`, add a plugin by its GitHub link or its folder,
+  find it in the Marketplace tab, install it, then `or plugin delete` it.
 - [x] The [pictures of the README](assets/screenshots/README.md), taken on
   2026-12-25 and 2026-12-27 with made-up scenes and channels.
 
@@ -312,9 +315,9 @@ How it should behave:
   not encrypted, a queue that is not purged when a delay starts, and a
   Replay Loop with the sound it was broadcast with.
   ([the table](architecture/instant-delay.md#18-the-open-questions-of-adr-0089-as-built))
-- [ ] Does Open Record run a plugin registry? If so, who holds its key,
-  and on [what terms](security/plugin-supply-chain.md#what-a-registry-has-to-do-before-open-record-names-one)?
-  Until then the Marketplace browses only a registry the user names.
+- [x] Open Record runs a plugin registry: the site, which holds its key
+  (2026-12-30, ADR-0448). Keep `registry.key` in the server's backups: without
+  it, a new version of Open Record is needed.
 - [ ] How a user trusts a plugin's publisher from the interface (today by
   editing `plugin-trust.json`).
 - [ ] Audio plugins such as CLAP and VST3: after V1, or never. The licence

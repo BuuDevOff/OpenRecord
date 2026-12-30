@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use openrecord_application::ports::plugin_host::{
     PluginHostError, PluginStatus, PluginTrust, SignatureState,
 };
-use openrecord_application::services::plugin_catalog::{InstallChange, PlanError};
+use openrecord_application::services::plugin_catalog::InstallChange;
 use openrecord_domain::plugin::{
     Capability, PluginId, PluginKind, PluginLimits, PluginManifest, PluginVersion, VersionRange,
 };
@@ -119,6 +119,7 @@ fn the_interface_installs_updates_goes_back_and_uninstalls_from_files() {
         catalog.trust(),
         PluginTrust {
             publishers: 1,
+            registry: true,
             ..PluginTrust::default()
         }
     );
@@ -168,24 +169,29 @@ fn the_interface_installs_updates_goes_back_and_uninstalls_from_files() {
 }
 
 #[test]
-fn without_a_trusted_publisher_every_package_is_refused() {
+fn without_a_trusted_publisher_a_package_is_shown_as_one_nobody_vouches_for() {
     let root = root("no-trust");
     let config = root.join("config");
     let (services, running) = with_plugins(UiServices::in_memory(), Some(&config), false);
     let catalog = services.plugins.unwrap();
-    // No key and no registry: what the page and the Marketplace tab say.
-    assert_eq!(catalog.trust(), PluginTrust::default());
+    // No key, and Open Record's registry.
+    let own = PluginTrust {
+        registry: true,
+        ..PluginTrust::default()
+    };
+    assert_eq!(catalog.trust(), own);
     let before = files(&config);
     let signed = package(&root, 0);
+    let shown = |package| catalog.plan_install(package, None).unwrap().shown.signature;
+    assert_eq!(shown(&signed), SignatureState::UnknownKey);
+    // Refused as long as the user has not accepted it.
+    let plan = catalog.plan_install(&signed, None).unwrap();
     assert_eq!(
-        catalog.plan_install(&signed, None),
-        Err(PlanError::Host(PluginHostError::Untrusted))
+        catalog.install_planned(&plan),
+        Err(PluginHostError::Untrusted)
     );
     std::fs::remove_file(signed.with_file_name(SIGNATURE_FILE_NAME)).unwrap();
-    assert_eq!(
-        catalog.plan_install(&signed, None),
-        Err(PlanError::Host(PluginHostError::Unsigned))
-    );
+    assert_eq!(shown(&signed), SignatureState::Unsigned);
     assert_eq!(files(&config), before);
     drop(running);
     let _ = std::fs::remove_dir_all(&root);
@@ -210,20 +216,19 @@ fn a_trust_file_with_a_mistake_is_told_and_trusts_nobody() {
             ..PluginTrust::default()
         }
     );
-    assert_eq!(
-        catalog.plan_install(&package(&root, 0), None),
-        Err(PlanError::Host(PluginHostError::Untrusted))
-    );
+    let plan = catalog.plan_install(&package(&root, 0), None).unwrap();
+    assert_eq!(plan.shown.signature, SignatureState::UnknownKey);
     drop(running);
     let (services, running) =
         open(r#"{"format": "openrecord.plugin-trust", "version": 1, "publishers": []}"#);
-    assert_eq!(services.plugins.unwrap().trust(), PluginTrust::default());
+    let trust = services.plugins.unwrap().trust();
+    assert!(trust.registry && !trust.unreadable);
     drop(running);
     let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
-fn the_marketplace_browses_the_registry_the_trust_file_names_and_nothing_connects() {
+fn the_marketplace_browses_the_registry_the_trust_file_names_or_ours_and_nothing_connects() {
     let root = root("registry");
     let config = root.join("config");
     let open = |registry| {
@@ -232,7 +237,8 @@ fn the_marketplace_browses_the_registry_the_trust_file_names_and_nothing_connect
         with_plugins(UiServices::in_memory(), Some(&config), false)
     };
     let (services, running) = open(None);
-    assert!(services.plugin_registry.is_none(), "none is named");
+    let ours = services.plugin_registry.as_ref().expect("Open Record's");
+    assert_eq!(ours.shelf(), None, "nothing was read");
     drop((services, running));
     // An address that answers nobody: opening the app asks it nothing.
     let (services, running) = open(Some(openrecord_plugins::trust::Registry {

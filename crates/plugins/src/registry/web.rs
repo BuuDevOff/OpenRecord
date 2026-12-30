@@ -15,7 +15,8 @@ use std::path::Path;
 use openrecord_domain::plugin::{PluginId, PluginVersion};
 
 use super::{
-    RegistryError, RegistrySource, INDEX_FILE_NAME, INDEX_SIGNATURE_FILE_NAME, MAX_INDEX_BYTES,
+    RegistryError, RegistrySource, ReleaseFile, INDEX_FILE_NAME, INDEX_SIGNATURE_FILE_NAME,
+    MAX_INDEX_BYTES,
 };
 use crate::manifest::{decode, MANIFEST_FILE_NAME, MAX_MANIFEST_BYTES};
 use crate::package::{MAX_PACKAGE_BYTES, SIGNATURE_FILE_NAME};
@@ -28,6 +29,13 @@ pub trait RegistryFiles {
     /// [`RegistryError::Malformed`]; no answer, or a refusal, is
     /// [`RegistryError::Offline`].
     fn read(&self, path: &str, most: u64) -> Result<Vec<u8>, RegistryError>;
+
+    /// Write the file at the address `url`, of at most `most` bytes, as the
+    /// new file `into`. By default none is reached.
+    fn save(&self, url: &str, most: u64, into: &Path) -> Result<(), RegistryError> {
+        let _ = (url, most, into);
+        Err(RegistryError::Offline)
+    }
 }
 
 /// The registry whose files `F` reads.
@@ -51,6 +59,10 @@ impl<F: RegistryFiles> RegistrySource for WebRegistry<F> {
             .read(INDEX_SIGNATURE_FILE_NAME, SIGNATURE_FILE_BYTES as u64)?;
         let index = self.files.read(INDEX_FILE_NAME, MAX_INDEX_BYTES as u64)?;
         Ok((index, signature))
+    }
+
+    fn file(&self, file: &ReleaseFile, into: &Path) -> Result<(), RegistryError> {
+        self.files.save(&file.url, file.size, into)
     }
 
     fn package(

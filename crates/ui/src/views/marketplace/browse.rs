@@ -21,11 +21,13 @@ use gpui::{
 };
 use openrecord_application::ports::plugin_host::{InstalledPlugin, PluginHostError};
 use openrecord_application::ports::plugin_registry::{
-    PluginCategory, PluginRegistryError, PluginRegistryPort, RegistryListing, RegistryShelf,
+    AddedPlugin, AskedPermission, PluginCategory, PluginRegistryError, PluginRegistryPort,
+    RegistryListing, RegistryShelf,
 };
 use openrecord_application::services::plugin_news::{news, RegistryNews};
 use openrecord_application::services::plugin_shelf::{browse, standing, Standing};
 
+use super::added::Added;
 use super::{MarketplaceEvent, MarketplaceView, BUTTON_BORDER};
 use crate::components::{
     button, focus_ring, glass_panel, section_header, segmented, ButtonKind, OnChange, TextInput,
@@ -35,6 +37,7 @@ use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{font_size, line_height, px, radius, spacing};
+use crate::views::settings::asked_text;
 
 /// Longest search, in bytes.
 const QUERY_MAX_BYTES: usize = 80;
@@ -42,7 +45,7 @@ const QUERY_MAX_BYTES: usize = 80;
 /// narrower search.
 const MOST_SHOWN: usize = 60;
 /// Widest the list grows, as a Settings page.
-const MAX_WIDTH: f32 = 720.0;
+pub(super) const MAX_WIDTH: f32 = 720.0;
 
 /// What is under way.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,11 +72,22 @@ pub(in crate::views) struct RegistryBrowser {
     row_focus: Vec<FocusHandle>,
     /// The last list accepted.
     shelf: Option<Arc<RegistryShelf>>,
-    installed: Vec<InstalledPlugin>,
+    pub(super) installed: Vec<InstalledPlugin>,
     /// What the last list says of the plugins installed.
     pub(super) news: Option<RegistryNews>,
     task: Option<Task>,
-    failed: Option<PluginRegistryError>,
+    failed: Option<Failure>,
+    /// The plugins the user added themself.
+    pub(super) added: Added,
+}
+
+/// What did not work last.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Failure {
+    /// The registry did not answer as asked.
+    Registry(PluginRegistryError),
+    /// The package of a plugin the user added, by its name.
+    Added(String),
 }
 
 impl std::fmt::Debug for RegistryBrowser {
@@ -114,6 +128,7 @@ impl RegistryBrowser {
             news: None,
             task: None,
             failed: None,
+            added: Added::new(cx),
         })
     }
 }
@@ -196,6 +211,7 @@ impl MarketplaceView {
         };
         browse.shelf = browse.registry.shelf().map(Arc::new);
         let registry = Arc::clone(&browse.registry);
+        self.read_added(cx);
         cx.notify();
         let Some(catalog) = cx.global::<UiServices>().plugins.clone() else {
             return;
@@ -245,7 +261,7 @@ impl MarketplaceView {
             this.update(cx, |view, cx| {
                 if let Some(browse) = &mut view.browse {
                     browse.task = None;
-                    browse.failed = answer.as_ref().err().copied();
+                    browse.failed = answer.as_ref().err().copied().map(Failure::Registry);
                 }
                 if let Ok(answer) = answer {
                     done(view, answer, cx);
@@ -279,9 +295,42 @@ impl MarketplaceView {
         );
     }
 
+    /// Take the package of `plugin`, which the user added, then have it
+    /// reviewed.
+    pub(super) fn get_added(&mut self, plugin: &AddedPlugin, cx: &mut Context<'_, Self>) {
+        let Some(browse) = self.browse.as_mut().filter(|browse| browse.task.is_none()) else {
+            return;
+        };
+        let Some(port) = browse.added.port.clone() else {
+            return;
+        };
+        let (id, name) = (plugin.id.clone(), plugin.name.clone());
+        browse.task = Some(Task::Downloading(name.clone()));
+        browse.failed = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let package = cx
+                .background_executor()
+                .spawn(async move { port.package(&id) })
+                .await;
+            this.update(cx, |view, cx| {
+                if let Some(browse) = &mut view.browse {
+                    browse.task = None;
+                    browse.failed = package.is_err().then_some(Failure::Added(name));
+                }
+                if let Ok(package) = package {
+                    cx.emit(MarketplaceEvent::Review(package));
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// A button of the panel, ringed while the keyboard is on it.
     #[allow(clippy::too_many_arguments)]
-    fn browse_button(
+    pub(super) fn browse_button(
         id: impl Into<SharedString>,
         label: SharedString,
         name: SharedString,
@@ -450,7 +499,7 @@ impl MarketplaceView {
                 }
                 None => line(say(Key::MarketplaceInstalled), palette.text_muted).into_any_element(),
             };
-            list = list.child(row(listing, control, language, palette));
+            list = list.child(listed(listing, control, language, palette));
         }
         list
     }
@@ -548,8 +597,13 @@ impl Said {
 }
 
 impl RegistryBrowser {
+    /// Whether something is under way: nothing else starts.
+    pub(super) const fn is_busy(&self) -> bool {
+        self.task.is_some()
+    }
+
     fn status(&self, language: Language) -> Option<Said> {
-        match (&self.task, self.failed) {
+        match (&self.task, &self.failed) {
             (Some(Task::Refreshing), _) => Some(Said {
                 words: text(Key::MarketplaceReading, language).to_owned(),
                 failed: false,
@@ -558,8 +612,12 @@ impl RegistryBrowser {
                 words: fill(Key::MarketplaceDownloading, language, &[("name", name)]),
                 failed: false,
             }),
-            (None, Some(error)) => Some(Said {
-                words: why(error, language).to_owned(),
+            (None, Some(Failure::Registry(error))) => Some(Said {
+                words: why(*error, language).to_owned(),
+                failed: true,
+            }),
+            (None, Some(Failure::Added(name))) => Some(Said {
+                words: fill(Key::MarketplaceAddedFailed, language, &[("name", name)]),
                 failed: true,
             }),
             (None, None) => None,
@@ -567,26 +625,45 @@ impl RegistryBrowser {
     }
 }
 
-/// One plugin of the list: its name and version, its publisher and
-/// category, what it does, and `control` on the right.
-fn row(
+/// One plugin of the registry: its name and version, its publisher and
+/// category, what it does and asks for, and `control` on the right.
+fn listed(
     listing: &RegistryListing,
     control: AnyElement,
     language: Language,
     palette: &Palette,
 ) -> Stateful<Div> {
-    let id = SharedString::from(format!("marketplace-row-{}", listing.id));
-    let version = listing.version.to_string();
-    let title = format!("{} {version}", listing.name);
-    let about: Vec<&str> = [
-        listing.publisher.as_str(),
-        listing
-            .category
-            .map_or("", |category| category_name(category, language)),
-    ]
-    .into_iter()
-    .filter(|part| !part.is_empty())
-    .collect();
+    let category = listing
+        .category
+        .map_or("", |category| category_name(category, language));
+    row(
+        format!("marketplace-row-{}", listing.id),
+        format!("{} {}", listing.name, listing.version),
+        [&listing.publisher, category],
+        listing.summary_in(language.code()),
+        &listing.asks,
+        control,
+        language,
+        palette,
+    )
+}
+
+/// One plugin of a list: its `title`, what it is `about`, its `summary`,
+/// what it `asks` for, and `control` on the right.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn row(
+    id: String,
+    title: String,
+    about: [&str; 2],
+    summary: &str,
+    asks: &[AskedPermission],
+    control: AnyElement,
+    language: Language,
+    palette: &Palette,
+) -> Stateful<Div> {
+    let id = SharedString::from(id);
+    let about: Vec<&str> = about.into_iter().filter(|part| !part.is_empty()).collect();
+    let asks: Vec<String> = asks.iter().map(|ask| asked_text(ask, language)).collect();
     let words = div()
         .flex_1()
         .min_w_0()
@@ -598,8 +675,13 @@ fn row(
                 line(about.join(" · "), palette.text_muted).text_size(px(font_size::CAPTION)),
             )
         })
-        .when(!listing.summary.is_empty(), |words| {
-            words.child(line(listing.summary.clone(), palette.text_muted))
+        .when(!summary.is_empty(), |words| {
+            words.child(line(summary.to_owned(), palette.text_muted))
+        })
+        .when(!asks.is_empty(), |words| {
+            let list = asks.join(", ");
+            let said = fill(Key::MarketplaceAsks, language, &[("list", &list)]);
+            words.child(line(said, palette.text_muted).text_size(px(font_size::CAPTION)))
         });
     let row = div()
         .id(id.clone())

@@ -299,10 +299,16 @@ pub(super) fn prompt_of(plan: &PlannedInstall) -> ConsentPrompt {
     ConsentPrompt::new(&plan.shown.manifest, &plan.shown.manifest.capabilities)
 }
 
+/// Whether the user must tick the box before installing `plan`: for what the
+/// permission prompt says, or because nobody vouches for it (ADR-0448).
+pub(super) fn needs_check_box(plan: &PlannedInstall) -> bool {
+    prompt_of(plan).needs_check_box || !plan.shown.signature.is_vouched()
+}
+
 /// Whether the question's confirm button may be pressed.
 pub(super) fn may_confirm(question: &Question) -> bool {
     match question {
-        Question::Install { plan, ticked, .. } => *ticked || !prompt_of(plan).needs_check_box,
+        Question::Install { plan, ticked, .. } => *ticked || !needs_check_box(plan),
         Question::RollBack { .. } | Question::Uninstall { .. } => true,
     }
 }
@@ -444,7 +450,15 @@ impl SettingsView {
         };
         self.pending_focus = Some(self.focus.get(name, index, cx));
         match question {
-            Question::Install { plan, row, .. } => self.install_plugin(plan, row, cx),
+            Question::Install {
+                mut plan,
+                row,
+                ticked,
+            } => {
+                // The box said that nobody vouches for it.
+                plan.accepted = ticked;
+                self.install_plugin(plan, row, cx);
+            }
             Question::RollBack { row, .. } => self.roll_plugin_back(row, cx),
             Question::Uninstall {
                 row, delete_data, ..

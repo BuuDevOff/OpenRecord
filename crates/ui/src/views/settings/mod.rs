@@ -95,7 +95,7 @@ pub use category::SettingsCategory;
 pub(super) use delay::slider::{delay_slider, DelayScale, STOPS, THUMB};
 pub(crate) use delay::DelaySettingsSaved;
 pub(super) use devices_dialog::{AudioDevicesDialog, CloseDevices};
-pub(super) use plugins::news_text;
+pub(super) use plugins::{asked_text, news_text};
 
 use self::destinations::DestinationsPage;
 use self::page::FocusPool;

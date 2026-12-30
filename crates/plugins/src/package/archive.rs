@@ -99,7 +99,7 @@ pub fn check(
 }
 
 /// The manifest's bytes and the signature's: the first two entries.
-fn read_head(archive: &mut File) -> Result<(Vec<u8>, Vec<u8>), PackageError> {
+pub(super) fn read_head(archive: &mut File) -> Result<(Vec<u8>, Vec<u8>), PackageError> {
     let mut first = [0; BLOCK];
     archive
         .read_exact(&mut first)

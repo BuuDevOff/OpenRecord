@@ -60,7 +60,7 @@ fn a_damaged_plugin_list_is_left_as_it_is_and_opens_no_catalog() {
     // Cut short, and one a later version wrote.
     for damaged in [
         r#"{"format":"openrecord.plugins","version":1,"plu"#,
-        r#"{"format":"openrecord.plugins","version":2,"plugins":[]}"#,
+        r#"{"format":"openrecord.plugins","version":3,"plugins":[]}"#,
     ] {
         std::fs::write(&list, damaged).unwrap();
         let (services, running) = with_plugins(UiServices::in_memory(), Some(&config), false);
@@ -166,4 +166,16 @@ fn plugin_processes_start_through_the_system_launcher() {
     } else {
         assert_eq!(launcher, "UnconfinedLauncher");
     }
+}
+
+#[test]
+#[ignore = "needs the network"]
+fn the_list_of_the_site_is_read_and_its_signature_is_good() {
+    let config = config_dir("site");
+    let (services, _running) = with_plugins(UiServices::in_memory(), Some(&config), false);
+    let registry = services.plugin_registry.expect("the site's registry");
+    // An error if the signature, the format or the date is not good.
+    let read = registry.refresh();
+    assert!(read.is_ok(), "{read:?}");
+    let _ = std::fs::remove_dir_all(&config);
 }

@@ -40,6 +40,8 @@ fn shelf(expired: bool) -> RegistryShelf {
             summary: String::new(),
             category: None,
             version: NEWER,
+            local_summary: std::collections::BTreeMap::new(),
+            asks: Vec::new(),
         }],
         expired,
     }

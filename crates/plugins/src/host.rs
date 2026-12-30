@@ -53,6 +53,7 @@ mod marketplace;
 mod state;
 
 pub use marketplace::HostRegistry;
+pub(crate) use marketplace::{asked, port_error};
 
 use std::collections::HashMap;
 use std::fs;
@@ -61,7 +62,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use openrecord_application::ports::plugin_host::{
     InstalledPlugin, PackageInspection, PackageReview, PluginHostError, PluginHostPort,
-    PluginStatus, PluginTrust, StagedPackage,
+    PluginStatus, PluginTrust, SignatureState, StagedPackage,
 };
 use openrecord_application::ports::plugin_process::PluginLauncher;
 use openrecord_domain::plugin::{Capability, PluginId, PluginManifest, PluginVersion};
@@ -74,7 +75,7 @@ use crate::durable;
 use crate::lifecycle::{DisabledBy, PluginState, RestartPolicy};
 use crate::manifest::{decode, Target, MANIFEST_FILE_NAME};
 use crate::media::PluginMedia;
-use crate::package::{self, check, CheckedPackage, Checks, PackageError};
+use crate::package::{self, check, CheckedPackage, Checks, PackageError, Unvouched};
 use crate::process::{Launch, UnconfinedLauncher};
 use crate::registry::{
     RegistryError, RegistryIndex, RegistrySource, INDEX_FILE_NAME, INDEX_SIGNATURE_FILE_NAME,
@@ -92,8 +93,6 @@ pub struct HostConfig {
     /// Whether the trust store's file exists and could not be read, so
     /// `trust` is empty: the user is told.
     pub trust_unreadable: bool,
-    /// Developer mode (Settings > Advanced, off by default).
-    pub developer_mode: bool,
     /// The host API this build provides.
     pub host_api: PluginVersion,
     /// This system, if a manifest can name it.
@@ -110,15 +109,13 @@ pub struct HostConfig {
 }
 
 impl HostConfig {
-    /// This build's host API and system and the system clock, developer
-    /// mode off.
+    /// This build's host API and system and the system clock.
     #[must_use]
     pub fn new(data_dir: PathBuf, trust: TrustStore) -> Self {
         Self {
             data_dir,
             trust,
             trust_unreadable: false,
-            developer_mode: false,
             host_api: HOST_API_VERSION,
             target: Target::current(),
             clock: unix_now,
@@ -193,6 +190,26 @@ pub struct PackageHost {
     /// The media of the plugins somebody asked for or that ran, kept while
     /// their processes come and go.
     media: Mutex<HashMap<PluginId, Arc<PluginMedia>>>,
+}
+
+/// The version of `id` installed in `plugins`, the folder of the plugins,
+/// for a program beside Open Record: a [`PackageHost`] opened there would
+/// take the place of the one that runs. `None` too when that cannot be read.
+#[must_use]
+pub fn installed_version(plugins: &Path, id: &PluginId) -> Option<PluginVersion> {
+    let state = State::load(&plugins.join(STATE_FILE_NAME))?;
+    Some(state.entry(id)?.active.version)
+}
+
+/// The last registry index accepted in `plugins`, as `trust` reads it now,
+/// expired or not. For a program beside Open Record, as
+/// [`installed_version`].
+#[must_use]
+pub fn kept_index(plugins: &Path, trust: &TrustStore) -> Option<RegistryIndex> {
+    let cache = plugins.join(MARKETPLACE_DIR);
+    let bytes = fs::read(cache.join(INDEX_FILE_NAME)).ok()?;
+    let signature = fs::read(cache.join(INDEX_SIGNATURE_FILE_NAME)).ok()?;
+    RegistryIndex::verify(&bytes, &signature, trust, 0, None).ok()
 }
 
 impl PackageHost {
@@ -341,6 +358,12 @@ impl PackageHost {
         }
     }
 
+    /// The folder of the plugins, which holds all the host writes.
+    #[must_use]
+    pub fn folder(&self) -> &Path {
+        &self.config.data_dir
+    }
+
     /// The folder that holds `id`'s own data, its working folder.
     #[must_use]
     pub fn data_folder(&self, id: &PluginId) -> PathBuf {
@@ -432,6 +455,11 @@ impl PackageHost {
             self.lock().discard(review.staged);
             return Err(PluginHostError::Invalid.into());
         }
+        if !review.signature.is_vouched() {
+            // Listed, and not what the index lists.
+            self.lock().discard(review.staged);
+            return Err(PluginHostError::Untrusted.into());
+        }
         Ok(review)
     }
 
@@ -465,7 +493,7 @@ impl PackageHost {
         Checks {
             trust: &self.config.trust,
             index,
-            developer_mode: self.config.developer_mode,
+            unvouched: Unvouched::Refuse,
             host_api: self.config.host_api,
             target: self.config.target,
         }
@@ -492,7 +520,12 @@ impl PackageHost {
     ) -> Result<CheckedPackage, PluginHostError> {
         let checked = check(
             &self.version_folder(id, installed),
-            &self.checks(inner, true),
+            &Checks {
+                unvouched: installed
+                    .accepted
+                    .map_or(Unvouched::Refuse, Unvouched::Accepted),
+                ..self.checks(inner, true)
+            },
             None,
         )
         .map_err(|error| match error {
@@ -659,7 +692,11 @@ impl PluginHostPort for PackageHost {
 
     fn inspect(&self, package: &Path) -> Result<PackageInspection, PluginHostError> {
         let index = self.index_for_new();
-        let checked = package::read(package, &self.checks_with(index.as_ref()), None)?;
+        let checks = Checks {
+            unvouched: Unvouched::Show,
+            ..self.checks_with(index.as_ref())
+        };
+        let checked = package::read(package, &checks, None)?;
         Ok(PackageInspection {
             signature: checked.signature,
             digest: checked.manifest_sha256,
@@ -681,13 +718,17 @@ impl PluginHostPort for PackageHost {
             n
         };
         let folder = self.config.data_dir.join(STAGING_DIR).join(n.to_string());
-        let checks = self.checks_with(index.as_ref());
+        let checks = Checks {
+            unvouched: Unvouched::Show,
+            ..self.checks_with(index.as_ref())
+        };
         let checked = package::read(package, &checks, Some(&folder))?;
         let review = PackageReview {
             manifest: checked.file.manifest().clone(),
             signature: checked.signature,
             digest: checked.manifest_sha256,
             staged: StagedPackage::from_raw(n),
+            accepted: false,
         };
         self.lock().staged.insert(n, Staged { folder, checked });
         Ok(review)
@@ -700,10 +741,14 @@ impl PluginHostPort for PackageHost {
     ) -> Result<InstalledPlugin, PluginHostError> {
         let mut inner = self.lock();
         let key = review.staged.get();
-        let (staged_folder, manifest) = match inner.staged.get(&key) {
+        // The signature is the one read when it was staged, whatever the
+        // review says of it now.
+        let (staged_folder, manifest, signature, digest) = match inner.staged.get(&key) {
             Some(staged) => (
                 staged.folder.clone(),
                 staged.checked.file.manifest().clone(),
+                staged.checked.signature,
+                staged.checked.manifest_sha256,
             ),
             None => return Err(PluginHostError::Invalid),
         };
@@ -714,6 +759,13 @@ impl PluginHostPort for PackageHost {
         if !manifest.consent_covers(granted) {
             // Kept staged: the user may still grant what it asks for.
             return Err(PluginHostError::NotGranted);
+        }
+        if !signature.is_vouched() && !review.accepted {
+            // Kept staged too: the user may still accept it.
+            return Err(match signature {
+                SignatureState::Unsigned => PluginHostError::Unsigned,
+                _ => PluginHostError::Untrusted,
+            });
         }
         let id = manifest.id.clone();
         let revoked = inner
@@ -737,6 +789,7 @@ impl PluginHostPort for PackageHost {
         let installed = Installed {
             version: manifest.version,
             folder: folder_name,
+            accepted: (!signature.is_vouched()).then_some(digest),
         };
         let mut next = inner.state.clone();
         let mut removed = Vec::new();

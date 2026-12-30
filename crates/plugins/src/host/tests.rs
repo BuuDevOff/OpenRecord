@@ -1,6 +1,7 @@
 mod inspect;
 mod news;
 mod one_file;
+mod unvouched;
 
 use std::sync::Arc;
 
@@ -263,9 +264,15 @@ fn a_failed_update_or_rollback_changes_nothing() {
     let package = rig.package(2, vec![Capability::Notify], &publisher());
     fs::write(package.join("bin/notes"), b"changed after signing").unwrap();
     assert_eq!(rig.host.review(&package), Err(PluginHostError::Damaged));
-    // Signed by a key the store does not trust.
+    // Signed by a key the store does not trust: shown, not installed.
     let package = rig.package(2, vec![Capability::Notify], &stranger());
-    assert_eq!(rig.host.review(&package), Err(PluginHostError::Untrusted));
+    let review = rig.host.review(&package).unwrap();
+    assert_eq!(review.signature, SignatureState::UnknownKey);
+    assert_eq!(
+        rig.host.install(review.clone(), &[Capability::Notify]),
+        Err(PluginHostError::Untrusted)
+    );
+    rig.host.discard(review.staged);
     assert_eq!(rig.state_bytes(), before);
     assert_eq!(rig.only().manifest.version, v(1));
     assert!(rig.staging_is_empty());
@@ -426,6 +433,8 @@ fn mirror(rig: &Rig, sequence: u64, publisher_key: &SigningKey, revoke: bool) ->
             version: v(minor),
             manifest_sha256: sha256(&manifest_bytes(minor, vec![Capability::Notify])),
             revoked: revoke && minor == 0,
+            asks: Vec::new(),
+            file: None,
         })
         .collect();
     let index = encode_index(
@@ -518,8 +527,9 @@ fn the_registry_vouches_for_fetched_packages_and_is_kept_across_starts() {
         Err(FetchError::Registry(RegistryError::Expired))
     );
     assert_eq!(
-        late.review(&rig.package(1, vec![Capability::Notify], &stranger())),
-        Err(PluginHostError::Untrusted)
+        late.review(&rig.package(1, vec![Capability::Notify], &stranger()))
+            .map(|review| review.signature),
+        Ok(SignatureState::UnknownKey)
     );
     assert_eq!(late.refresh_registry(&source), Err(RegistryError::Expired));
 }
@@ -555,20 +565,6 @@ fn a_refresh_that_revokes_disables_the_plugin_and_an_old_index_is_refused() {
 }
 
 #[test]
-fn an_unsigned_package_never_installs_a_process_plugin() {
-    let rig = Rig::new("host-unsigned");
-    let package = rig.package(0, vec![Capability::Notify], &publisher());
-    fs::remove_file(package.join(SIGNATURE_FILE_NAME)).unwrap();
-    assert_eq!(rig.host.review(&package), Err(PluginHostError::Unsigned));
-    let developer = PackageHost::open(HostConfig {
-        developer_mode: true,
-        ..config(rig.data(), trust())
-    })
-    .unwrap();
-    assert_eq!(developer.review(&package), Err(PluginHostError::Unsigned));
-}
-
-#[test]
 fn the_registry_is_browsed_downloaded_and_installed_through_its_port() {
     use openrecord_application::ports::plugin_registry::{
         PluginRegistryError, PluginRegistryPort, RegistryListing, RegistryShelf,
@@ -594,6 +590,8 @@ fn the_registry_is_browsed_downloaded_and_installed_through_its_port() {
             summary: String::new(),
             category: None,
             version: v(1),
+            local_summary: std::collections::BTreeMap::new(),
+            asks: Vec::new(),
         }],
         expired: false,
     };

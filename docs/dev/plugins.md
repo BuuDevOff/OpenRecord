@@ -213,7 +213,8 @@ has a lowered token (`crates/platform/src/plugin_launcher/rights.rs`): no
 administrator, almost no privilege, low integrity. It writes in its own
 data folder and nowhere else among the user's files, settings and
 registry, but reads what the user can read and uses the network. On Linux
-and macOS it has the user's rights. Unsigned packages are refused; a publisher key signs only
+and macOS it has the user's rights. A package nobody vouches for
+installs after a warning (ADR-0448); a publisher key signs only
 identifiers under its prefix; the host checks files and signature again
 at every start. See [Security model](security.md#plugins) and the
 threat model's plugin section.

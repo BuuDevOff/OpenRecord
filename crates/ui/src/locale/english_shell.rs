@@ -41,10 +41,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::MarketplaceThemes, "Themes"),
     (Key::MarketplacePlanned, "The categories a registry will sort plugins into:"),
     (Key::MarketplaceNoRegistry, "No plugin registry is set up"),
-    (Key::MarketplaceNoRegistryBody, "A registry is an online list of plugins. Open Record has none of its own yet and none is set up on this computer, so there is nothing to browse, search or update here."),
+    (Key::MarketplaceNoRegistryBody, "A registry is an online list of plugins. None is set up on this computer, so there is nothing to browse, search or update here."),
     (Key::MarketplaceCannotBrowse, "This version cannot browse a registry"),
     (Key::MarketplaceCannotBrowseBody, "Your plugin-trust.json names a registry, but this version connects to none. Nothing was sent to it."),
-    (Key::MarketplaceFromFile, "You can install a plugin you have as files, signed by a publisher you trust, from Settings > Plugins."),
+    (Key::MarketplaceFromFile, "You can install a plugin you have as files from Settings > Plugins."),
     (Key::MarketplaceRights, "A plugin runs as a program with your rights, or in a sandbox with only the permissions it asks for. Open Record says which, checks its files and its publisher’s signature, and asks you before it runs."),
     (Key::MarketplaceOpenPlugins, "Open Settings > Plugins"),
     // Settings > Advanced: the System section.

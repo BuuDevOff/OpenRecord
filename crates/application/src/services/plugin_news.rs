@@ -120,6 +120,8 @@ mod tests {
             summary: String::new(),
             category: None,
             version: v(minor),
+            local_summary: std::collections::BTreeMap::new(),
+            asks: Vec::new(),
         }
     }
 

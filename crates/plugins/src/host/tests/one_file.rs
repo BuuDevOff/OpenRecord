@@ -94,14 +94,19 @@ fn a_file_changed_between_the_question_and_the_install_is_not_installed() {
 }
 
 #[test]
-fn one_file_from_a_stranger_or_that_is_no_package_is_refused_with_its_reason() {
+fn one_file_from_a_stranger_is_shown_as_such_and_one_that_is_no_package_is_refused() {
     let mut rig = Rig::new("host-one-file-refused");
     let strange = one_file(&rig, "strange", 0, &binary(0), &stranger());
     let other = rig.scratch.path().join("holiday.zip");
     fs::write(&other, b"PK\x03\x04".repeat(400)).unwrap();
     let catalog = catalog(&mut rig);
+    let plan = catalog.plan_install(&strange, None).unwrap();
+    assert_eq!(plan.shown.signature, SignatureState::UnknownKey);
+    assert_eq!(
+        catalog.install_planned(&plan),
+        Err(PluginHostError::Untrusted)
+    );
     for (path, expected) in [
-        (&strange, PluginHostError::Untrusted),
         (&other, PluginHostError::Invalid),
         (
             &rig.scratch.path().join("gone.orplugin"),
