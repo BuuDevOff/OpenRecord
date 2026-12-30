@@ -92,7 +92,7 @@ fn channels_are_asked_on_air_only_and_added_up_by_platform() {
     );
     assert_eq!(fake.asked(), ["nova", "tube", "nova2"]);
 
-    // Again when it is time, YouTube half as often.
+    // Again when it is time, YouTube a third as often.
     watch.look(start + PERIOD / 2, true, &all);
     assert_eq!(fake.asked(), Vec::<String>::new());
     watch.look(start + PERIOD, true, &all);
@@ -115,4 +115,15 @@ fn a_platform_that_does_not_answer_keeps_its_number_for_a_while() {
     assert_eq!(at(KEPT), Viewers::Unknown);
     fake.say("nova", Viewers::Offline);
     assert_eq!(at(KEPT + PERIOD), Viewers::Offline);
+}
+
+#[test]
+fn a_channel_written_twice_is_counted_once() {
+    let fake = Arc::new(Fake::default());
+    fake.say("Nova", Viewers::Live(10));
+    let mut watch = ViewerWatch::new(Arc::clone(&fake) as Arc<dyn ViewerCounts>);
+    let all = [channel(1, "twitch", "Nova"), channel(2, "twitch", " nova ")];
+    let viewers = watch.look(Instant::now(), true, &all);
+    assert_eq!(told(&viewers), [("twitch", Viewers::Live(10))]);
+    assert_eq!(fake.asked(), ["Nova"]);
 }

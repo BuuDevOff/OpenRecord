@@ -94,3 +94,58 @@ fn a_refusal_another_platform_or_no_account_is_not_known() {
     assert_eq!(counts.count(&twitch, "nova"), Viewers::Unknown);
     assert_eq!(server.requests(), []);
 }
+
+const BROADCASTS: &str =
+    "/youtube/v3/liveBroadcasts?part=id&broadcastStatus=active&broadcastType=all";
+
+/// The path that asks for the viewers of `videos`.
+fn videos(videos: &str) -> String {
+    format!("/youtube/v3/videos?part=liveStreamingDetails&id={videos}")
+}
+
+#[test]
+fn every_youtube_stream_on_air_is_added_up_in_one_question() {
+    let (viewers, paths) = asked("youtube", |path: &str| {
+        let answer = if path.starts_with("/youtube/v3/liveBroadcasts?") {
+            r#"{"items":[{"id":"wide"},{"id":"tall"}]}"#
+        } else {
+            r#"{"items":[{"liveStreamingDetails":{"concurrentViewers":"10"}},
+                {"liveStreamingDetails":{"concurrentViewers":"900"}}]}"#
+        };
+        (200, answer.to_owned())
+    });
+    assert_eq!(viewers, Viewers::Live(910));
+    assert_eq!(paths, [BROADCASTS.to_owned(), videos("tall,wide")]);
+}
+
+#[test]
+fn youtube_streams_are_named_again_only_when_one_is_over() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let over = Arc::new(AtomicBool::new(false));
+    let ended = Arc::clone(&over);
+    let server = TestApi::start(move |request: &Request| {
+        let ended = ended.load(Ordering::SeqCst);
+        let answer = match request.path.as_str() {
+            path if path.contains("liveBroadcasts") && ended => r#"{"items":[]}"#,
+            path if path.contains("liveBroadcasts") => r#"{"items":[{"id":"one"}]}"#,
+            _ if ended => {
+                r#"{"items":[{"liveStreamingDetails":{"actualEndTime":"2026-12-30T20:00:00Z"}}]}"#
+            }
+            _ => r#"{"items":[{"liveStreamingDetails":{"concurrentViewers":"4"}}]}"#,
+        };
+        (200, answer.to_owned())
+    });
+    let counts = PlatformViewerCounts::for_tests(&server.base(), Arc::new(SignedIn));
+    let youtube = PlatformId::new("youtube");
+    for _ in 0..5 {
+        assert_eq!(counts.count(&youtube, "Nova"), Viewers::Live(4));
+    }
+    over.store(true, Ordering::SeqCst);
+    assert_eq!(counts.count(&youtube, "Nova"), Viewers::Offline);
+    let paths: Vec<String> = server.requests().into_iter().map(|r| r.path).collect();
+    let (named, count) = (BROADCASTS.to_owned(), videos("one"));
+    let mut expected = vec![named.clone(), count.clone(), named.clone(), count.clone()];
+    expected.extend([count.clone(), count.clone(), count.clone(), count, named]);
+    assert_eq!(paths, expected);
+}

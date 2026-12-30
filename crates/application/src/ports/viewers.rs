@@ -16,6 +16,19 @@ pub enum Viewers {
     Unknown,
 }
 
+impl Viewers {
+    /// The viewers of two streams of one platform.
+    #[must_use]
+    pub const fn together(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Live(one), Self::Live(other)) => Self::Live(one.saturating_add(other)),
+            (Self::Live(count), _) | (_, Self::Live(count)) => Self::Live(count),
+            (Self::Unknown, _) | (_, Self::Unknown) => Self::Unknown,
+            (Self::Offline, Self::Offline) => Self::Offline,
+        }
+    }
+}
+
 /// The viewers of one platform the user streams to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlatformViewers {

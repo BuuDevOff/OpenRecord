@@ -7,18 +7,22 @@
 //!   otherwise. No scope is needed
 //!   (<https://dev.twitch.tv/docs/api/reference#get-streams>).
 //! - **YouTube**: `GET /youtube/v3/liveBroadcasts?broadcastStatus=active`
-//!   names the stream on air, and `GET /youtube/v3/videos` with
-//!   `part=liveStreamingDetails` gives its `concurrentViewers`, a number
-//!   written as text, absent when the channel hides it
-//!   (<https://developers.google.com/youtube/v3/docs/videos>).
+//!   names the streams on air, and `GET /youtube/v3/videos` with
+//!   `part=liveStreamingDetails` gives the `concurrentViewers` of all of
+//!   them, a number written as text, absent when the channel hides it, and
+//!   their `actualEndTime` once they are over
+//!   (<https://developers.google.com/youtube/v3/docs/videos>). Every user
+//!   shares one daily allowance: once two answers named the same streams,
+//!   they are named again only when one of them is over.
 //! - **Kick**: `GET /public/v1/channels` without a channel gives the one of
 //!   the account, whose `stream` holds `is_live` and `viewer_count`; it
 //!   needs `channel:read` (<https://docs.kick.com/apis/channels>).
 //!
 //! No other platform is asked. No token, channel or number is logged.
 
+use std::collections::HashMap;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use openrecord_application::ports::chat::ChatSignIns;
 use openrecord_application::ports::viewers::{ViewerCounts, Viewers};
@@ -31,12 +35,27 @@ const TWITCH: &str = "twitch";
 const YOUTUBE: &str = "youtube";
 const KICK: &str = "kick";
 
+/// Most streams of one YouTube channel counted at once: what one question
+/// takes.
+const MAX_VIDEOS: usize = 50;
+
+/// The streams of a YouTube channel on air, as last named.
+#[derive(Clone, Default)]
+struct OnAir {
+    videos: Vec<String>,
+    /// Two answers in a row named them: one started a moment after another
+    /// is not left out.
+    settled: bool,
+}
+
 /// The platforms' numbers, with the accounts linked to the channels.
 pub struct PlatformViewerCounts {
     twitch: Api,
     youtube: Api,
     kick: Api,
     sign_ins: Arc<dyn ChatSignIns>,
+    /// By channel, in lower case.
+    youtube_on_air: Mutex<HashMap<String, OnAir>>,
 }
 
 impl fmt::Debug for PlatformViewerCounts {
@@ -54,6 +73,7 @@ impl PlatformViewerCounts {
             youtube: Api::https("https://www.googleapis.com"),
             kick: Api::https("https://api.kick.com"),
             sign_ins,
+            youtube_on_air: Mutex::default(),
         }
     }
 
@@ -65,6 +85,7 @@ impl PlatformViewerCounts {
             youtube: api(),
             kick: api(),
             sign_ins,
+            youtube_on_air: Mutex::default(),
         }
     }
 
@@ -88,21 +109,7 @@ impl PlatformViewerCounts {
                     .first()
                     .map_or(Viewers::Offline, |stream| number(&stream["viewer_count"])))
             }
-            YOUTUBE => {
-                let path =
-                    "/youtube/v3/liveBroadcasts?part=id&broadcastStatus=active&broadcastType=all";
-                let answer = get(path)?;
-                let broadcasts = answer["items"].as_array().ok_or(Trouble::Protocol)?;
-                let Some(video) = broadcasts.iter().find_map(|one| one["id"].as_str()) else {
-                    return Ok(Viewers::Offline);
-                };
-                let video = encoded(video);
-                let answer = get(&format!(
-                    "/youtube/v3/videos?part=liveStreamingDetails&id={video}"
-                ))?;
-                let details = &answer["items"][0]["liveStreamingDetails"];
-                Ok(number(&details["concurrentViewers"]))
-            }
+            YOUTUBE => self.youtube(channel, &get),
             KICK => {
                 let answer = get("/public/v1/channels")?;
                 let stream = &answer["data"][0]["stream"];
@@ -115,6 +122,62 @@ impl PlatformViewerCounts {
             _ => Ok(Viewers::Unknown),
         }
     }
+
+    fn youtube(
+        &self,
+        channel: &str,
+        get: &dyn Fn(&str) -> Result<Value, Trouble>,
+    ) -> Result<Viewers, Trouble> {
+        let key = channel.trim().to_lowercase();
+        let on_air = || {
+            let on_air = self.youtube_on_air.lock();
+            on_air.unwrap_or_else(PoisonError::into_inner)
+        };
+        let known = on_air().get(&key).cloned().unwrap_or_default();
+        if known.settled {
+            let (viewers, all_live) = watched(&known.videos, get)?;
+            if all_live {
+                return Ok(viewers);
+            }
+            on_air().remove(&key);
+        }
+        let path = "/youtube/v3/liveBroadcasts?part=id&broadcastStatus=active&broadcastType=all";
+        let answer = get(path)?;
+        let broadcasts = answer["items"].as_array().ok_or(Trouble::Protocol)?;
+        let ids = broadcasts.iter().filter_map(|one| one["id"].as_str());
+        let mut videos: Vec<String> = ids.take(MAX_VIDEOS).map(str::to_owned).collect();
+        videos.sort();
+        if videos.is_empty() {
+            on_air().remove(&key);
+            return Ok(Viewers::Offline);
+        }
+        let (viewers, all_live) = watched(&videos, get)?;
+        let settled = all_live && videos == known.videos;
+        on_air().insert(key, OnAir { videos, settled });
+        Ok(viewers)
+    }
+}
+
+/// The viewers of the YouTube streams `videos`, added up, and whether all
+/// of them are still on air.
+fn watched(
+    videos: &[String],
+    get: &dyn Fn(&str) -> Result<Value, Trouble>,
+) -> Result<(Viewers, bool), Trouble> {
+    let ids: Vec<String> = videos.iter().map(|video| encoded(video)).collect();
+    let ids = ids.join(",");
+    let answer = get(&format!(
+        "/youtube/v3/videos?part=liveStreamingDetails&id={ids}"
+    ))?;
+    let items = answer["items"].as_array().ok_or(Trouble::Protocol)?;
+    let details = items.iter().map(|item| &item["liveStreamingDetails"]);
+    let live: Vec<Viewers> = details
+        .filter(|details| details["actualEndTime"].is_null())
+        .map(|details| number(&details["concurrentViewers"]))
+        .collect();
+    let all_live = live.len() == videos.len();
+    let viewers = live.into_iter().reduce(Viewers::together);
+    Ok((viewers.unwrap_or(Viewers::Offline), all_live))
 }
 
 /// A count, written as a number or as text.

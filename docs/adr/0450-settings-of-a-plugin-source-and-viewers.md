@@ -47,11 +47,22 @@ without the user's accounts, which a plugin must never hold.
    channel name or address reaches the plugin.
 5. **Open Record asks the platforms**, with the account linked to the channel
    and no scope it did not have: Twitch and Kick every 30 seconds, YouTube every
-   60, whose questions count against the app's daily allowance. Only while a
-   plugin with the permission runs and Open Record streams. The channels of one
-   platform are added up. A number stays for 3 minutes when its platform does
-   not answer.
+   90. Only while a plugin with the permission runs and Open Record streams. The
+   channels of one platform are added up, and so are the streams of one YouTube
+   channel. A number stays for 3 minutes when its platform does not answer.
 6. **No number is made up.** The other platforms are `unknown`.
+
+## What YouTube costs
+
+YouTube gives the app 10,000 units a day, shared by all its users
+(`docs/accounts/oauth.md`), the chats and the titles included. The streams on
+air are named by `liveBroadcasts`, asked until two answers in a row are the
+same, then only once one of them is over; `videos` gives the viewers of all of
+them in one question. That is 40 questions an hour for a channel, so 40 units
+if each costs one, which was not checked in Google's console: the whole
+allowance would be 250 hours of streaming a day with a counter, all users
+together. A stream of the same channel that starts more than 90 seconds after
+the first is not counted until one of them ends.
 
 ## What the platforms give
 

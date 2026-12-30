@@ -4,7 +4,7 @@
 //! A platform is asked only while Open Record streams, every
 //! [`PERIOD`], and YouTube every [`SLOW_PERIOD`]: each question takes some
 //! of the app's daily allowance there. The channels of one platform are
-//! added up. A platform that does not answer for a moment keeps its last
+//! added up, one written twice, in capitals or not, once. A platform that does not answer for a moment keeps its last
 //! number for [`KEPT`].
 
 use std::collections::HashMap;
@@ -20,7 +20,7 @@ use crate::ports::viewers::{PlatformViewers, ViewerCounts, Viewers};
 pub const PERIOD: Duration = Duration::from_secs(30);
 
 /// How often a channel of YouTube is.
-pub const SLOW_PERIOD: Duration = Duration::from_secs(60);
+pub const SLOW_PERIOD: Duration = Duration::from_secs(90);
 
 /// How long a number is kept while its platform does not answer.
 pub const KEPT: Duration = Duration::from_secs(180);
@@ -63,24 +63,26 @@ impl ViewerWatch {
             self.channels.clear();
         }
         let mut platforms: Vec<PlatformViewers> = Vec::new();
-        let mut seen: Vec<(&PlatformId, &str)> = Vec::new();
+        let mut seen: Vec<(&PlatformId, String)> = Vec::new();
         for destination in destinations.iter().filter(|one| one.enabled) {
-            let channel = (&destination.platform, destination.channel.trim());
+            let name = destination.channel.trim();
+            let channel = (&destination.platform, name.to_lowercase());
             let own = ["custom", "plugin"].contains(&destination.platform.as_str());
             if own || seen.contains(&channel) {
                 continue;
             }
             seen.push(channel);
+            let platform = &destination.platform;
             let viewers = if on_air {
-                self.channel(now, channel.0, channel.1)
+                self.channel(now, platform, name)
             } else {
                 Viewers::Offline
             };
             let known = platforms.iter_mut();
-            match known.into_iter().find(|one| one.platform == *channel.0) {
-                Some(one) => one.viewers = together(one.viewers, viewers),
+            match known.into_iter().find(|one| one.platform == *platform) {
+                Some(one) => one.viewers = one.viewers.together(viewers),
                 None => platforms.push(PlatformViewers {
-                    platform: channel.0.clone(),
+                    platform: platform.clone(),
                     viewers,
                 }),
             }
@@ -97,7 +99,7 @@ impl ViewerWatch {
         } else {
             PERIOD
         };
-        let key = (platform.clone(), channel.to_owned());
+        let key = (platform.clone(), channel.to_lowercase());
         let before = self.channels.get(&key);
         if let Some(before) = before.filter(|before| now.duration_since(before.asked) < period) {
             return before.now;
@@ -121,16 +123,6 @@ impl ViewerWatch {
         };
         self.channels.insert(key, asked);
         viewers
-    }
-}
-
-/// The viewers of two channels of one platform.
-const fn together(one: Viewers, other: Viewers) -> Viewers {
-    match (one, other) {
-        (Viewers::Live(one), Viewers::Live(other)) => Viewers::Live(one.saturating_add(other)),
-        (Viewers::Live(count), _) | (_, Viewers::Live(count)) => Viewers::Live(count),
-        (Viewers::Unknown, _) | (_, Viewers::Unknown) => Viewers::Unknown,
-        (Viewers::Offline, Viewers::Offline) => Viewers::Offline,
     }
 }
 
