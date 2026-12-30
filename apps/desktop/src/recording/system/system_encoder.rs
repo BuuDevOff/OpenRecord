@@ -29,7 +29,7 @@ use tracing::info;
 
 use super::super::plan::VideoPath;
 use super::encoder_retry::Asked;
-use super::prepared::{device_or_warp, SceneDevice};
+use super::prepared::{device_or_warp, KeptDevice};
 use super::{processing, Prepared};
 use crate::recording::graphics::{
     controls, enumerate_adapters, listed, AdapterInfo, AdapterPreference, Device, SystemEncoder,
@@ -223,7 +223,8 @@ fn working(
     asked: impl Fn(VideoPath, &EncoderControls) -> Option<Asked>,
 ) -> Option<Prepared> {
     let refusal = prepared.in_use().refusal()?;
-    let device = prepared.device.as_ref()?;
+    let kept = prepared.device.as_ref()?;
+    let device = &kept.get()?;
     if prepared.path == HARDWARE && !with_itself {
         card_refused(Some(CardRefusal::Later));
     }
@@ -273,16 +274,16 @@ fn working(
             display: prepared.display,
             encoder: None,
             // rav1e's scenes stay where the captures are.
-            scene_device: SceneDevice::holding(Arc::clone(device)),
+            scene_device: kept.clone(),
             passed,
         });
     };
     Some(Prepared {
         path,
-        device: Some(Arc::clone(device)),
+        device: Some(kept.clone()),
         display: prepared.display,
         encoder: Some(controls),
-        scene_device: SceneDevice::default(),
+        scene_device: KeptDevice::default(),
         passed,
     })
 }

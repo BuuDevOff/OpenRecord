@@ -10,7 +10,7 @@
 //! next one tries again.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use openrecord_application::ports::graphics_cards::GraphicsCardId;
@@ -21,13 +21,31 @@ use super::encoder_retry::{Asked, Refusals};
 use super::Prepared;
 use crate::recording::graphics::{AdapterPreference, Device};
 
-/// The device the software path composes a scene on (ADR-0321): made at
-/// the first start that composes one, never by a probe or a status.
+/// A device what is prepared runs on. An empty one takes about 8 MiB of the
+/// card's memory and is made in some 25 ms, so it is kept while an output
+/// runs, or is about to, and made again for the next one (ADR-0440).
+/// Clones share it, and everyone who asks while it lives gets the same one:
+/// what one pipeline draws is read by the others.
 #[derive(Debug, Clone)]
-pub(super) struct SceneDevice {
-    /// The adapter asked for; WARP when it makes no device.
+pub(super) struct KeptDevice(Arc<Shared>);
+
+#[derive(Debug)]
+struct Shared {
     adapter: AdapterPreference,
-    made: OnceLock<Option<Arc<Device>>>,
+    /// Whether WARP serves when `adapter` makes none.
+    or_warp: bool,
+    now: Mutex<Now>,
+}
+
+#[derive(Debug, Default)]
+struct Now {
+    made: Weak<Device>,
+    /// The device, while it is kept without a user.
+    held: Option<Arc<Device>>,
+    /// Whether the next one made is kept.
+    holds: bool,
+    /// Whether Direct3D 11 made none the last time.
+    refused: bool,
 }
 
 /// A device on `adapter`, or WARP's where it makes none; `None` when
@@ -42,46 +60,101 @@ pub(super) fn device_or_warp(adapter: AdapterPreference) -> Option<Arc<Device>> 
         .ok()
 }
 
-impl Default for SceneDevice {
+impl Default for KeptDevice {
     fn default() -> Self {
         Self::on(AdapterPreference::Default)
     }
 }
 
-impl SceneDevice {
-    /// A device on `adapter`, not made yet.
-    pub(super) const fn on(adapter: AdapterPreference) -> Self {
-        Self {
+/// `device`, made already on the adapter it says.
+impl From<Arc<Device>> for KeptDevice {
+    fn from(device: Arc<Device>) -> Self {
+        let adapter = device.adapter();
+        let on = if adapter.software {
+            AdapterPreference::Warp
+        } else {
+            AdapterPreference::Adapter(adapter.luid)
+        };
+        Self::made(device, on)
+    }
+}
+
+impl KeptDevice {
+    /// A device that composes scenes on `adapter`, or on WARP (ADR-0321):
+    /// not made yet, nor by a probe or a status.
+    pub(super) fn on(adapter: AdapterPreference) -> Self {
+        Self::new(adapter, true, Now::default())
+    }
+
+    /// `device`, made on `adapter`, and kept until it [rests](Self::rest).
+    pub(super) fn made(device: Arc<Device>, adapter: AdapterPreference) -> Self {
+        let now = Now {
+            made: Arc::downgrade(&device),
+            held: Some(device),
+            holds: true,
+            refused: false,
+        };
+        Self::new(adapter, false, now)
+    }
+
+    fn new(adapter: AdapterPreference, or_warp: bool, now: Now) -> Self {
+        Self(Arc::new(Shared {
             adapter,
-            made: OnceLock::new(),
-        }
+            or_warp,
+            now: Mutex::new(now),
+        }))
     }
 
-    /// `device`, made already.
-    pub(super) fn holding(device: Arc<Device>) -> Self {
-        Self {
-            adapter: AdapterPreference::Default,
-            made: OnceLock::from(Some(device)),
+    /// The device, made when nobody has it; `None` when Direct3D 11 makes
+    /// none now.
+    pub(super) fn get(&self) -> Option<Arc<Device>> {
+        let mut now = lock(&self.0.now);
+        let device = now.made.upgrade().or_else(|| {
+            let made = if self.0.or_warp {
+                device_or_warp(self.0.adapter)
+            } else {
+                Device::create(self.0.adapter)
+                    .inspect_err(|error| warn!(%error, "the encoder's card makes no device"))
+                    .ok()
+            };
+            now.refused = made.is_none();
+            now.made = made.as_ref().map_or_else(Weak::new, Arc::downgrade);
+            made
+        });
+        if now.holds {
+            now.held.clone_from(&device);
         }
+        device
     }
 
-    /// The device, made the first time; `None` when Direct3D 11 makes
-    /// none here, the software rasterizer included.
-    pub(super) fn get(&self) -> Option<&Arc<Device>> {
-        self.made
-            .get_or_init(|| device_or_warp(self.adapter))
-            .as_ref()
+    /// Keep the device from when it is made until it [rests](Self::rest).
+    fn hold(&self) {
+        let mut now = lock(&self.0.now);
+        now.holds = true;
+        now.held = now.made.upgrade();
+    }
+
+    /// Give back the memory the driver keeps for a pipeline, and the
+    /// device with it once its last user drops it.
+    fn rest(&self) {
+        let mut now = lock(&self.0.now);
+        now.holds = false;
+        now.held = None;
+        if let Some(device) = now.made.upgrade() {
+            device.trim();
+        }
     }
 
     /// Whether a scene is composed here, as far as is known without
     /// making the device.
     pub(super) fn may_compose(&self) -> bool {
-        !matches!(self.made.get(), Some(None))
+        !lock(&self.0.now).refused
     }
 
     /// Whether the device made was removed, hung or reset.
     fn is_lost(&self) -> bool {
-        matches!(self.made.get(), Some(Some(device)) if device.removed_reason().is_err())
+        let device = lock(&self.0.now).made.upgrade();
+        device.is_some_and(|device| device.removed_reason().is_err())
     }
 }
 
@@ -214,10 +287,7 @@ impl PreparedSlot {
         let Some(kept) = self.get() else {
             return false;
         };
-        let scenes = kept.scene_device.made.get().and_then(Option::as_ref);
-        for device in kept.device.iter().chain(scenes) {
-            device.trim();
-        }
+        kept.rest();
         info!("nothing records: the graphics driver gave its spare memory back");
         true
     }
@@ -251,8 +321,13 @@ impl PreparedSlot {
     /// What was prepared last, or what `prepare` makes the first time;
     /// waits for a probe only then.
     pub(super) fn get_or_prepare(&self, prepare: impl FnOnce() -> Prepared) -> Arc<Prepared> {
-        self.get()
-            .unwrap_or_else(|| self.usable(prepare, |_| false))
+        if let Some(kept) = self.get() {
+            return kept;
+        }
+        let prepared = self.usable(prepare, |_| false);
+        // A look alone: the device waits for a start.
+        self.rest();
+        prepared
     }
 
     /// What a pipeline starts with now: as
@@ -278,7 +353,7 @@ impl PreparedSlot {
         ask: impl FnOnce(&Prepared) -> Option<Asked>,
         retry: impl FnOnce(&Prepared, &Asked) -> Option<Prepared>,
     ) -> Arc<Prepared> {
-        let prepared = self.usable(prepare, is_lost);
+        let prepared = self.usable(prepare, |kept| !kept.hold() || is_lost(kept));
         let _probing = lock(&self.0.probing);
         if !self.0.proven.swap(true, Ordering::AcqRel) {
             return match prove(&prepared) {
@@ -299,6 +374,7 @@ impl PreparedSlot {
         };
         let runs = refusals.answer(asked, retry);
         *lock(&self.0.kept) = Some(Arc::clone(&runs));
+        runs.hold();
         runs
     }
 
@@ -311,6 +387,7 @@ impl PreparedSlot {
         other: Prepared,
     ) -> Arc<Prepared> {
         let other = self.keep(other);
+        other.hold();
         let mut refusals = lock(&self.0.refusals);
         let refusals = refusals.get_or_insert_with(|| Refusals::of(Arc::clone(refused)));
         if let Some(asked) = ask(refusals.first()) {
@@ -365,13 +442,29 @@ impl PreparedSlot {
     }
 }
 
+impl Prepared {
+    /// Keep the devices for an output about to start; whether that of the
+    /// path is there.
+    fn hold(&self) -> bool {
+        self.scene_device.hold();
+        self.device.as_ref().is_none_or(|device| {
+            device.hold();
+            device.get().is_some()
+        })
+    }
+
+    /// Give the devices back until the next output.
+    fn rest(&self) {
+        for device in self.device.iter().chain([&self.scene_device]) {
+            device.rest();
+        }
+    }
+}
+
 /// Whether the device of `prepared` was removed, hung or reset.
 fn is_lost(prepared: &Prepared) -> bool {
-    prepared
-        .device
-        .as_ref()
-        .is_some_and(|device| device.removed_reason().is_err())
-        || prepared.scene_device.is_lost()
+    let devices = prepared.device.iter().chain([&prepared.scene_device]);
+    devices.into_iter().any(KeptDevice::is_lost)
 }
 
 #[cfg(test)]
@@ -387,10 +480,10 @@ mod tests {
         let device = Device::create(AdapterPreference::Warp).expect("WARP ships with Windows");
         Prepared {
             path: VideoPath::NvencH264,
-            device: Some(device),
+            device: Some(device.into()),
             display: DisplayBackend::IN_TESTS,
             encoder: None,
-            scene_device: SceneDevice::on(AdapterPreference::Warp),
+            scene_device: KeptDevice::on(AdapterPreference::Warp),
             passed: Vec::new(),
         }
     }
@@ -401,7 +494,7 @@ mod tests {
             device: None,
             display: DisplayBackend::IN_TESTS,
             encoder: None,
-            scene_device: SceneDevice::on(AdapterPreference::Warp),
+            scene_device: KeptDevice::on(AdapterPreference::Warp),
             passed: Vec::new(),
         }
     }
@@ -421,10 +514,10 @@ mod tests {
         let software = PreparedSlot::default();
         let first = software.for_start(without_a_device, |_| None);
         assert!(Arc::ptr_eq(&first, &software.for_start(never, |_| None)));
-        let device = Arc::clone(first.scene_device.get().expect("WARP ships with Windows"));
+        let device = first.scene_device.get().expect("WARP ships with Windows");
         assert!(first.scene_device.may_compose());
         let again = software.for_start(never, |_| None);
-        assert!(Arc::ptr_eq(&device, again.scene_device.get().unwrap()));
+        assert!(Arc::ptr_eq(&device, &again.scene_device.get().unwrap()));
     }
 
     #[test]
@@ -438,18 +531,60 @@ mod tests {
         assert!(!slot.rest(), "one still runs");
         drop(second);
         assert!(slot.rest());
-        // The device goes on working after that.
+        // The next start runs on what was prepared, on a device made again.
         assert!(Arc::ptr_eq(&kept, &slot.for_start(never, |_| None)));
+        assert!(kept.device().is_some());
+    }
+
+    /// The device of a card is kept by outputs only: a look gives it back,
+    /// and everyone who asks while it lives gets the same one.
+    #[test]
+    fn the_device_lives_from_a_start_to_the_end_of_its_last_user() {
+        let slot = PreparedSlot::default();
+        let alive = |kept: &Prepared| {
+            let device = kept.device.as_ref().unwrap();
+            lock(&device.0.now).made.strong_count() > 0
+        };
+        let kept = slot.get_or_prepare(on_a_device);
+        assert!(!alive(&kept), "a look keeps none");
+        slot.for_start(never, |_| None);
+        assert!(alive(&kept), "a start keeps one");
+        let pipeline = (slot.in_use(), kept.device().unwrap());
+        assert!(!slot.rest());
+        let drawn = Arc::clone(&pipeline.1);
+        drop(pipeline);
+        assert!(slot.rest());
+        assert!(alive(&kept), "a clip being saved still has it");
+        assert!(Arc::ptr_eq(&drawn, &kept.device().unwrap()));
+        drop(drawn);
+        assert!(!alive(&kept));
+    }
+
+    /// A card that makes no device any more is a lost one.
+    #[test]
+    fn a_start_whose_device_cannot_be_made_again_prepares_again() {
+        let slot = PreparedSlot::default();
+        let gone = || Prepared {
+            device: Some(KeptDevice::made(
+                Device::create(AdapterPreference::Warp).expect("WARP ships with Windows"),
+                AdapterPreference::Adapter(i64::MAX),
+            )),
+            ..on_a_device()
+        };
+        let lost = slot.get_or_prepare(gone);
+        let fresh = slot.for_start(on_a_device, |_| None);
+        assert!(!Arc::ptr_eq(&lost, &fresh));
+        assert!(fresh.device().is_some());
     }
 
     #[test]
     fn a_lost_software_scene_device_is_made_again() {
         let slot = PreparedSlot::default();
         let lost = slot.for_start(without_a_device, |_| None);
-        let device = Arc::clone(lost.scene_device.get().unwrap());
+        let device = lost.scene_device.get().unwrap();
         let fresh = slot.usable(without_a_device, |_| true);
         assert!(!Arc::ptr_eq(&fresh, &lost));
-        assert!(!Arc::ptr_eq(&device, fresh.scene_device.get().unwrap()));
+        assert!(!Arc::ptr_eq(&device, &fresh.scene_device.get().unwrap()));
     }
 
     /// Direct3D 11 has no call that removes a device, so the loss is told.
@@ -460,8 +595,8 @@ mod tests {
         let lost = slot.for_start(on_a_device, |_| None);
         let fresh = slot.usable(on_a_device, |_| true);
         assert!(!Arc::ptr_eq(
-            fresh.device.as_ref().unwrap(),
-            lost.device.as_ref().unwrap()
+            &fresh.device().unwrap(),
+            &lost.device().unwrap()
         ));
         assert!(Arc::ptr_eq(&fresh, &beside.for_start(never, |_| None)));
     }

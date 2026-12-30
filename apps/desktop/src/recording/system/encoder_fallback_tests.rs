@@ -30,7 +30,7 @@ use super::super::program_record::encoder_place::ProgramEncode;
 use super::super::program_record::{ProgramRecorder, ProgramSide};
 use super::super::stamp::stamped_muxer;
 use super::encoder_fallback::{launched, once_more, NotReady};
-use super::prepared::SceneDevice;
+use super::prepared::KeptDevice;
 use super::system_encoder::first_card;
 use super::system_encoder_tests::{
     check_file, program, wait_for, Never, Scratch, HARDWARE, SOFTWARE,
@@ -71,7 +71,7 @@ fn on_a_failing_card(test: &str, tried: bool) -> Option<Arc<SystemProgram>> {
         display: super::DisplayBackend::Duplication,
         encoder: Some(amd_encoder()),
         passed: vec![PassedOver::NoNvidia],
-        scene_device: SceneDevice::on(AdapterPreference::Warp),
+        scene_device: KeptDevice::on(AdapterPreference::Warp),
     });
     if tried {
         program
@@ -183,7 +183,7 @@ fn a_start_plans_on_the_encoder_that_opens() {
                 &[VideoCodec::H264, VideoCodec::Hevc],
             ))),
             passed: Vec::new(),
-            scene_device: SceneDevice::on(AdapterPreference::Warp),
+            scene_device: KeptDevice::on(AdapterPreference::Warp),
         });
     };
     let Some(streams) = on_a_failing_card(test, false) else {
@@ -238,7 +238,7 @@ fn a_streams_clips_come_from_the_encoder_it_opened() {
         display: super::DisplayBackend::Duplication,
         encoder: None,
         passed: Vec::new(),
-        scene_device: SceneDevice::on(AdapterPreference::Warp),
+        scene_device: KeptDevice::on(AdapterPreference::Warp),
     });
     let slate = program.slate().expect("a slate");
     assert_eq!(slate.video().config().codec, VideoCodec::H264);

@@ -23,7 +23,7 @@ use openrecord_nvenc::NVENC_BACKEND_ID;
 use super::super::plan::VideoPath;
 use super::super::program_record::ProgramSide;
 use super::av1_recording::av1;
-use super::prepared::SceneDevice;
+use super::prepared::KeptDevice;
 use super::software_scene_tests::{program_with_sound, white_corner};
 use super::*;
 use crate::recording::graphics::AdapterPreference;
@@ -62,11 +62,11 @@ fn on_a_card(codecs: &[VideoCodec]) -> Arc<SystemProgram> {
     let device = Device::create(AdapterPreference::Warp).expect("WARP ships with Windows");
     program.prepared.keep(Prepared {
         path: VideoPath::NvencH264,
-        device: Some(device),
+        device: Some(device.into()),
         display: DisplayBackend::IN_TESTS,
         encoder: Some(nvenc(codecs)),
         passed: Vec::new(),
-        scene_device: SceneDevice::on(AdapterPreference::Warp),
+        scene_device: KeptDevice::on(AdapterPreference::Warp),
     });
     program
 }

@@ -9,7 +9,7 @@ use futures::executor::block_on;
 use openrecord_application::ports::capture::{VideoCapturePort, VideoSourceKind};
 use openrecord_media_core::{MediaClock, SystemMediaClock};
 
-use super::prepared::SceneDevice;
+use super::prepared::KeptDevice;
 use super::{assemble, DisplayBackend, Prepared};
 use crate::recording::graphics::AdapterPreference;
 use crate::recording::plan::{VideoPath, NO_DISPLAY};
@@ -59,7 +59,7 @@ fn the_software_path_assembles_on_the_duplication() {
         device: None,
         display: DisplayBackend::Duplication,
         encoder: None,
-        scene_device: SceneDevice::on(AdapterPreference::Warp),
+        scene_device: KeptDevice::on(AdapterPreference::Warp),
         passed: Vec::new(),
     };
     // The capture is built and its displays listed; nothing is opened.

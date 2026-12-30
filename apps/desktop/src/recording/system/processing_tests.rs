@@ -30,7 +30,7 @@ use super::super::plan::VideoPath;
 use super::super::program_record::ProgramRecorder;
 use super::super::stamp::stamped_muxer;
 use super::super::{offer_graphics_cards, Program};
-use super::prepared::SceneDevice;
+use super::prepared::KeptDevice;
 use super::processing::{may_encode, nvenc_adapter, said_of_the_card, scene_adapter, Probe};
 use super::system_encoder_tests::{program, wait_for, Never, Scratch, SOFTWARE};
 use super::{
@@ -118,11 +118,15 @@ fn on_fake_cards(test: &str) -> Option<(Arc<SystemProgram>, Asked)> {
         let missing = (card == Some(GONE)).then_some(PassedOver::ChosenCardMissing);
         Prepared {
             path: SOFTWARE,
-            device: Some(Device::create(AdapterPreference::Warp).expect("WARP")),
+            device: Some(
+                Device::create(AdapterPreference::Warp)
+                    .expect("WARP")
+                    .into(),
+            ),
             display: DisplayBackend::IN_TESTS,
             encoder: encoder.clone(),
             passed: missing.into_iter().collect(),
-            scene_device: SceneDevice::on(AdapterPreference::Warp),
+            scene_device: KeptDevice::on(AdapterPreference::Warp),
         }
     }));
     Some((Arc::new(SystemProgram { probe, ..program }), asked))
@@ -316,7 +320,7 @@ fn on_rav1e() -> Prepared {
         display: DisplayBackend::IN_TESTS,
         encoder: None,
         passed: Vec::new(),
-        scene_device: SceneDevice::on(AdapterPreference::Warp),
+        scene_device: KeptDevice::on(AdapterPreference::Warp),
     }
 }
 

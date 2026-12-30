@@ -14,7 +14,7 @@ use openrecord_media_core::{FrameRate, MediaClock, SystemMediaClock};
 
 use super::super::plan::{program_plan, VideoPath};
 use super::canvases::NO_SCENE_BESIDE;
-use super::prepared::SceneDevice;
+use super::prepared::KeptDevice;
 use super::software_scene_tests::{program_with_sound, white_corner};
 use super::{stream_launchers, DisplayBackend, Prepared, SceneSource, SystemProgram};
 use crate::recording::graphics::{AdapterPreference, Device};
@@ -26,11 +26,11 @@ fn with_nvenc(scene: SceneSource) -> (Arc<SystemProgram>, Arc<Device>) {
     let device = Device::create(AdapterPreference::Warp).expect("WARP ships with Windows");
     program.prepared.keep(Prepared {
         path: VideoPath::NvencH264,
-        device: Some(Arc::clone(&device)),
+        device: Some(Arc::clone(&device).into()),
         display: DisplayBackend::IN_TESTS,
         encoder: None,
         passed: Vec::new(),
-        scene_device: SceneDevice::on(AdapterPreference::Warp),
+        scene_device: KeptDevice::on(AdapterPreference::Warp),
     });
     (program, device)
 }
@@ -119,7 +119,7 @@ fn av1_beside_nvenc_comes_from_rav1e_on_the_programs_device() {
     let asked = stream(&program, 0, av1);
     let prepared = asked.prepared.get().unwrap();
     assert_eq!(prepared.path, VideoPath::SoftwareAv1);
-    assert!(Arc::ptr_eq(prepared.composer().unwrap(), &device));
+    assert!(Arc::ptr_eq(&prepared.composer().unwrap(), &device));
     let encoder = encoder_of(&asked, None);
     assert_eq!(encoder.codec, VideoCodec::Av1);
     assert_eq!((encoder.width, encoder.height), (640, 360));

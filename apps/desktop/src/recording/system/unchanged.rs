@@ -76,7 +76,9 @@ impl SystemProgram {
         let (source, shape) = if self.scene_in_use(prepared).is_some() {
             (None, self.scene_shape(prepared.path))
         } else {
-            let port = prepared.display.port(&self.clock, prepared.device.as_ref());
+            let port = prepared
+                .display
+                .port(&self.clock, prepared.device().as_ref());
             let display = block_on(port.enumerate())
                 .ok()?
                 .into_iter()

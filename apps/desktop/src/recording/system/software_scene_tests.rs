@@ -38,7 +38,7 @@ use super::super::launch::{AvLauncher, VideoSide};
 use super::super::plan::VideoPath;
 use super::super::program_record::ProgramRecorder;
 use super::canvases::launchers_beside;
-use super::prepared::SceneDevice;
+use super::prepared::KeptDevice;
 use super::{
     software_scene, DisplayBackend, DisplayVideo, EncoderChoice, Prepared, SceneShape, SceneSource,
     SystemProgram,
@@ -92,7 +92,7 @@ fn software() -> Prepared {
         display: DisplayBackend::IN_TESTS,
         encoder: None,
         passed: Vec::new(),
-        scene_device: SceneDevice::on(AdapterPreference::Warp),
+        scene_device: KeptDevice::on(AdapterPreference::Warp),
     }
 }
 
@@ -128,7 +128,7 @@ fn corner_on(set: &CanvasSet, at: usize) -> (SceneShape, VideoFrame) {
     let shape = SceneShape::of_canvas(VideoPath::SoftwareAv1, program.canvases.as_deref(), id);
 
     let prepared = program.prepared.get().unwrap();
-    let device = prepared.composer().expect("WARP ships with Windows");
+    let device = &prepared.composer().expect("WARP ships with Windows");
     let (mut parts, canvas) = software_scene::assemble(
         device,
         program.captures(prepared.display, device),
@@ -474,7 +474,7 @@ fn each_canvas_composes_a_scene_a_colour_and_a_stinger_of_its_own() {
 
     let program = program(source, &clock, &set);
     let prepared = program.prepared.get().unwrap();
-    let device = prepared.composer().expect("WARP ships with Windows");
+    let device = &prepared.composer().expect("WARP ships with Windows");
     let mut running = [StudioCanvas::Pc, StudioCanvas::Mobile].map(|canvas| {
         let id = ids[usize::from(canvas == StudioCanvas::Mobile)];
         let followed = FollowedProgram::new(Arc::clone(&studio), canvas);
@@ -674,7 +674,7 @@ fn a_recording_of_the_programs_scene_names_the_programs_encoder() {
         display: DisplayBackend::IN_TESTS,
         encoder: None,
         passed: Vec::new(),
-        scene_device: SceneDevice::default(),
+        scene_device: KeptDevice::default(),
     });
     assert_eq!(own.name(), VideoPath::NvencH264.name());
     let beside = own.recording_scene_of(program);

@@ -25,7 +25,7 @@ use openrecord_media_core::{MediaClock, SystemMediaClock};
 use openrecord_muxing::Muxer;
 
 use super::super::super::plan::VideoPath;
-use super::super::prepared::SceneDevice;
+use super::super::prepared::KeptDevice;
 use super::super::{DisplayBackend, EncoderChoice, Prepared, SceneSource, SystemProgram};
 use super::{launchers_beside, NO_SCENE_BESIDE};
 
@@ -75,10 +75,10 @@ fn probed_with_nvenc(program: &SystemProgram) -> Arc<Device> {
     let device = Device::create(AdapterPreference::Warp).expect("WARP ships with Windows");
     let prepared = Prepared {
         path: VideoPath::NvencH264,
-        device: Some(Arc::clone(&device)),
+        device: Some(Arc::clone(&device).into()),
         display: DisplayBackend::IN_TESTS,
         encoder: None,
-        scene_device: SceneDevice::on(AdapterPreference::Warp),
+        scene_device: KeptDevice::on(AdapterPreference::Warp),
         passed: Vec::new(),
     };
     program.prepared.keep(prepared);
@@ -154,7 +154,7 @@ fn a_canvas_beside_the_program_shares_its_device_and_capture_at_its_own_shape() 
 
     let prepared = beside.prepared.get().expect("prepared from the program's");
     assert_eq!(prepared.path, VideoPath::NvencH264);
-    assert!(Arc::ptr_eq(prepared.device.as_ref().unwrap(), &device));
+    assert!(Arc::ptr_eq(&prepared.device().unwrap(), &device));
     assert!(Arc::ptr_eq(
         beside.shared_capture.as_ref().unwrap(),
         program.shared_capture.as_ref().unwrap()
@@ -181,14 +181,14 @@ fn a_canvas_beside_the_program_shares_its_device_and_capture_at_its_own_shape() 
     // The device that replaces a lost one is the canvas's too.
     program.prepared.keep(Prepared {
         path: VideoPath::NvencH264,
-        device: Some(Arc::clone(&replacement)),
+        device: Some(Arc::clone(&replacement).into()),
         display: DisplayBackend::IN_TESTS,
         encoder: None,
-        scene_device: SceneDevice::on(AdapterPreference::Warp),
+        scene_device: KeptDevice::on(AdapterPreference::Warp),
         passed: Vec::new(),
     });
     let prepared = beside.prepared.get().expect("shared with the program");
-    assert!(Arc::ptr_eq(prepared.device.as_ref().unwrap(), &replacement));
+    assert!(Arc::ptr_eq(&prepared.device().unwrap(), &replacement));
 
     // The Mobile canvas's own size and rate; the program keeps the PC's.
     let shape = beside.scene_shape(VideoPath::NvencH264);
@@ -243,7 +243,7 @@ fn without_nvenc_a_canvas_beside_the_program_is_encoded_small() {
         device: None,
         display: DisplayBackend::IN_TESTS,
         encoder: None,
-        scene_device: SceneDevice::on(AdapterPreference::Warp),
+        scene_device: KeptDevice::on(AdapterPreference::Warp),
         passed: Vec::new(),
     });
     let set = CanvasSet::standard();
@@ -255,7 +255,7 @@ fn without_nvenc_a_canvas_beside_the_program_is_encoded_small() {
     // One device composes both, made by the first start.
     let device = |program: &SystemProgram| {
         let prepared = program.prepared.get().unwrap();
-        Arc::clone(prepared.composer().expect("WARP ships with Windows"))
+        prepared.composer().expect("WARP ships with Windows")
     };
     assert!(Arc::ptr_eq(&device(&program), &device(&beside)));
 }
@@ -299,7 +299,7 @@ fn assembling_the_canvases_probes_nothing_and_opens_nothing() {
         device: None,
         display: DisplayBackend::IN_TESTS,
         encoder: None,
-        scene_device: SceneDevice::on(AdapterPreference::Warp),
+        scene_device: KeptDevice::on(AdapterPreference::Warp),
         passed: Vec::new(),
     });
     let mobile_id = CanvasSet::standard().canvases()[1].id();

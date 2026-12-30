@@ -43,7 +43,7 @@ use super::super::plan::VideoPath;
 use super::super::program_live::{target, Sink};
 use super::super::program_record::ProgramRecorder;
 use super::super::stamp::stamped_muxer;
-use super::prepared::{device_or_warp, SceneDevice};
+use super::prepared::{device_or_warp, KeptDevice};
 use super::system_encoder::{candidates, first_working, microsofts};
 use super::{DisplayBackend, EncoderChoice, Prepared, ProgramEncoder, SceneSource, SystemProgram};
 use crate::recording::graphics::{
@@ -219,10 +219,14 @@ pub(in crate::recording) fn program_with(
         .with_canvases(store as Arc<dyn PreferencesStore>);
     program.prepared.keep(Prepared {
         path: SOFTWARE,
-        device: Some(Device::create(AdapterPreference::Warp).expect("WARP")),
+        device: Some(
+            Device::create(AdapterPreference::Warp)
+                .expect("WARP")
+                .into(),
+        ),
         display: DisplayBackend::IN_TESTS,
         encoder: Some(controls(descriptor)),
-        scene_device: SceneDevice::on(AdapterPreference::Warp),
+        scene_device: KeptDevice::on(AdapterPreference::Warp),
         passed: Vec::new(),
     });
     Some(Arc::new(program))

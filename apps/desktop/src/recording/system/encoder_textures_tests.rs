@@ -228,11 +228,11 @@ fn a_graphics_card_encodes_the_program() {
     let (path, device, controls) = found.expect("an H.264 encoder");
     program.prepared.keep(super::Prepared {
         path,
-        device: Some(device),
+        device: Some(device.into()),
         display: super::DisplayBackend::Duplication,
         encoder: Some(controls),
         passed,
-        scene_device: super::prepared::SceneDevice::on(AdapterPreference::Warp),
+        scene_device: super::prepared::KeptDevice::on(AdapterPreference::Warp),
     });
     let outputs = Arc::new(ProgramOutputs::new(
         Arc::clone(&program) as Arc<dyn ProgramLauncher>,

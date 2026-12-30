@@ -14,7 +14,7 @@
 //! start after the GPU was reset or removed makes a new device
 //! ([`prepared`]).
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use futures::executor::block_on;
 use openrecord_application::ports::capture::{
@@ -142,7 +142,7 @@ use crate::sound::{AppAudio, NoSound};
 use crate::widgets::Widgets;
 use canvases::Captures;
 use encoder_fallback::NotReady;
-use prepared::{PreparedSlot, SceneDevice};
+use prepared::{KeptDevice, PreparedSlot};
 
 pub use encoder_fallback::launched;
 pub use output_settings::{ProgramEncoder, SETTING_REFUSED};
@@ -181,7 +181,7 @@ struct Prepared {
     /// encodes, for [`VideoPath::NvencH264`]; the graphics card's whose
     /// encoder runs, else the default adapter's, for
     /// [`VideoPath::SystemH264`].
-    device: Option<Arc<Device>>,
+    device: Option<KeptDevice>,
     /// What captures the displays.
     display: DisplayBackend,
     /// What the H.264 encoder of the path offers (ADR-0245), read when it
@@ -191,7 +191,7 @@ struct Prepared {
     passed: Vec<PassedOver>,
     /// What composes the scenes [`VideoPath::SoftwareAv1`] encodes
     /// (ADR-0321).
-    scene_device: SceneDevice,
+    scene_device: KeptDevice,
 }
 
 impl Prepared {
@@ -205,11 +205,21 @@ impl Prepared {
 
     /// The device the scenes are composed on: the path's own with an
     /// H.264 encoder, one made now otherwise.
-    fn composer(&self) -> Option<&Arc<Device>> {
+    fn composer(&self) -> Option<Arc<Device>> {
+        self.composes_on()?.get()
+    }
+
+    /// Where [`composer`](Self::composer) is kept.
+    fn composes_on(&self) -> Option<&KeptDevice> {
         match self.path {
             VideoPath::NvencH264 | VideoPath::SystemH264 { .. } => self.device.as_ref(),
-            VideoPath::SoftwareAv1 => self.scene_device.get(),
+            VideoPath::SoftwareAv1 => Some(&self.scene_device),
         }
+    }
+
+    /// The path's own device, made again when it rested.
+    fn device(&self) -> Option<Arc<Device>> {
+        self.device.as_ref()?.get()
     }
 }
 
@@ -243,6 +253,18 @@ impl DisplayVideo {
     }
 }
 
+/// `device`, found for `path` on `card`, made again the same way.
+fn kept_on(path: VideoPath, card: &CardChoice<AdapterInfo>, device: Arc<Device>) -> KeptDevice {
+    let luid = device.adapter().luid;
+    match (path, processing::nvenc_adapter(card)) {
+        (VideoPath::NvencH264, Ok(adapter)) => KeptDevice::made(device, adapter),
+        (VideoPath::SystemH264 { hardware: true }, _) => {
+            KeptDevice::made(device, graphics::AdapterPreference::Video(luid))
+        }
+        _ => device.into(),
+    }
+}
+
 /// Pick the display capture and the encoder, on `card` when one is chosen
 /// (ADR-0345).
 fn prepare(choice: EncoderChoice, card: &CardChoice<AdapterInfo>) -> Prepared {
@@ -258,7 +280,7 @@ fn prepare(choice: EncoderChoice, card: &CardChoice<AdapterInfo>) -> Prepared {
         &mut passed,
     );
     let (path, device, encoder) = match found {
-        Some((path, device, controls)) => (path, Some(device), Some(controls)),
+        Some((path, device, controls)) => (path, Some(kept_on(path, card, device)), Some(controls)),
         None => (VideoPath::SoftwareAv1, None, None),
     };
     info!(
@@ -272,7 +294,7 @@ fn prepare(choice: EncoderChoice, card: &CardChoice<AdapterInfo>) -> Prepared {
         display: backend,
         encoder,
         passed,
-        scene_device: SceneDevice::on(processing::scene_adapter(card)),
+        scene_device: KeptDevice::on(processing::scene_adapter(card)),
     }
 }
 
@@ -347,10 +369,11 @@ struct Assembly {
 /// primary display; the sentence to show when it fails.
 fn assemble(prepared: &Prepared, clock: &Arc<dyn MediaClock>) -> Result<Assembly, &'static str> {
     let canvas = prepared.path.canvas();
-    let capture = prepared.display.port(clock, prepared.device.as_ref());
-    let encoding = prepared.path.encoding(prepared.device.as_ref());
+    let device = prepared.device();
+    let capture = prepared.display.port(clock, device.as_ref());
+    let encoding = prepared.path.encoding(device.as_ref());
     // CPU frames of the duplication are uploaded to the device.
-    let converter: Result<Box<dyn FrameConverter>, _> = match &prepared.device {
+    let converter: Result<Box<dyn FrameConverter>, _> = match &device {
         Some(device) if prepared.path.reads_textures() => {
             Compositor::new(Arc::clone(device), canvas).map(|converter| Box::new(converter) as _)
         }
@@ -709,8 +732,9 @@ pub struct SystemProgram {
     slate: Mutex<Option<slate::SlatePlan>>,
     /// The scene composed; the primary display while there is none.
     scene: Option<SceneSource>,
-    /// The canvas of the pipeline last started, for the note under Record.
-    canvas: Mutex<Option<Arc<ProgramCanvas>>>,
+    /// The canvas of the pipeline last started, while it lives, for the
+    /// note under Record; `None` when it records the display.
+    canvas: Mutex<Option<Weak<ProgramCanvas>>>,
     /// Where the canvas set is kept (ADR-0130), read at each start; the
     /// video path's own canvas without it.
     canvases: Option<Arc<dyn PreferencesStore>>,
@@ -869,7 +893,8 @@ impl SystemProgram {
             .canvas
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone()?;
+            .as_ref()?
+            .upgrade()?;
         picture_note(&canvas)
     }
 
@@ -932,7 +957,7 @@ impl SystemProgram {
             |prepared| Ok((Arc::clone(prepared), self.ready(prepared, rate)?)),
         )?;
         let (path, device) = (used.path, used.device.clone());
-        let clip_video = clips::clip_video(path, device.clone(), &plan.encoder);
+        let clip_video = clips::clip_video(path, used.device(), &plan.encoder);
         let encoder = plan.encoder.clone();
         block_on(ProgramPipeline::start_with_audio(
             plan,
@@ -962,8 +987,11 @@ impl SystemProgram {
         rate: ProgramRate,
     ) -> Result<(Assembly, ProgramPlan), NotReady> {
         *self.canvas.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        let mut composed = None;
         let (mut parts, shape) = if let Some((parts, canvas, shape)) = self.compose(prepared) {
-            *self.canvas.lock().unwrap_or_else(PoisonError::into_inner) = Some(canvas);
+            *self.canvas.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some(Arc::downgrade(&canvas));
+            composed = Some(canvas);
             (parts, shape)
         } else {
             self.refuses_display(prepared).map_err(NotReady::Said)?;
@@ -987,7 +1015,8 @@ impl SystemProgram {
                 encoder_fallback::opened(parts.encoding, &plan.encoder_backend, &plan.encoder)
                     .map_err(NotReady::Encoder)?;
         }
-        parts.converter = Box::new(processing::Running::on(&self.prepared, parts.converter));
+        parts.converter =
+            Box::new(processing::Running::on(&self.prepared, parts.converter).composing(composed));
         Ok((parts, plan))
     }
 
@@ -1004,7 +1033,7 @@ impl SystemProgram {
         shape: impl FnOnce() -> SceneShape,
     ) -> Option<(Assembly, Arc<ProgramCanvas>, SceneShape)> {
         let scene = self.scene_in_use(prepared)?;
-        let device = prepared.composer()?;
+        let device = &prepared.composer()?;
         let shape = shape();
         let capture = self.captures(prepared.display, device);
         let followed = self.followed();

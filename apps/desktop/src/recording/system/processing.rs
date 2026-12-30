@@ -23,6 +23,7 @@ use openrecord_application::ports::graphics_cards::{
 };
 use openrecord_application::ports::preferences::{PreferencesStore, ProcessingPreferences};
 use openrecord_application::services::encoder_settings::encoder_choice::PassedOver;
+use openrecord_application::services::program_canvas::ProgramCanvas;
 use openrecord_application::ApplicationError;
 use openrecord_encoding::ThreadedRav1e;
 use openrecord_media_core::{FrameStorage, VideoFrame};
@@ -252,7 +253,7 @@ pub(super) fn on_threads(
     Assembly {
         encoding: prepared
             .path
-            .encoding_with(prepared.device.as_ref(), threads),
+            .encoding_with(prepared.device().as_ref(), threads),
         ..parts
     }
 }
@@ -262,6 +263,9 @@ pub(super) fn on_threads(
 #[derive(Debug)]
 pub(super) struct Running {
     converter: Box<dyn FrameConverter>,
+    /// What it composes. The program follows it only while the pipeline
+    /// lives, as the canvas keeps the graphics device (ADR-0440).
+    _composed: Option<Arc<ProgramCanvas>>,
     _on: InUse,
 }
 
@@ -270,7 +274,16 @@ impl Running {
     pub(super) fn on(slot: &PreparedSlot, converter: Box<dyn FrameConverter>) -> Self {
         Self {
             converter,
+            _composed: None,
             _on: slot.in_use(),
+        }
+    }
+
+    /// The same, composing `canvas`.
+    pub(super) fn composing(self, canvas: Option<Arc<ProgramCanvas>>) -> Self {
+        Self {
+            _composed: canvas,
+            ..self
         }
     }
 }

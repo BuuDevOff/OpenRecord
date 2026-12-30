@@ -9,7 +9,7 @@ use openrecord_application::services::encoder_settings::encoder_choice::PassedOv
 use openrecord_application::services::program_output::{ProgramLauncher, ProgramRate};
 use openrecord_domain::canvas::Size;
 
-use super::super::prepared::{PreparedSlot, SceneDevice};
+use super::super::prepared::{KeptDevice, PreparedSlot};
 use super::super::system_encoder_tests::{program, HARDWARE, SOFTWARE};
 use super::super::DisplayBackend;
 use super::*;
@@ -21,7 +21,7 @@ fn on(path: VideoPath) -> Prepared {
         device: None,
         display: DisplayBackend::IN_TESTS,
         encoder: None,
-        scene_device: SceneDevice::on(AdapterPreference::Warp),
+        scene_device: KeptDevice::on(AdapterPreference::Warp),
         passed: Vec::new(),
     }
 }

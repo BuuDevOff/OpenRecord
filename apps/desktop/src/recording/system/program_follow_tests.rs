@@ -23,7 +23,7 @@ use openrecord_domain::studio::{CanvasTarget, StudioCanvas};
 use openrecord_media_core::{ColorSpace, FrameRate, MediaClock, PixelFormat, SystemMediaClock};
 
 use super::super::plan::VideoPath;
-use super::prepared::SceneDevice;
+use super::prepared::KeptDevice;
 use super::{scene_canvas, DisplayBackend, EncoderChoice, Prepared, SceneSource, SystemProgram};
 use crate::recording::graphics::{AdapterPreference, Device};
 
@@ -119,10 +119,10 @@ fn the_scene_is_composed_as_soon_as_the_program_shows_one() {
     let device = Device::create(AdapterPreference::Warp).expect("WARP ships with Windows");
     let prepared = Prepared {
         path: VideoPath::NvencH264,
-        device: Some(device),
+        device: Some(device.into()),
         display: DisplayBackend::IN_TESTS,
         encoder: None,
-        scene_device: SceneDevice::on(AdapterPreference::Warp),
+        scene_device: KeptDevice::on(AdapterPreference::Warp),
         passed: Vec::new(),
     };
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());

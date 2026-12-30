@@ -7,8 +7,6 @@
 //! Whether NVENC gives a second session the same headers is not checked
 //! here: the delayed lane compares them and plays no slate that differs.
 
-use std::sync::Arc;
-
 use futures::executor::block_on;
 use openrecord_application::ports::encoding::{
     AudioCodec, AudioEncoderConfig, EncodingPort, VideoEncoderConfig,
@@ -19,7 +17,7 @@ use openrecord_audio_codecs::AudioCodecRegistry;
 
 use super::super::plan::VideoPath;
 use super::clips::{canvas_of, converter};
-use crate::recording::graphics::Device;
+use super::prepared::KeptDevice;
 
 /// The sound of a slate whose stream has none: its frames are not sent.
 const SILENCE: AudioEncoderConfig = AudioEncoderConfig {
@@ -35,7 +33,7 @@ pub(super) struct SlatePlan {
     /// The encoder the pipeline opened and the device it runs on, which the
     /// next starts may no longer use (ADR-0330).
     path: VideoPath,
-    device: Option<Arc<Device>>,
+    device: Option<KeptDevice>,
     video: VideoEncoderConfig,
     audio: AudioEncoderConfig,
 }
@@ -46,7 +44,7 @@ impl SlatePlan {
     /// tracks of `sound`.
     pub(super) fn new(
         path: VideoPath,
-        device: Option<Arc<Device>>,
+        device: Option<KeptDevice>,
         video: VideoEncoderConfig,
         sound: &ProgramSound,
     ) -> Self {
@@ -69,7 +67,8 @@ impl SlatePlan {
 
     /// Encode it. Blocks while a group of frames is encoded.
     pub(super) fn make(&self) -> Result<EmergencySlate, SlateError> {
-        let device = self.device.as_ref();
+        let device = self.device.as_ref().and_then(KeptDevice::get);
+        let device = device.as_ref();
         let mut converter = converter(self.path, device, canvas_of(&self.video))?;
         let (backend, _) = self.path.encoder(ProgramRate::Recording);
         let encoding = self.path.encoding(device);

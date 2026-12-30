@@ -29,7 +29,7 @@ use tracing::warn;
 use super::super::launch::{AvLauncher, VideoParts, VideoSide};
 use super::super::plan::{plan, within_pixels, VideoPath};
 use super::output_settings::{saved, settle, SETTING_REFUSED};
-use super::prepared::SceneDevice;
+use super::prepared::KeptDevice;
 use super::{assemble, fps_text, Prepared, SceneShape, SystemProgram};
 use crate::recording::graphics::{listed, SystemEncoder, SOFTWARE_ENCODER_ID};
 
@@ -165,11 +165,11 @@ impl VideoSide for Vp9Video {
             .map_err(LaunchError::Failed)?;
         let read_back = Prepared {
             path: READ_BACK,
-            device: prepared.composer().cloned(),
+            device: prepared.composes_on().cloned(),
             display: prepared.display,
             encoder: None,
             passed: Vec::new(),
-            scene_device: SceneDevice::default(),
+            scene_device: KeptDevice::default(),
         };
         let composed = program.compose_at(&read_back, || program.vp9_shape());
         let (parts, canvas, shape) = match composed {

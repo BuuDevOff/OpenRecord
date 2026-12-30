@@ -17,7 +17,6 @@ use openrecord_application::services::program_output::{ProgramPlan, ProgramRate}
 use openrecord_domain::canvas::ConfiguredCanvas;
 
 use super::super::plan::VideoPath;
-use super::prepared::SceneDevice;
 use super::{EncoderChoice, Prepared, SceneShape, SystemProgram};
 
 /// The codecs a stream can have on `prepared`'s computer, the program's
@@ -62,12 +61,7 @@ impl SystemProgram {
                 display: prepared.display,
                 encoder: None,
                 passed: Vec::new(),
-                scene_device: prepared
-                    .device
-                    .as_ref()
-                    .map_or_else(SceneDevice::default, |device| {
-                        SceneDevice::holding(Arc::clone(device))
-                    }),
+                scene_device: prepared.device.clone().unwrap_or_default(),
             });
         }
         Some(stream)
