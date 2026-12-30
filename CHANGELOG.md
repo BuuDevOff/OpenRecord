@@ -18,6 +18,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   with its pictures, its text, its downloads and its permissions. **My plugins**
   shows those installed and those you added. Still nothing connects before you
   press **Refresh the list**; what it read stays on the computer (ADR-0453).
+- Plugins can be written in Go with the kit in `sdk/go`; `templates/plugins/go`
+  holds a widget, an audio effect and a video filter.
 
 ## [0.9.0-beta.1] - 2026-12-30
 
