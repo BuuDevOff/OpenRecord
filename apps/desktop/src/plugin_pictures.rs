@@ -5,10 +5,13 @@
 //! is: they share one [`AppPlugins`], which has nothing to show until
 //! [`follow`] gives it the runtime of the run.
 
+use std::path::Path;
 use std::sync::{Arc, OnceLock, RwLock, Weak};
 use std::time::Duration;
 
-use openrecord_application::ports::plugin_pictures::{PluginPicture, PluginPictures, PluginView};
+use openrecord_application::ports::plugin_pictures::{
+    PictureProblem, PluginPicture, PluginPictures, PluginView,
+};
 use openrecord_domain::plugin::settings::SourceSetting;
 use openrecord_domain::plugin::PluginId;
 use openrecord_plugins::runtime::PluginRuntime;
@@ -55,6 +58,10 @@ impl PluginPictures for AppPlugins {
     fn settings(&self, plugin: &PluginId) -> Vec<SourceSetting> {
         self.runtime()
             .map_or_else(Vec::new, |runtime| runtime.settings(plugin))
+    }
+
+    fn picture_problem(&self, file: &Path) -> Option<PictureProblem> {
+        self.runtime()?.picture_problem(file)
     }
 }
 

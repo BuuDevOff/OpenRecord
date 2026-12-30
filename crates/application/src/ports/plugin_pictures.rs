@@ -1,6 +1,7 @@
 //! The pictures of the plugins that run, for plugin sources (ADR-0306).
 
 use std::fmt;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -30,8 +31,19 @@ pub enum PluginPicture {
     Text(Arc<str>),
 }
 
-/// What plugins show. Every call returns at once: it reads what is there
-/// and never waits for a plugin.
+/// Why a picture the user chose for a setting cannot be given to a plugin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PictureProblem {
+    /// It is not there, or cannot be read.
+    NotFound,
+    /// It is not a picture of a kind plugins are given.
+    NotAPicture,
+    /// Its file is larger than 16 MiB.
+    TooLarge,
+}
+
+/// What plugins show. Every call but [`Self::picture_problem`] returns at
+/// once: it reads what is there and never waits for a plugin.
 pub trait PluginPictures: Send + Sync + fmt::Debug {
     /// What `view` shows, and a number that changes whenever it does.
     fn shown(&self, view: &PluginView) -> (u64, PluginPicture);
@@ -44,6 +56,14 @@ pub trait PluginPictures: Send + Sync + fmt::Debug {
     /// What `plugin` lets the user set on each source that shows it; none
     /// while it does not run.
     fn settings(&self, plugin: &PluginId) -> Vec<SourceSetting>;
+
+    /// Why the picture `file` cannot be given to a plugin, if it cannot.
+    /// Looks at the file, so it may block on the disk or the network: never
+    /// on the interface's thread or while drawing.
+    fn picture_problem(&self, file: &Path) -> Option<PictureProblem> {
+        let _ = file;
+        None
+    }
 }
 
 /// Why a plugin source is not drawn.

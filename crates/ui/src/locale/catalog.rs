@@ -3955,6 +3955,10 @@ keys! {
     PluginSourceTextNotDrawn = "production.scenes.plugin.text_not_drawn",
     /// Take away the picture chosen for a setting of a plugin source.
     PluginSettingNoPicture = "production.scenes.plugin.no_picture",
+    // Why the picture chosen there cannot be given to the plugin.
+    PluginPictureNotFound = "production.scenes.plugin.picture_not_found",
+    PluginPictureNotOne = "production.scenes.plugin.picture_not_one",
+    PluginPictureTooLarge = "production.scenes.plugin.picture_too_large",
     // Production: browser sources (ADR-0313).
     SourceKindBrowser = "production.scenes.source_kind_browser",
     BrowserNoPage = "production.browser.browser_no_page",

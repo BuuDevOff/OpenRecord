@@ -194,6 +194,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PluginSourceMissing, "L’extension choisie n’est pas installée."),
     (Key::PluginSourceUnreadable, "Les extensions installées n’ont pas pu être lues."),
     (Key::PluginSettingNoPicture, "Retirer cette image"),
+    (Key::PluginPictureNotFound, "Cette image est introuvable ou illisible."),
+    (Key::PluginPictureNotOne, "Ce fichier n’est pas une image PNG, JPEG, WebP, GIF ou BMP."),
+    (Key::PluginPictureTooLarge, "Cette image est trop lourde\u{a0}: 16 Mo au maximum."),
     (Key::PluginSourceNotChosen, "Choisissez une extension."),
     (Key::PluginSourceNotInThisBuild, "Les extensions ne sont pas disponibles dans cette version."),
     (

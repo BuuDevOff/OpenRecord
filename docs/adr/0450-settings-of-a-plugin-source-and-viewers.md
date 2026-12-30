@@ -41,8 +41,11 @@ without the user's accounts, which a plugin must never hold.
    asked for the longest ago going first, and takes an offer a second.
 3. **The user's picture is copied** into the plugin's data folder, 16 MiB at
    most, under the hash of its content: the plugin learns no path. It is copied
-   on a thread of its own, once in the run: a file changed in place is seen
-   again at the next launch.
+   on a thread of its own: a file changed in place is seen again at the next
+   launch. One that cannot be copied is tried again every 5 seconds, and a copy
+   that went is made again. A file that is not a picture, not there or too large
+   is refused when it is chosen, and the menu says why one kept from before is
+   not shown.
 4. **`read-viewers`, a permission of low risk**, for programs only, in manifest
    format 4. `viewers` tells the state of each platform the user has a channel
    on (`live` with a number, `offline`, `unknown`), when it changes. No token,

@@ -181,6 +181,18 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "The installed plugins could not be read.",
     ),
     (Key::PluginSettingNoPicture, "Remove this picture"),
+    (
+        Key::PluginPictureNotFound,
+        "This picture was not found or cannot be read.",
+    ),
+    (
+        Key::PluginPictureNotOne,
+        "This file is not a PNG, JPEG, WebP, GIF or BMP picture.",
+    ),
+    (
+        Key::PluginPictureTooLarge,
+        "This picture is too large: 16 MB at most.",
+    ),
     (Key::PluginSourceNotChosen, "Choose a plugin."),
     (
         Key::PluginSourceNotInThisBuild,

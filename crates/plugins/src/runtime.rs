@@ -407,6 +407,7 @@ impl PluginHostPort for PluginRuntime {
 
     fn uninstall(&self, id: &PluginId, delete_data: bool) -> Result<(), PluginHostError> {
         let result = self.host.uninstall(id, delete_data);
+        self.copies.forget(id);
         self.events.changed();
         result
     }

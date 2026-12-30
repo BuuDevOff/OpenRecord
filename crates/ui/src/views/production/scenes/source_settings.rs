@@ -28,7 +28,7 @@ use openrecord_domain::studio::StudioCanvas;
 use super::device_settings::{device_lines, DeviceModes};
 use super::menus::{entry, entry_unless, first_available, hinted, Command, MenuKind, MenuLine};
 use super::model::kind_label;
-use super::plugin_settings::{plugin_lines, setting_lines, PluginSettings};
+use super::plugin_settings::{plugin_lines, setting_lines, PictureProblems, PluginSettings};
 use super::words::align_words;
 use super::{Pane, ScenesRail};
 use crate::locale::{current, say, say_with, service_words, text, Key};
@@ -122,6 +122,8 @@ pub(super) struct CaptureLists {
     /// What each plugin lets the user set on a source, by its identifier
     /// (ADR-0450).
     pub plugin_settings: PluginSettings,
+    /// The pictures chosen for plugins that cannot be given to them.
+    pub picture_problems: PictureProblems,
 }
 
 /// Which list a capture source chooses from.
@@ -262,6 +264,7 @@ pub(super) fn settings_lines(
                 id,
                 offered.map_or(&[], Vec::as_slice),
                 settings,
+                &lists.picture_problems,
             ));
         }
     }

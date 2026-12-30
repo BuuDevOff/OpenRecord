@@ -2,10 +2,12 @@
 //! stand-in host in GPUI's test window (nothing on screen, no process).
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{px, size, Entity, TestAppContext, VisualTestContext};
 use openrecord_application::in_memory::InMemorySceneRepository;
 use openrecord_application::ports::plugin_host::{PluginHostPort, PluginStatus};
+use openrecord_application::ports::plugin_pictures::{PluginPicture, PluginPictures, PluginView};
 use openrecord_application::services::plugin_catalog::PluginCatalog;
 use openrecord_application::services::scene::SceneService;
 use openrecord_application::stand_ins::InMemoryPluginHost;
@@ -146,7 +148,12 @@ fn offered() -> Vec<SourceSetting> {
 
 #[test]
 fn the_settings_of_a_plugin_follow_it_with_the_ones_in_use_marked() {
-    let lines = setting_lines(SOURCE, &offered(), &SettingValues::new());
+    let lines = setting_lines(
+        SOURCE,
+        &offered(),
+        &SettingValues::new(),
+        &PictureProblems::new(),
+    );
     let first = [
         "---",
         "(Platform)",
@@ -164,7 +171,12 @@ fn the_settings_of_a_plugin_follow_it_with_the_ones_in_use_marked() {
         ("name".into(), "false".into()),
         ("logo".into(), "C:/Me/mine.png".into()),
     ]);
-    let lines = labels(&setting_lines(SOURCE, &offered(), &set));
+    let lines = labels(&setting_lines(
+        SOURCE,
+        &offered(),
+        &set,
+        &PictureProblems::new(),
+    ));
     assert_eq!(
         lines[2..6],
         ["All", "Twitch [In use]", "---", "Show the name"]
@@ -173,6 +185,73 @@ fn the_settings_of_a_plugin_follow_it_with_the_ones_in_use_marked() {
         lines[8..],
         ["(mine.png)", "Remove this picture", "Choose image…"]
     );
+    let problems = [("C:\\Me\\mine.png".to_owned(), PictureProblem::TooLarge)].into();
+    let lines = labels(&setting_lines(SOURCE, &offered(), &set, &problems));
+    assert_eq!(
+        lines[8..10],
+        ["(mine.png)", "(This picture is too large: 16 MB at most.)"]
+    );
+}
+
+/// The clock runs and offers [`offered`]; a picture named `gone` is not
+/// there.
+#[derive(Debug)]
+struct Pictures;
+
+impl PluginPictures for Pictures {
+    fn shown(&self, _: &PluginView) -> (u64, PluginPicture) {
+        (0, PluginPicture::Nothing)
+    }
+
+    fn want(&self, _: &PluginView, _: Duration) {}
+
+    fn settings(&self, _: &PluginId) -> Vec<SourceSetting> {
+        offered()
+    }
+
+    fn picture_problem(&self, file: &Path) -> Option<PictureProblem> {
+        let gone = file.to_str().is_some_and(|file| file.contains("gone"));
+        gone.then_some(PictureProblem::NotFound)
+    }
+}
+
+#[test]
+fn a_picture_that_cannot_be_used_is_refused_when_chosen_and_said_in_the_menu() {
+    let clock = installed("org.example.clock", "Clock", Capability::VideoSource);
+    let mut opened = open(Some(vec![clock]));
+    opened.cx.update(|_, cx| {
+        cx.global_mut::<UiServices>().plugin_pictures = Some(Arc::new(Pictures));
+    });
+    opened.refresh();
+    let source = opened.source;
+    let choose = |opened: &mut Opened, file: &str| {
+        opened.rail.update(&mut opened.cx, |rail, cx| {
+            let plugin = "org.example.clock".to_owned();
+            rail.keep_plugin_picture(source, plugin, "logo".into(), file.into(), cx);
+        });
+        opened.cx.run_until_parked();
+    };
+    let said = "This picture was not found or cannot be read.";
+    opened.rail.update(&mut opened.cx, |rail, cx| {
+        rail.choose_target(source, 0, cx);
+    });
+    choose(&mut opened, "C:\\gone.png");
+    let notice = |rail: &ScenesRail| rail.notice.as_ref().map(|(_, text)| text.to_string());
+    let shown = opened.rail.read_with(&opened.cx, |rail, _| notice(rail));
+    assert_eq!(shown.as_deref(), Some(said));
+    assert!(!opened.lines().contains(&"(gone.png)".to_owned()));
+    choose(&mut opened, "C:\\mine.png");
+    assert!(opened.lines().contains(&"(mine.png)".to_owned()));
+
+    // One kept from before that went meanwhile.
+    opened.rail.update(&mut opened.cx, |rail, cx| {
+        let (plugin, key) = ("org.example.clock", "logo".to_owned());
+        rail.keep_plugin_setting(source, plugin, key, "C:\\gone.png".into(), cx);
+    });
+    opened.refresh();
+    let lines = opened.lines();
+    let at = lines.iter().position(|line| line == "(gone.png)").unwrap();
+    assert_eq!(lines[at + 1], format!("({said})"));
 }
 
 struct Opened {

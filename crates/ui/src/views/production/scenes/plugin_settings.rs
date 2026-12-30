@@ -6,19 +6,20 @@
 //! listed too: the source then says that it does not run.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use gpui::Context;
 use openrecord_application::ports::plugin_host::{InstalledPlugin, PluginHostError};
-use openrecord_application::ports::plugin_pictures::PluginSourceProblem;
+use openrecord_application::ports::plugin_pictures::{PictureProblem, PluginSourceProblem};
 use openrecord_domain::ids::SourceId;
-use openrecord_domain::plugin::settings::{SettingKind, SettingValues, SourceSetting};
+use openrecord_domain::plugin::settings::{keep, SettingKind, SettingValues, SourceSetting};
 use openrecord_domain::plugin::Capability;
 use openrecord_domain::scene::ItemContent;
 use openrecord_domain::source::{CaptureTarget, SourceKind};
 
 use super::menus::{entry, hinted, Command, MenuLine};
 use super::source_settings::{file_name, target_lines, Targets, IN_USE};
-use super::ScenesRail;
+use super::{Pane, ScenesRail};
 use crate::locale::{current, say, text, Key};
 use crate::services::UiServices;
 use crate::views::production::selection::ItemOn;
@@ -41,12 +42,26 @@ pub(super) fn plugin_lines(
 /// What the installed plugins let the user set, by plugin identifier.
 pub(super) type PluginSettings = BTreeMap<String, Vec<SourceSetting>>;
 
+/// Why the pictures chosen for plugins cannot be given to them, by path.
+pub(super) type PictureProblems = BTreeMap<String, PictureProblem>;
+
+/// `problem` in a sentence.
+const fn picture_problem(problem: PictureProblem) -> Key {
+    match problem {
+        PictureProblem::NotFound => Key::PluginPictureNotFound,
+        PictureProblem::NotAPicture => Key::PluginPictureNotOne,
+        PictureProblem::TooLarge => Key::PluginPictureTooLarge,
+    }
+}
+
 /// The settings the plugin of `source` offers, with the ones in use
-/// marked: a caption, then an entry per option.
+/// marked: a caption, then an entry per option. A picture among `problems`
+/// says why it is not shown.
 pub(super) fn setting_lines(
     source: SourceId,
     offered: &[SourceSetting],
     values: &SettingValues,
+    problems: &PictureProblems,
 ) -> Vec<MenuLine> {
     let language = current().code();
     let mut lines = Vec::new();
@@ -74,6 +89,9 @@ pub(super) fn setting_lines(
                 lines.push(MenuLine::Caption(label));
                 if let Some(name) = file_name(&value) {
                     lines.push(MenuLine::Caption(name));
+                    let problem = problems.get(&value).copied();
+                    let problem = problem.map(|problem| say(picture_problem(problem)).into());
+                    lines.extend(problem.map(MenuLine::Caption));
                     lines.push(option(say(Key::PluginSettingNoPicture).into(), 1, false));
                 }
                 lines.push(option(say(Key::RailChooseImage).into(), 0, false));
@@ -152,6 +170,7 @@ impl ScenesRail {
                 rail.captures.plugins = match read {
                     Ok((installed, settings)) => {
                         rail.captures.plugin_settings = settings;
+                        rail.look_at_pictures(cx);
                         Targets::Listed(shown_by_sources(installed))
                     }
                     Err(_) => {
@@ -164,6 +183,45 @@ impl ScenesRail {
             .ok();
         });
         self.plugins_task = Some(spawned);
+    }
+
+    /// Look, off the interface's thread, at the pictures chosen for the
+    /// plugins, on their own: one on a network may take long to answer.
+    fn look_at_pictures(&self, cx: &mut Context<'_, Self>) {
+        let Some(pictures) = cx.global::<UiServices>().plugin_pictures.clone() else {
+            return;
+        };
+        let mut files = Vec::new();
+        for source in self.snapshot.sources() {
+            if let SourceKind::Plugin {
+                plugin: Some(plugin),
+                settings,
+            } = &source.kind
+            {
+                let offered = self.captures.plugin_settings.get(&plugin.key);
+                let offered = offered.into_iter().flatten();
+                let of = offered.filter(|setting| setting.kind == SettingKind::Picture);
+                files.extend(of.filter_map(|setting| settings.get(&setting.key).cloned()));
+            }
+        }
+        files.retain(|file| !file.is_empty());
+        cx.spawn(async move |this, cx| {
+            let look = async move {
+                let problems = files.into_iter().filter_map(|file| {
+                    let problem = pictures.picture_problem(Path::new(&file))?;
+                    Some((file, problem))
+                });
+                problems.collect::<PictureProblems>()
+            };
+            let problems = cx.background_executor().spawn(look).await;
+            this.update(cx, |rail, cx| {
+                rail.captures.picture_problems = problems;
+                rail.rehighlight();
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Show plugin number `index` of the list in the plugin source
@@ -225,12 +283,47 @@ impl ScenesRail {
             SettingKind::Picture => {
                 let key = setting.key;
                 self.pick_image(cx, move |rail, file, cx| {
-                    rail.keep_plugin_setting(source, &plugin.key, key, file, cx);
+                    rail.keep_plugin_picture(source, plugin.key, key, file, cx);
                 });
                 return;
             }
         };
         self.keep_plugin_setting(source, &plugin.key, setting.key, value, cx);
+    }
+
+    /// Keep the picture `file` under `key` for `source`, or say why its
+    /// plugin cannot be given it.
+    fn keep_plugin_picture(
+        &mut self,
+        source: SourceId,
+        plugin: String,
+        key: String,
+        file: String,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let pictures = cx.global::<UiServices>().plugin_pictures.clone();
+        let opened = self.collection.opened;
+        cx.spawn(async move |this, cx| {
+            let look = async move {
+                let problem = pictures.and_then(|it| it.picture_problem(Path::new(&file)));
+                (file, problem)
+            };
+            let (file, problem) = cx.background_executor().spawn(look).await;
+            this.update(cx, |rail, cx| {
+                if !rail.still_edits(opened) {
+                    return;
+                }
+                if let Some(problem) = problem {
+                    rail.notice = Some((Pane::Sources, say(picture_problem(problem)).into()));
+                    cx.notify();
+                    return;
+                }
+                rail.captures.picture_problems.remove(&file);
+                rail.keep_plugin_setting(source, &plugin, key, file, cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Keep `value` under `key` for `source`, if it still shows `plugin`.
@@ -252,7 +345,13 @@ impl ScenesRail {
         if shown.key != plugin {
             return;
         }
-        settings.insert(key, value);
+        let offered = self.captures.plugin_settings.get(plugin);
+        keep(
+            &mut settings,
+            key,
+            value,
+            offered.map_or(&[], Vec::as_slice),
+        );
         let kind = SourceKind::Plugin {
             plugin: Some(shown),
             settings,
