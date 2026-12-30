@@ -18,6 +18,10 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   user allowed. When it fails, the notification gives its error with the file
   and the line. Checked by automated tests on Windows; not run on Linux or macOS
   (ADR-0454).
+- The `or` command makes plugins: `or plugin new` starts one from a template, in
+  JavaScript, TypeScript, Lua, Go or Rust, `or plugin check` says what is wrong,
+  `or plugin key` makes the key to sign with and `or plugin pack` the file users
+  install. TypeScript needs no other tool.
 - The Marketplace is a discovery page: one plugin across the top, rows for what
   is trending, new and updated and for each category, and a page for each plugin
   with its pictures, its text, its downloads and its permissions. **My plugins**

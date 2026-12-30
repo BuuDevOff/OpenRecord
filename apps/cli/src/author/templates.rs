@@ -314,6 +314,11 @@ mod tests {
                         .1
                 };
                 assert!(text(".gitignore").lines().any(|line| line == "*.seed"));
+                let main = match language {
+                    "rust" => "src/main.rs".to_owned(),
+                    language => format!("main.{language}"),
+                };
+                assert!(text(&main).len() > 100, "{language}/{kind}");
                 let names = Names::of_template(kind, text(DESCRIPTION)).unwrap();
                 assert!(PluginId::parse(&names.id).is_ok(), "{language}/{kind}");
             }
