@@ -229,9 +229,9 @@ may be `async`, but there is nothing to wait for.
   source's settings, draw a picture.
 - **Do not loop over the pixels of a moving picture.** One channel of
   1280 x 720 took 112 ms in JavaScript, and Lua is slower. `host.recolor` (a
-  table of 256 levels for each channel) and `host.colorMatrix`
-  (`color_matrix` in Lua) did a whole 1920 x 1080 picture in 5 ms. Keep the
-  pixels you draw into, rather than making new ones each time.
+  table of 256 levels for each channel) did a whole 1920 x 1080 picture in about
+  5 ms. `host.colorMatrix` (`color_matrix` in Lua), not measured, also works on
+  the whole picture at once. Keep the pixels you draw into, rather than making new ones each time.
 
 **When it goes wrong**, the script stops and the user is shown the error with its
 file and line, such as `main.js:12: ReferenceError: x is not defined`. Open

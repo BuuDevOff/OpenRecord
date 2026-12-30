@@ -407,8 +407,8 @@ _The first item is a one-time action. The others are standing rules that apply t
   - [x] 12.9h The live viewer count of each platform for plugins (done, ADR-0450), and a free reference plugin that shows it, in its own public repository (done: `openrecord-viewer-counter`), with its page in the list (owner, 2026-12-30). Version 1.0.0 is accepted and in the signed list the site publishes, read on 2026-12-30. On 2026-12-30 the owner said that all the tests by hand were done, without giving details.
   - [x] 12.9i The page of the plugins on the site: discovery, categories and trends from real figures (owner, 2026-12-30).
   - [x] 12.9j The Marketplace of the app as a discovery page: one plugin put forward, rows of trends, news and categories, a page for each plugin, and the user's own plugins (owner, 2026-12-30; ADR-0453).
-  - [ ] 12.9k Plugins in TypeScript, JavaScript and Lua, run as scripts in a sandbox, and a Go kit; `or plugin new`, `check` and `pack` (owner, 2026-12-30; ADR-0454).
-  - [ ] 12.9l A real documentation on the site: using Open Record, and making plugins in each language (owner, 2026-12-30).
+  - [x] 12.9k Plugins in TypeScript, JavaScript and Lua, run as scripts in a sandbox, and a Go kit; `or plugin new`, `check` and `pack` (owner, 2026-12-30; ADR-0454). Each template ran through the real plugin host on Windows; no script has been in a real scene, recording or stream yet.
+  - [x] 12.9l A real documentation on the site: using Open Record, and making plugins in each language, 40 pages in English and in French (owner, 2026-12-30).
   - [x] 12.9e A plugin nobody checked installs after a warning and a box to tick (owner, 2026-12-30; ADR-0448).
   - [x] 12.9f The `or` command: `or plugin add`, `delete` and `list`, put on the PATH by the Windows installer (owner, 2026-12-30; ADR-0448). Tried by hand on Windows; the installer and the PATH checked by release run 52705520500, which publishes nothing.
 
