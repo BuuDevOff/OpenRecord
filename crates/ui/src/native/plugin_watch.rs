@@ -36,6 +36,7 @@ pub(crate) fn why_text(error: PluginHostError, language: Language) -> &'static s
         PluginHostError::NotGranted => Key::PluginsWhyNotGranted,
         PluginHostError::NotInstalled => Key::PluginsWhyNotInstalled,
         PluginHostError::Storage => Key::PluginsWhyStorage,
+        PluginHostError::NoScriptHost => Key::PluginsWhyNoScriptHost,
     };
     text(key, language)
 }
@@ -44,16 +45,30 @@ pub(crate) fn why_text(error: PluginHostError, language: Language) -> &'static s
 pub(crate) fn notification(event: &PluginEvent, language: Language) -> Notification {
     let name = [("name", event.name.as_str())];
     match &event.kind {
-        PluginEventKind::Stopped { .. } => Notification::new(
+        PluginEventKind::Stopped { reason, .. } => Notification::new(
             NotificationTone::Warning,
             fill(Key::PluginsNoticeStopped, language, &name),
         )
-        .with_body(text(Key::PluginsNoticeStoppedBody, language)),
-        PluginEventKind::TurnedOff => Notification::new(
+        .with_body(match reason {
+            Some(reason) => fill(
+                Key::PluginsNoticeStoppedWhy,
+                language,
+                &[("reason", reason)],
+            ),
+            None => text(Key::PluginsNoticeStoppedBody, language).into(),
+        }),
+        PluginEventKind::TurnedOff { reason } => Notification::new(
             NotificationTone::Failure,
             fill(Key::PluginsNoticeTurnedOff, language, &name),
         )
-        .with_body(text(Key::PluginsNoticeTurnedOffBody, language)),
+        .with_body(match reason {
+            Some(reason) => fill(
+                Key::PluginsNoticeTurnedOffWhy,
+                language,
+                &[("reason", reason)],
+            ),
+            None => text(Key::PluginsNoticeTurnedOffBody, language).into(),
+        }),
         PluginEventKind::NotStarted(error) => Notification::new(
             NotificationTone::Failure,
             fill(Key::PluginsNoticeNotStarted, language, &name),
@@ -127,10 +142,13 @@ mod tests {
         let host = window.root(&mut app).unwrap();
         let cx = VisualTestContext::from_window(window.into(), &app);
         let notifications = host.read_with(&cx, |host, _| host.notifications.clone());
+        catalog.events().push(event(PluginEventKind::Stopped {
+            faults: 1,
+            reason: None,
+        }));
         catalog
             .events()
-            .push(event(PluginEventKind::Stopped { faults: 1 }));
-        catalog.events().push(event(PluginEventKind::TurnedOff));
+            .push(event(PluginEventKind::TurnedOff { reason: None }));
         cx.executor().advance_clock(INBOX_PERIOD * 2);
         cx.run_until_parked();
         let titles: Vec<String> = notifications.read_with(&cx, |notifications, _| {
@@ -159,8 +177,11 @@ mod tests {
     #[test]
     fn each_event_names_the_plugin_in_each_language() {
         let kinds = [
-            PluginEventKind::Stopped { faults: 1 },
-            PluginEventKind::TurnedOff,
+            PluginEventKind::Stopped {
+                faults: 1,
+                reason: None,
+            },
+            PluginEventKind::TurnedOff { reason: None },
             PluginEventKind::NotStarted(PluginHostError::Damaged),
             PluginEventKind::Said("Ready".into()),
         ];

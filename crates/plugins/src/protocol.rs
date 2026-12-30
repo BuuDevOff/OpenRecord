@@ -284,6 +284,15 @@ pub enum PluginMessage {
         /// At most [`MAX_TEXT_CHARS`] characters.
         text: String,
     },
+    /// The plugin cannot go on, and why: its last message. It is stopped
+    /// and started again as one that crashed, and the user is told the
+    /// reason, if it is a text a notification may show. Since host API
+    /// 0.1.3 (ADR-0454).
+    Failed {
+        /// At most [`MAX_TEXT_CHARS`] characters, no control character:
+        /// `main.js:12: x is not defined`.
+        reason: String,
+    },
     /// The answer to [`HostMessage::Shutdown`], just before exiting.
     Goodbye {},
     /// The answer to [`HostMessage::DrawFrame`]: a picture whose pixels

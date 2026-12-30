@@ -1711,6 +1711,8 @@ keys! {
     PluginsRunsAsProgram = "settings.plugins.runs_as_program",
     /// A component plugin: it runs in the sandbox.
     PluginsRunsSandboxed = "settings.plugins.runs_sandboxed",
+    /// A script: Open Record runs it in a sandbox, in a process of its own.
+    PluginsRunsAsScript = "settings.plugins.runs_as_script",
     /// The `{version}` a rollback returns to.
     PluginsRollback = "settings.plugins.rollback",
     /// The title of a plugin's granted permissions.
@@ -1810,14 +1812,21 @@ keys! {
     PluginsWhyNotInstalled = "settings.plugins.why.not_installed",
     /// Why: the plugins folder could not be used.
     PluginsWhyStorage = "settings.plugins.why.storage",
+    /// Why: the program that runs scripts is missing.
+    PluginsWhyNoScriptHost = "settings.plugins.why.no_script_host",
     /// The notification of a plugin that stopped unexpectedly, `{name}` it.
     PluginsNoticeStopped = "plugins.notice.stopped",
     /// What happens to a plugin that stopped.
     PluginsNoticeStoppedBody = "plugins.notice.stopped_body",
+    /// The same when the plugin said why, `{reason}`: an error of its code,
+    /// with its file and line.
+    PluginsNoticeStoppedWhy = "plugins.notice.stopped_why",
     /// The notification of a plugin turned off after too many stops, `{name}` it.
     PluginsNoticeTurnedOff = "plugins.notice.turned_off",
     /// Why a plugin was turned off, and how to turn it on again.
     PluginsNoticeTurnedOffBody = "plugins.notice.turned_off_body",
+    /// The same when the plugin said why it stopped last, `{reason}`.
+    PluginsNoticeTurnedOffWhy = "plugins.notice.turned_off_why",
     /// The notification of a plugin that could not start at launch, `{name}` it.
     PluginsNoticeNotStarted = "plugins.notice.not_started",
     /// Why a plugin did not start, `{reason}` the reason; it was turned off.

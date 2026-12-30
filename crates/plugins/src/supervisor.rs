@@ -54,6 +54,10 @@ use crate::quota::{QuotaMeter, Quotas};
 /// killed.
 const GOODBYE_WAIT: Duration = Duration::from_millis(500);
 
+/// Memory of a script's process beside the script's own: the script host
+/// and a few pictures of 3840 x 2160 on their way (ADR-0454).
+pub const SCRIPT_HOST_BYTES: u64 = 192 * 1024 * 1024;
+
 /// Does what plugins ask, once the supervisor has checked it.
 pub trait CallHandler {
     /// Do `call` for `plugin`. The call is well formed, its capability is
@@ -117,6 +121,8 @@ pub struct Supervisor {
     activity: Activity,
     media: Arc<PluginMedia>,
     realtime: Arc<dyn RealtimeThreads>,
+    /// Why the last process said it could not go on.
+    reason: Option<String>,
 }
 
 #[derive(Debug)]
@@ -146,7 +152,7 @@ impl Supervisor {
         let gate = CapabilityGate::new(&manifest, granted)?;
         let mut quotas = Quotas::for_gate(&gate);
         let launcher: Arc<dyn PluginLauncher> = match manifest.kind {
-            PluginKind::MediaProcess => Arc::new(UnconfinedLauncher),
+            PluginKind::MediaProcess | PluginKind::Script => Arc::new(UnconfinedLauncher),
             PluginKind::Component => {
                 quotas.handshake_deadline = component::START_DEADLINE;
                 Arc::new(ComponentLauncher::new(&manifest, gate.clone()))
@@ -163,6 +169,7 @@ impl Supervisor {
             activity: Activity::default(),
             media: Arc::default(),
             realtime: Arc::new(NoRealtimeThreads),
+            reason: None,
         })
     }
 
@@ -230,18 +237,24 @@ impl Supervisor {
     /// component never starts a process: it keeps its sandbox.
     #[must_use]
     pub fn with_launcher(mut self, launcher: Arc<dyn PluginLauncher>) -> Self {
-        if self.manifest.kind == PluginKind::MediaProcess {
+        if self.manifest.kind != PluginKind::Component {
             self.launcher = launcher;
         }
         self
     }
 
     /// What the plugin's process may use: its manifest's memory and
-    /// [`PROCESSOR_PERCENT`] of the processor.
+    /// [`PROCESSOR_PERCENT`] of the processor. A script's own memory is
+    /// held by the script host to its manifest's; the process has
+    /// [`SCRIPT_HOST_BYTES`] more, for the host and the media that cross it.
     #[must_use]
     pub const fn limits(&self) -> ProcessLimits {
+        let host = match self.manifest.kind {
+            PluginKind::Script => SCRIPT_HOST_BYTES,
+            PluginKind::Component | PluginKind::MediaProcess => 0,
+        };
         ProcessLimits {
-            memory_bytes: self.manifest.limits.memory_bytes,
+            memory_bytes: self.manifest.limits.memory_bytes + host,
             processor_percent: PROCESSOR_PERCENT,
         }
     }
@@ -274,6 +287,13 @@ impl Supervisor {
             activity.logs_dropped += session.meter.logs_dropped();
         }
         activity
+    }
+
+    /// Why the last process said it could not go on, in its own words;
+    /// `None` when it said nothing. Forgotten as the next one starts.
+    #[must_use]
+    pub fn reason(&self) -> Option<&str> {
+        self.reason.as_deref()
     }
 
     /// The user enables the plugin; the next poll starts it.
@@ -326,6 +346,7 @@ impl Supervisor {
     /// at a later poll.
     fn start(&mut self, handler: &mut dyn CallHandler) {
         self.activity.starts += 1;
+        self.reason = None;
         let process = match PluginProcess::spawn(
             self.launcher.as_ref(),
             &self.launch,
@@ -462,6 +483,10 @@ impl Supervisor {
                         self.activity.logs_kept += 1;
                         handler.log(&self.manifest.id, &text);
                     }
+                }
+                PluginMessage::Failed { reason } => {
+                    self.reason = is_text(&reason).then_some(reason);
+                    return self.fault(Some(session), Fault::Failed);
                 }
                 // The media messages go to `PluginMedia` and never come
                 // here.

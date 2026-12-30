@@ -84,14 +84,14 @@ pub(crate) fn check_bytes(bytes: &[u8], manifest: &PluginManifest) -> Result<(),
 }
 
 /// [`check`] on the entry of a package just checked, whose files are in
-/// `folder`; nothing to do for a program.
+/// `folder`; nothing to do for a program or a script.
 pub(crate) fn check_package(
     folder: &Path,
     package: &CheckedPackage,
 ) -> Result<(), PluginHostError> {
     let manifest = package.file.manifest();
     match manifest.kind {
-        PluginKind::MediaProcess => Ok(()),
+        PluginKind::MediaProcess | PluginKind::Script => Ok(()),
         PluginKind::Component => check(&folder.join(package.entry.as_str()), manifest)
             .map_err(ComponentError::host_error),
     }
@@ -444,7 +444,7 @@ impl Host for ComponentHost {
 /// What `folder` keeps under `key`. The interface is linked only to a
 /// component that holds `storage`, and a key is a plain file name, so
 /// nothing outside the folder is read.
-fn load(folder: &Path, key: &str) -> Result<Option<String>, Refusal> {
+pub(crate) fn load(folder: &Path, key: &str) -> Result<Option<String>, Refusal> {
     if !is_key(key) {
         return Err(Refusal::Invalid);
     }

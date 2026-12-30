@@ -16,8 +16,18 @@ path = "src/main.rs"
 [dependencies]
 openrecord-domain.workspace = true
 openrecord-plugins.workspace = true
+openrecord-plugin-scripts.workspace = true
 openrecord-storage.workspace = true
 openrecord-updates.workspace = true
+
+# Runs scripts through the plugin host as the app does (ADR-0454).
+[dev-dependencies]
+openrecord-application.workspace = true
+openrecord-media-core.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+openrecord-platform.workspace = true
 
 [build-dependencies]
 winresource.workspace = true

@@ -49,6 +49,7 @@ const CRATE_LAYERS: &[(&str, Layer)] = &[
     ("openrecord-muxing", Layer::Adapter),
     ("openrecord-platform", Layer::Adapter),
     ("openrecord-plugins", Layer::Adapter),
+    ("openrecord-plugin-scripts", Layer::Adapter),
     ("openrecord-recovery", Layer::Adapter),
     ("openrecord-storage", Layer::Adapter),
     ("openrecord-streaming", Layer::Adapter),

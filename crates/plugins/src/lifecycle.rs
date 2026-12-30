@@ -37,6 +37,8 @@ pub enum Fault {
     /// The process sent a frame that is not a message of the protocol,
     /// or a message out of turn.
     Protocol,
+    /// The plugin said that it cannot go on, and why (ADR-0454).
+    Failed,
     /// The process went beyond a quota the host does not let it exceed.
     Quota,
     /// The process went beyond a limit the system enforces on it, its

@@ -7,6 +7,7 @@
 
 mod command;
 mod plugin;
+mod script_host;
 
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -20,6 +21,9 @@ use crate::plugin::Plugins;
 type Failure = String;
 
 fn main() -> ExitCode {
+    if let Some(ended) = script_host::asked() {
+        return ended;
+    }
     let command = match parse(std::env::args_os().skip(1)) {
         Ok(command) => command,
         Err(wrong) => {

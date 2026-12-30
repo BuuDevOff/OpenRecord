@@ -201,6 +201,14 @@ fn shown_with(address: &str, folder: &Path) -> Option<Arc<dyn PluginShowcasePort
     })
 }
 
+/// `or`, the command installed beside Open Record's program on every
+/// system: it runs the scripts (ADR-0454).
+fn command_beside_the_app() -> Option<std::path::PathBuf> {
+    let app = std::env::current_exe().ok()?;
+    let command = format!("or{}", std::env::consts::EXE_SUFFIX);
+    Some(app.parent()?.join(command))
+}
+
 /// The host's configuration on `data_dir`: on Windows, plugin processes
 /// start through the system's launcher, which confines them (ADR-0269).
 /// The threads that carry sound to an audio effect are raised as the
@@ -208,7 +216,8 @@ fn shown_with(address: &str, folder: &Path) -> Option<Arc<dyn PluginShowcasePort
 /// Builds no job and starts nothing.
 fn host_config(data_dir: std::path::PathBuf, trust: TrustStore) -> HostConfig {
     let config = HostConfig::new(data_dir, trust)
-        .with_realtime(openrecord_audio_devices::default_realtime());
+        .with_realtime(openrecord_audio_devices::default_realtime())
+        .with_script_host(command_beside_the_app());
     #[cfg(windows)]
     let config = config.with_launcher(Arc::new(openrecord_platform::SystemPluginLauncher));
     config

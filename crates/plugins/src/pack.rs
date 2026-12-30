@@ -5,7 +5,8 @@
 //! The description, `plugin.json`, is the manifest without `entry` and
 //! `files`, which are found here: each program becomes
 //! `bin/<system>/<its file name>`, with its size and SHA-256, and a
-//! component `bin/<its file name>` (ADR-0311). The result is read back as
+//! component `bin/<its file name>` (ADR-0311). A script keeps the paths its
+//! files have ([`pack_script`], ADR-0454). The result is read back as
 //! Open Record reads it before anything is written, a component compiled
 //! and its imports checked, so a package that leaves here is one Open
 //! Record accepts from a publisher it trusts.
@@ -51,6 +52,12 @@ pub enum PackError {
     /// A component runs on every system: it is one file.
     #[error("give one file for a component: it runs on every system")]
     OneComponent,
+    /// A script is packaged from its files, with [`pack_script`].
+    #[error("a plugin of kind `script` is packaged from its files, not from programs")]
+    NotPrograms,
+    /// The description is not that of a script.
+    #[error("the description's `kind` is not `script`")]
+    NotAScript,
     /// Open Record would refuse the component.
     #[error("the component is refused: {0}")]
     Component(#[from] ComponentError),
@@ -93,17 +100,10 @@ pub fn pack(
     if programs.is_empty() {
         return Err(PackError::Programs);
     }
-    let bytes = read(description)?;
-    let Ok(Value::Object(mut manifest)) = serde_json::from_slice(&bytes) else {
-        return Err(PackError::Description);
-    };
-    if bytes.len() > MAX_MANIFEST_BYTES
-        || manifest.contains_key("entry")
-        || manifest.contains_key("files")
-    {
-        return Err(PackError::Description);
+    let mut manifest = described(description)?;
+    if manifest.get("kind").and_then(Value::as_str) == Some("script") {
+        return Err(PackError::NotPrograms);
     }
-
     let component = manifest.get("kind").and_then(Value::as_str) == Some("component");
     if component && programs.len() > 1 {
         return Err(PackError::OneComponent);
@@ -127,11 +127,7 @@ pub fn pack(
             .ok_or_else(|| PackError::ProgramName(program.clone()))?;
         let file = PackageFile::of(&path, &content)
             .map_err(|_| PackError::ProgramName(program.clone()))?;
-        listed.push(json!({
-            "path": path,
-            "size": file.size,
-            "sha256": hex(&file.sha256),
-        }));
+        listed.push(listing(&path, &file));
         let system = if component {
             "any".to_owned()
         } else {
@@ -150,7 +146,63 @@ pub fn pack(
     if read_back.manifest().kind == PluginKind::Component {
         component::check(&programs[0].1, read_back.manifest())?;
     }
+    write(into, &manifest, &contents, key)
+}
 
+/// Package the script described by the file `description` into the new
+/// folder `into`, signed with `key`. `files` are all its files by their path
+/// in the package, `/` between folders, with their bytes; `entry`, one of
+/// them, is the `.js` or `.lua` file that is started. TypeScript is turned
+/// into JavaScript before.
+pub fn pack_script(
+    description: &Path,
+    entry: &str,
+    files: &[(String, Vec<u8>)],
+    into: &Path,
+    key: &SigningKey,
+) -> Result<PathBuf, PackError> {
+    let mut manifest = described(description)?;
+    if manifest.get("kind").and_then(Value::as_str) != Some("script") {
+        return Err(PackError::NotAScript);
+    }
+    let mut listed = Vec::with_capacity(files.len());
+    for (path, content) in files {
+        let file = PackageFile::of(path, content);
+        let file = file.map_err(|_| PackError::ProgramName(path.into()))?;
+        listed.push(listing(path, &file));
+    }
+    manifest.insert("entry".into(), json!({ "any": entry }));
+    manifest.insert("files".into(), listed.into());
+    let manifest = serde_json::to_vec_pretty(&manifest).unwrap_or_default();
+    decode(&manifest)?;
+    write(into, &manifest, files, key)
+}
+
+/// The manifest without `entry` and `files` in the file `description`.
+fn described(description: &Path) -> Result<Map<String, Value>, PackError> {
+    let bytes = read(description)?;
+    match serde_json::from_slice(&bytes) {
+        Ok(Value::Object(manifest))
+            if bytes.len() <= MAX_MANIFEST_BYTES
+                && !manifest.contains_key("entry")
+                && !manifest.contains_key("files") =>
+        {
+            Ok(manifest)
+        }
+        _ => Err(PackError::Description),
+    }
+}
+
+fn listing(path: &str, file: &PackageFile) -> Value {
+    json!({ "path": path, "size": file.size, "sha256": hex(&file.sha256) })
+}
+
+fn write(
+    into: &Path,
+    manifest: &[u8],
+    contents: &[(String, Vec<u8>)],
+    key: &SigningKey,
+) -> Result<PathBuf, PackError> {
     if into.exists() {
         return Err(PackError::Exists(into.to_path_buf()));
     }
@@ -158,7 +210,7 @@ pub fn pack(
         .iter()
         .map(|(path, content)| (path.as_str(), content.as_slice()))
         .collect();
-    write_package(into, &manifest, &files, Some(key)).map_err(PackError::Write)
+    write_package(into, manifest, &files, Some(key)).map_err(PackError::Write)
 }
 
 /// Write the signed package in `folder`, made by [`pack`], as the new file
