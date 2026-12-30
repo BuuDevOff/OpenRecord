@@ -72,7 +72,7 @@ impl Drop for Folder {
 
 fn whole() -> Vec<Reply> {
     vec![
-        Reply::ok("/api/plugins", ANSWER.as_bytes()),
+        Reply::ok("/api/plugins/window", ANSWER.as_bytes()),
         Reply::ok("/api/plugins/picture/1/logo", PNG),
         Reply::ok("/api/plugins/picture/1/banner", JPEG),
         Reply::ok("/api/plugins/picture/1/image-1", WEBP),
@@ -266,12 +266,12 @@ fn too_many_plugins_are_cut_and_an_answer_too_large_is_refused() {
     let folder = Folder::new("large");
     let mut large = br#"{"plugins":[]}"#.to_vec();
     large.resize(usize::try_from(MAX_ANSWER_BYTES).unwrap() + 1, b' ');
-    let server = TestServer::start(vec![Reply::ok("/api/plugins", &large)]);
+    let server = TestServer::start(vec![Reply::ok("/api/plugins/window", &large)]);
     let site = folder.on(&server);
     assert_eq!(site.refresh(), Err(ShowcaseError::Unreadable));
     assert_eq!(site.showcase(), None);
     large.pop();
-    let server = TestServer::start(vec![Reply::ok("/api/plugins", &large)]);
+    let server = TestServer::start(vec![Reply::ok("/api/plugins/window", &large)]);
     assert_eq!(folder.on(&server).refresh(), Ok(()));
 }
 
@@ -283,15 +283,15 @@ fn no_redirect_is_followed_and_an_answer_that_is_not_one_keeps_the_old() {
     let kept = folder.names();
 
     let server = TestServer::start(vec![
-        Reply::redirect("/api/plugins", "/elsewhere"),
+        Reply::redirect("/api/plugins/window", "/elsewhere"),
         Reply::ok("/elsewhere", ANSWER.as_bytes()),
     ]);
     let site = folder.on(&server);
     assert_eq!(site.refresh(), Err(ShowcaseError::Offline));
-    assert_eq!(paths(&server), ["/api/plugins"]);
+    assert_eq!(paths(&server), ["/api/plugins/window"]);
     assert!(site.showcase().is_some());
 
-    let server = TestServer::start(vec![Reply::ok("/api/plugins", b"<html>")]);
+    let server = TestServer::start(vec![Reply::ok("/api/plugins/window", b"<html>")]);
     let site = folder.on(&server);
     assert_eq!(site.refresh(), Err(ShowcaseError::Unreadable));
     assert!(site.showcase().is_some());
@@ -304,7 +304,7 @@ fn a_picture_that_is_not_one_is_left_out_and_the_others_stay() {
     let mut large = PNG.to_vec();
     large.resize(usize::try_from(MAX_PICTURE_BYTES).unwrap() + 1, 0);
     let server = TestServer::start(vec![
-        Reply::ok("/api/plugins", ANSWER.as_bytes()),
+        Reply::ok("/api/plugins/window", ANSWER.as_bytes()),
         Reply::ok("/api/plugins/picture/1/logo", b"<svg onload='x'></svg>"),
         Reply::ok("/api/plugins/picture/1/banner", &large),
         Reply::redirect(
@@ -334,7 +334,7 @@ fn a_second_refresh_reads_only_what_is_new_and_removes_what_is_no_longer_shown()
     folder.on(&server).refresh().unwrap();
     assert_eq!(server.requests().len(), 6);
     folder.on(&server).refresh().unwrap();
-    assert_eq!(paths(&server)[6..], ["/api/plugins"]);
+    assert_eq!(paths(&server)[6..], ["/api/plugins/window"]);
 
     // A new version of the notes, with a logo only. What a write cut short
     // left goes too; a file that is not this program's stays.
@@ -344,14 +344,14 @@ fn a_second_refresh_reads_only_what_is_new_and_removes_what_is_no_longer_shown()
         {"id":"org.example.notes","logo":"/api/plugins/picture/20/logo"},
         {"id":"org.example.clock","logo":"/api/plugins/picture/12/logo"}]}"#;
     let server = TestServer::start(vec![
-        Reply::ok("/api/plugins", answer.as_bytes()),
+        Reply::ok("/api/plugins/window", answer.as_bytes()),
         Reply::ok("/api/plugins/picture/20/logo", JPEG),
     ]);
     let site = folder.on(&server);
     site.refresh().unwrap();
     assert_eq!(
         paths(&server),
-        ["/api/plugins", "/api/plugins/picture/20/logo"]
+        ["/api/plugins/window", "/api/plugins/picture/20/logo"]
     );
     assert_eq!(
         folder.names(),
@@ -378,7 +378,7 @@ fn the_pictures_on_the_disk_stay_within_their_total() {
         replies.push(Reply::ok(&path, &large));
     }
     let answer = serde_json::json!({ "plugins": plugins }).to_string();
-    replies.push(Reply::ok("/api/plugins", answer.as_bytes()));
+    replies.push(Reply::ok("/api/plugins/window", answer.as_bytes()));
     let server = TestServer::start(replies);
     let site = folder.on(&server);
     site.refresh().unwrap();
