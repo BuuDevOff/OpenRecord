@@ -218,7 +218,7 @@ fn the_picker_offers_a_plugin_by_its_name_in_each_language() {
 #[test]
 fn enter_opens_the_plugin_that_was_searched() {
     let (mut cx, view, _) = open(three());
-    view.update(&mut cx, |view, cx| view.open_picker(cx));
+    view.update(&mut cx, SettingsView::open_picker);
     frame(&mut cx);
     let search = view.read_with(&cx, |view, _| match &view.destinations.flow {
         Flow::Picker(picker) => picker.search.clone(),
