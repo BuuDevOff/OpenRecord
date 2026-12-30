@@ -11,162 +11,191 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ## [Unreleased]
 
+## [0.9.0-beta.1] - 2026-12-30
+
+The first beta. The versions before it were used by several people on different
+Windows computers, with GeForce RTX cards of the 30, 40 and 50 series and with
+Intel graphics. What is new here was mostly checked by automated tests, and
+partly by hand: each line says when something was not tried for real. This exact
+build has only been run by automated tests. Do not rely on it for a recording
+you cannot afford to lose.
+
+Not verified: a recording or a stream with Intel's own encoder (on the Intel
+computers that sent a report, the processor encoded), a capture card, a whole
+recording on Windows 10, several platforms at once, and a network that drops
+during a real stream. On Linux and macOS the app has only run on virtual
+machines. Nothing is code-signed.
+
+An older version cannot open the scenes, audio routing, settings and plugins
+saved by this one. It leaves their files as they are, and updating again brings
+them back.
+
 ### Added
+
+**Plugins**
 
 - **The Marketplace installs the plugins accepted on the site.** Their list is
   signed, each plugin shows its permissions before you download it, and its file
-  comes from GitHub (ADR-0448).
+  comes from GitHub (ADR-0448). No plugin has been accepted there yet.
 - **Plugins nobody checked can be installed**, after a warning and a box to tick.
   They were refused until now.
 - **Plugins that change the sound.** The effects of the mixer list the installed
   ones after Open Record's own, for a source, a bus or a track. An effect of a
   plugin adds 20 ms, and the sound goes on without it when the plugin is off or
-  stops (ADR-0449).
+  stops (ADR-0449). Checked by tests, not by ear.
 - **Settings for each source of a plugin**, in the menu of the source, when the
   plugin offers some. One plugin can show different things in different places
-  (ADR-0450). Scenes saved from now on cannot be opened by an older version.
+  (ADR-0450).
 - **Plugins can show how many people watch your streams**, if you allow it, on
   Twitch, YouTube and Kick with the linked account. They never get your
-  accounts.
+  accounts. Not tried on a real stream.
 - **The `or` command.** `or plugin add` puts a plugin of GitHub, a folder or a file
   in the Marketplace, `or plugin delete` takes it out and `or plugin list` shows
   yours. The Windows installer puts the command on the PATH.
-- **Blurred background**, in the menu of a source: what it leaves empty of its
-  canvas, above and below or at the sides, is filled with its own picture,
-  enlarged and blurred (ADR-0446). Scenes saved from now on cannot be opened by an
-  older version.
-- **An emoji picker in the chat.** Search in French or English, categories, the
-  ones you just used, and the emotes seen in the chat (ADR-0444).
-- **Performance statistics tell two more things**, only if you turned them on: how
-  far the computer's sound is from the picture (ADR-0437), and why the graphics
-  card did not encode when the processor did (ADR-0436).
-- The virtual camera component says its name and version in Windows (ADR-0434).
-- The Sources panel has a list for the PC canvas and one for the Mobile canvas,
-  each with its own order, groups, visibility and lock. **Add everywhere** adds a
-  source to both, and the Add button of a list to that canvas only. A source can
-  be put on the other canvas too, kept on one only, or removed from one
-  (ADR-0419).
+
+**Scenes and the Mobile canvas**
+
+- **The Mobile canvas is arranged on its own.** The Sources panel has a list for
+  the PC canvas and one for the Mobile canvas, each with its own order, groups,
+  visibility and lock. **Add everywhere** adds a source to both, and the Add
+  button of a list to that canvas only. A source can be put on the other canvas
+  too, kept on one only, or removed from one (ADR-0419).
 - The Mobile canvas of the preview is arranged by hand like the PC one: click,
   drag, resize, crop, turn, guides, safe areas, right click and keyboard. The
   first change gives it a list of its own and leaves the PC canvas as it was. The
   transform editor, Fit, Stretch and Center work on the canvas of the selected
-  source (ADR-0419).
+  source.
+- **Blurred background**, in the menu of a source: what it leaves empty of its
+  canvas, above and below or at the sides, is filled with its own picture,
+  enlarged and blurred (ADR-0446).
+- **Fill the canvas** in the menu of a source. The handles of a source larger
+  than its canvas stay inside it, so that a wide game can be resized by hand on
+  the Mobile canvas.
 - Delete on the preview removes the selected sources from their canvas, after a
   question.
-- **Fill the canvas** in the menu of a source.
-- The handles of a source larger than its canvas stay inside the canvas, so that
-  a wide game can be resized by hand on the Mobile canvas.
-- **A delay for one channel, from Production.** The Instant Delay button opens a
-  panel where you choose the delay for all your channels or for one of them,
-  before you go live and while you stream. The other channels go on as they were
-  (ADR-0420). Checked by automated tests, not yet on a platform.
-- **Stop listening.** The mixer always says who you hear and on which device, and
-  one press stops it all (ADR-0427).
-- A source is added from the mixer, and each strip names its device: change it,
-  mute it or remove it there. An unplugged device says so on its strip and offers
-  the others (ADR-0427).
-- The patchbay lights the whole way of the sound under the pointer and says it in
-  words. Two clicks, or Enter and the arrows, join two boxes or part them, and
-  buttons add, find, tidy up, fit and zoom (ADR-0427).
-- **From another program**, in Settings > Advanced (ADR-0428). It lists the scene
-  collections of OBS Studio and Streamlabs found on the computer, and the
-  profiles of OBS Studio. A profile brings its recording format, video bitrate,
-  picture size, frame rate, replay length and stream delay, after showing what
-  would change. Its stream key is never read.
-- **Clips from Medal**, in the same section, copies your clips into the Library
-  and leaves the originals where they are. Not tried with a real Medal folder.
+
+**From another program**
+
 - **Scenes of OBS Studio.** *Import collection…* and *Import scenes…* read a scene
   collection of OBS Studio: its scenes, groups, sources, their place and the
   usual filters. A scene of a vertical canvas goes on the Mobile canvas. The app
   names what was left out and what is to be chosen again (ADR-0425). The scenes
   of Streamlabs Desktop are read too, not tried on a real file.
+- **Settings > Advanced > From another program** lists the scene collections of
+  OBS Studio and Streamlabs found on the computer, and the profiles of OBS
+  Studio. A profile brings its recording format, video bitrate, picture size,
+  frame rate, replay length and stream delay, after showing what would change.
+  Its stream key is never read (ADR-0428).
+- **Clips from Medal**, in the same section, copies your clips into the Library
+  and leaves the originals where they are. Not tried with a real Medal folder.
+
+**Streaming and sound**
+
+- **A delay for one channel, from Production.** The Instant Delay button opens a
+  panel instead of a menu, where you choose the delay for all your channels or
+  for one of them, before you go live and while you stream. The other channels go
+  on as they were. The panel has a field in seconds, a slider with more room for
+  short delays, and Off, 15 s, 30 s, 60 s and 300 s; your presets, the marks and
+  the ways to finish are under **More** (ADR-0420). A different delay for each
+  channel was not tried on a platform.
+- **An emoji picker in the chat.** Search in French or English, categories, the
+  ones you just used, and the emotes seen in the chat (ADR-0444).
+- **Stop listening.** The mixer always says who you hear and on which device, and
+  one press stops it all (ADR-0427).
+- A source is added from the mixer, and each strip names its device: change it,
+  mute it or remove it there. An unplugged device says so on its strip and offers
+  the others.
+
+**Around the app**
+
+- **Performance statistics tell two more things**, only if you turned them on: how
+  far the computer's sound is from the picture (ADR-0437), and why the graphics
+  card did not encode when the processor did (ADR-0436).
+- The virtual camera component says its name and version in Windows (ADR-0434).
 
 ### Changed
 
-- **The chat panel is redrawn.** The filters are behind one button, messages show
-  the author and the platform at a glance, those one person writes in a row are
-  grouped, and the message, its channels and its buttons are one card. A press on a
-  name writes to that person (ADR-0444).
-- **The Performance panel says three decimals** for percentages, memory, times and
-  rates. Its p50, p95 and p99 are computed on the last 512 times measured, and no
-  longer rounded to fixed steps (ADR-0445).
-- A new picture of the preview redraws the preview only. The title bar, the
-  channels, the mixer's header and the transport bar are drawn again when they
-  change (ADR-0438).
-- On Windows, a captured display is drawn from the picture Windows gives instead
-  of a copy of it, and the encoder's graphics device lives only while something is
-  recorded or streamed. Both take video memory back; the first recording after a
-  rest starts about 25 ms later (ADR-0439, ADR-0440). The graphics driver is also
-  asked for the memory it keeps of textures that are gone (ADR-0441). The preview of
-  a still scene sleeps until a new picture comes (ADR-0443).
-- **Recordings are in AV1 by default on a GeForce RTX 40 or later**, while neither a
-  stream nor the clips run; with them, the recording shares their H.264 encoder as
-  before. **Settings > Recording > Recording codec** has *Automatic* and *Same as
-  the stream* (ADR-0435). Not tried on such a card yet.
-- The Stats panel shows the encode time of a recording in AV1 or VP9 while it runs.
-- A scene where nothing moves is composed once a second instead of on every
-  frame. The recording, the stream and the virtual camera still get every frame.
-- Fades, filters, previews and NVENC give graphics memory back once they no
-  longer need it.
-- Less processor time and memory while audio tracks are silent, the microphone is
-  mono, or panels and windows are covered or not in focus.
-- Background shortcuts act at once instead of at the next look of a timer.
-- Clips and Instant Delay give back memory they no longer need, and saving a clip
-  no longer copies the whole buffer.
-- Fewer system calls when recording to MKV and streaming over RTMPS.
-- Software encoders no longer hold the graphics card while a picture is read.
-- On Windows, the graphics card decodes the video files of a scene when it can,
-  which takes much less of the processor. An image shown in several views is loaded
-  once.
-- Pictures of a video file reuse their memory. Converting one of 1080p takes 3.2 ms
-  instead of 4.5 ms (Ryzen 7 7800X3D, one short run).
-- Hearing a source is one headphones button on its strip: press to hear it, press
-  again to stop. Whether the stream has it too is in the button's menu. It
-  replaces Mon, Only and Mon+ (ADR-0427).
-- The patchbay is drawn like the rest of the app, with boxes that say what they
-  are. The arrows walk from box to box when one is selected; Shift with them moves
-  the view.
-- Settings > Audio has no Devices card any more: each source shows its own device,
-  buffer and delay, what you listen on is under **Listening**, and the stream mix
-  and the channels share a card.
+- **Recordings are in AV1 by default on an NVIDIA card that encodes it, GeForce RTX
+  40 or later.** This includes anyone who never chose a recording codec, or had
+  left it the same as the stream. While a stream or the clips run, the recording
+  shares their H.264 encoder as before. Some video editors and older players do
+  not read AV1: **Settings > Recording > Recording codec** > *Same as the stream*
+  goes back to H.264 (ADR-0435). This choice was not tried on such a card yet.
 - Recordings go in the `Record` folder of your recordings folder, clips in
   `Replay` and pictures in `Screenshot`. Files made before stay where they are
   and are still listed (ADR-0421).
 - The `.orjournal` file next to a recording is removed once the recording is
   finished without a problem. It stays when one was cut short (ADR-0423).
-- Plugins, their data, the marketplace's list and the publishers you trust are
-  in one `plugins` folder, which **Open plugins folder** opens (ADR-0422).
-- On Linux, AAC sound comes from the FFmpeg installed on the computer; Open
-  Record no longer ships an encoder of its own. Without FFmpeg, recordings take
-  Opus, and RTMP and SRT streams are refused with what to do (ADR-0424).
-- The Instant Delay panel replaces the menu of the button: the delay in large, a
-  field in seconds, a slider with more room for short delays, and Off, 15 s,
-  30 s, 60 s and 300 s. Your presets, the marks and the ways to finish are under
-  **More**.
+- **The chat panel is redrawn.** The filters are behind one button, messages show
+  the author and the platform at a glance, those one person writes in a row are
+  grouped, and the message, its channels and its buttons are one card. A press on a
+  name writes to that person (ADR-0444).
+- Hearing a source is one headphones button on its strip: press to hear it, press
+  again to stop. Whether the stream has it too is in the button's menu. It
+  replaces Mon, Only and Mon+ (ADR-0427).
+- **The patchbay is redrawn**, with boxes that say what they are. It lights the
+  whole way of the sound under the pointer and says it in words. Two clicks, or
+  Enter and the arrows, join two boxes or part them; Shift with the arrows moves
+  the view, and buttons add, find, tidy up, fit and zoom (ADR-0427).
+- Settings > Audio has no Devices card any more: each source shows its own device,
+  buffer and delay, what you listen on is under **Listening**, and the stream mix
+  and the channels share a card.
 - On Windows, the virtual camera is in the list of other applications as soon as
   Open Record has opened once with its component installed, and no longer only
   after you turned it on: a program opened before you turn it on finds it. Until
   then it shows the Open Record picture (ADR-0426). Checked by automated tests,
   not yet with other programs.
+- **Less memory and graphics memory.** On Windows, a captured display is drawn
+  from the picture Windows gives instead of a copy of it (ADR-0439), and the
+  encoder's graphics device lives only while something is recorded or streamed;
+  the first recording after a rest starts about 25 ms later (ADR-0440). The
+  graphics driver is asked for the memory it keeps of textures that are gone
+  (ADR-0441). Fades, filters, previews, NVENC, clips and Instant Delay give back
+  the memory they no longer need, and saving a clip no longer copies the whole
+  buffer.
+- **Less work for the processor and the graphics card.** A scene where nothing
+  moves is composed once a second instead of on every frame, and its preview
+  sleeps until a new picture comes; the recording, the stream and the virtual
+  camera still get every frame (ADR-0429, ADR-0443). A new picture of the preview
+  redraws the preview only (ADR-0438). Silent audio tracks, mono microphones,
+  covered panels, windows not in focus, recording to MKV and streaming over RTMPS
+  cost less. Software encoders no longer hold the graphics card while a picture is
+  read.
+- On Windows, the graphics card decodes the video files of a scene when it can,
+  which takes much less of the processor (ADR-0432). Pictures of a video file
+  reuse their memory: converting one of 1080p takes 3.2 ms instead of 4.5 ms
+  (Ryzen 7 7800X3D, one short run). An image shown in several views is loaded once.
+- **The Performance panel says three decimals** for percentages, memory, times and
+  rates. Its p50, p95 and p99 are computed on the last 512 times measured, and no
+  longer rounded to fixed steps (ADR-0445). The Stats panel shows the encode time
+  of a recording in AV1 or VP9 while it runs.
+- Background shortcuts act at once instead of at the next look of a timer.
 - Return to live, the delay shortcuts and a delay chosen for all the channels no
-  longer stop at separate delays: they replace them.
-- The button of Instant Delay and its panel say "1 min 30 s" instead of "90 s".
+  longer stop at separate delays: they replace them. The Instant Delay button and
+  its panel say "1 min 30 s" instead of "90 s".
+- Plugins, their data, the marketplace's list and the publishers you trust are
+  in one `plugins` folder, which **Open plugins folder** opens (ADR-0422).
+- On Linux, AAC sound comes from the FFmpeg installed on the computer; Open
+  Record no longer ships an encoder of its own. Without FFmpeg, recordings take
+  Opus, and RTMP and SRT streams are refused with what to do (ADR-0424).
 
 ### Fixed
 
-- A finished MP4 recording or replay shows its length in Windows' player. It
-  was shown as a live video, without its length (ADR-0433).
-- The setup's window stays in front while it installs, after Windows asked for
-  permission. So does Open Record's when it installs the camera.
 - Recordings and streams keep pictures that were composed and then replaced by
   the next one when the computer was a little late, which made a video less
   smooth, above all at 60 pictures a second or more (ADR-0418).
+- A finished MP4 recording or replay shows its length in Windows' player. It
+  was shown as a live video, without its length (ADR-0433).
 - A scene chosen to fill a delay is shown whole, as you arranged it, on a stream
   of another size than 1920 × 1080 or 1080 × 1920.
 - A chat widget with a place of its own on the Mobile canvas is drawn at the size
   of that place in the previews of that canvas, as in recordings and streams.
 - An RTMP or RTMPS server address without a path, such as `rtmp://host`, is
   refused when it is saved. It was accepted, and failed when going live.
+- Extracted copies on Linux update themselves: they only opened the download page
+  until now. A copy of 0.9.0-alpha.4 or earlier needs one last download by hand.
+- The setup's window stays in front while it installs, after Windows asked for
+  permission. So does Open Record's when it installs the camera.
 
 ## [0.9.0-alpha.4] - 2026-12-28
 
