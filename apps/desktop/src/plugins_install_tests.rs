@@ -239,12 +239,30 @@ fn the_marketplace_browses_the_registry_the_trust_file_names_or_ours_and_nothing
     let (services, running) = open(None);
     let ours = services.plugin_registry.as_ref().expect("Open Record's");
     assert_eq!(ours.shelf(), None, "nothing was read");
+    let window = services.plugin_showcase.as_ref().expect("the site's");
+    assert_eq!(window.showcase(), None, "nor what the site shows");
+    let folder = services.plugins_folder.clone().unwrap();
+    let kept = folder.join("marketplace-showcase");
+    assert!(!kept.exists());
+    drop((services, running));
+    // What an earlier run kept is found at the next one.
+    std::fs::create_dir_all(&kept).unwrap();
+    let text = r#"{"format": "openrecord.plugin-showcase", "version": 1,
+        "plugins": [{"id": "org.example.notes", "downloads": 3}]}"#;
+    std::fs::write(kept.join("showcase.json"), text).unwrap();
+    let (services, running) = open(None);
+    let window = services.plugin_showcase.as_ref().expect("the site's");
+    assert_eq!(window.showcase().map(|shown| shown.entries.len()), Some(1));
     drop((services, running));
     // An address that answers nobody: opening the app asks it nothing.
     let (services, running) = open(Some(openrecord_plugins::trust::Registry {
         url: "https://127.0.0.1:9/registry/".into(),
         keys: vec![publisher().public_key()],
     }));
+    assert!(
+        services.plugin_showcase.is_none(),
+        "the site knows no other"
+    );
     let registry = services.plugin_registry.expect("the registry named");
     assert_eq!(registry.shelf(), None, "nothing was read");
     assert_eq!(
