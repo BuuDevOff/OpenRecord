@@ -34,6 +34,9 @@ lose it. `new-key` prints the public key, which your users add to their
 `plugin-trust.json`. The folder `package` is what they install from
 Settings > Plugins.
 
+[`go`](go) holds a widget, an audio effect and a video filter written in Go;
+each has its own README.
+
 The whole guide is [`docs/guide/plugin-sdk.md`](../../docs/guide/plugin-sdk.md).
 Choose a licence of your own for what you write: `plugin.json` says
 `MIT`, which is only this example's answer.
