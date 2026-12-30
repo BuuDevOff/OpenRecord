@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 GROUPS: dict[str, list[str]] = {
     "interface": [
+        "openrecord-cli",
         "openrecord-desktop",
         "openrecord-plugins",
         "openrecord-setup",
