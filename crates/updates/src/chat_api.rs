@@ -28,7 +28,7 @@
 
 mod kick;
 #[cfg(test)]
-mod test_api;
+pub(crate) mod test_api;
 #[cfg(test)]
 mod tests;
 mod youtube;
@@ -41,8 +41,9 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use openrecord_application::ports::chat::{
-    ChatConnection, ChatError, ChatEvent, ChatSignIns, ChatSink, ChatStatus,
+    ChatConnection, ChatError, ChatEvent, ChatSignIn, ChatSignIns, ChatSink, ChatStatus,
 };
+use openrecord_application::ports::destinations::Secret;
 use openrecord_domain::chat::UnixMillis;
 use openrecord_domain::platform::PlatformId;
 use serde_json::Value;
@@ -70,7 +71,7 @@ const LEAVE: Duration = Duration::from_secs(1);
 
 /// A platform's API.
 #[derive(Clone)]
-struct Api {
+pub(crate) struct Api {
     agent: Agent,
     /// The scheme and host, such as `https://api.kick.com`.
     base: String,
@@ -78,7 +79,7 @@ struct Api {
 
 impl Api {
     /// The API at `base`, over HTTPS only.
-    fn https(base: &str) -> Self {
+    pub(crate) fn https(base: &str) -> Self {
         Self {
             agent: agent(true),
             base: base.to_owned(),
@@ -87,7 +88,7 @@ impl Api {
 
     /// The API of the tests' server on the loopback interface.
     #[cfg(test)]
-    fn plain_http_for_tests(base: String) -> Self {
+    pub(crate) fn plain_http_for_tests(base: String) -> Self {
         Self {
             agent: agent(false),
             base,
@@ -118,7 +119,7 @@ fn agent(https_only: bool) -> Agent {
 
 /// Why a request brought nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Trouble {
+pub(crate) enum Trouble {
     /// No account is linked, or its token was refused twice.
     NotSignedIn,
     /// The platform answered with this error status, and the word it gives
@@ -247,38 +248,78 @@ impl Session {
         send: impl Fn(&str, &str) -> Result<ureq::http::Response<ureq::Body>, ureq::Error>,
         path: &str,
     ) -> Result<Value, Trouble> {
-        let url = format!("{}{path}", self.api.base);
-        for _ in 0..2 {
-            let account = self
-                .sign_ins
-                .sign_in(&self.platform, &self.channel)
-                .ok_or(Trouble::NotSignedIn)?;
-            let bearer = openrecord_application::ports::destinations::Secret::new(format!(
-                "Bearer {}",
-                account.token.expose()
-            ));
-            let mut response = send(&url, bearer.expose()).map_err(|_| Trouble::Network)?;
-            let status = response.status().as_u16();
-            if status == 401 {
-                self.sign_ins.refused(&self.platform, &self.channel);
-                continue;
-            }
-            let body = response
-                .body_mut()
-                .with_config()
-                .limit(MAX_BODY)
-                .read_to_vec()
-                .map_err(|_| Trouble::Network)?;
-            if !(200..300).contains(&status) {
-                return Err(Trouble::Status(status, reason(&body)));
-            }
-            if body.is_empty() {
-                return Ok(Value::Null);
-            }
-            return serde_json::from_slice(&body).map_err(|_| Trouble::Protocol);
-        }
-        Err(Trouble::NotSignedIn)
+        signed(
+            self.sign_ins.as_ref(),
+            &self.platform,
+            &self.channel,
+            |account| {
+                let url = format!("{}{path}", self.api.base);
+                send(&url, bearer(account).expose())
+            },
+        )
     }
+}
+
+/// The `Authorization` header of `account`.
+fn bearer(account: &ChatSignIn) -> Secret {
+    Secret::new(format!("Bearer {}", account.token.expose()))
+}
+
+/// `GET {path}` of `api` as the account linked to `channel`, named to
+/// platforms that ask for the app's identifier too, as Twitch does.
+pub(crate) fn ask(
+    api: &Api,
+    sign_ins: &dyn ChatSignIns,
+    platform: &PlatformId,
+    channel: &str,
+    path: &str,
+) -> Result<Value, Trouble> {
+    signed(sign_ins, platform, channel, |account| {
+        let request = api.agent.get(format!("{}{path}", api.base));
+        let request = request
+            .header("Authorization", bearer(account).expose())
+            .header("Accept", "application/json");
+        if platform.as_str() == "twitch" {
+            request.header("Client-Id", &account.client_id).call()
+        } else {
+            request.call()
+        }
+    })
+}
+
+/// Make a request as the account linked to `channel`; a token refused (401)
+/// is asked for afresh once.
+fn signed(
+    sign_ins: &dyn ChatSignIns,
+    platform: &PlatformId,
+    channel: &str,
+    send: impl Fn(&ChatSignIn) -> Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+) -> Result<Value, Trouble> {
+    for _ in 0..2 {
+        let account = sign_ins
+            .sign_in(platform, channel)
+            .ok_or(Trouble::NotSignedIn)?;
+        let mut response = send(&account).map_err(|_| Trouble::Network)?;
+        let status = response.status().as_u16();
+        if status == 401 {
+            sign_ins.refused(platform, channel);
+            continue;
+        }
+        let body = response
+            .body_mut()
+            .with_config()
+            .limit(MAX_BODY)
+            .read_to_vec()
+            .map_err(|_| Trouble::Network)?;
+        if !(200..300).contains(&status) {
+            return Err(Trouble::Status(status, reason(&body)));
+        }
+        if body.is_empty() {
+            return Ok(Value::Null);
+        }
+        return serde_json::from_slice(&body).map_err(|_| Trouble::Protocol);
+    }
+    Err(Trouble::NotSignedIn)
 }
 
 /// The word an error answer gives its reason with, as Google's APIs do
@@ -407,7 +448,7 @@ fn signed_out(sink: &dyn ChatSink) -> Box<dyn ChatConnection> {
 
 /// `value` as a query value: everything but unreserved characters
 /// percent-encoded (RFC 3986 section 2.1).
-fn encoded(value: &str) -> String {
+pub(crate) fn encoded(value: &str) -> String {
     use fmt::Write as _;
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {

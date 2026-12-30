@@ -357,6 +357,7 @@ supersede an earlier one; we never edit history.
 | [0447](0447-plugins-listed-from-github-releases.md) | Plugins listed on the site, their files on GitHub | Proposed |
 | [0448](0448-unvouched-plugins-and-the-or-command.md) | The site signs the list, other plugins come with a warning, and the `or` command | Proposed |
 | [0449](0449-audio-effects-made-by-plugins.md) | Audio effects made by plugins, in the chains of the mixer | Proposed |
+| [0450](0450-settings-of-a-plugin-source-and-viewers.md) | Settings for each source of a plugin, and the viewers of the streams | Proposed |
 
 ## Writing a new ADR
 

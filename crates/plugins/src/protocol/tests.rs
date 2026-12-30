@@ -1,5 +1,6 @@
 use std::io::Cursor;
 
+use super::settings::OnAir;
 use super::*;
 
 fn framed(body: &[u8]) -> Vec<u8> {
@@ -17,6 +18,7 @@ fn read_host(bytes: &[u8]) -> Result<Option<HostMessage>, ProtocolError> {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn every_message_survives_a_round_trip() {
     let host = [
         HostMessage::Hello {
@@ -35,7 +37,11 @@ fn every_message_survives_a_round_trip() {
             outcome: Outcome::Refused(Refusal::OverQuota),
         },
         HostMessage::Shutdown {},
-        HostMessage::DrawFrame { seq: 1, time_us: 5 },
+        HostMessage::DrawFrame {
+            seq: 1,
+            time_us: 5,
+            picture: None,
+        },
         HostMessage::StreamStart {
             video: StreamVideo {
                 codec: "h264".into(),
@@ -54,7 +60,21 @@ fn every_message_survives_a_round_trip() {
             }],
         },
         HostMessage::StreamEnd {},
+        HostMessage::PictureSettings {
+            picture: 2,
+            settings: [("platform".into(), "twitch".into())].into(),
+        },
+        HostMessage::EndPicture { picture: 2 },
+        HostMessage::EndAudio { instance: 4 },
+        HostMessage::Viewers {
+            platforms: vec![Audience {
+                platform: "twitch".into(),
+                state: OnAir::Live,
+                viewers: Some(12),
+            }],
+        },
     ];
+    let label = || settings::Label::from([("en".into(), "Logo".into())]);
     let plugin = [
         PluginMessage::Welcome {
             protocol: PROTOCOL_VERSION,
@@ -82,6 +102,31 @@ fn every_message_survives_a_round_trip() {
             call: Call::ShowText { text: "a".into() },
         },
         PluginMessage::NoFrame { seq: 1 },
+        PluginMessage::Request {
+            id: 4,
+            call: Call::OfferSettings {
+                settings: vec![
+                    Setting::Choice {
+                        key: "platform".into(),
+                        label: label(),
+                        options: vec![settings::Choice {
+                            value: "all".into(),
+                            label: label(),
+                        }],
+                        default: "all".into(),
+                    },
+                    Setting::Toggle {
+                        key: "name".into(),
+                        label: label(),
+                        default: true,
+                    },
+                    Setting::Picture {
+                        key: "logo".into(),
+                        label: label(),
+                    },
+                ],
+            },
+        },
     ];
     let mut bytes = Vec::new();
     for message in &host {

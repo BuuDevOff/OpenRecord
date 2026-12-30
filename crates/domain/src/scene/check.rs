@@ -14,6 +14,7 @@ use thiserror::Error;
 use crate::canvas::Size;
 use crate::errors::DomainError;
 use crate::ids::{SceneId, SceneItemId, SourceId};
+use crate::plugin::settings::may_be_kept;
 use crate::source::{
     network_address, AlertWidgetProblem, BrowserProblem, CaptureTarget, ChatWidgetProblem,
     NetworkProblem, Slides, Slideshow, Source, SourceKind, SourceRegion, VideoModeChoice,
@@ -121,6 +122,9 @@ pub enum SourceProblem {
     SlideCount,
     /// A media playlist lists more than 1000 files (ADR-0274).
     PlaylistCount,
+    /// The settings of a plugin source are too many, too long, or named as
+    /// none can be.
+    PluginSettings,
     /// A slideshow shows each image for less than half a second or more
     /// than an hour, or fades for longer than that or than 10 seconds.
     SlideTiming,
@@ -161,6 +165,7 @@ impl fmt::Display for SourceProblem {
             Self::Size => "the size is not between 1 and 16384 pixels",
             Self::SlideCount => "the slideshow lists more than 1000 images",
             Self::PlaylistCount => "the media playlist lists more than 1000 files",
+            Self::PluginSettings => "the settings of the plugin source are not ones it can keep",
             Self::SlideTiming => {
                 "the slide duration is not between 0.5 seconds and an hour, or the fade is \
                  longer than it or than 10 seconds"
@@ -506,7 +511,13 @@ pub(crate) fn source_kind(kind: &SourceKind) -> Result<(), SceneError> {
         SourceKind::VideoDevice { device, mode } => {
             capture_target(device.as_ref()).and_then(|()| mode.map_or(Ok(()), video_mode))
         }
-        SourceKind::Plugin { plugin } => capture_target(plugin.as_ref()),
+        SourceKind::Plugin { plugin, settings } => capture_target(plugin.as_ref()).and_then(|()| {
+            if may_be_kept(settings) {
+                Ok(())
+            } else {
+                Err(SourceProblem::PluginSettings)
+            }
+        }),
         SourceKind::Image { file } => file.as_deref().map_or(Ok(()), image_path),
         SourceKind::Slideshow(show) => slideshow(show),
         SourceKind::VideoFile(video) => video.file.as_deref().map_or(Ok(()), image_path),

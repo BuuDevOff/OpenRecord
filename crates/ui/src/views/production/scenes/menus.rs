@@ -139,6 +139,10 @@ pub(super) enum Command {
     /// arrangement and the area it keeps (ADR-0196).
     ChooseArea(SourceId),
     ChooseImage(SourceId),
+    /// Set a setting of the plugin of a source, by its number, to one of its
+    /// options: of a toggle, off then on; of a picture, choose one then none
+    /// (ADR-0450).
+    PluginSetting(SourceId, (usize, usize)),
     SetColor(SourceId, u32),
     /// Change a setting of a text source (ADR-0139).
     Text(SourceId, TextEdit),

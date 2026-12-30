@@ -20,6 +20,8 @@ use crate::views::production::scenes::menus::MenuKind;
 use crate::views::production::selection::ItemOn;
 use crate::views::production::ProductionView;
 use openrecord_domain::ids::SceneItemId;
+use openrecord_domain::plugin::settings::{LocalText, SettingOption};
+use openrecord_domain::source::SourceKindTag;
 
 /// Any source, for the lines alone.
 const SOURCE: SourceId = SourceId::from_raw(2);
@@ -109,6 +111,70 @@ fn every_problem_has_its_sentence() {
     assert_eq!(plugin_reason("No font."), None);
 }
 
+fn text(english: &str, french: &str) -> LocalText {
+    let texts = [("en".into(), english.into()), ("fr".into(), french.into())];
+    LocalText::new(texts.into()).unwrap()
+}
+
+/// A platform to choose, whether its name is shown, and a logo.
+fn offered() -> Vec<SourceSetting> {
+    let platform = |value: &str, name: &str| SettingOption {
+        value: value.into(),
+        label: text(name, name),
+    };
+    vec![
+        SourceSetting {
+            key: "platform".into(),
+            label: text("Platform", "Plateforme"),
+            kind: SettingKind::Choice {
+                options: vec![platform("all", "All"), platform("twitch", "Twitch")],
+                default: "all".into(),
+            },
+        },
+        SourceSetting {
+            key: "name".into(),
+            label: text("Show the name", "Afficher le nom"),
+            kind: SettingKind::Toggle { default: true },
+        },
+        SourceSetting {
+            key: "logo".into(),
+            label: text("Logo", "Logo"),
+            kind: SettingKind::Picture,
+        },
+    ]
+}
+
+#[test]
+fn the_settings_of_a_plugin_follow_it_with_the_ones_in_use_marked() {
+    let lines = setting_lines(SOURCE, &offered(), &SettingValues::new());
+    let first = [
+        "---",
+        "(Platform)",
+        "All [In use]",
+        "Twitch",
+        "---",
+        "Show the name [In use]",
+        "---",
+        "(Logo)",
+        "Choose image…",
+    ];
+    assert_eq!(labels(&lines), first);
+    let set = SettingValues::from([
+        ("platform".into(), "twitch".into()),
+        ("name".into(), "false".into()),
+        ("logo".into(), "C:\\Me\\mine.png".into()),
+    ]);
+    let lines = labels(&setting_lines(SOURCE, &offered(), &set));
+    assert_eq!(
+        lines[2..6],
+        ["All", "Twitch [In use]", "---", "Show the name"]
+    );
+    assert_eq!(
+        lines[8..],
+        ["(mine.png)", "Remove this picture", "Choose image…"]
+    );
+}
+
 struct Opened {
     cx: VisualTestContext,
     rail: Entity<ScenesRail>,
@@ -124,7 +190,7 @@ fn open(plugins: Option<Vec<InstalledPlugin>>) -> Opened {
     let service = Arc::new(SceneService::new(repository).expect("the sample scenes load"));
     let scene = service.active().expect("the sample has an active scene");
     let (source, item) = service
-        .add_source(scene, SourceKind::Plugin { plugin: None }, None)
+        .add_source(scene, SourceKindTag::Plugin.default_kind(), None)
         .unwrap();
     let mut services = UiServices::in_memory();
     services.scenes.service = Arc::clone(&service);
@@ -198,8 +264,54 @@ fn the_rail_lists_the_installed_plugins_and_shows_the_one_chosen() {
         .kind
         .clone();
     let plugin = Some(target("org.example.clock", "Clock"));
-    assert_eq!(kind, SourceKind::Plugin { plugin });
+    assert_eq!(
+        kind,
+        SourceKind::Plugin {
+            plugin,
+            settings: SettingValues::new()
+        }
+    );
     assert!(opened.lines().contains(&"Clock [In use]".to_owned()));
+}
+
+#[test]
+fn a_setting_is_kept_with_the_source_and_goes_with_its_plugin() {
+    let clock = installed("org.example.clock", "Clock", Capability::VideoSource);
+    let wave = installed("org.example.wave", "Wave", Capability::VideoSource);
+    let mut opened = open(Some(vec![clock, wave]));
+    opened.refresh();
+    let source = opened.source;
+    let kept = |opened: &Opened| match opened
+        .service
+        .snapshot()
+        .source(source)
+        .unwrap()
+        .kind
+        .clone()
+    {
+        SourceKind::Plugin { settings, .. } => settings,
+        other => panic!("{other:?}"),
+    };
+    opened.rail.update(&mut opened.cx, |rail, cx| {
+        rail.choose_target(source, 0, cx);
+        let settings = [("org.example.clock".to_owned(), offered())];
+        rail.captures.plugin_settings = settings.into();
+        rail.set_plugin_setting(source, (0, 1), cx);
+        rail.set_plugin_setting(source, (1, 0), cx);
+        // No such setting, no such option.
+        rail.set_plugin_setting(source, (9, 0), cx);
+        rail.set_plugin_setting(source, (0, 9), cx);
+    });
+    let both = SettingValues::from([
+        ("platform".into(), "twitch".into()),
+        ("name".into(), "false".into()),
+    ]);
+    assert_eq!(kept(&opened), both);
+    assert!(opened.lines().contains(&"Twitch [In use]".to_owned()));
+    opened.rail.update(&mut opened.cx, |rail, cx| {
+        rail.choose_target(source, 1, cx);
+    });
+    assert_eq!(kept(&opened), SettingValues::new());
 }
 
 #[test]

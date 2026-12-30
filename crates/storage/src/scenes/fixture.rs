@@ -281,6 +281,7 @@ pub(crate) const TEST_MIGRATIONS: &[Migration] = &[
     schema::V16_TO_V17,
     schema::V17_TO_V18,
     schema::V18_TO_V19,
+    schema::V19_TO_V20,
 ];
 
 /// Every item transform of `document`, scene by scene, groups before

@@ -132,22 +132,49 @@ anything after the object is refused, and the plugin is stopped.
 ### Pictures, sound and streams
 
 For a plugin whose manifest says `"host_api": "0.1.1"`, `"0.1.2"` for
-`make-sound` and `"0.1.3"` for `end-audio` and `instance`: one that says less
-is never sent them. A message with a
+`make-sound` and `"0.1.3"` for the lines that say so: one that says less is
+never sent them. A message with a
 `bytes` field is followed by that many raw bytes, outside the JSON and
 outside the frame's length.
 
 | Direction | Message | Fields | Raw bytes |
 |---|---|---|---|
-| host to plugin | `draw-frame` | `seq`, `time_us` | none |
+| host to plugin | `draw-frame` | `seq`, `time_us`, `picture` (host API 0.1.3) | none |
 | plugin to host | `video-frame` | `seq`, `width`, `height`, `bytes` | `width` x `height` x 4: red, green, blue, straight alpha, rows from the top; at most 3840 x 2160 pixels, either way up |
 | plugin to host | `no-frame` | `seq` | none |
+| host to plugin | `picture-settings` | `picture`, `settings` (values by key) | none; host API 0.1.3, never answered |
+| host to plugin | `end-picture` | `picture` | none; host API 0.1.3, never answered |
+| host to plugin | `viewers` | `platforms`: a list of `platform`, `state` (`live`, `offline` or `unknown`), `viewers` (when live) | none; host API 0.1.3 and `read-viewers`, never answered |
 | host to plugin | `process-audio` | `seq`, `sample_rate`, `channels`, `instance` (host API 0.1.3), `bytes` | 32-bit little-endian floats, channels interleaved; at most 8,192 samples of 8 channels |
 | plugin to host | `audio-block` | `seq`, `bytes` | as many as came |
 | host to plugin | `end-audio` | `instance` | none; host API 0.1.3, never answered |
 | host to plugin | `stream-start` | `video`: `codec`, `width`, `height`, `fps_num`, `fps_den`, `framing` (`annex-b`, `length-prefixed-4` or `obu`), `config` (hex); `audio`: a list of `codec`, `sample_rate`, `channels`, `config` | none |
 | host to plugin | `packet` | `audio_track` (left out for the video), `pts_us`, `dts_us`, `keyframe`, `bytes` | the packet, at most 8 MiB |
 | host to plugin | `stream-end` | none | none |
+
+**Settings of a source.** `{"op":"offer-settings","settings":[...]}` is a
+`request` that lets the user set things on each source that shows the plugin
+([ADR-0450](../adr/0450-settings-of-a-plugin-source-and-viewers.md)). Send it
+after `welcome`. Each setting has a `key` (`a-z`, `0-9`, `-`, `_`, 32 at most),
+a `label` by language with `en` at least, and a `type`:
+
+| `type` | Fields | Value |
+|---|---|---|
+| `choice` | `options`: 1 to 32 of `value` and `label`; `default` | the `value` chosen |
+| `toggle` | `default` | `true` or `false` |
+| `picture` | none | a file in the data folder, such as `pictures/1f…c.png`, or empty |
+
+At most 16 settings. `picture-settings` then gives a number and a value for
+each setting, and `draw-frame` asks for the picture of that number: draw it
+with those values. Another source with other values has another number. The
+[viewer counter](https://github.com/BuuDevOff/openrecord-viewer-counter) is a
+whole plugin that does this.
+
+**The viewers.** A plugin that holds `read-viewers` says `"version": 4` in its
+manifest. It is told how many people watch on each platform the user has a
+channel on: Twitch, YouTube and Kick with a linked account, while the user
+streams with Open Record. Everything else is `unknown` or `offline`: show no
+number then.
 
 **An audio effect.** Say `"host_api": "0.1.3"`: the mixer offers no plugin
 that says less. The user puts the plugin on a source, a bus or a track, in

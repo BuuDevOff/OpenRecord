@@ -24,6 +24,10 @@ pub const SOUND_HOST_API: PluginVersion = PluginVersion::new(0, 1, 2);
 /// earlier one: it would mix up the sounds of two places.
 pub const EFFECT_HOST_API: PluginVersion = PluginVersion::new(0, 1, 3);
 
+/// The host API that first gave each source of a plugin settings of its
+/// own, and told the viewers (ADR-0450).
+pub const SETTINGS_HOST_API: PluginVersion = PluginVersion::new(0, 1, 3);
+
 /// Why a plugin does not run on this host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Error)]
 pub enum CompatibilityError {

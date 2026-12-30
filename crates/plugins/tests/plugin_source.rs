@@ -8,7 +8,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use openrecord_application::ports::plugin_host::PluginHostPort;
-use openrecord_application::ports::plugin_pictures::{PluginPicture, PluginPictures};
+use openrecord_application::ports::plugin_pictures::{PluginPicture, PluginPictures, PluginView};
+use openrecord_domain::plugin::settings::SettingValues;
 use openrecord_domain::plugin::PluginId;
 use openrecord_plugins::host::{HostConfig, PackageHost};
 use openrecord_plugins::manifest::Target;
@@ -49,6 +50,14 @@ fn installed(name: &str, program: &str) -> (PathBuf, PluginRuntime, PluginId) {
     (root, PluginRuntime::new(Arc::new(host), Arc::default()), id)
 }
 
+/// `id` as a source where nothing was set shows it.
+fn view(id: &PluginId) -> PluginView {
+    PluginView {
+        plugin: id.clone(),
+        settings: SettingValues::new(),
+    }
+}
+
 /// Ask for the picture of `time` as a view does at each frame, until
 /// `done` takes what is shown.
 fn look<T>(
@@ -59,8 +68,9 @@ fn look<T>(
 ) -> T {
     let deadline = Instant::now() + PATIENCE;
     loop {
-        runtime.want(id, time);
-        if let Some(taken) = done(runtime.shown(id).1) {
+        let view = view(id);
+        runtime.want(&view, time);
+        if let Some(taken) = done(runtime.shown(&view).1) {
             return taken;
         }
         assert!(Instant::now() < deadline, "{id} showed nothing in time");
@@ -69,14 +79,14 @@ fn look<T>(
 }
 
 fn is_off(runtime: &PluginRuntime, id: &PluginId) -> bool {
-    matches!(runtime.shown(id).1, PluginPicture::NotRunning)
+    matches!(runtime.shown(&view(id)).1, PluginPicture::NotRunning)
 }
 
 #[test]
 fn a_source_plugin_shows_its_pictures_while_it_is_on() {
     let program = env!("CARGO_BIN_EXE_openrecord-plugin-example-source");
     let (root, runtime, id) = installed("source", program);
-    runtime.want(&id, Duration::ZERO);
+    runtime.want(&view(&id), Duration::ZERO);
     assert!(is_off(&runtime, &id), "installed, not turned on");
 
     runtime.set_enabled(&id, true).unwrap();
@@ -86,10 +96,10 @@ fn a_source_plugin_shows_its_pictures_while_it_is_on() {
     });
     assert_eq!(size, (64, 36));
 
-    let revision = runtime.shown(&id).0;
+    let revision = runtime.shown(&view(&id)).0;
     runtime.set_enabled(&id, false).unwrap();
     assert!(is_off(&runtime, &id));
-    assert_ne!(runtime.shown(&id).0, revision, "a view sees it go");
+    assert_ne!(runtime.shown(&view(&id)).0, revision, "a view sees it go");
     runtime.shut_down();
     let _ = std::fs::remove_dir_all(&root);
 }

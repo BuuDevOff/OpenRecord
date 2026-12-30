@@ -57,6 +57,9 @@ pub enum Capability {
     /// Receive the encoded stream, to send it to a destination of its own
     /// (media plugins only).
     StreamOutput,
+    /// Read how many people watch the user's streams (host API 0.1.3, media
+    /// plugins only for now, ADR-0450).
+    ReadViewers,
 }
 
 impl Capability {
@@ -64,9 +67,11 @@ impl Capability {
     #[must_use]
     pub fn risk(&self) -> CapabilityRisk {
         match self {
-            Self::ReadScenes | Self::ReadOutputState | Self::Notify | Self::Storage { .. } => {
-                CapabilityRisk::Low
-            }
+            Self::ReadScenes
+            | Self::ReadOutputState
+            | Self::ReadViewers
+            | Self::Notify
+            | Self::Storage { .. } => CapabilityRisk::Low,
             Self::SwitchScenes
             | Self::ControlOutputs
             | Self::ReadChat
@@ -87,7 +92,11 @@ impl Capability {
     pub fn allowed_for(&self, kind: PluginKind) -> bool {
         let media_only = matches!(
             self,
-            Self::VideoSource | Self::AudioEffect | Self::VideoFilter | Self::StreamOutput
+            Self::VideoSource
+                | Self::AudioEffect
+                | Self::VideoFilter
+                | Self::StreamOutput
+                | Self::ReadViewers
         );
         !media_only || kind == PluginKind::MediaProcess
     }

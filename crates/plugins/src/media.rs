@@ -15,19 +15,23 @@
 //! of another size, is refused by its reader thread before a byte of it
 //! is read, and stops the plugin.
 //!
+//! A source with settings of its own shows a picture of its own
+//! ([`PluginMedia::picture`], ADR-0450).
+//!
 //! [`PluginMedia::want_sound`] asks a sound source for its next block, and
 //! [`PluginMedia::take_sound`] takes it when it is due (ADR-0342).
 //!
 //! Nothing here is for the audio thread: it takes a lock. An effect on
 //! that thread goes through a thread of its own.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use openrecord_application::ports::encoding::EncodedPacket;
+use openrecord_domain::plugin::settings::SourceSetting;
 use openrecord_media_core::{ColorSpace, PixelFormat, Timestamp, VideoFrame};
 use thiserror::Error;
 
@@ -35,10 +39,13 @@ use crate::protocol::media::{
     is_block, picture_bytes, samples_from_bytes, samples_to_bytes, StreamAudio, StreamVideo,
     MAX_PACKET_BYTES, SAMPLE_BYTES,
 };
+use crate::protocol::settings::Audience;
 use crate::protocol::{HostMessage, PluginMessage, ProtocolError};
 
+mod pictures;
 mod sound;
 
+use self::pictures::Pictures;
 pub use self::sound::{Sound, MAX_SOUNDS};
 
 /// Blocks of sound a plugin may have to answer before the next is
@@ -90,6 +97,10 @@ pub enum Shown {
 pub(crate) struct Roles {
     /// Draws pictures or shows a text: holds `video-source`.
     pub draws: bool,
+    /// Is told the settings of each picture: built for host API 0.1.3.
+    pub sets: bool,
+    /// Is told the viewers: holds `read-viewers`.
+    pub counts: bool,
     /// Processes sound: holds `audio-effect`.
     pub processes: bool,
     /// Receives streams: holds `stream-output`.
@@ -181,10 +192,11 @@ struct State {
     /// Never starts again, so an answer to an earlier process is no
     /// answer to this one.
     seq: u64,
-    shown: Shown,
-    revision: u64,
-    /// The picture asked for and not drawn yet.
-    drawing: Option<(u64, Instant)>,
+    pictures: Pictures,
+    /// The settings it offered for its sources.
+    offered: Arc<[SourceSetting]>,
+    /// The viewers, as they are now.
+    viewers: Vec<Audience>,
     /// The blocks not answered yet, oldest first.
     blocks: VecDeque<Asked>,
     /// The blocks answered and not taken yet; none nobody waits for.
@@ -214,14 +226,61 @@ impl PluginMedia {
     /// when a process of it starts or ends.
     #[must_use]
     pub fn shown(&self) -> (u64, Shown) {
-        let state = self.state();
-        (state.revision, state.shown.clone())
+        self.shown_in(0)
+    }
+
+    /// The same for `picture`, from [`Self::picture`].
+    #[must_use]
+    pub fn shown_in(&self, picture: u32) -> (u64, Shown) {
+        self.state().pictures.shown(picture)
     }
 
     /// The number [`Self::shown`] gives, alone.
     #[must_use]
     pub fn revision(&self) -> u64 {
-        self.state().revision
+        self.shown().0
+    }
+
+    /// The picture with these `settings`, the same one for the same
+    /// settings; 0 without any, and for a plugin that takes none.
+    pub fn picture(&self, settings: &BTreeMap<String, String>) -> u32 {
+        let mut state = self.state();
+        let State { pictures, wire, .. } = &mut *state;
+        if settings.is_empty() {
+            return 0;
+        }
+        let (picture, new) = pictures.with(settings);
+        if let Some(wire) = wire.as_ref().filter(|wire| new && wire.roles.sets) {
+            let _ = send(&wire.outbound, pictures::told(picture, settings));
+        }
+        picture
+    }
+
+    /// What the plugin lets the user set on each source that shows it.
+    #[must_use]
+    pub fn offered(&self) -> Arc<[SourceSetting]> {
+        Arc::clone(&self.state().offered)
+    }
+
+    /// Tell the plugin how many people watch, if it asked to know and that
+    /// changed; kept for its next process.
+    pub fn tell_viewers(&self, viewers: &[Audience]) {
+        let mut state = self.state();
+        if state.viewers == viewers {
+            return;
+        }
+        state.viewers = viewers.to_vec();
+        if let Some(wire) = state.wire.as_ref().filter(|wire| wire.roles.counts) {
+            let platforms = viewers.to_vec();
+            let _ = send(&wire.outbound, HostMessage::Viewers { platforms }.into());
+        }
+    }
+
+    /// Whether a process that is told the viewers runs.
+    #[must_use]
+    pub fn counts_viewers(&self) -> bool {
+        let state = self.state();
+        state.wire.as_ref().is_some_and(|wire| wire.roles.counts)
     }
 
     /// Whether a process of the plugin runs and takes media.
@@ -234,22 +293,45 @@ impl PluginMedia {
     /// caller asks again at its own pace and shows the last picture
     /// meanwhile. A plugin that shows a text is asked for no picture.
     pub fn want_picture(&self, time: Duration) -> Result<(), MediaError> {
+        self.want_picture_in(0, time)
+    }
+
+    /// The same for `picture`, from [`Self::picture`]. The ones nobody asked
+    /// for in a while are let go.
+    pub fn want_picture_in(&self, picture: u32, time: Duration) -> Result<(), MediaError> {
         let mut state = self.state();
-        let wire = state.wire.as_ref().ok_or(MediaError::NotRunning)?;
+        let State {
+            pictures,
+            wire,
+            seq,
+            ..
+        } = &mut *state;
+        let now = Instant::now();
+        let gone = pictures.wanted(picture, now);
+        let wire = wire.as_ref().ok_or(MediaError::NotRunning)?;
         if !wire.roles.draws {
             return Err(MediaError::NotTaken);
         }
-        if state.drawing.is_some() || matches!(state.shown, Shown::Text(_)) {
+        if wire.roles.sets {
+            for picture in gone {
+                send(&wire.outbound, HostMessage::EndPicture { picture }.into())?;
+            }
+        }
+        if !pictures.may_ask(picture) {
             return Ok(());
         }
-        let seq = state.seq + 1;
-        let time_us = u64::try_from(time.as_micros()).unwrap_or(u64::MAX);
+        let next = *seq + 1;
         send(
             &wire.outbound,
-            HostMessage::DrawFrame { seq, time_us }.into(),
+            HostMessage::DrawFrame {
+                seq: next,
+                time_us: u64::try_from(time.as_micros()).unwrap_or(u64::MAX),
+                picture: (wire.roles.sets && picture != 0).then_some(picture),
+            }
+            .into(),
         )?;
-        state.seq = seq;
-        state.drawing = Some((seq, Instant::now()));
+        *seq = next;
+        pictures.asked(picture, next, now);
         Ok(())
     }
 
@@ -446,7 +528,16 @@ impl PluginMedia {
     pub(crate) fn open(&self, outbound: SyncSender<Outbound>, roles: Roles) -> u64 {
         let mut state = self.state();
         clear(&mut state);
-        state.revision += 1;
+        // A new process is told again what is shown and how many watch.
+        if roles.sets {
+            for message in state.pictures.settings() {
+                let _ = send(&outbound, message);
+            }
+        }
+        if roles.counts && !state.viewers.is_empty() {
+            let platforms = state.viewers.clone();
+            let _ = send(&outbound, HostMessage::Viewers { platforms }.into());
+        }
         state.runs += 1;
         let run = state.runs;
         state.wire = Some(Wire {
@@ -468,7 +559,6 @@ impl PluginMedia {
         if state.wire.as_ref().is_some_and(|wire| wire.run == run) {
             state.wire = None;
             clear(&mut state);
-            state.revision += 1;
         }
         drop(state);
         self.answered.notify_all();
@@ -477,20 +567,19 @@ impl PluginMedia {
     /// Show `text`, or nothing when it is empty. The plugin runs, holds
     /// `video-source` and speaks of media, as its supervisor checked.
     pub(crate) fn show_text(&self, text: &str) {
-        let mut state = self.state();
-        state.shown = if text.is_empty() {
-            Shown::Nothing
-        } else {
-            Shown::Text(text.into())
-        };
-        state.revision += 1;
+        self.state().pictures.show_text(text);
+    }
+
+    /// Let the user set `settings` on each source, checked before.
+    pub(crate) fn offer(&self, settings: Vec<SourceSetting>) {
+        self.state().offered = settings.into();
     }
 
     /// Since when the oldest thing asked waits for its answer.
     pub(crate) fn waiting_since(&self) -> Option<Instant> {
         let state = self.state();
         let block = state.blocks.front().map(|asked| asked.at);
-        let drawing = state.drawing.map(|(_, at)| at);
+        let drawing = state.pictures.waiting_since();
         let sound = state.sounds.front().map(|(_, _, at)| *at);
         block.into_iter().chain(drawing).chain(sound).min()
     }
@@ -506,16 +595,10 @@ impl PluginMedia {
                 width,
                 height,
                 bytes,
-            } if state.drawing.is_some_and(|(asked, _)| asked == seq)
-                && picture_bytes(width, height) == Some(bytes) =>
-            {
+            } if state.pictures.awaits(seq) && picture_bytes(width, height) == Some(bytes) => {
                 Ok(bytes)
             }
-            PluginMessage::NoFrame { seq }
-                if state.drawing.is_some_and(|(asked, _)| asked == seq) =>
-            {
-                Ok(0)
-            }
+            PluginMessage::NoFrame { seq } if state.pictures.awaits(seq) => Ok(0),
             PluginMessage::AudioBlock { seq, bytes }
                 if state
                     .blocks
@@ -543,11 +626,7 @@ impl PluginMedia {
             PluginMessage::VideoFrame {
                 seq, width, height, ..
             } => {
-                if state.drawing.is_none_or(|(asked, _)| asked != seq) {
-                    return;
-                }
-                state.drawing = None;
-                state.shown = Shown::Picture(VideoFrame::Cpu {
+                let picture = VideoFrame::Cpu {
                     format: PixelFormat::Rgba8,
                     width,
                     height,
@@ -555,14 +634,10 @@ impl PluginMedia {
                     data: Arc::from(payload),
                     color_space: ColorSpace::SRGB,
                     pts: Timestamp::from_nanos(0),
-                });
-                state.revision += 1;
+                };
+                state.pictures.answered(seq, Some(picture));
             }
-            PluginMessage::NoFrame { seq } => {
-                if state.drawing.is_some_and(|(asked, _)| asked == seq) {
-                    state.drawing = None;
-                }
-            }
+            PluginMessage::NoFrame { seq } => state.pictures.answered(seq, None),
             PluginMessage::AudioBlock { seq, .. } => {
                 let Some(asked) = state.blocks.pop_front_if(|asked| asked.seq == seq) else {
                     return;
@@ -591,8 +666,8 @@ impl PluginMedia {
 
 /// Forget what the last process showed and was asked.
 fn clear(state: &mut State) {
-    state.shown = Shown::Nothing;
-    state.drawing = None;
+    state.pictures.clear();
+    state.offered = Arc::default();
     state.blocks.clear();
     state.answered.clear();
     state.sounds.clear();

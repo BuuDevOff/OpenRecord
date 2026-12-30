@@ -286,6 +286,7 @@ fn permissions(manifest: &PluginManifest) -> Vec<String> {
                 Capability::AudioEffect => "process the sound of an audio track",
                 Capability::VideoFilter => "process the video of a source",
                 Capability::StreamOutput => "receive your live stream and send it elsewhere",
+                Capability::ReadViewers => "see how many people watch your streams",
             }
             .to_owned()
         })

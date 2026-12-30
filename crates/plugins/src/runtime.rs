@@ -20,7 +20,7 @@
 //!   off.
 //!
 //! What the plugins show reaches the scenes that show them through
-//! [`PluginPictures`], from the threads that draw those (ADR-0306).
+//! [`PluginPictures`](openrecord_application::ports::plugin_pictures::PluginPictures), from the threads that draw those (ADR-0306).
 //!
 //! A state change of a plugin bumps the events' revision, so the Plugins
 //! page reads the list again; a plugin that stopped unexpectedly or was
@@ -39,16 +39,18 @@ use openrecord_application::ports::plugin_host::{
     InstalledPlugin, PackageInspection, PackageReview, PluginHostError, PluginHostPort,
     PluginTrust, StagedPackage,
 };
-use openrecord_application::ports::plugin_pictures::{PluginPicture, PluginPictures};
+use openrecord_application::ports::viewers::PlatformViewers;
 use openrecord_application::services::plugin_catalog::{
     PluginEvent, PluginEventKind, PluginEvents,
 };
 use openrecord_domain::plugin::{Capability, PluginId};
 
+mod views;
+
+use self::views::Copies;
 use crate::durable;
 use crate::host::{PackageHost, PluginChange};
 use crate::lifecycle::{DisabledBy, PluginState};
-use crate::media::Shown;
 use crate::protocol::{is_key, Call, Outcome, Refusal};
 use crate::supervisor::CallHandler;
 
@@ -64,6 +66,7 @@ pub struct PluginRuntime {
     host: Arc<PackageHost>,
     events: Arc<PluginEvents>,
     shared: Arc<Shared>,
+    copies: Copies,
 }
 
 #[derive(Debug, Default)]
@@ -101,6 +104,7 @@ impl PluginRuntime {
             host,
             events,
             shared: Arc::new(Shared::default()),
+            copies: Copies::default(),
         }
     }
 
@@ -108,6 +112,17 @@ impl PluginRuntime {
     #[must_use]
     pub fn host(&self) -> &Arc<PackageHost> {
         &self.host
+    }
+
+    /// Whether a plugin that asked how many people watch runs.
+    #[must_use]
+    pub fn counts_viewers(&self) -> bool {
+        self.host.counts_viewers()
+    }
+
+    /// Tell the plugins that asked how many people watch, when it changed.
+    pub fn tell_viewers(&self, viewers: &[PlatformViewers]) {
+        self.host.tell_viewers(viewers);
     }
 
     /// Whether the polling thread runs.
@@ -302,7 +317,7 @@ impl CallHandler for AppCalls {
                 }
             }
             // The supervisor answers it itself.
-            Call::ShowText { .. } => Outcome::Refused(Refusal::Failed),
+            Call::ShowText { .. } | Call::OfferSettings { .. } => Outcome::Refused(Refusal::Failed),
         }
     }
 
@@ -340,25 +355,6 @@ fn store(folder: &Path, key: &str, bytes: &[u8]) -> std::io::Result<()> {
     let target = folder.join(key);
     let temporary = folder.join(format!(".{key}.new"));
     durable::replace(&target, &temporary, bytes)
-}
-
-impl PluginPictures for PluginRuntime {
-    fn shown(&self, plugin: &PluginId) -> (u64, PluginPicture) {
-        let media = self.host.media(plugin);
-        let (revision, shown) = media.shown();
-        let picture = match shown {
-            Shown::Picture(frame) => PluginPicture::Frame(frame),
-            Shown::Text(text) => PluginPicture::Text(text),
-            Shown::Nothing if media.is_running() => PluginPicture::Nothing,
-            Shown::Nothing => PluginPicture::NotRunning,
-        };
-        (revision, picture)
-    }
-
-    fn want(&self, plugin: &PluginId, time: Duration) {
-        // Refused by a plugin that does not run: `shown` says so.
-        let _ = self.host.media(plugin).want_picture(time);
-    }
 }
 
 impl PluginHostPort for PluginRuntime {

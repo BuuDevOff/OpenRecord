@@ -5,12 +5,15 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use openrecord_domain::plugin::settings::SettingValues;
 use openrecord_domain::plugin::PluginId;
 use openrecord_domain::source::{CaptureTarget, TextAlign, TextOutline, DEFAULT_TEXT_RGBA};
 use openrecord_media_core::{Timestamp, VideoFrame};
 
 use super::drawer::Drawer;
-use crate::ports::plugin_pictures::{PluginPicture, PluginPictures, PluginSourceProblem};
+use crate::ports::plugin_pictures::{
+    PluginPicture, PluginPictures, PluginSourceProblem, PluginView,
+};
 use crate::ports::text::{TextLayout, TextRasterizer};
 
 /// Said when the text of a plugin could not be drawn at all.
@@ -29,7 +32,7 @@ const TEXT_OUTLINE: TextOutline = TextOutline {
 pub(super) struct PluginFeed {
     pictures: Arc<dyn PluginPictures>,
     text: Option<Arc<dyn TextRasterizer>>,
-    plugin: PluginId,
+    view: PluginView,
     /// The number of what was taken last.
     seen: Option<u64>,
     drawer: Drawer,
@@ -41,16 +44,20 @@ pub(super) struct PluginFeed {
 }
 
 impl PluginFeed {
-    /// Follow the plugin `target` names; `None` when it names none.
+    /// Follow the plugin `target` names, with `settings`; `None` when it names none.
     pub(super) fn open(
         target: &CaptureTarget,
+        settings: &SettingValues,
         pictures: &Arc<dyn PluginPictures>,
         text: Option<&Arc<dyn TextRasterizer>>,
     ) -> Option<Self> {
         Some(Self {
             pictures: Arc::clone(pictures),
             text: text.map(Arc::clone),
-            plugin: PluginId::parse(&target.key).ok()?,
+            view: PluginView {
+                plugin: PluginId::parse(&target.key).ok()?,
+                settings: settings.clone(),
+            },
             seen: None,
             drawer: Drawer::new("openrecord-plugin-text", TEXT_FAILED.reason()),
             next_text: None,
@@ -68,9 +75,9 @@ impl PluginFeed {
     /// `frame`; `true` when that or the problem changed.
     pub(super) fn poll(&mut self, now: Timestamp, frame: &mut Option<VideoFrame>) -> bool {
         let time = u64::try_from(now.as_nanos().unwrap_or(0)).unwrap_or(0);
-        self.pictures.want(&self.plugin, Duration::from_nanos(time));
+        self.pictures.want(&self.view, Duration::from_nanos(time));
         let mut changed = self.take_text(frame);
-        let (revision, shown) = self.pictures.shown(&self.plugin);
+        let (revision, shown) = self.pictures.shown(&self.view);
         if self.seen != Some(revision) {
             self.seen = Some(revision);
             self.next_text = None;

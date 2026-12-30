@@ -34,7 +34,7 @@ use thiserror::Error;
 
 use crate::compatibility::{
     check_host_api, CompatibilityError, EFFECT_HOST_API, HOST_API_VERSION, MEDIA_HOST_API,
-    SOUND_HOST_API,
+    SETTINGS_HOST_API, SOUND_HOST_API,
 };
 use crate::component::{self, ComponentLauncher};
 use crate::gate::{CapabilityGate, GateError};
@@ -44,6 +44,7 @@ use crate::media::{PluginMedia, Roles};
 use crate::process::{
     Inbound, Launch, PluginProcess, SendError, UnconfinedLauncher, PROCESSOR_PERCENT,
 };
+use crate::protocol::settings::read_settings;
 use crate::protocol::{
     is_text, Call, HostMessage, Outcome, PluginMessage, Refusal, PROTOCOL_VERSION,
 };
@@ -199,6 +200,9 @@ impl Supervisor {
         let known = self.knows_media();
         Roles {
             draws: known && self.gate.permits(Capability::VideoSource),
+            sets: self.manifest.host_api.min() >= SETTINGS_HOST_API,
+            counts: self.manifest.host_api.min() >= SETTINGS_HOST_API
+                && self.gate.permits(Capability::ReadViewers),
             processes: known && self.gate.permits(Capability::AudioEffect),
             places: self.manifest.host_api.min() >= EFFECT_HOST_API,
             receives: known && self.gate.permits(Capability::StreamOutput),
@@ -520,6 +524,17 @@ impl Supervisor {
                     return Outcome::Refused(Refusal::Invalid);
                 }
                 self.media.show_text(text);
+                return Outcome::Done;
+            }
+            Call::OfferSettings { settings } => {
+                if !self.gate.permits(Capability::VideoSource) {
+                    return Outcome::Refused(Refusal::NotGranted);
+                }
+                // Well formed, as checked above.
+                let Some(settings) = read_settings(settings).filter(|_| self.roles().sets) else {
+                    return Outcome::Refused(Refusal::Invalid);
+                };
+                self.media.offer(settings);
                 return Outcome::Done;
             }
         }

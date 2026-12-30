@@ -99,6 +99,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Recevoir votre direct, image et son, et l’envoyer ailleurs",
     ),
     (
+        Key::PluginsConsentReadViewers,
+        "Voir combien de personnes regardent vos directs",
+    ),
+    (
         Key::PluginsConsentRunsAsProgram,
         "Cette extension s’exécute comme un programme sur cet ordinateur, avec vos droits. Elle peut lire et modifier vos fichiers et utiliser le réseau. Ne l’installez que si vous faites confiance à son éditeur.",
     ),

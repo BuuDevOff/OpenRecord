@@ -21,6 +21,7 @@ pub mod consent;
 mod id;
 pub mod limits;
 mod manifest;
+pub mod settings;
 mod version;
 
 pub use capability::{Capability, CapabilityRisk, PluginKind};

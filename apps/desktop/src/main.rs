@@ -353,6 +353,7 @@ fn main() {
         clips,
         stream_service,
     );
+    viewer_counts::start(&services);
     let conditions = routing_conditions(&mut services, &recorder, &live, &audio, &program, &inbox);
     let background = keep_clips(&mut services, &program, canvases.as_deref(), &shelf, &run);
     let readers = start_readers(&run, &mut services, program.outputs, canvases.as_deref());
@@ -1839,3 +1840,4 @@ mod upload_tests;
 // The clips are read by Media Foundation.
 #[cfg(all(test, windows))]
 mod video_sound_tests;
+mod viewer_counts;

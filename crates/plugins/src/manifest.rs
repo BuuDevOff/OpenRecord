@@ -86,8 +86,9 @@ pub const MANIFEST_FORMAT: &str = "openrecord.plugin";
 
 /// The newest manifest format version this build reads, format 1 included.
 /// Format 2 adds the `stream-output` capability (ADR-0306), format 3
-/// `audio-source` in a component (ADR-0342).
-pub const MANIFEST_VERSION: u64 = 3;
+/// `audio-source` in a component (ADR-0342), format 4 `read-viewers`
+/// (ADR-0450).
+pub const MANIFEST_VERSION: u64 = 4;
 
 /// Largest manifest, in bytes (ADR-0064).
 pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;

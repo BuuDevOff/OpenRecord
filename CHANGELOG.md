@@ -22,6 +22,12 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   ones after Open Record's own, for a source, a bus or a track. An effect of a
   plugin adds 20 ms, and the sound goes on without it when the plugin is off or
   stops (ADR-0449).
+- **Settings for each source of a plugin**, in the menu of the source, when the
+  plugin offers some. One plugin can show different things in different places
+  (ADR-0450). Scenes saved from now on cannot be opened by an older version.
+- **Plugins can show how many people watch your streams**, if you allow it, on
+  Twitch, YouTube and Kick with the linked account. They never get your
+  accounts.
 - **The `or` command.** `or plugin add` puts a plugin of GitHub, a folder or a file
   in the Marketplace, `or plugin delete` takes it out and `or plugin list` shows
   yours. The Windows installer puts the command on the PATH.

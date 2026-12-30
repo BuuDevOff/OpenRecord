@@ -86,5 +86,6 @@ level:
   the app ends, so that an effect stays a small value to copy.
 - An older build sets a version 15 routing file aside.
 - On Linux and macOS the process of the plugin has the normal priority. What
-  that gives on a busy computer was not measured.
+  that gives on a busy computer was not measured. On GitHub's macOS machine,
+  before point 6 was used in the test, most blocks came back too late.
 - **Not verified:** nothing was heard by ear or on a real device.

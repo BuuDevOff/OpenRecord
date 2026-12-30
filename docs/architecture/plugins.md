@@ -112,10 +112,11 @@ asked for and nothing more, even when a grant is larger
 | `audio-effect` | elevated | process | `audio_effect` | Process the sound of an audio track |
 | `video-filter` | elevated | process | `video_filter` | Process the video of a source |
 | `stream-output` (manifest format 2) | elevated | process | `stream_output` | Receive your live stream, picture and sound, and send it elsewhere |
+| `read-viewers` (manifest format 4) | low | process | `read_viewers` | See how many people watch your streams |
 
-Six of the thirteen have something to carry in host API 0.1.3:
-`notify`, `storage`, `video-source`, `audio-source`, `audio-effect` and
-`stream-output`. The other seven (`read-scenes`, `switch-scenes`,
+Seven of the fourteen have something to carry in host API 0.1.3:
+`notify`, `storage`, `video-source`, `audio-source`, `audio-effect`,
+`stream-output` and `read-viewers`. The other seven (`read-scenes`, `switch-scenes`,
 `read-output-state`, `control-outputs`, `read-chat`, `send-chat` and
 `video-filter`) can be asked for, shown to the user and granted, but
 protocol 1 has no message for them yet, and a component is not linked to
@@ -220,6 +221,11 @@ holds `stream-output` receives the encoded stream (`stream-start`,
 by the supervisor, the reader thread and whoever uses the plugin. The
 shared memory rings of ADR-0064 are not built: they would carry larger
 pictures faster behind the same interface.
+
+**Settings and viewers** *(built, ADR-0450)*. Since host API 0.1.3 a source
+plugin offers settings, each source of a scene keeps its values, and the plugin
+draws one picture for each set of values. One that holds `read-viewers` is told
+how many people watch on each platform.
 
 **An audio effect** *(built, ADR-0449)*. Since host API 0.1.3 a plugin that
 holds `audio-effect` stands in the effect chains of the mixer. Each place has

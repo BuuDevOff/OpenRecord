@@ -193,7 +193,8 @@ fn every_kind_capability_and_target_has_its_written_name() {
             "audio-source",
             "audio-effect",
             "video-filter",
-            "stream-output"
+            "stream-output",
+            "read-viewers"
         ]
     );
     for os in wire::OSES {

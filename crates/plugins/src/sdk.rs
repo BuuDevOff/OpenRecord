@@ -36,7 +36,7 @@
 //! - [`Event::StreamStart`], [`Event::Packet`] and [`Event::StreamEnd`]
 //!   hand over the encoded stream, and are not answered.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{Read, Write};
 
 use thiserror::Error;
@@ -45,6 +45,7 @@ use crate::protocol::media::{
     picture_bytes, read_payload, samples_from_bytes, samples_to_bytes, sound_bytes, StreamAudio,
     StreamVideo,
 };
+use crate::protocol::settings::{Audience, Setting};
 use crate::protocol::{
     read_frame, write_frame, write_frame_with, Call, HostMessage, Outcome, PluginMessage,
     ProtocolError, PROTOCOL_VERSION,
@@ -81,6 +82,10 @@ pub enum SdkError {
 #[must_use = "the host waits for an answer, and stops a plugin that gives none"]
 pub struct Draw {
     seq: u64,
+    /// Which picture it is: draw it with the settings
+    /// [`Event::PictureSettings`] gave for it. 0 is the one of a source
+    /// where nothing was set.
+    pub picture: u32,
     /// The time the picture is for, in microseconds.
     pub time_us: u64,
 }
@@ -140,6 +145,17 @@ pub enum Event {
     Closed,
     /// The host asks for a picture. Needs `video-source`.
     Draw(Draw),
+    /// What the user set for a picture, before it is first asked for.
+    PictureSettings {
+        /// The picture, as [`Draw::picture`] names it.
+        picture: u32,
+        /// The value of each setting, by key.
+        settings: BTreeMap<String, String>,
+    },
+    /// No source shows this picture any more.
+    PictureEnd(u32),
+    /// How many people watch the user's streams. Needs `read-viewers`.
+    Viewers(Vec<Audience>),
     /// The host hands over a block of sound. Needs `audio-effect`.
     Audio(Block),
     /// The place of the mixer this numbers is gone: what the effect
@@ -252,6 +268,12 @@ impl<R: Read, W: Write> PluginSession<R, W> {
         self.request(Call::ShowText {
             text: text.to_owned(),
         })
+    }
+
+    /// Let the user set `settings` on each source that shows the plugin:
+    /// what they choose comes with [`Event::PictureSettings`].
+    pub fn offer_settings(&mut self, settings: Vec<Setting>) -> Result<Outcome, SdkError> {
+        self.request(Call::OfferSettings { settings })
     }
 
     /// Answer `draw` with a picture of `width` by `height` pixels, 4 bytes
@@ -393,7 +415,20 @@ impl<R: Read, W: Write> PluginSession<R, W> {
             .ok_or(SdkError::Protocol(ProtocolError::Malformed))?;
         let payload = read_payload(&mut self.input, bytes)?;
         Ok(match message {
-            HostMessage::DrawFrame { seq, time_us } => Event::Draw(Draw { seq, time_us }),
+            HostMessage::DrawFrame {
+                seq,
+                time_us,
+                picture,
+            } => Event::Draw(Draw {
+                seq,
+                time_us,
+                picture: picture.unwrap_or(0),
+            }),
+            HostMessage::PictureSettings { picture, settings } => {
+                Event::PictureSettings { picture, settings }
+            }
+            HostMessage::EndPicture { picture } => Event::PictureEnd(picture),
+            HostMessage::Viewers { platforms } => Event::Viewers(platforms),
             HostMessage::MakeSound { seq, ms } => Event::MakeSound(SoundWanted { seq, ms }),
             HostMessage::ProcessAudio {
                 seq,
@@ -594,6 +629,7 @@ mod tests {
             &HostMessage::DrawFrame {
                 seq: 1,
                 time_us: 40,
+                picture: None,
             },
         )
         .unwrap();
@@ -730,7 +766,11 @@ mod tests {
         let mut output = Vec::new();
         let mut session =
             PluginSession::connect(frames(&[hello(1)]), &mut output, "a.b", "1.0.0").unwrap();
-        let draw = || Draw { seq: 1, time_us: 0 };
+        let draw = || Draw {
+            seq: 1,
+            time_us: 0,
+            picture: 0,
+        };
         assert_eq!(
             session.frame(draw(), 2, 2, &[0; 15]),
             Err(SdkError::WrongSize)

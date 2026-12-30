@@ -1754,6 +1754,8 @@ keys! {
     PluginsConsentVideoFilter = "plugins.consent.video_filter",
     /// Permission: receive the encoded stream.
     PluginsConsentStreamOutput = "plugins.consent.stream_output",
+    /// Permission `read-viewers`.
+    PluginsConsentReadViewers = "plugins.consent.read_viewers",
     /// The warning of the permission prompt of a plugin that runs as a program.
     PluginsConsentRunsAsProgram = "plugins.consent.runs_as_program",
     /// The line of the permission prompt of a plugin that runs in the
@@ -3935,6 +3937,8 @@ keys! {
     PluginSourceNotInThisBuild = "production.scenes.plugin.not_in_this_build",
     PluginSourceNotRunning = "production.scenes.plugin.not_running",
     PluginSourceTextNotDrawn = "production.scenes.plugin.text_not_drawn",
+    /// Take away the picture chosen for a setting of a plugin source.
+    PluginSettingNoPicture = "production.scenes.plugin.no_picture",
     // Production: browser sources (ADR-0313).
     SourceKindBrowser = "production.scenes.source_kind_browser",
     BrowserNoPage = "production.browser.browser_no_page",

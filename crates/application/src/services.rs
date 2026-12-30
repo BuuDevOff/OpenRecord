@@ -81,5 +81,6 @@ pub mod streaming;
 pub mod studio;
 pub mod updates;
 pub mod video_devices;
+pub mod viewer_watch;
 pub mod virtual_camera;
 pub mod window_keys;

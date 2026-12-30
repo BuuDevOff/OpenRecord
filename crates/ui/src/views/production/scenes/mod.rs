@@ -1144,6 +1144,7 @@ impl ScenesRail {
             Command::SetCursor(source, cursor) => self.set_cursor(source, cursor, cx),
             Command::ChooseArea(source) => self.open_picker(source, cx),
             Command::ChooseImage(source) => self.choose_image(source, cx),
+            Command::PluginSetting(source, chosen) => self.set_plugin_setting(source, chosen, cx),
             Command::SetColor(source, rgba) => self.set_color(source, rgba, cx),
             Command::Text(source, edit) => self.edit_text(source, edit, cx),
             Command::ChooseSlides(source, folder) => self.choose_slides(source, folder, cx),

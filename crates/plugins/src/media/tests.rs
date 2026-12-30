@@ -4,9 +4,12 @@ use std::thread;
 use openrecord_application::ports::encoding::PacketFraming;
 
 use super::*;
+use crate::protocol::settings::OnAir;
 
 const ALL: Roles = Roles {
     draws: true,
+    sets: true,
+    counts: true,
     processes: true,
     places: true,
     receives: true,
@@ -63,7 +66,8 @@ fn a_picture_is_asked_for_once_until_it_is_drawn() {
         sent.try_recv().unwrap().message,
         HostMessage::DrawFrame {
             seq: 1,
-            time_us: 3_000
+            time_us: 3_000,
+            picture: None
         }
     );
     assert!(sent.try_recv().is_err());
@@ -159,6 +163,80 @@ fn sound_comes_back_processed_or_stays_as_it_was() {
         media.process_audio(0, 48_000, 2, &mut [0.0; 3], LONG),
         Err(MediaError::Invalid),
         "half a stereo sample"
+    );
+}
+
+#[test]
+fn each_set_of_settings_has_a_picture_of_its_own() {
+    let (media, sent, run) = open(ALL);
+    let values = |platform: &str| [("platform".to_owned(), platform.to_owned())].into();
+    let (one, other) = (
+        media.picture(&values("twitch")),
+        media.picture(&values("kick")),
+    );
+    assert_ne!(one, other);
+    assert_eq!(media.picture(&values("twitch")), one, "the same settings");
+    assert_eq!(media.picture(&BTreeMap::new()), 0);
+    media.want_picture_in(one, Duration::ZERO).unwrap();
+    media.want_picture_in(other, Duration::ZERO).unwrap();
+    let told: Vec<HostMessage> = sent.try_iter().map(|out| out.message).collect();
+    let settings = |picture, platform| HostMessage::PictureSettings {
+        picture,
+        settings: values(platform),
+    };
+    assert_eq!(
+        told[..2],
+        [settings(one, "twitch"), settings(other, "kick")]
+    );
+    let HostMessage::DrawFrame {
+        seq,
+        picture: Some(drawn),
+        ..
+    } = told[3]
+    else {
+        panic!("{told:?}");
+    };
+    assert_eq!(drawn, other);
+    let answer = PluginMessage::VideoFrame {
+        seq,
+        width: 1,
+        height: 1,
+        bytes: 4,
+    };
+    assert_eq!(media.payload_of(&answer), Ok(4));
+    let before = media.shown_in(one).0;
+    media.deliver(&answer, vec![1, 2, 3, 4]);
+    assert!(matches!(media.shown_in(other).1, Shown::Picture(_)));
+    assert!(matches!(media.shown_in(one).1, Shown::Nothing));
+    assert_eq!(media.shown_in(one).0, before, "the other did not change");
+
+    // Another process is told again what is shown.
+    media.close(run);
+    let (sender, again) = sync_channel(64);
+    media.open(sender, ALL);
+    let told: Vec<HostMessage> = again.try_iter().map(|out| out.message).collect();
+    assert_eq!(told, [settings(one, "twitch"), settings(other, "kick")]);
+}
+
+#[test]
+fn a_plugin_built_before_settings_shows_one_picture_and_hears_of_no_viewer() {
+    let (media, sent, _) = open(Roles {
+        sets: false,
+        counts: false,
+        ..ALL
+    });
+    let values = [("platform".to_owned(), "twitch".to_owned())].into();
+    let picture = media.picture(&values);
+    media.want_picture_in(picture, Duration::ZERO).unwrap();
+    media.tell_viewers(&[Audience {
+        platform: "twitch".into(),
+        state: OnAir::Live,
+        viewers: Some(3),
+    }]);
+    let told: Vec<HostMessage> = sent.try_iter().map(|out| out.message).collect();
+    assert!(
+        matches!(told[..], [HostMessage::DrawFrame { picture: None, .. }]),
+        "{told:?}"
     );
 }
 

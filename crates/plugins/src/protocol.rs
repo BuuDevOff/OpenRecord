@@ -37,8 +37,10 @@ use thiserror::Error;
 use crate::manifest::path::is_portable;
 
 pub mod media;
+pub mod settings;
 
 use self::media::{StreamAudio, StreamVideo};
+use self::settings::{read_settings, Audience, Setting};
 
 /// The protocol version this build speaks. A plugin answering another
 /// version is stopped at the handshake.
@@ -97,6 +99,33 @@ pub enum HostMessage {
         /// The time the picture is for, in microseconds on a clock that
         /// only goes forward while the plugin runs.
         time_us: u64,
+        /// Which picture: each source with settings of its own has one,
+        /// told by [`HostMessage::PictureSettings`]. Left out for the one
+        /// without settings, and for a plugin built for a host API before
+        /// 0.1.3 (ADR-0450).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        picture: Option<u32>,
+    },
+    /// The settings of `picture`, before it is first asked for: each one
+    /// the plugin offered, and its value. Never answered. Needs
+    /// `video-source` and host API 0.1.3.
+    PictureSettings {
+        /// The picture, as [`HostMessage::DrawFrame`] names it.
+        picture: u32,
+        /// The value of each setting, by key.
+        settings: std::collections::BTreeMap<String, String>,
+    },
+    /// No source shows `picture` any more. Never answered.
+    EndPicture {
+        /// The picture.
+        picture: u32,
+    },
+    /// How many people watch the user's streams, on each platform they
+    /// stream to: once that is known, then when it changes. Never answered.
+    /// Needs `read-viewers` and host API 0.1.3.
+    Viewers {
+        /// One per platform.
+        platforms: Vec<Audience>,
     },
     /// Process a block of sound, whose samples follow the frame: 32-bit
     /// little-endian floats, the channels interleaved. The plugin answers
@@ -178,6 +207,9 @@ impl HostMessage {
             | Self::Reply { .. }
             | Self::Shutdown {}
             | Self::DrawFrame { .. }
+            | Self::PictureSettings { .. }
+            | Self::EndPicture { .. }
+            | Self::Viewers { .. }
             | Self::MakeSound { .. }
             | Self::EndAudio { .. }
             | Self::StreamStart { .. }
@@ -289,6 +321,13 @@ pub enum Call {
         /// lines, no other control character. Empty shows nothing.
         text: String,
     },
+    /// Let the user set `settings` on each source that shows the plugin,
+    /// in place of those offered before. Needs `video-source` and host API
+    /// 0.1.3.
+    OfferSettings {
+        /// At most 16.
+        settings: Vec<Setting>,
+    },
 }
 
 impl Call {
@@ -299,6 +338,7 @@ impl Call {
             Self::Notify { text } => is_text(text),
             Self::Store { key, .. } => is_key(key),
             Self::ShowText { text } => is_widget_text(text),
+            Self::OfferSettings { settings } => read_settings(settings).is_some(),
         }
     }
 }
@@ -458,13 +498,18 @@ pub fn read_frame<R: Read, M: DeserializeOwned>(
         .map_err(|_| ProtocolError::Malformed)
 }
 
+/// The fields of the messages that hold a list of objects.
+const OBJECT_LISTS: [&str; 4] = ["audio", "platforms", "settings", "options"];
+
 /// Whether `value` is an object whose only arrays are a `"granted"` list
-/// of strings and an `"audio"` list of objects: no message or call of
-/// protocol 1 is written as an array.
+/// of strings and the lists of objects of [`OBJECT_LISTS`]: no message or
+/// call of protocol 1 is written as an array.
 fn is_message_shape(value: &Value) -> bool {
     fn fields_have_shape(fields: &serde_json::Map<String, Value>) -> bool {
         fields.iter().all(|(key, value)| match value {
-            Value::Array(items) if key == "audio" => items.iter().all(is_message_shape),
+            Value::Array(items) if OBJECT_LISTS.contains(&key.as_str()) => {
+                items.iter().all(is_message_shape)
+            }
             Value::Array(items) => key == "granted" && items.iter().all(Value::is_string),
             Value::Object(inner) => fields_have_shape(inner),
             _ => true,

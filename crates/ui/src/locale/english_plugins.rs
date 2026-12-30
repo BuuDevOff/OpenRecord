@@ -117,6 +117,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Receive your live stream, picture and sound, and send it elsewhere",
     ),
     (
+        Key::PluginsConsentReadViewers,
+        "See how many people watch your streams",
+    ),
+    (
         Key::PluginsConsentRunsAsProgram,
         "This plugin runs as a program on this computer with your rights. It can read and change your files and use the network. Install it only if you trust its publisher.",
     ),

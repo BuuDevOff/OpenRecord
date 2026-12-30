@@ -132,7 +132,8 @@
 //! which had no network kind (ADR-0304). Version 17 scenes had no
 //! `mobile_items`, and its step gives them `null` (ADR-0419); version 18
 //! items had no `blurred_background`, and its step gives them `false`
-//! (ADR-0446). The types keep the suffix
+//! (ADR-0446); version 19 plugin sources had no `settings`, and its step
+//! gives them none (ADR-0450). The types keep the suffix
 //! of the version that
 //! introduced them. They are private so that the domain stays free of
 //! serde.
@@ -158,18 +159,20 @@ use serde::{Deserialize, Serialize};
 
 pub(super) use self::background::V18_TO_V19;
 pub(super) use self::mobile_items::V17_TO_V18;
+pub(super) use self::plugin_settings::V19_TO_V20;
 use self::scale_filter::ScaleFilterV14;
 pub(super) use self::scale_filter::V13_TO_V14;
 
 mod background;
 mod mobile_items;
+mod plugin_settings;
 mod scale_filter;
 
 /// Value of the `format` field.
 pub(super) const FORMAT: &str = "openrecord.scenes";
 
 /// The version this build reads and writes.
-pub(super) const VERSION: u64 = 19;
+pub(super) const VERSION: u64 = 20;
 
 /// Largest file read or written, in bytes (16 MiB). A collection at the
 /// domain limits can encode larger than this: such a collection is not
@@ -193,7 +196,7 @@ pub(super) struct Migration {
 pub(super) const MIGRATIONS: &[Migration] = &[
     V1_TO_V2, V2_TO_V3, V3_TO_V4, V4_TO_V5, V5_TO_V6, V6_TO_V7, V7_TO_V8, V8_TO_V9, V9_TO_V10,
     V10_TO_V11, V11_TO_V12, V12_TO_V13, V13_TO_V14, V14_TO_V15, V15_TO_V16, V16_TO_V17, V17_TO_V18,
-    V18_TO_V19,
+    V18_TO_V19, V19_TO_V20,
 ];
 
 /// Version 1 to 2: every item, group members included, gets the blend
@@ -643,6 +646,8 @@ enum KindV1 {
     /// Since version 13.
     Plugin {
         plugin: Option<TargetV1>,
+        /// Since version 20.
+        settings: std::collections::BTreeMap<String, String>,
     },
     /// Since version 16.
     Browser(BrowserV16),
@@ -1434,8 +1439,9 @@ impl From<&SourceKind> for KindV1 {
                 looping: audio.looping,
                 restart_on_activate: audio.restart_on_activate,
             },
-            SourceKind::Plugin { plugin } => Self::Plugin {
+            SourceKind::Plugin { plugin, settings } => Self::Plugin {
                 plugin: plugin.as_ref().map(TargetV1::from),
+                settings: settings.clone(),
             },
             SourceKind::Browser(browser) => Self::Browser(BrowserV16::from(browser)),
         }
@@ -1659,9 +1665,10 @@ impl SourceV1 {
                 device: device.map(TargetV1::into_target),
                 mode: mode.map(ModeV6::into_choice),
             },
-            KindV1::Plugin { plugin } => SourceKind::Plugin {
-                plugin: plugin.map(TargetV1::into_target),
-            },
+            KindV1::Plugin { plugin, settings } => {
+                let plugin = plugin.map(TargetV1::into_target);
+                SourceKind::Plugin { plugin, settings }
+            }
             KindV1::Browser(browser) => SourceKind::Browser(browser.into()),
             KindV1::Image { file } => SourceKind::Image { file },
             KindV1::Color {

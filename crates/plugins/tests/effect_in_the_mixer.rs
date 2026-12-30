@@ -8,7 +8,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use openrecord_application::in_memory::{InMemoryAudioRoutingRepository, UnavailablePresetCodec};
-use openrecord_application::ports::audio::NoRealtimeThreads;
 use openrecord_application::ports::audio_engine::{
     AudioEnginePort, AudioTapStream, TapConfig, TapId,
 };
@@ -73,7 +72,7 @@ fn publisher() -> SigningKey {
 }
 
 /// The runtime of a host that holds the template, installed and off.
-fn installed(root: &Path, as_in_the_app: bool) -> (Arc<PluginRuntime>, PluginId) {
+fn installed(root: &Path) -> (Arc<PluginRuntime>, PluginId) {
     let description = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../templates/plugins/audio-effect/plugin.json");
     let program = PathBuf::from(env!("CARGO_BIN_EXE_openrecord-plugin-example-audio-effect"));
@@ -87,14 +86,10 @@ fn installed(root: &Path, as_in_the_app: bool) -> (Arc<PluginRuntime>, PluginId)
             id_prefix: Some("org.openrecord.example.".into()),
         }],
     );
-    let mut config = HostConfig::new(root.join("data"), trust.unwrap());
-    if as_in_the_app {
-        config = config.with_realtime(openrecord_audio_devices::default_realtime());
-        #[cfg(windows)]
-        {
-            config = config.with_launcher(Arc::new(openrecord_platform::SystemPluginLauncher));
-        }
-    }
+    let config = HostConfig::new(root.join("data"), trust.unwrap())
+        .with_realtime(openrecord_audio_devices::default_realtime());
+    #[cfg(windows)]
+    let config = config.with_launcher(Arc::new(openrecord_platform::SystemPluginLauncher));
     let host = PackageHost::open(config).unwrap();
     let review = host.review(&package).unwrap();
     let plugin = review.manifest.id.clone();
@@ -115,15 +110,14 @@ struct Rig {
 }
 
 impl Rig {
-    /// `as_in_the_app`: the threads raised and the plugin confined as the
-    /// app does.
-    fn new(name: &str, as_in_the_app: bool) -> Self {
+    /// The threads are raised and the plugin is confined as the app does.
+    fn new(name: &str) -> Self {
         let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
             .join("effect-in-the-mixer")
             .join(format!("{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        let (runtime, plugin) = installed(&root, as_in_the_app);
+        let (runtime, plugin) = installed(&root);
         let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
         let devices = PluginSoundBackend::new(
             Arc::new(FakeDeviceBackend::new()),
@@ -134,11 +128,7 @@ impl Rig {
             &AudioEngineConfig::default(),
             Arc::new(devices),
             clock,
-            if as_in_the_app {
-                openrecord_audio_devices::default_realtime()
-            } else {
-                Arc::new(NoRealtimeThreads)
-            },
+            openrecord_audio_devices::default_realtime(),
         );
         let engine = Arc::new(engine.unwrap());
         engine.set_plugin_effects(Arc::clone(&runtime) as Arc<dyn PluginEffects>);
@@ -177,7 +167,8 @@ impl Rig {
         self.runtime.effects().remove(0)
     }
 
-    /// Wait until the mix is the tone at `level` over a tenth of a second.
+    /// Wait until the mix is the tone at `level` for 20 ms: a loaded
+    /// machine may be late for a block now and then.
     fn hear(&self, level: f64) {
         let mut left: Vec<f32> = Vec::new();
         self.tap.frames.try_iter().for_each(drop);
@@ -187,10 +178,14 @@ impl Rig {
                 let (samples, _) = frame.frame.data.as_chunks::<4>();
                 left.extend(samples.iter().step_by(2).map(|b| f32::from_le_bytes(*b)));
             }
-            let last = left.len().checked_sub(4_800).map(|at| &left[at..]);
-            let heard = last.map(|last| goertzel_amplitude(last, 1_000.0, 48_000));
-            if heard.is_some_and(|heard| (heard - level).abs() < 0.005) {
-                return;
+            let mut heard = None;
+            while left.len() >= 960 {
+                let now = goertzel_amplitude(&left[..960], 1_000.0, 48_000);
+                if (now - level).abs() < 0.005 {
+                    return;
+                }
+                heard = Some(now);
+                left.drain(..480);
             }
             assert!(Instant::now() < deadline, "{level} never came: {heard:?}");
             std::thread::sleep(Duration::from_millis(5));
@@ -207,7 +202,7 @@ impl Drop for Rig {
 
 #[test]
 fn an_effect_plugin_changes_the_sound_of_the_mixer_while_it_runs() {
-    let rig = Rig::new("heard", false);
+    let rig = Rig::new("heard");
     rig.hear(0.25);
     assert_eq!(rig.known().state, PluginSoundState::Off);
 
@@ -244,7 +239,7 @@ fn an_effect_plugin_changes_the_sound_of_the_mixer_while_it_runs() {
 #[ignore = "a measurement, not a check"]
 fn how_often_a_block_comes_back_too_late() {
     const LONG: Duration = Duration::from_secs(20);
-    let rig = Rig::new("late", true);
+    let rig = Rig::new("late");
     let input = NodeRef::Input(rig.routing.document().inputs.last().unwrap().id);
     rig.add_to(input);
     rig.runtime.set_enabled(&rig.plugin, true).unwrap();

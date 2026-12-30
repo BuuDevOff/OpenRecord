@@ -119,6 +119,7 @@ pub fn with_plugins(
     )
     .with_events(events);
     services.plugins = Some(Arc::new(catalog));
+    services.plugin_pictures = Some(crate::plugin_pictures::shared());
     if safe_mode {
         info!("safe mode: no plugin is started");
     } else {

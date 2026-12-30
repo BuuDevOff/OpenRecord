@@ -232,6 +232,7 @@ fn sources(
         SourceKindTag::Plugin => {
             let plugin = SourceKind::Plugin {
                 plugin: target("org.example.not-there"),
+                settings: std::collections::BTreeMap::new(),
             };
             vec![("plugin", plugin, None)]
         }

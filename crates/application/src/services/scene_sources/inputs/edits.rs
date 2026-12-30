@@ -73,7 +73,7 @@ fn same_capture(one: &SourceKind, other: &SourceKind) -> bool {
         (SourceKind::VideoDevice { mode: a, .. }, SourceKind::VideoDevice { mode: b, .. }) => {
             a == b
         }
-        (SourceKind::Plugin { .. }, SourceKind::Plugin { .. }) => true,
+        (SourceKind::Plugin { settings: a, .. }, SourceKind::Plugin { settings: b, .. }) => a == b,
         _ => false,
     };
     same_settings && same_target(one.capture_target(), other.capture_target())

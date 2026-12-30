@@ -836,7 +836,7 @@ impl Input {
                 }
                 None => State::Problem(NO_DEVICES.into()),
             },
-            SourceKind::Plugin { plugin } => open_plugin(plugin.as_ref(), opening),
+            SourceKind::Plugin { .. } => open_plugin(kind, opening),
             SourceKind::Network(network) => open_network(network.address.as_deref(), opening),
             SourceKind::Text { .. } => match (opening.text, TextLayout::of(kind)) {
                 (Some(text), Some(layout)) => {
@@ -1040,11 +1040,13 @@ impl Input {
 }
 
 /// Follow what the plugin `target` names shows, or say why it cannot be.
-fn open_plugin(target: Option<&CaptureTarget>, opening: &Opening<'_>) -> State {
-    let feed = match (target, opening.plugins) {
-        (Some(target), Some(plugins)) => {
-            PluginFeed::open(target, plugins, opening.text).ok_or(PluginSourceProblem::NotChosen)
-        }
+fn open_plugin(kind: &SourceKind, opening: &Opening<'_>) -> State {
+    let SourceKind::Plugin { plugin, settings } = kind else {
+        return State::Problem(PluginSourceProblem::NotChosen.reason().into());
+    };
+    let feed = match (plugin, opening.plugins) {
+        (Some(target), Some(plugins)) => PluginFeed::open(target, settings, plugins, opening.text)
+            .ok_or(PluginSourceProblem::NotChosen),
         (None, _) => Err(PluginSourceProblem::NotChosen),
         (Some(_), None) => Err(PluginSourceProblem::NotInThisBuild),
     };

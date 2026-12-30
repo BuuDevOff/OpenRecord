@@ -66,6 +66,7 @@ use openrecord_application::ports::plugin_host::{
     PluginStatus, PluginTrust, SignatureState, StagedPackage,
 };
 use openrecord_application::ports::plugin_process::PluginLauncher;
+use openrecord_application::ports::viewers::PlatformViewers;
 use openrecord_domain::plugin::{Capability, PluginId, PluginManifest, PluginVersion};
 use thiserror::Error;
 
@@ -78,6 +79,7 @@ use crate::manifest::{decode, Target, MANIFEST_FILE_NAME};
 use crate::media::PluginMedia;
 use crate::package::{self, check, CheckedPackage, Checks, PackageError, Unvouched};
 use crate::process::{Launch, UnconfinedLauncher};
+use crate::protocol::settings::Audience;
 use crate::registry::{
     RegistryError, RegistryIndex, RegistrySource, INDEX_FILE_NAME, INDEX_SIGNATURE_FILE_NAME,
 };
@@ -203,6 +205,8 @@ pub struct PackageHost {
     /// The media of the plugins somebody asked for or that ran, kept while
     /// their processes come and go.
     media: Mutex<HashMap<PluginId, Arc<PluginMedia>>>,
+    /// How many people watch, as last told.
+    viewers: Mutex<Vec<Audience>>,
 }
 
 /// The version of `id` installed in `plugins`, the folder of the plugins,
@@ -261,6 +265,7 @@ impl PackageHost {
                 supervisors: HashMap::new(),
             }),
             media: Mutex::default(),
+            viewers: Mutex::default(),
         })
     }
 
@@ -392,7 +397,36 @@ impl PackageHost {
             .media
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        Arc::clone(media.entry(id.clone()).or_default())
+        let media = media.entry(id.clone()).or_insert_with(|| {
+            let media = PluginMedia::default();
+            media.tell_viewers(&self.viewers());
+            Arc::new(media)
+        });
+        Arc::clone(media)
+    }
+
+    fn viewers(&self) -> std::sync::MutexGuard<'_, Vec<Audience>> {
+        let viewers = self.viewers.lock();
+        viewers.unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Tell the plugins that hold `read-viewers` how many people watch,
+    /// when it changed (ADR-0450).
+    pub(crate) fn tell_viewers(&self, viewers: &[PlatformViewers]) {
+        let media = self.media.lock();
+        let media = media.unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut told = self.viewers();
+        *told = viewers.iter().map(Audience::from).collect();
+        for media in media.values() {
+            media.tell_viewers(&told);
+        }
+    }
+
+    /// Whether a plugin that is told the viewers runs.
+    pub(crate) fn counts_viewers(&self) -> bool {
+        let media = self.media.lock();
+        let media = media.unwrap_or_else(std::sync::PoisonError::into_inner);
+        media.values().any(|media| media.counts_viewers())
     }
 
     /// Fetch the registry's index from `source` and accept it if it

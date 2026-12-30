@@ -7,12 +7,15 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use openrecord_domain::ids::SourceId;
+use openrecord_domain::plugin::settings::{SettingValues, SourceSetting};
 use openrecord_domain::plugin::PluginId;
 use openrecord_domain::source::{CaptureTarget, SourceKind};
 use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat, Timestamp, VideoFrame};
 
 use super::{InputPorts, Inputs};
-use crate::ports::plugin_pictures::{PluginPicture, PluginPictures, PluginSourceProblem};
+use crate::ports::plugin_pictures::{
+    PluginPicture, PluginPictures, PluginSourceProblem, PluginView,
+};
 use crate::ports::program::StillImageLoader;
 use crate::ports::text::{TextLayout, TextRasterizer};
 use crate::services::scene::SceneService;
@@ -78,14 +81,18 @@ impl FakePlugin {
 }
 
 impl PluginPictures for FakePlugin {
-    fn shown(&self, plugin: &PluginId) -> (u64, PluginPicture) {
-        assert_eq!(plugin.as_str(), CLOCK);
+    fn shown(&self, view: &PluginView) -> (u64, PluginPicture) {
+        assert_eq!(view.plugin.as_str(), CLOCK);
         self.shown.lock().unwrap().clone()
     }
 
-    fn want(&self, plugin: &PluginId, time: Duration) {
-        assert_eq!(plugin.as_str(), CLOCK);
+    fn want(&self, view: &PluginView, time: Duration) {
+        assert_eq!(view.plugin.as_str(), CLOCK);
         self.asked().push(time);
+    }
+
+    fn settings(&self, _: &PluginId) -> Vec<SourceSetting> {
+        Vec::new()
     }
 }
 
@@ -110,7 +117,14 @@ fn plugin_scene(plugin: Option<&str>) -> (SceneService, SourceId) {
         label: "Clock".into(),
     });
     let (source, _) = scenes
-        .add_source(scene, SourceKind::Plugin { plugin }, None)
+        .add_source(
+            scene,
+            SourceKind::Plugin {
+                plugin,
+                settings: SettingValues::new(),
+            },
+            None,
+        )
         .unwrap();
     (scenes, source)
 }

@@ -47,6 +47,7 @@ pub mod portable;
 mod release_file;
 #[cfg(test)]
 mod test_server;
+mod viewer_counts;
 
 pub use chat_api::{
     KickChat, YouTubeChat, KICK_CHAT_SCOPES, YOUTUBE_CHAT_SCOPES, YOUTUBE_PICTURE_HOST,
@@ -59,3 +60,4 @@ pub use installer::{installed_by_setup, DownloadingInstaller};
 pub use kept_installers::KeptInstallers;
 pub use performance_reports::HttpsPerformanceReports;
 pub use release_file::{is_link, FindError, ReleaseFiles};
+pub use viewer_counts::PlatformViewerCounts;

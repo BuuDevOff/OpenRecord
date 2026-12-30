@@ -8,7 +8,8 @@
 use std::sync::{Arc, OnceLock, RwLock, Weak};
 use std::time::Duration;
 
-use openrecord_application::ports::plugin_pictures::{PluginPicture, PluginPictures};
+use openrecord_application::ports::plugin_pictures::{PluginPicture, PluginPictures, PluginView};
+use openrecord_domain::plugin::settings::SourceSetting;
 use openrecord_domain::plugin::PluginId;
 use openrecord_plugins::runtime::PluginRuntime;
 
@@ -37,24 +38,34 @@ impl AppPlugins {
 }
 
 impl PluginPictures for AppPlugins {
-    fn shown(&self, plugin: &PluginId) -> (u64, PluginPicture) {
+    fn shown(&self, view: &PluginView) -> (u64, PluginPicture) {
         self.runtime().map_or(
             // Never the number of a runtime: what comes after is taken.
             (u64::MAX, PluginPicture::NotRunning),
-            |runtime| runtime.shown(plugin),
+            |runtime| runtime.shown(view),
         )
     }
 
-    fn want(&self, plugin: &PluginId, time: Duration) {
+    fn want(&self, view: &PluginView, time: Duration) {
         if let Some(runtime) = self.runtime() {
-            runtime.want(plugin, time);
+            runtime.want(view, time);
         }
+    }
+
+    fn settings(&self, plugin: &PluginId) -> Vec<SourceSetting> {
+        self.runtime()
+            .map_or_else(Vec::new, |runtime| runtime.settings(plugin))
     }
 }
 
 fn app_plugins() -> &'static Arc<AppPlugins> {
     static PLUGINS: OnceLock<Arc<AppPlugins>> = OnceLock::new();
     PLUGINS.get_or_init(Arc::default)
+}
+
+/// The runtime of the run, once its host is open and until the app exits.
+pub(crate) fn runtime() -> Option<Arc<PluginRuntime>> {
+    app_plugins().runtime()
 }
 
 /// What the app's plugins show. Starts nothing.

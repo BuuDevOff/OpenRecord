@@ -180,6 +180,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::PluginSourceUnreadable,
         "The installed plugins could not be read.",
     ),
+    (Key::PluginSettingNoPicture, "Remove this picture"),
     (Key::PluginSourceNotChosen, "Choose a plugin."),
     (
         Key::PluginSourceNotInThisBuild,

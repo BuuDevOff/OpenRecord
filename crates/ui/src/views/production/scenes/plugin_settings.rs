@@ -5,18 +5,21 @@
 //! menu shows the previous list meanwhile. One that is turned off is
 //! listed too: the source then says that it does not run.
 
+use std::collections::BTreeMap;
+
 use gpui::Context;
-use openrecord_application::ports::plugin_host::InstalledPlugin;
+use openrecord_application::ports::plugin_host::{InstalledPlugin, PluginHostError};
 use openrecord_application::ports::plugin_pictures::PluginSourceProblem;
 use openrecord_domain::ids::SourceId;
+use openrecord_domain::plugin::settings::{SettingKind, SettingValues, SourceSetting};
 use openrecord_domain::plugin::Capability;
 use openrecord_domain::scene::ItemContent;
 use openrecord_domain::source::{CaptureTarget, SourceKind};
 
-use super::menus::MenuLine;
-use super::source_settings::{target_lines, Targets};
+use super::menus::{entry, hinted, Command, MenuLine};
+use super::source_settings::{file_name, target_lines, Targets, IN_USE};
 use super::ScenesRail;
-use crate::locale::{current, text, Key};
+use crate::locale::{current, say, text, Key};
 use crate::services::UiServices;
 use crate::views::production::selection::ItemOn;
 
@@ -33,6 +36,51 @@ pub(super) fn plugin_lines(
         Key::PluginSourceMissing,
     ];
     target_lines(source, plugin, plugins, captions)
+}
+
+/// What the installed plugins let the user set, by plugin identifier.
+pub(super) type PluginSettings = BTreeMap<String, Vec<SourceSetting>>;
+
+/// The settings the plugin of `source` offers, with the ones in use
+/// marked: a caption, then an entry per option.
+pub(super) fn setting_lines(
+    source: SourceId,
+    offered: &[SourceSetting],
+    values: &SettingValues,
+) -> Vec<MenuLine> {
+    let language = current().code();
+    let mut lines = Vec::new();
+    for (index, setting) in offered.iter().enumerate() {
+        let label = setting.label.in_language(language).to_owned();
+        let value = setting.value_in(values);
+        let option = |label: String, option: usize, used: bool| {
+            let command = Command::PluginSetting(source, (index, option));
+            hinted(entry(label, &[], command), used.then(|| say(IN_USE)))
+        };
+        lines.push(MenuLine::Separator);
+        match &setting.kind {
+            SettingKind::Choice { options, .. } => {
+                lines.push(MenuLine::Caption(label));
+                lines.extend(options.iter().enumerate().map(|(number, one)| {
+                    let label = one.label.in_language(language).to_owned();
+                    option(label, number, one.value == value)
+                }));
+            }
+            SettingKind::Toggle { .. } => {
+                let on = value == "true";
+                lines.push(option(label, usize::from(!on), on));
+            }
+            SettingKind::Picture => {
+                lines.push(MenuLine::Caption(label));
+                if let Some(name) = file_name(&value) {
+                    lines.push(MenuLine::Caption(name));
+                    lines.push(option(say(Key::PluginSettingNoPicture).into(), 1, false));
+                }
+                lines.push(option(say(Key::RailChooseImage).into(), 0, false));
+            }
+        }
+    }
+    lines
 }
 
 /// The sentence of a plugin source's problem in the language of the
@@ -85,15 +133,27 @@ impl ScenesRail {
                 Targets::Failed(text(Key::PluginSourceNotInThisBuild, current()).to_owned());
             return;
         };
+        let pictures = cx.global::<UiServices>().plugin_pictures.clone();
         let spawned = cx.spawn(async move |this, cx| {
             let read = cx
                 .background_executor()
-                .spawn(async move { catalog.installed() })
+                .spawn(async move {
+                    let installed = catalog.installed()?;
+                    let settings = pictures.map(|pictures| {
+                        let ids = installed.iter().map(|plugin| &plugin.manifest.id);
+                        ids.map(|id| (id.to_string(), pictures.settings(id)))
+                            .collect::<PluginSettings>()
+                    });
+                    Ok::<_, PluginHostError>((installed, settings.unwrap_or_default()))
+                })
                 .await;
             this.update(cx, |rail, cx| {
                 rail.plugins_task = None;
                 rail.captures.plugins = match read {
-                    Ok(installed) => Targets::Listed(shown_by_sources(installed)),
+                    Ok((installed, settings)) => {
+                        rail.captures.plugin_settings = settings;
+                        Targets::Listed(shown_by_sources(installed))
+                    }
                     Err(_) => {
                         Targets::Failed(text(Key::PluginSourceUnreadable, current()).to_owned())
                     }
@@ -114,7 +174,7 @@ impl ScenesRail {
         index: usize,
         cx: &mut Context<'_, Self>,
     ) {
-        let Some(SourceKind::Plugin { plugin }) = self.source_kind(source) else {
+        let Some(SourceKind::Plugin { plugin, .. }) = self.source_kind(source) else {
             return;
         };
         let Targets::Listed(list) = &self.captures.plugins else {
@@ -128,6 +188,74 @@ impl ScenesRail {
         }
         let kind = SourceKind::Plugin {
             plugin: Some(chosen),
+            // The settings of the one before are not this one's.
+            settings: SettingValues::new(),
+        };
+        self.set_kind(source, kind, cx);
+    }
+
+    /// Choose option `option` of setting `index` of the plugin source
+    /// `source`, as [`setting_lines`] numbers them.
+    pub(super) fn set_plugin_setting(
+        &mut self,
+        source: SourceId,
+        (index, option): (usize, usize),
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(SourceKind::Plugin {
+            plugin: Some(plugin),
+            ..
+        }) = self.source_kind(source)
+        else {
+            return;
+        };
+        let offered = self.captures.plugin_settings.get(&plugin.key);
+        let Some(setting) = offered.and_then(|offered| offered.get(index)).cloned() else {
+            return;
+        };
+        let value = match &setting.kind {
+            SettingKind::Choice { options, .. } => {
+                let Some(chosen) = options.get(option) else {
+                    return;
+                };
+                chosen.value.clone()
+            }
+            SettingKind::Toggle { .. } => (option == 1).to_string(),
+            SettingKind::Picture if option == 1 => String::new(),
+            SettingKind::Picture => {
+                let key = setting.key;
+                self.pick_image(cx, move |rail, file, cx| {
+                    rail.keep_plugin_setting(source, &plugin.key, key, file, cx);
+                });
+                return;
+            }
+        };
+        self.keep_plugin_setting(source, &plugin.key, setting.key, value, cx);
+    }
+
+    /// Keep `value` under `key` for `source`, if it still shows `plugin`.
+    fn keep_plugin_setting(
+        &mut self,
+        source: SourceId,
+        plugin: &str,
+        key: String,
+        value: String,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(SourceKind::Plugin {
+            plugin: Some(shown),
+            mut settings,
+        }) = self.source_kind(source)
+        else {
+            return;
+        };
+        if shown.key != plugin {
+            return;
+        }
+        settings.insert(key, value);
+        let kind = SourceKind::Plugin {
+            plugin: Some(shown),
+            settings,
         };
         self.set_kind(source, kind, cx);
     }

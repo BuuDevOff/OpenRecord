@@ -4,8 +4,18 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
+use openrecord_domain::plugin::settings::{SettingValues, SourceSetting};
 use openrecord_domain::plugin::PluginId;
 use openrecord_media_core::VideoFrame;
+
+/// A plugin as one source shows it: with what the user set there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginView {
+    /// The plugin.
+    pub plugin: PluginId,
+    /// What the user set, by key; a setting left out has its first value.
+    pub settings: SettingValues,
+}
 
 /// What a plugin shows.
 #[derive(Debug, Clone)]
@@ -23,13 +33,17 @@ pub enum PluginPicture {
 /// What plugins show. Every call returns at once: it reads what is there
 /// and never waits for a plugin.
 pub trait PluginPictures: Send + Sync + fmt::Debug {
-    /// What `plugin` shows, and a number that changes whenever it does.
-    fn shown(&self, plugin: &PluginId) -> (u64, PluginPicture);
+    /// What `view` shows, and a number that changes whenever it does.
+    fn shown(&self, view: &PluginView) -> (u64, PluginPicture);
 
-    /// Ask `plugin` for the picture of `time`, a clock that only goes
+    /// Ask for the picture of `view` at `time`, a clock that only goes
     /// forward. Asked at each frame of whoever shows it: ignored while
     /// the plugin does not run or still draws the picture before.
-    fn want(&self, plugin: &PluginId, time: Duration);
+    fn want(&self, view: &PluginView, time: Duration);
+
+    /// What `plugin` lets the user set on each source that shows it; none
+    /// while it does not run.
+    fn settings(&self, plugin: &PluginId) -> Vec<SourceSetting>;
 }
 
 /// Why a plugin source is not drawn.

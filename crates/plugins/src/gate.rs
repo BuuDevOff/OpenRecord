@@ -78,7 +78,8 @@ impl HostInterface {
             | Capability::AudioSource
             | Capability::AudioEffect
             | Capability::VideoFilter
-            | Capability::StreamOutput => None,
+            | Capability::StreamOutput
+            | Capability::ReadViewers => None,
         }
     }
 }

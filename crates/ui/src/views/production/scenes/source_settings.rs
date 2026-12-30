@@ -28,7 +28,7 @@ use openrecord_domain::studio::StudioCanvas;
 use super::device_settings::{device_lines, DeviceModes};
 use super::menus::{entry, entry_unless, first_available, hinted, Command, MenuKind, MenuLine};
 use super::model::kind_label;
-use super::plugin_settings::plugin_lines;
+use super::plugin_settings::{plugin_lines, setting_lines, PluginSettings};
 use super::words::align_words;
 use super::{Pane, ScenesRail};
 use crate::locale::{current, say, say_with, service_words, text, Key};
@@ -119,6 +119,9 @@ pub(super) struct CaptureLists {
     pub modes: DeviceModes,
     /// The installed plugins that provide a video source (ADR-0306).
     pub plugins: Targets,
+    /// What each plugin lets the user set on a source, by its identifier
+    /// (ADR-0450).
+    pub plugin_settings: PluginSettings,
 }
 
 /// Which list a capture source chooses from.
@@ -251,8 +254,15 @@ pub(super) fn settings_lines(
                 &lists.modes,
             ));
         }
-        SourceKind::Plugin { plugin } => {
+        SourceKind::Plugin { plugin, settings } => {
             lines.extend(plugin_lines(id, plugin.as_ref(), &lists.plugins));
+            let offered = plugin.as_ref();
+            let offered = offered.and_then(|plugin| lists.plugin_settings.get(&plugin.key));
+            lines.extend(setting_lines(
+                id,
+                offered.map_or(&[], Vec::as_slice),
+                settings,
+            ));
         }
     }
     lines.push(MenuLine::Separator);
@@ -512,7 +522,7 @@ fn edited_text(kind: &SourceKind, edit: TextEdit) -> Option<SourceKind> {
 }
 
 /// The last part of `file`, shown in the menu.
-fn file_name(file: &str) -> Option<String> {
+pub(super) fn file_name(file: &str) -> Option<String> {
     Path::new(file)
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -763,6 +773,20 @@ impl ScenesRail {
 
     /// Ask for an image file and show it in an image source.
     pub(super) fn choose_image(&mut self, source: SourceId, cx: &mut Context<'_, Self>) {
+        self.pick_image(cx, move |rail, file, cx| {
+            if matches!(rail.source_kind(source), Some(SourceKind::Image { .. })) {
+                rail.set_kind(source, SourceKind::Image { file: Some(file) }, cx);
+            }
+        });
+    }
+
+    /// Ask for an image file and hand its path to `then`, unless another
+    /// collection was opened meanwhile.
+    pub(super) fn pick_image(
+        &mut self,
+        cx: &mut Context<'_, Self>,
+        then: impl FnOnce(&mut Self, String, &mut Context<'_, Self>) + 'static,
+    ) {
         self.pane = Pane::Sources;
         let picked = pick_path(OpenRequest::file(say(Key::SlideshowChoosePrompt)), cx);
         let opened = self.collection.opened;
@@ -788,12 +812,7 @@ impl ScenesRail {
                     cx.notify();
                     return;
                 };
-                if matches!(rail.source_kind(source), Some(SourceKind::Image { .. })) {
-                    let kind = SourceKind::Image {
-                        file: Some(file.to_owned()),
-                    };
-                    rail.set_kind(source, kind, cx);
-                }
+                then(rail, file.to_owned(), cx);
             })
             .ok();
         })

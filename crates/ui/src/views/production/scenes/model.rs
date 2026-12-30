@@ -290,7 +290,7 @@ pub fn source_caption(kind: &SourceKind) -> String {
         SourceKind::VideoDevice { device, .. } => device
             .as_ref()
             .map_or_else(not_chosen, |device| device.label.clone()),
-        SourceKind::Plugin { plugin } => plugin
+        SourceKind::Plugin { plugin, .. } => plugin
             .as_ref()
             .map_or_else(not_chosen, |plugin| plugin.label.clone()),
         SourceKind::Image { file } => file

@@ -18,6 +18,7 @@
 
 use crate::canvas::{FrameRate, Size};
 use crate::ids::SourceId;
+use crate::plugin::settings::SettingValues;
 
 pub mod alert_widget;
 pub mod audio_file;
@@ -137,6 +138,8 @@ pub enum SourceKind {
         /// The plugin, or `None` until one is chosen: its identifier as
         /// the key, its name as the label.
         plugin: Option<CaptureTarget>,
+        /// What the user set of what the plugin lets them set (ADR-0450).
+        settings: SettingValues,
     },
     /// A web page, drawn by a process of its own (ADR-0313).
     Browser(BrowserSource),
@@ -330,7 +333,10 @@ impl SourceKindTag {
             Self::MediaPlaylist => SourceKind::MediaPlaylist(MediaPlaylist::default()),
             Self::AudioFile => SourceKind::AudioFile(AudioFile::default()),
             Self::Network => SourceKind::Network(NetworkSource::default()),
-            Self::Plugin => SourceKind::Plugin { plugin: None },
+            Self::Plugin => SourceKind::Plugin {
+                plugin: None,
+                settings: SettingValues::new(),
+            },
             Self::Browser => SourceKind::Browser(BrowserSource::default()),
         }
     }
@@ -366,7 +372,7 @@ impl SourceKind {
         match self {
             Self::Display { target, .. } | Self::Window { target, .. } => target.as_ref(),
             Self::VideoDevice { device, .. } => device.as_ref(),
-            Self::Plugin { plugin } => plugin.as_ref(),
+            Self::Plugin { plugin, .. } => plugin.as_ref(),
             Self::Image { .. }
             | Self::Color { .. }
             | Self::Text { .. }

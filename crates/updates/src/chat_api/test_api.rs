@@ -9,20 +9,20 @@ use std::thread;
 
 /// One request.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Request {
+pub(crate) struct Request {
     /// `GET` or `POST`.
-    pub(super) method: String,
+    pub(crate) method: String,
     /// The path and the query.
-    pub(super) path: String,
+    pub(crate) path: String,
     /// The `Authorization` header.
-    pub(super) authorization: String,
-    pub(super) body: String,
+    pub(crate) authorization: String,
+    pub(crate) body: String,
 }
 
 type Answer = dyn Fn(&Request) -> (u16, String) + Send + Sync;
 
 /// The server. It stops when the test process ends.
-pub(super) struct TestApi {
+pub(crate) struct TestApi {
     port: u16,
     requests: Arc<Mutex<Vec<Request>>>,
 }
@@ -30,7 +30,7 @@ pub(super) struct TestApi {
 impl TestApi {
     /// A server answering a request with the status and the body `answer`
     /// gives.
-    pub(super) fn start(
+    pub(crate) fn start(
         answer: impl Fn(&Request) -> (u16, String) + Send + Sync + 'static,
     ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
@@ -48,11 +48,11 @@ impl TestApi {
         Self { port, requests }
     }
 
-    pub(super) fn base(&self) -> String {
+    pub(crate) fn base(&self) -> String {
         format!("http://127.0.0.1:{}", self.port)
     }
 
-    pub(super) fn requests(&self) -> Vec<Request> {
+    pub(crate) fn requests(&self) -> Vec<Request> {
         self.requests.lock().unwrap().clone()
     }
 }

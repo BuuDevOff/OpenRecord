@@ -9,7 +9,10 @@ use super::*;
 
 #[test]
 fn the_views_follow_the_runtime_from_its_start_to_its_end() {
-    let id = PluginId::parse("org.example.clock").unwrap();
+    let id = PluginView {
+        plugin: PluginId::parse("org.example.clock").unwrap(),
+        settings: std::collections::BTreeMap::new(),
+    };
     let plugins = AppPlugins::default();
     plugins.want(&id, Duration::ZERO);
     let (before, shown) = plugins.shown(&id);

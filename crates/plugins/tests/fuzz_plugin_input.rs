@@ -161,7 +161,11 @@ fn host_stream() -> Vec<u8> {
             id: 4,
             outcome: Outcome::Refused(Refusal::OverQuota),
         },
-        HostMessage::DrawFrame { seq: 1, time_us: 5 },
+        HostMessage::DrawFrame {
+            seq: 1,
+            time_us: 5,
+            picture: None,
+        },
         HostMessage::ProcessAudio {
             seq: 2,
             sample_rate: 48_000,
@@ -170,6 +174,7 @@ fn host_stream() -> Vec<u8> {
             bytes: 8,
         },
         HostMessage::EndAudio { instance: 1 },
+        HostMessage::EndPicture { picture: 2 },
         HostMessage::StreamStart {
             video: StreamVideo {
                 codec: "h264".into(),
@@ -280,7 +285,7 @@ fn fuzz_plugin_messages_read_by_the_host() {
 #[test]
 fn fuzz_host_messages_read_by_a_plugin() {
     let seed = host_stream();
-    assert_eq!(read_all::<HostMessage>(&seed).len(), 11);
+    assert_eq!(read_all::<HostMessage>(&seed).len(), 12);
     harness::check_with(
         "host messages",
         vec![seed],
