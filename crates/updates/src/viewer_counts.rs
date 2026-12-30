@@ -18,7 +18,8 @@
 //!   the account, whose `stream` holds `is_live` and `viewer_count`; it
 //!   needs `channel:read` (<https://docs.kick.com/apis/channels>).
 //!
-//! No other platform is asked. No token, channel or number is logged.
+//! No other platform is asked. Why a platform tells nothing is logged once,
+//! until it changes. No token, channel or number is.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -56,6 +57,8 @@ pub struct PlatformViewerCounts {
     sign_ins: Arc<dyn ChatSignIns>,
     /// By channel, in lower case.
     youtube_on_air: Mutex<HashMap<String, OnAir>>,
+    /// Why each platform told nothing last.
+    silent: Mutex<HashMap<PlatformId, String>>,
 }
 
 impl fmt::Debug for PlatformViewerCounts {
@@ -74,6 +77,7 @@ impl PlatformViewerCounts {
             kick: Api::https("https://api.kick.com"),
             sign_ins,
             youtube_on_air: Mutex::default(),
+            silent: Mutex::default(),
         }
     }
 
@@ -86,6 +90,7 @@ impl PlatformViewerCounts {
             kick: api(),
             sign_ins,
             youtube_on_air: Mutex::default(),
+            silent: Mutex::default(),
         }
     }
 
@@ -96,6 +101,20 @@ impl PlatformViewerCounts {
             _ => &self.kick,
         };
         ask(api, self.sign_ins.as_ref(), platform, channel, path)
+    }
+
+    /// Log why `platform` told nothing, when that changed.
+    fn explain(&self, platform: &PlatformId, trouble: Option<&Trouble>) {
+        let mut silent = self.silent.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(trouble) = trouble else {
+            silent.remove(platform);
+            return;
+        };
+        let why = format!("{trouble:?}");
+        if silent.get(platform) != Some(&why) {
+            tracing::warn!(platform = platform.as_str(), %why, "the viewers are not known");
+            silent.insert(platform.clone(), why);
+        }
     }
 
     fn read(&self, platform: &PlatformId, channel: &str) -> Result<Viewers, Trouble> {
@@ -193,10 +212,17 @@ impl ViewerCounts for PlatformViewerCounts {
     }
 
     fn count(&self, platform: &PlatformId, channel: &str) -> Viewers {
-        if !self.tells(platform) || !self.sign_ins.linked(platform, channel, &[]) {
+        if !self.tells(platform) {
             return Viewers::Unknown;
         }
-        self.read(platform, channel).unwrap_or(Viewers::Unknown)
+        let answer = if self.sign_ins.linked(platform, channel, &[]) {
+            self.read(platform, channel)
+        } else {
+            // None is linked, or this build has no registration there.
+            Err(Trouble::NotSignedIn)
+        };
+        self.explain(platform, answer.as_ref().err());
+        answer.unwrap_or(Viewers::Unknown)
     }
 }
 
