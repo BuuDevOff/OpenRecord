@@ -157,6 +157,7 @@ impl Strip {
                     .gap(px(spacing::L))
                     // Room for the light around a card.
                     .p(px(RING_ROOM))
+                    .mx(px(-RING_ROOM))
                     .overflow_x_scroll()
                     // The wheel goes on moving the page.
                     .restrict_scroll_to_axis()

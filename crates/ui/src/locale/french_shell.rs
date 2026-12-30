@@ -16,6 +16,7 @@ pub(super) const SAME_AS_ENGLISH: &[Key] = &[
     Key::MarketplaceTitle,
     Key::MarketplaceSources,
     Key::MarketplaceWidgets,
+    Key::MarketplaceVersion,
     Key::MarketplaceDestinations,
     Key::AppearanceMica,
     Key::SelectionPc,

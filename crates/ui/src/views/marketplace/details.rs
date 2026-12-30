@@ -119,6 +119,7 @@ impl RegistryBrowser {
                     .child(
                         img(ImageSource::Render(image))
                             .size_full()
+                            .rounded(px(radius::LG - 1.0))
                             .object_fit(ObjectFit::Contain),
                     )
             })

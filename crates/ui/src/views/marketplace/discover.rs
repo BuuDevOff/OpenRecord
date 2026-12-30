@@ -305,16 +305,28 @@ pub(super) fn on_picture(background: AnyElement, tall: f32) -> Div {
         .rounded(px(radius::LG))
         .bg(shade(1.0))
         .child(div().absolute().size_full().child(background))
-        .child(div().absolute().size_full().bg(linear_gradient(
-            90.0,
-            linear_color_stop(shade(0.94), 0.12),
-            linear_color_stop(shade(0.0), 0.78),
-        )))
-        .child(div().absolute().size_full().bg(linear_gradient(
-            0.0,
-            linear_color_stop(shade(0.72), 0.0),
-            linear_color_stop(shade(0.0), 0.6),
-        )))
+        .child(
+            div()
+                .absolute()
+                .size_full()
+                .rounded(px(radius::LG))
+                .bg(linear_gradient(
+                    90.0,
+                    linear_color_stop(shade(0.94), 0.12),
+                    linear_color_stop(shade(0.0), 0.78),
+                )),
+        )
+        .child(
+            div()
+                .absolute()
+                .size_full()
+                .rounded(px(radius::LG))
+                .bg(linear_gradient(
+                    0.0,
+                    linear_color_stop(shade(0.72), 0.0),
+                    linear_color_stop(shade(0.0), 0.6),
+                )),
+        )
 }
 
 /// A logo, a name and who made it, on a picture.

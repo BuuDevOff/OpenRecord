@@ -5,9 +5,9 @@
 use std::sync::Arc;
 
 use gpui::{
-    div, img, linear_color_stop, linear_gradient, prelude::*, relative, AnimationExt, AnyElement,
-    BoxShadow, Div, FocusHandle, FontWeight, Hsla, ImageSource, ObjectFit, RenderImage, Role,
-    SharedString, SpringAnimation, Stateful,
+    canvas, div, img, linear_color_stop, linear_gradient, prelude::*, AnimationExt, AnyElement,
+    Bounds, BoxShadow, Corners, Div, FocusHandle, FontWeight, Hsla, ImageSource, ObjectFit, Pixels,
+    RenderImage, Role, SharedString, SpringAnimation, Stateful,
 };
 use openrecord_application::ports::plugin_registry::PluginCategory;
 
@@ -79,6 +79,7 @@ pub(super) fn drawn_cover(title: &str, category: Option<PluginCategory>, mark: f
     let (from, to) = colours(title);
     div()
         .size_full()
+        .rounded(px(radius::LG - 1.0))
         .relative()
         .overflow_hidden()
         .bg(linear_gradient(
@@ -95,11 +96,25 @@ pub(super) fn drawn_cover(title: &str, category: Option<PluginCategory>, mark: f
         )
 }
 
-/// `image` filling what it is put in.
+/// `image` filling what it is put in, with the corners of a panel.
 pub(super) fn filling(image: Arc<RenderImage>) -> impl IntoElement {
-    img(ImageSource::Render(image))
-        .size_full()
-        .object_fit(ObjectFit::Cover)
+    painted(image, 0.0, Corners::all(px(radius::LG - 1.0)))
+}
+
+/// `image` filling what it is put in from its middle, larger by the share
+/// `by`: what passes is cut, and the `corners` stay round.
+fn painted(image: Arc<RenderImage>, by: f32, corners: Corners<Pixels>) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let fitted = ObjectFit::Cover.get_bounds(bounds, image.size(0));
+            let whole =
+                Bounds::centered_at(fitted.center(), fitted.size.map(|side| side * (1.0 + by)));
+            // One that cannot be drawn leaves its place empty.
+            let _ = window.paint_image(bounds, whole, corners, Arc::clone(&image), 0, false);
+        },
+    )
+    .size_full()
 }
 
 /// A logo `size` wide, or the mark of the category.
@@ -151,26 +166,30 @@ pub(super) fn badge(words: SharedString) -> Div {
 fn picture(face: &mut Face, near: bool) -> Div {
     let cover = face.cover.take();
     let bare = cover.is_none();
-    let within = match cover {
-        Some(image) => div().child(filling(image)),
-        None => div().child(drawn_cover(&face.title, face.category, 132.0)),
-    };
+    let (title, category) = (face.title.clone(), face.category);
     div()
         .relative()
         .flex_none()
         .w_full()
         .h(px(PICTURE))
         .overflow_hidden()
-        .rounded_t(px(radius::LG - 1.0))
-        .child(within.absolute().with_spring(
+        .child(div().absolute().size_full().with_spring(
             "picture",
             SpringAnimation::new(motion::GLIDE).to(if near { 1.0_f32 } else { 0.0 }),
-            |within, at: f32| {
-                let by = CLOSER * at;
-                within
-                    .size(relative(1.0 + by))
-                    .left(relative(-by / 2.0))
-                    .top(relative(-by / 2.0))
+            move |within, at: f32| match cover {
+                Some(image) => {
+                    let round = px(radius::LG - 1.0);
+                    let corners = Corners {
+                        top_left: round,
+                        top_right: round,
+                        ..Corners::default()
+                    };
+                    within.child(painted(image, CLOSER * at, corners))
+                }
+                None => {
+                    let mark = 132.0 * (1.0 + 2.0 * CLOSER * at);
+                    within.child(drawn_cover(&title, category, mark).rounded_b(px(0.0)))
+                }
             },
         ))
         // The logo, where the picture is only a cover.

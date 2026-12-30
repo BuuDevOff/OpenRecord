@@ -250,7 +250,7 @@ impl PluginShowcasePort for SiteShowcase {
         let _one = lock(&self.refreshing);
         let answer = self
             .site
-            .read("plugins", MAX_ANSWER_BYTES)
+            .read("plugins/window", MAX_ANSWER_BYTES)
             .map_err(|error| match error {
                 FolderError::TooLarge => ShowcaseError::Unreadable,
                 _ => ShowcaseError::Offline,
