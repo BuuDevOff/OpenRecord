@@ -120,9 +120,9 @@ Usage: or plugin new <folder> --language <language> [options]
 
 Options:
   --language <language>  js, ts, lua, go or rust
-  --kind <kind>          widget (a text, the default), source (a picture),
-                         audio-effect, video-filter, or destination (go and
-                         rust only)
+  --kind <kind>          widget (a text, the default), source (a picture,
+                         not in go), audio-effect, video-filter, or
+                         destination (rust only)
   --id <identifier>      Such as org.example.my-plugin
   --name <title>         The title your users see
   --publisher <name>     Who makes it

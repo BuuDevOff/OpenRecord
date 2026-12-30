@@ -1,8 +1,7 @@
 # Plugin templates
 
 One small, whole plugin per kind. The folders below are in Rust; the same kinds
-are in [`js`](js), [`ts`](ts), [`lua`](lua) and [`go`](go), without
-`destination` in the first three.
+are in [`js`](js), [`ts`](ts) and [`lua`](lua), without `destination`.
 
 Do not copy a folder: the `or` command, installed with Open Record, holds these
 templates and puts your names in them.

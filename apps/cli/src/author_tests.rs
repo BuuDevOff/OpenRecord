@@ -136,6 +136,25 @@ fn a_program_goes_from_a_template_to_a_file_open_record_reads() {
 }
 
 #[test]
+fn a_plugin_in_go_takes_the_kit_that_is_published() {
+    let rig = Rig::new("go");
+    let text = rig.start("notes", "go", "widget").unwrap();
+    let get = "go get github.com/BuuDevOff/OpenRecord/sdk/go@main";
+    assert!(text.contains(get) && text.contains("go build"), "{text}");
+    let read = |name: &str| fs::read_to_string(rig.0.join("notes").join(name)).unwrap();
+    let module = read("go.mod");
+    assert!(module.starts_with("module example.org/notes\n\ngo 1."));
+    assert!(!module.contains("replace"), "{module}");
+    assert!(read("main.go").contains("\"org.example.notes\""));
+    assert!(read(".gitignore").contains("\n/notes.exe\n"));
+    // What `go build` makes there is what is packed.
+    let program = format!("notes/notes{}", std::env::consts::EXE_SUFFIX);
+    rig.write(&program, "a program");
+    let text = rig.pack(&rig.project("notes")).unwrap();
+    assert!(text.contains("(9 bytes)"), "{text}");
+}
+
+#[test]
 fn programs_of_several_systems_are_given_by_name() {
     let rig = Rig::new("systems");
     rig.start("notes", "rust", "source").unwrap();

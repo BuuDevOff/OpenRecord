@@ -66,8 +66,8 @@ holds: it works offline and asks nothing. The folder must be new or empty.
 | `--language` | Kinds | What you need |
 |---|---|---|
 | `js`, `ts`, `lua` | `widget`, `source`, `audio-effect`, `video-filter` | nothing else |
-| `go` | those the kit has a template for | Go |
-| `rust` | those four and `destination` | Rust |
+| `go` | `widget`, `audio-effect`, `video-filter` | Go 1.24 or later |
+| `rust` | `widget`, `source`, `audio-effect`, `video-filter`, `destination` | Rust 1.100 or later |
 
 `--kind` is `widget` when left out. `--id`, `--name` and `--publisher` fill in
 `plugin.json`; left out, the identifier is `org.example.` and the folder's name,
@@ -130,6 +130,7 @@ Without them, the plugin runs only on the system it was packed on. A WebAssembly
 
 `templates/plugins/` holds them: those in Rust in a folder for each kind, the
 others in `js`, `ts`, `lua` and `go`, where the same kinds do the same.
+[A plugin in Go](#a-plugin-in-go) says how to get its kit.
 
 | Template | Identifier | Capabilities | What it does |
 |---|---|---|---|
@@ -219,6 +220,8 @@ The handlers are `Start`, `Tick`, `Draw`, `Audio`, `Sound`, `Filter`,
 `AudioEnd` and `FilterEnd` for what is over. The kit answers the heartbeats,
 even while a handler works, and keeps standard output for the protocol.
 
+`or plugin new <folder> --language go` starts one, and
+`go get github.com/BuuDevOff/OpenRecord/sdk/go@main` in its folder gets the kit.
 [`templates/plugins/go`](../../templates/plugins/go) holds a widget, an audio
 effect and a video filter, with the command that builds them for the four
 systems from any of them. The result is a program like any other: package and

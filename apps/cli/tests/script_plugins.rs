@@ -326,7 +326,11 @@ return function(name) return "Hello " .. name .. mark end
 #[test]
 fn a_mistake_in_a_script_is_said_before_it_is_packed() {
     for (language, script, place) in [
-        ("js", "export default {\n  draw( {}\n};\n", "main.js:2"),
+        (
+            "js",
+            "export default {\n  draw() { let = 1; },\n};\n",
+            "main.js:2",
+        ),
         ("ts", "let a: number = 1;\nlet b: = 2;\n", "main.ts:2"),
         ("lua", "return {\n  draw = = 1,\n}\n", "main.lua:2"),
         ("js", "import \"lodash\";\n", "lodash"),

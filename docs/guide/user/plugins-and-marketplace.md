@@ -193,8 +193,8 @@ or plugin pack my-widget --key publisher.seed
 ```
 
 - **`new`** starts a plugin that works, from a template. `--kind` chooses what it
-  does: `widget`, `source`, `audio-effect`, `video-filter` or, in Go and Rust,
-  `destination`. It never writes into a folder that has files in it.
+  does: `widget`, `source` (not in Go), `audio-effect`, `video-filter` or, in
+  Rust, `destination`. It never writes into a folder that has files in it.
 - **`key`** makes the secret key you sign your plugins with. One is enough for
   all of them. Keep the file private, and keep a copy.
 - **`check`** says whether Open Record would accept the plugin, and what the

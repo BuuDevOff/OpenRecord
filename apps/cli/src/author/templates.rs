@@ -24,6 +24,9 @@ static TEMPLATES: &[(&str, &str, &str, &str)] = include!(concat!(env!("OUT_DIR")
 /// What the description of a plugin is called in its folder.
 pub const DESCRIPTION: &str = "plugin.json";
 
+/// The module of the Go kit.
+const GO_KIT: &str = "github.com/BuuDevOff/OpenRecord/sdk/go";
+
 /// The words of a folder's name that a program, an identifier and a module
 /// may all be called: lower-case letters, digits and `-`, a letter first.
 fn plain_name(folder: &str) -> String {
@@ -124,12 +127,17 @@ impl Names {
         if path == "go.mod" {
             return go_module(&new.program, &text);
         }
+        if path == ".gitignore" {
+            // Where `go build` puts the program, in the folder itself.
+            let built = format!("/build\n/{0}\n/{0}.exe\n", new.program);
+            return text.replace("/build\n", &built);
+        }
         text.replace(&self.program, &new.program)
     }
 }
 
 /// The `go.mod` of `program`. The one of a template, `text`, takes the kit
-/// from the folder beside it: `go mod tidy` finds the published one.
+/// from the folder beside it: `go get` adds the published one.
 fn go_module(program: &str, text: &str) -> String {
     let version = text
         .lines()
@@ -249,10 +257,11 @@ fn said(new: &NewPlugin, names: &Names, files: &[(&str, &str)], out: &mut dyn Wr
     }
     match new.language.as_str() {
         "rust" => say(out, "Build it with `cargo build --release` in its folder."),
-        "go" => say(
-            out,
-            "Build it with `go mod tidy`, which gets the kit, then `go build`, in its folder.",
-        ),
+        "go" => {
+            say(out, "Get the kit and build it, in its folder:");
+            say(out, &format!("  go get {GO_KIT}@main"));
+            say(out, "  go build");
+        }
         _ => {}
     }
     say(
