@@ -94,6 +94,8 @@ fn tried(
 
 /// Try `id` of `encoder`: this system's says no more than its error.
 #[cfg(not(windows))]
+// Holds nothing on macOS; the same call as on Windows.
+#[allow(clippy::trivially_copy_pass_by_ref)]
 fn tried(
     encoder: &SystemEncoder,
     id: &BackendId,
