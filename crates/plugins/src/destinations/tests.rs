@@ -9,6 +9,7 @@ use crate::media::{Outbound, Roles};
 use crate::protocol::HostMessage;
 
 const TAKES: Roles = Roles {
+    filters: false,
     draws: false,
     sets: false,
     counts: false,

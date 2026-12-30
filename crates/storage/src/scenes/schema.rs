@@ -1763,11 +1763,6 @@ impl SourceV1 {
     }
 }
 
-fn plugin_kind(plugin: Option<TargetV1>, settings: SettingValues) -> SourceKind {
-    let plugin = plugin.map(TargetV1::into_target);
-    SourceKind::Plugin { plugin, settings }
-}
-
 impl TargetV1 {
     fn into_target(self) -> CaptureTarget {
         CaptureTarget {

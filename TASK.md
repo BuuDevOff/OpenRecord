@@ -403,7 +403,7 @@ _The first item is a one-time action. The others are standing rules that apply t
   - [x] 12.9b The Marketplace installs from that list, signed by the site when a plugin is accepted, with one file fetched from GitHub (2026-12-30; ADR-0448). The address and public key are built in. The list the site publishes was read by the app's own code; no real plugin was accepted yet.
   - [x] 12.9c Audio-effect plugins in the mixer (2026-12-30; ADR-0449). A real plugin process halved the sound of the real engine in two places at once, went and came back; 0 of 2,000 blocks late with every processor busy on Windows. Not heard by ear.
   - [x] 12.9d Destination plugins in Go Live (2026-12-30; ADR-0452). A real plugin process took the stream beside another channel, stopped and came back. No plugin has sent one on to a real server.
-  - [ ] 12.9g Video filters made by plugins, on a source of a scene (owner, 2026-12-30).
+  - [ ] 12.9g Video filters made by plugins, on a source of a scene (owner, 2026-12-30). Done for the sources whose picture arrives in memory, such as a camera or an image (2026-12-30; ADR-0451), tried with a real plugin process. Left: displays, windows and games, which stay on the graphics card.
   - [ ] 12.9h The live viewer count of each platform for plugins (done, ADR-0450), and a free reference plugin that shows it, in its own public repository (done: `openrecord-viewer-counter`), with its page in the list (owner, 2026-12-30). Left: its release accepted in the list, and a real stream.
   - [x] 12.9i The page of the plugins on the site: discovery, categories and trends from real figures (owner, 2026-12-30).
   - [x] 12.9e A plugin nobody checked installs after a warning and a box to tick (owner, 2026-12-30; ADR-0448).
