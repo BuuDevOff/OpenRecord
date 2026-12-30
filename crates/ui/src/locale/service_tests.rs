@@ -90,6 +90,10 @@ const ELSEWHERE: &[(&str, &str)] = &[
         "said by the variant of the error",
     ),
     (
+        "ports/plugin_showcase.rs",
+        "said by the variant of the error",
+    ),
+    (
         "plugin_catalog/install.rs",
         "said by the variant of the error",
     ),
