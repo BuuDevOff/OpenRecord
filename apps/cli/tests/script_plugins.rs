@@ -144,6 +144,14 @@ fn in_each_language(kind: &str, test: impl Fn(&Rig)) {
         println!("{kind} in {language}");
         let rig = Rig::new(&format!("{kind}-{language}"));
         rig.start(language, kind);
+        // What the editor reads is there, and is not packed.
+        let types = match language {
+            "lua" => "openrecord.lua",
+            _ => "openrecord.d.ts",
+        };
+        assert!(rig.root.join("mine").join(types).is_file());
+        let said = or_plugin(&rig.root, &["check", "mine"]).unwrap();
+        assert!(!said.contains(types), "{said}");
         test(&rig);
     }
 }

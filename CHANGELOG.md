@@ -13,6 +13,11 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- Plugins can be written in JavaScript, TypeScript or Lua. A script runs on
+  every system, in a sandbox and in a process of its own, with only what the
+  user allowed. When it fails, the notification gives its error with the file
+  and the line. Checked by automated tests on Windows; not run on Linux or macOS
+  (ADR-0454).
 - The Marketplace is a discovery page: one plugin across the top, rows for what
   is trending, new and updated and for each category, and a page for each plugin
   with its pictures, its text, its downloads and its permissions. **My plugins**

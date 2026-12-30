@@ -179,11 +179,18 @@ opt-level = 3
 [profile.dev.package.openrecord-compositor]
 opt-level = 3
 
-# The two script engines, in C: a script's loops are theirs (ADR-0454).
+# The two script engines and what they call for each pixel: unoptimized, a
+# script's loops would go past their time limit (ADR-0454).
 [profile.dev.package.rquickjs-sys]
 opt-level = 3
 
 [profile.dev.package.mlua-sys]
+opt-level = 3
+
+[profile.dev.package.mlua]
+opt-level = 3
+
+[profile.dev.package.openrecord-plugin-scripts]
 opt-level = 3
 
 [profile.dev.package.image]

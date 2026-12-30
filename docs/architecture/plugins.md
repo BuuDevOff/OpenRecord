@@ -29,7 +29,7 @@ Plugins (ADR-0290) and runs the plugins the user turned on. That was
 tested in temporary folders with test keys, never with a plugin of a
 real publisher.
 
-## 1. Two kinds of plugin, one rule
+## 1. Three kinds of plugin, one rule
 
 | | Component plugin | Process plugin (`media-process`) |
 |---|---|---|
@@ -39,7 +39,12 @@ real publisher.
 | Isolation | a sandbox with no ambient authority | a process boundary; **not a sandbox** |
 | In this build | runs in the sandbox under the same supervisor *(built, ADR-0311)* | runs under a supervisor *(built)* |
 
-The rule both share: **Open Record never loads a plugin's native code
+**The third kind is a script** (`script`, ADR-0454, *built*): a JavaScript or
+Lua file that `or`, the command beside the app, runs in a process of its own.
+It speaks protocol 1 like any process plugin, and may hold every capability.
+Section 4 says what the script itself is offered.
+
+The rule all share: **Open Record never loads a plugin's native code
 into its own process.** A component's code runs there, compiled by
 wasmtime, inside its sandbox. There is no Rust ABI between Open Record and a plugin —
 Rust has none that is stable across compiler versions — and no C ABI
@@ -50,7 +55,7 @@ its standard streams.
 
 ## 2. The manifest *(built)*
 
-`openrecord-plugin.json`, format 1 to 3, read by `manifest::decode` in
+`openrecord-plugin.json`, format 1 to 5, read by `manifest::decode` in
 `crates/plugins` under ADR-0086's rules: at most 64 KiB, one JSON object,
 no key twice at any depth, no field format 1 does not define, every
 capability and target name from an exhaustive table, file paths that are
@@ -80,11 +85,12 @@ budget in range.
 
 **Versioning.** Two numbers version a plugin's contract with the host:
 
-- the manifest's `version` (the file format): formats 1 to 3 are
+- the manifest's `version` (the file format): formats 1 to 5 are
   frozen; a new field or capability raises it, and an older build refuses
   a newer manifest as such rather than ignoring what it cannot check.
   Format 2 adds the capability `stream-output`, format 3 a component that
-  holds `audio-source` (ADR-0342), and nothing else;
+  holds `audio-source` (ADR-0342), format 4 `read-viewers` (ADR-0450),
+  format 5 the kind `script` (ADR-0454), and nothing else;
 - `host_api`, read as a compatible range (`0.1.0` means from 0.1.0 up to
   0.2.0 excluded; `1.2.0` up to 2.0.0 excluded). This build offers host
   API **0.1.3** (`HOST_API_VERSION`). Protocol 1 is part of host API 0.1.
@@ -107,12 +113,12 @@ asked for and nothing more, even when a grant is larger
 | `send-chat` | elevated | both | `send_chat` | Send chat messages in your name |
 | `notify` | low | both | `notify` | Show notifications |
 | `storage` (quota) | low | both | `storage` | Keep up to {size} of its own data |
-| `video-source` | elevated | process | `video_source` | Provide a video source |
+| `video-source` | elevated | process, script | `video_source` | Provide a video source |
 | `audio-source` (a component: manifest format 3) | elevated | both | `audio_source` | Provide an audio source |
-| `audio-effect` | elevated | process | `audio_effect` | Process the sound of an audio track |
-| `video-filter` | elevated | process | `video_filter` | Process the video of a source |
-| `stream-output` (manifest format 2) | elevated | process | `stream_output` | Receive your live stream, picture and sound, and send it elsewhere |
-| `read-viewers` (manifest format 4) | low | process | `read_viewers` | See how many people watch your streams |
+| `audio-effect` | elevated | process, script | `audio_effect` | Process the sound of an audio track |
+| `video-filter` | elevated | process, script | `video_filter` | Process the video of a source |
+| `stream-output` (manifest format 2) | elevated | process, script | `stream_output` | Receive your live stream, picture and sound, and send it elsewhere |
+| `read-viewers` (manifest format 4) | low | process, script | `read_viewers` | See how many people watch your streams |
 
 Seven of the fourteen have something to carry in host API 0.1.3:
 `notify`, `storage`, `video-source`, `audio-source`, `audio-effect`,
@@ -178,6 +184,7 @@ instead of an object, trailing data or a byte order mark is refused. Errors keep
 | plugin → host | `request` | `id`, `call` | `call` is `{"op": "notify", "text"}` or `{"op": "store", "key", "value"}` |
 | host → plugin | `reply` | `id`, `outcome` | `"done"` or `{"refused": "not-granted" \| "over-quota" \| "invalid" \| "failed"}` |
 | plugin → host | `log` | `text` | Kept in developer mode only, rate-limited; never answered |
+| plugin → host | `failed` | `reason` | Since host API 0.1.3: it cannot go on, and why, on one line; its last message (ADR-0454) |
 | host → plugin | `shutdown` | — | Stop |
 | plugin → host | `goodbye` | — | Answer to `shutdown`, then exit |
 
@@ -240,6 +247,18 @@ time and four blocks ahead, while the audio routing has an input for it.
 A block that is late is replaced by silence and counted; the mixing
 thread never waits for a plugin.
 
+**A script** *(built, ADR-0454)*. `crates/plugin-scripts` stands between
+protocol 1 and the script, in the process `or script-host <entry> --package
+<folder>`. It answers the heartbeats, and calls one function of the script for
+each message: `draw`, `audio`, `filter` and so on
+([the guide](../guide/plugin-sdk.md#a-script-in-javascript-typescript-or-lua)
+lists them). The engines, QuickJS and Lua 5.4, are built without their system
+parts: a script has its language, the files of its package that the manifest
+lists, and what it asks of Open Record. Pixels and samples are handed over in
+the memory they were read into. A call lasts 1 second at most, not counting the
+time Open Record takes to answer: the engine is interrupted, and 0.5 seconds
+later at most the process is ended.
+
 ## 5. Running a plugin: the supervisor *(built)*
 
 `crates/plugins/src/process.rs` and `supervisor.rs`.
@@ -299,6 +318,7 @@ no.
 | `Unresponsive` | no `welcome` in 5 s, no `pong` in 2 s, or it stopped reading |
 | `Handshake` | `welcome` named another protocol, identifier or version |
 | `Protocol` | a frame outside protocol 1, or a message out of turn (a second `welcome`, an unexpected `pong`) |
+| `Failed` | the plugin said that it cannot go on; the notification quotes its reason (a script's error, with its file and line, ADR-0454) |
 | `Quota` | more than 200 messages in one second |
 | `Limit(CallTime)` | one call into a component outlived its `call_budget_ms` (ADR-0311) |
 | `Limit(Memory)` | a component asked for more than its memory limit, or the process went past its memory limit (Windows job object, ADR-0269); it wins over the fault seen first, such as `Exited` when a refused allocation aborted it |
@@ -331,7 +351,7 @@ of the pipe.
 | Storage | the quota granted (at most 1 GiB) | the store is refused |
 | Handshake | 5 s | *unresponsive* fault |
 | Heartbeat answer | 2 s | *unresponsive* fault |
-| Memory | the manifest's `memory_bytes`, for the process and its children | the allocation is refused; the plugin is stopped with a *limit* fault (Windows job object, ADR-0269) |
+| Memory | the manifest's `memory_bytes`, for the process and its children; for a script, the engine is held to them and its process has 192 MiB more | the allocation is refused; the plugin is stopped with a *limit* fault (Windows job object, ADR-0269) |
 | Processor | half the machine (`PROCESSOR_PERCENT`) | the process is made to wait (Windows job object's hard cap) |
 
 The storage ledger starts, at each start of the plugin, from the sizes of
@@ -461,6 +481,7 @@ with a lowered token on Windows; not a sandbox); a component
 | A plugin escapes its storage with a crafted key | Keys refuse `/`, `\`, `..`, a leading or trailing `.` and Windows device names | built; each value is a file of the plugin's `store` folder (ADR-0256) |
 | A plugin pollutes logs with user content or floods them | Log lines kept only in developer mode, 60 per minute, the rest counted | rate built; developer mode not built |
 | A console window or a window spoofing Open Record | `CREATE_NO_WINDOW` for the process; a process plugin can still open windows on its own | partly built |
+| A script reads files, opens sockets or starts programs | The engines are built without any of it, compiled code is refused, imports stay in the package (`apps/cli/tests/script_failures.rs` tries each door). On Windows the process is confined as well (ADR-0269); on Linux and macOS a flaw of QuickJS or Lua would give the user's rights | built (ADR-0454); the advisories of both engines have to be followed |
 | A sandbox escape through a runtime bug (components) | LTS line, advisories watched, no ambient authority, a thread per plugin apart from real-time work (ADR-0064) | built (ADR-0311); a bug of the runtime would still be one of Open Record's, and its advisories have to be followed |
 
 **Residual risks the owner should know.** A process plugin is trusted

@@ -16,6 +16,7 @@ pub(super) const FRAGMENTS: &[Key] = &[
     Key::PluginsWhyNotGranted,
     Key::PluginsWhyNotInstalled,
     Key::PluginsWhyStorage,
+    Key::PluginsWhyNoScriptHost,
     Key::PluginsWhyUnsigned,
     Key::PluginsWhyRevoked,
     Key::PluginsWhyNewerFormat,

@@ -39,6 +39,16 @@ impl Files {
         Ok((manifest, files))
     }
 
+    /// One file alone.
+    #[cfg(test)]
+    pub(crate) fn of_one(folder: &Path, name: &str, size: usize) -> Self {
+        Self {
+            folder: folder.to_path_buf(),
+            sizes: [(name.to_owned(), size as u64)].into(),
+            most: u64::MAX,
+        }
+    }
+
     pub(crate) fn has(&self, path: &str) -> bool {
         self.sizes.contains_key(path)
     }

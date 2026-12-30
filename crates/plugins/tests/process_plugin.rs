@@ -334,6 +334,24 @@ fn a_frame_outside_the_protocol_stops_the_plugin() {
 }
 
 #[test]
+fn a_plugin_that_says_it_failed_is_stopped_and_its_reason_kept() {
+    let mut supervisor = supervisor("fail", &[]);
+    let mut recorder = Recorder::default();
+    supervisor.enable().unwrap();
+    assert_eq!(supervisor.reason(), None);
+    poll_until(&mut supervisor, &mut recorder, |supervisor| {
+        crashed_by(supervisor).is_some()
+    });
+    assert_eq!(crashed_by(&supervisor), Some(Fault::Failed));
+    assert_eq!(supervisor.reason(), Some("main.js:12: no luck"));
+    // The next start forgets it.
+    poll_until(&mut supervisor, &mut recorder, |supervisor| {
+        supervisor.state() == PluginState::Enabled
+    });
+    assert_eq!(supervisor.reason(), None);
+}
+
+#[test]
 fn a_welcome_with_another_protocol_or_identifier_fails_the_handshake() {
     for mode in ["wrong-protocol", "wrong-id"] {
         let mut supervisor = supervisor(mode, &[]);

@@ -38,7 +38,10 @@ chmod 755 "$work/appimagetool"
 app="$work/OpenRecord.AppDir"
 mkdir -p "$app/usr/bin" "$app/usr/share/doc/openrecord"
 cp "$stage/openrecord" "$app/usr/bin/openrecord"
-chmod 755 "$app/usr/bin/openrecord"
+# The command runs the plugins that are scripts, and is looked for beside
+# the program (ADR-0454).
+cp "$stage/or" "$app/usr/bin/or"
+chmod 755 "$app/usr/bin/openrecord" "$app/usr/bin/or"
 cp "$stage/fr.buudevoff.openrecord.desktop" "$stage/openrecord.png" "$app/"
 ln -s openrecord.png "$app/.DirIcon"
 ln -s usr/bin/openrecord "$app/AppRun"
@@ -58,5 +61,6 @@ check=$(mktemp -d)
 ls -lR "$check/squashfs-root" | head -40
 echo "Libraries the program takes from the system:"
 ldd "$check/squashfs-root/usr/bin/openrecord"
+"$check/squashfs-root/usr/bin/or" --version
 rm -rf "$check"
 ls -l "$out"

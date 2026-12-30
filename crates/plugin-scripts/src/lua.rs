@@ -1,6 +1,6 @@
 //! Scripts in Lua 5.4.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
@@ -78,14 +78,16 @@ impl Drop for Counted {
 #[derive(Debug)]
 struct Pixels {
     values: Vec<u8>,
-    _counted: Counted,
+    #[expect(dead_code, reason = "counted until it is dropped")]
+    counted: Counted,
 }
 
 /// Samples of sound, one number at each place from 1.
 #[derive(Debug)]
 struct Samples {
     values: Vec<f32>,
-    _counted: Counted,
+    #[expect(dead_code, reason = "counted until it is dropped")]
+    counted: Counted,
 }
 
 /// The place `at` from 1 in `length` values.
@@ -232,11 +234,15 @@ impl LuaScript {
             if !clock.is_over() {
                 return Ok(VmState::Continue);
             }
-            let source = debug.source().short_src.map(|name| name.into_owned());
-            if let (Some(source), Some(line)) = (source, debug.current_line()) {
-                clock.interrupted_at(format!("{source}:{line}"));
-            }
-            Err(Error::runtime(TOO_LONG))
+            let source = debug.source().short_src.map(std::borrow::Cow::into_owned);
+            let (Some(source), Some(line)) = (source, debug.current_line()) else {
+                return Err(Error::runtime(TOO_LONG));
+            };
+            let place = format!("{source}:{line}");
+            // A trace does not follow the error out of a coroutine.
+            let error = Error::runtime(format!("{place}: {TOO_LONG}"));
+            clock.interrupted_at(place);
+            Err(error)
         })
         .map_err(|error| not_started(&error))?;
         let source = host.files().text(entry).map_err(|why| Fault::new(&why))?;
@@ -262,24 +268,22 @@ impl LuaScript {
     /// `given` as the script gets it. The memory it is given is added to
     /// `lent`.
     fn give(&self, given: Given, lent: &mut Vec<AnyUserData>) -> mlua::Result<Value> {
-        let lend = |buffer: AnyUserData, lent: &mut Vec<AnyUserData>| {
-            lent.push(buffer.clone());
-            Value::UserData(buffer)
-        };
         Ok(match given {
             Given::Whole(number) => Value::Integer(number),
             Given::Yes(yes) => Value::Boolean(yes),
             Given::Text(text) => Value::String(self.lua.create_string(text)?),
             Given::Named(named) => Value::Table(self.lua.create_table_from(named)?),
             Given::Bytes(values) => {
-                let _counted = self.outside.lent();
-                let pixels = self.lua.create_userdata(Pixels { values, _counted })?;
-                lend(pixels, lent)
+                let counted = self.outside.lent();
+                let pixels = self.lua.create_userdata(Pixels { values, counted })?;
+                lent.push(pixels.clone());
+                Value::UserData(pixels)
             }
             Given::Samples(values) => {
-                let _counted = self.outside.lent();
-                let samples = self.lua.create_userdata(Samples { values, _counted })?;
-                lend(samples, lent)
+                let counted = self.outside.lent();
+                let samples = self.lua.create_userdata(Samples { values, counted })?;
+                lent.push(samples.clone());
+                Value::UserData(samples)
             }
             Given::List(list) => {
                 let table = self.lua.create_table()?;
@@ -319,8 +323,11 @@ impl LuaScript {
 
 impl Engine for LuaScript {
     fn takes(&self, event: &Event) -> bool {
-        let function = self.plugin.get::<Value>(event.names().1);
-        function.is_ok_and(|function| !function.is_nil())
+        // Reading may run code of the script. If it fails it does so again
+        // when the function is called, and that is told.
+        let read = || self.plugin.get::<Value>(event.names().1);
+        let function = self.host.clock().time(read);
+        function.map_or(true, |function| !function.is_nil())
     }
 
     fn settings(&self) -> Result<Option<serde_json::Value>, Fault> {
@@ -577,9 +584,9 @@ fn offer_buffers(lua: &Lua, to: &Table, outside: &Outside) -> mlua::Result<()> {
         let bytes = picture_bytes(width, height).and_then(|bytes| usize::try_from(bytes).ok());
         let bytes =
             bytes.ok_or_else(|| Error::runtime("a picture has at most 3840 x 2160 pixels"))?;
-        let _counted = memory.take(lua, bytes)?;
+        let counted = memory.take(lua, bytes)?;
         let values = vec![0; bytes];
-        Ok(Pixels { values, _counted })
+        Ok(Pixels { values, counted })
     })?;
     to.set("pixels", pixels)?;
     let memory = outside.clone();
@@ -590,9 +597,9 @@ fn offer_buffers(lua: &Lua, to: &Table, outside: &Outside) -> mlua::Result<()> {
             ));
         }
         let count = usize::try_from(count).map_err(Error::external)?;
-        let _counted = memory.take(lua, count * size_of::<f32>())?;
+        let counted = memory.take(lua, count * size_of::<f32>())?;
         let values = vec![0.0; count];
-        Ok(Samples { values, _counted })
+        Ok(Samples { values, counted })
     })?;
     to.set("samples", samples)?;
     let recolor = lua.create_function(|_, (picture, tables): (Table, Table)| {
@@ -626,7 +633,7 @@ fn require(lua: &Lua, host: &Rc<dyn Host>) -> mlua::Result<Function> {
     let files = Rc::clone(host.files());
     // None while a file is being read, so that two that need each other are
     // told so.
-    let loaded: std::cell::RefCell<HashMap<String, Option<Value>>> = Default::default();
+    let loaded = RefCell::<HashMap<String, Option<Value>>>::default();
     lua.create_function(move |lua, name: String| {
         let stem = name.strip_suffix(".lua").unwrap_or(&name);
         let path = format!("{}.lua", stem.trim_start_matches("./").replace('.', "/"));
@@ -663,7 +670,16 @@ fn require(lua: &Lua, host: &Rc<dyn Host>) -> mlua::Result<Function> {
 /// The message of `error` alone, without a trace.
 fn message(error: &Error) -> String {
     match error {
-        Error::RuntimeError(text) | Error::MemoryError(text) => first_line(text),
+        Error::RuntimeError(text) => {
+            let text = first_line(text);
+            // A value raised in place of a text: its address says nothing.
+            let raised = ["table: ", "userdata: ", "function: ", "thread: "];
+            match raised.iter().find(|kind| text.starts_with(**kind)) {
+                Some(kind) => format!("the script raised a {}", kind.trim_end_matches(": ")),
+                None => text,
+            }
+        }
+        Error::MemoryError(text) => first_line(text),
         Error::SyntaxError { message, .. } => first_line(message),
         Error::CallbackError { cause, .. } => message(cause),
         Error::BadArgument { pos, cause, .. } => {

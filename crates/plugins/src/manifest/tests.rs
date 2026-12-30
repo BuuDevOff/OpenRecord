@@ -956,3 +956,63 @@ fn a_capability_of_format_2_needs_a_manifest_of_format_2() {
     assert_eq!(version(vec![Capability::VideoSource]), json!(1));
     assert_eq!(version(vec![Capability::AudioSource]), json!(1));
 }
+
+/// A valid script manifest.
+fn script() -> Value {
+    json!({
+        "format": "openrecord.plugin",
+        "version": 5,
+        "id": "org.example.clock",
+        "name": "Clock",
+        "plugin_version": "1.0.0",
+        "publisher": "Example",
+        "license": "MIT",
+        "kind": "script",
+        "host_api": "0.1.3",
+        "capabilities": ["video-source", "audio-effect", "video-filter", "read-viewers"],
+        "entry": {"any": "main.js"},
+        "files": [
+            {"path": "main.js", "size": 1, "sha256": HASH},
+            {"path": "lib/time.lua", "size": 1, "sha256": HASH},
+            {"path": "logo.png", "size": 1, "sha256": HASH}
+        ]
+    })
+}
+
+#[test]
+fn a_script_needs_a_manifest_of_format_5_and_one_entry_that_is_a_script() {
+    let file = read(&script()).unwrap();
+    assert_eq!(file.manifest().kind, PluginKind::Script);
+    assert_eq!(
+        edited(script(), |m| set(m, "/version", json!(4))),
+        Err(ManifestFileError::UnknownKind)
+    );
+    let entry = |entry: Value| edited(script(), |m| set(m, "/entry", entry));
+    assert!(entry(json!({"any": "lib/time.lua"})).is_ok());
+    for path in ["logo.png", "main.ts", "main", "main.JS", ".js", "lib/.lua"] {
+        assert_eq!(
+            entry(json!({ "any": path })),
+            Err(ManifestFileError::NotAScript),
+            "{path}"
+        );
+    }
+    assert_eq!(
+        entry(json!({"any": "other.js"})),
+        Err(ManifestFileError::EntryNotListed)
+    );
+    assert_eq!(
+        entry(json!({"windows-x86_64": "main.js"})),
+        Err(ManifestFileError::EntryNotForKind)
+    );
+}
+
+#[test]
+fn a_script_is_written_in_format_5_even_without_a_permission() {
+    let file = read(&script()).unwrap();
+    let mut manifest = file.manifest().clone();
+    manifest.capabilities = Vec::new();
+    let bytes = encode(&manifest, file.entry(), file.files());
+    assert_eq!(decode(&bytes).unwrap().manifest(), &manifest);
+    let written: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(written["version"], json!(5));
+}
