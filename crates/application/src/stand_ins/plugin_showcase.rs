@@ -4,9 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use crate::ports::plugin_showcase::{
-    PluginShowcasePort, Showcase, ShowcaseError, ShowcasePicture,
-};
+use crate::ports::plugin_showcase::{PluginShowcasePort, Showcase, ShowcaseError, ShowcasePicture};
 
 #[derive(Debug, Default)]
 struct State {

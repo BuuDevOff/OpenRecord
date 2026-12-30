@@ -5,7 +5,8 @@
 //! The description, `plugin.json`, is the manifest without `entry` and
 //! `files`, which are found here: each program becomes
 //! `bin/<system>/<its file name>`, with its size and SHA-256, and a
-//! component `bin/<its file name>` (ADR-0311). The result is read back as
+//! component `bin/<its file name>` (ADR-0311). A script keeps the paths its
+//! files have ([`pack_script`], ADR-0454). The result is read back as
 //! Open Record reads it before anything is written, a component compiled
 //! and its imports checked, so a package that leaves here is one Open
 //! Record accepts from a publisher it trusts.
@@ -51,6 +52,12 @@ pub enum PackError {
     /// A component runs on every system: it is one file.
     #[error("give one file for a component: it runs on every system")]
     OneComponent,
+    /// A script is packaged from its files, with [`pack_script`].
+    #[error("a plugin of kind `script` is packaged from its files, not from programs")]
+    NotPrograms,
+    /// The description is not that of a script.
+    #[error("the description's `kind` is not `script`")]
+    NotAScript,
     /// Open Record would refuse the component.
     #[error("the component is refused: {0}")]
     Component(#[from] ComponentError),
@@ -101,7 +108,11 @@ impl Draft {
             return Err(PackError::Programs);
         }
         let manifest = describe(description)?;
-        let component = manifest.get("kind").and_then(Value::as_str) == Some("component");
+        let kind = manifest.get("kind").and_then(Value::as_str);
+        if kind == Some("script") {
+            return Err(PackError::NotPrograms);
+        }
+        let component = kind == Some("component");
         if component && programs.len() > 1 {
             return Err(PackError::OneComponent);
         }
@@ -138,17 +149,21 @@ impl Draft {
         Ok(draft)
     }
 
-    /// The plugin described by the file `description`, made of `contents`,
-    /// each with its path in the package, of which `entry` starts it on
-    /// every system.
-    pub fn of_files(
+    /// The script described by the file `description`. `files` are all its
+    /// files by their path in the package, `/` between folders, with their
+    /// bytes; `entry`, one of them, is the `.js` or `.lua` file that is
+    /// started. TypeScript is turned into JavaScript before.
+    pub fn of_script(
         description: &Path,
         entry: &str,
-        contents: Vec<(String, Vec<u8>)>,
+        files: Vec<(String, Vec<u8>)>,
     ) -> Result<Self, PackError> {
         let manifest = describe(description)?;
+        if manifest.get("kind").and_then(Value::as_str) != Some("script") {
+            return Err(PackError::NotAScript);
+        }
         let entry = Map::from_iter([("any".to_owned(), json!(entry))]);
-        Self::new(manifest, entry, contents)
+        Self::new(manifest, entry, files)
     }
 
     fn new(
@@ -231,7 +246,19 @@ pub fn pack(
     Draft::of_programs(description, programs)?.write(into, key)
 }
 
-/// Write the signed package in `folder`, made by [`pack`], as the new file
+/// Package the script described by the file `description` into the new
+/// folder `into`, signed with `key`: [`Draft::of_script`], written.
+pub fn pack_script(
+    description: &Path,
+    entry: &str,
+    files: &[(String, Vec<u8>)],
+    into: &Path,
+    key: &SigningKey,
+) -> Result<PathBuf, PackError> {
+    Draft::of_script(description, entry, files.to_vec())?.write(into, key)
+}
+
+/// Write the signed package in `folder`, made by [`pack`] or [`pack_script`], as the new file
 /// `into`: `<id>-<version>.orplugin` (ADR-0346).
 pub fn one_file(folder: &Path, into: &Path) -> Result<(), PackError> {
     if into.exists() {

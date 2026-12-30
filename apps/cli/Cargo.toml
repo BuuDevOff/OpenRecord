@@ -16,6 +16,7 @@ path = "src/main.rs"
 [dependencies]
 openrecord-domain.workspace = true
 openrecord-plugins.workspace = true
+openrecord-plugin-scripts.workspace = true
 openrecord-storage.workspace = true
 openrecord-updates.workspace = true
 serde_json.workspace = true
@@ -30,10 +31,14 @@ oxc_semantic = "=0.165.1"
 oxc_span = "=0.165.1"
 oxc_transformer = "=0.165.1"
 
-# What a packed script gives, seen as Open Record sees it.
+# Runs scripts through the plugin host as the app does (ADR-0454).
 [dev-dependencies]
 openrecord-application.workspace = true
 openrecord-media-core.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+openrecord-platform.workspace = true
 
 [build-dependencies]
 winresource.workspace = true

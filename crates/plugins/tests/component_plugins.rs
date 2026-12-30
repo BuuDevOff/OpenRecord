@@ -181,7 +181,11 @@ fn a_component_that_keeps_failing_is_turned_off() {
     runtime.install(review, &[]).unwrap();
     runtime.set_enabled(&id(), true).unwrap();
     let told = told(&events, 4);
-    assert_eq!(told.last(), Some(&PluginEventKind::TurnedOff), "{told:?}");
+    assert_eq!(
+        told.last(),
+        Some(&PluginEventKind::TurnedOff { reason: None }),
+        "{told:?}"
+    );
     assert_eq!(status(&runtime), PluginStatus::Quarantined);
     assert!(!host.any_enabled());
     runtime.shut_down();

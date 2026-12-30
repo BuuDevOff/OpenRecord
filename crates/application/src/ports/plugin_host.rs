@@ -176,6 +176,9 @@ pub enum PluginHostError {
     /// The plugin files or the plugin state could not be read or written.
     #[error("Plugins could not be read or written.")]
     Storage,
+    /// The program that runs scripts is not beside Open Record's (ADR-0454).
+    #[error("The program that runs scripts is missing.")]
+    NoScriptHost,
 }
 
 /// Installs, enables and removes plugins.

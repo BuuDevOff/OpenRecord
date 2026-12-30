@@ -111,7 +111,8 @@ impl Rig {
         let deadline = Instant::now() + PATIENCE;
         loop {
             let changes = host.poll(&mut kept);
-            kept.0.extend(changes.iter().map(|change| format!("{change:?}")));
+            kept.0
+                .extend(changes.iter().map(|change| format!("{change:?}")));
             let status = host.installed().unwrap()[0].status;
             assert_ne!(status, PluginStatus::Quarantined, "{:?}", kept.0);
             if status == PluginStatus::Running && use_it(&media) {
@@ -352,8 +353,7 @@ fn a_secret_key_among_the_assets_is_never_packed() {
     for name in ["assets/mine.seed", "assets/innocent.bin"] {
         let copy = folder.join(name);
         std::fs::copy(rig.root.join("mine.seed"), &copy).unwrap();
-        let error =
-            or_plugin(&rig.root, &["pack", "mine", "--key", "mine.seed"]).unwrap_err();
+        let error = or_plugin(&rig.root, &["pack", "mine", "--key", "mine.seed"]).unwrap_err();
         assert!(error.contains("secret key"), "{error}");
         std::fs::remove_file(copy).unwrap();
     }

@@ -31,6 +31,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "S’exécute dans un bac à sable, dans Open Record.",
     ),
     (
+        Key::PluginsRunsAsScript,
+        "Un script. S’exécute dans un bac à sable, avec les seules autorisations ci-dessous.",
+    ),
+    (
         Key::PluginsRollback,
         "La version {version} est gardée pour revenir en arrière.",
     ),
@@ -130,12 +134,24 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PluginsWhyNotGranted, "elle demande des autorisations que vous n’avez pas accordées pour cette version. Réinstallez-la depuis son fichier pour les accorder."),
     (Key::PluginsWhyNotInstalled, "elle n’est plus installée."),
     (Key::PluginsWhyStorage, "le dossier des extensions n’a pas pu être lu ou écrit."),
+    (
+        Key::PluginsWhyNoScriptHost,
+        "le programme qui exécute les scripts est introuvable. Réinstallez Open Record.",
+    ),
     (Key::PluginsNoticeStopped, "{name} s’est arrêtée de façon inattendue"),
     (Key::PluginsNoticeStoppedBody, "Open Record la redémarre dans un instant."),
+    (
+        Key::PluginsNoticeStoppedWhy,
+        "L’extension a signalé cette erreur\u{a0}: {reason}\nOpen Record la redémarre dans un instant.",
+    ),
     (Key::PluginsNoticeTurnedOff, "{name} a été désactivée"),
     (
         Key::PluginsNoticeTurnedOffBody,
         "Elle s’est arrêtée 4 fois en 10 minutes. Réactivez-la dans Paramètres > Extensions.",
+    ),
+    (
+        Key::PluginsNoticeTurnedOffWhy,
+        "Elle s’est arrêtée 4 fois en 10 minutes avec cette erreur\u{a0}: {reason}\nRéactivez-la dans Paramètres > Extensions.",
     ),
     (Key::PluginsNoticeNotStarted, "{name} n’a pas pu démarrer"),
     (Key::PluginsNoticeNotStartedBody, "Elle a été désactivée\u{a0}: {reason}"),

@@ -73,10 +73,10 @@ pub fn check(project: &Project, out: &mut dyn Write) -> Result<(), Failure> {
     let draft = draft(project)?;
     describe(&draft, out);
     say(out, "Nothing wrong was found.");
-    if is_script(draft.file().manifest()) {
+    if draft.file().manifest().kind == PluginKind::Script {
         say(
             out,
-            "The script was not run, and its types were not checked.",
+            "The script was not run. TypeScript's types are for your editor or tsc to check.",
         );
     }
     Ok(())
@@ -159,7 +159,7 @@ fn draft(project: &Project) -> Result<Draft, Failure> {
             return Err("a script has no program: leave --program out.".to_owned());
         }
         let script = script::script(&project.folder)?;
-        let draft = Draft::of_files(&description, &script.entry, script.files).map_err(why_not)?;
+        let draft = Draft::of_script(&description, &script.entry, script.files).map_err(why_not)?;
         parse(&draft, &script.entry)?;
         return Ok(draft);
     }
@@ -184,7 +184,7 @@ fn parse(draft: &Draft, entry: &str) -> Result<(), Failure> {
     let package = draft
         .write(&folder.0.join("package"), &key)
         .map_err(why_not)?;
-    openrecord_plugin_scripts::check(&package, entry)
+    openrecord_plugin_scripts::check(&package, entry).map_err(|error| format!("{error}."))
 }
 
 fn this_system() -> Result<Target, Failure> {

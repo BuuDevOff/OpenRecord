@@ -195,15 +195,24 @@ fn a_plugin_that_keeps_stopping_is_turned_off_and_stays_off() {
     let mut told = Vec::new();
     wait("the plugin turned off", || {
         told.extend(events.take().into_iter().map(|event| event.kind));
-        told.contains(&PluginEventKind::TurnedOff)
+        told.contains(&PluginEventKind::TurnedOff { reason: None })
     });
     assert_eq!(
         told,
         [
-            PluginEventKind::Stopped { faults: 1 },
-            PluginEventKind::Stopped { faults: 2 },
-            PluginEventKind::Stopped { faults: 3 },
-            PluginEventKind::TurnedOff,
+            PluginEventKind::Stopped {
+                faults: 1,
+                reason: None,
+            },
+            PluginEventKind::Stopped {
+                faults: 2,
+                reason: None,
+            },
+            PluginEventKind::Stopped {
+                faults: 3,
+                reason: None,
+            },
+            PluginEventKind::TurnedOff { reason: None },
         ]
     );
     assert_eq!(status(&runtime), PluginStatus::Quarantined);

@@ -30,14 +30,14 @@
 //!   is refused before anything else is read);
 //! - the fields of format 1 one by one, each present and of its type, in
 //!   the order of the example: `id` (a [`PluginId`]), `name`,
-//!   `plugin_version`, `publisher`, `license`, `kind` (`component` or
-//!   `media-process`), `host_api` (one version, read as
+//!   `plugin_version`, `publisher`, `license`, `kind` (`component`,
+//!   `media-process` or, since format 5, `script`), `host_api` (one version, read as
 //!   [`VersionRange::compatible_with`]), `capabilities` (the names of
 //!   [`Capability`] in kebab case, storage written as
 //!   `{"storage": {"quota_bytes": n}}`; an unknown name is refused),
 //!   `limits` (may be left out, as may either of its fields, for
 //!   [`PluginLimits::DEFAULT`]), `entry` (a component has exactly
-//!   `{"any": path}`; a media plugin one path per target such as
+//!   `{"any": path}`, as a script, whose path ends in `.js` or `.lua`; a media plugin one path per target such as
 //!   `windows-x86_64`, and no `any`), then `files` (at most 1,024, each
 //!   with a [`PackagePath`], a size up to 256 MiB and a SHA-256 in 64
 //!   lower-case hexadecimal digits; no two paths equal when case is
@@ -87,8 +87,8 @@ pub const MANIFEST_FORMAT: &str = "openrecord.plugin";
 /// The newest manifest format version this build reads, format 1 included.
 /// Format 2 adds the `stream-output` capability (ADR-0306), format 3
 /// `audio-source` in a component (ADR-0342), format 4 `read-viewers`
-/// (ADR-0450).
-pub const MANIFEST_VERSION: u64 = 4;
+/// (ADR-0450), format 5 the `script` kind (ADR-0454).
+pub const MANIFEST_VERSION: u64 = 5;
 
 /// Largest manifest, in bytes (ADR-0064).
 pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
@@ -175,7 +175,7 @@ impl fmt::Display for Target {
 /// What the host starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Entry {
-    /// A component: one WebAssembly file for every target.
+    /// A component or a script: one file for every target.
     Any(PackagePath),
     /// A media plugin: one executable per target, ordered by target, each
     /// target once.
@@ -192,6 +192,29 @@ impl Entry {
                 .iter()
                 .find(|(candidate, _)| *candidate == target)
                 .map(|(_, path)| path),
+        }
+    }
+}
+
+/// The language of a script, by the end of its file's name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ScriptLanguage {
+    /// An ES module: `.js`.
+    JavaScript,
+    /// Lua 5.4: `.lua`.
+    Lua,
+}
+
+impl ScriptLanguage {
+    /// The language of the file `path`, lower-case endings only.
+    #[must_use]
+    pub fn of(path: &str) -> Option<Self> {
+        let (stem, extension) = path.rsplit_once('.')?;
+        match extension {
+            _ if stem.is_empty() || stem.ends_with('/') => None,
+            "js" => Some(Self::JavaScript),
+            "lua" => Some(Self::Lua),
+            _ => None,
         }
     }
 }
@@ -363,7 +386,7 @@ pub enum ManifestFileError {
         /// Why.
         error: PluginVersionError,
     },
-    /// `kind` is neither `component` nor `media-process`.
+    /// `kind` is not one this format has.
     #[error("`kind` is not a kind of plugin this build knows")]
     UnknownKind,
     /// A capability's name is not one this build knows.
@@ -374,8 +397,11 @@ pub enum ManifestFileError {
     Invalid(ManifestError),
     /// A component's entry is not exactly `any`, or a media plugin's
     /// entry has `any`.
-    #[error("`entry` does not suit the kind of plugin: a component has `any` alone, a media plugin one path per system")]
+    #[error("`entry` does not suit the kind of plugin: a component or a script has `any` alone, a media plugin one path per system")]
     EntryNotForKind,
+    /// A script's entry is neither a `.js` nor a `.lua` file.
+    #[error("`entry` of a script names neither a .js nor a .lua file")]
+    NotAScript,
     /// `entry` is an empty object.
     #[error("`entry` names no file to start")]
     NoEntry,
@@ -459,7 +485,7 @@ pub fn decode(bytes: &[u8]) -> Result<ManifestFile, ManifestFileError> {
         Field::top("publisher"),
     )?;
     let license = string(top.required(Field::top("license"))?, Field::top("license"))?;
-    let kind = kind(top.required(Field::top("kind"))?)?;
+    let kind = kind(top.required(Field::top("kind"))?, version)?;
     let host_api = VersionRange::compatible_with(version_field(&mut top, Field::top("host_api"))?);
     let capabilities = capabilities(top.required(Field::top("capabilities"))?, kind, version)?;
     let limits = match top.take("limits") {
@@ -560,11 +586,11 @@ fn version_field(top: &mut Object, field: Field) -> Result<PluginVersion, Manife
     PluginVersion::parse(&text).map_err(|error| ManifestFileError::BadVersion { field, error })
 }
 
-fn kind(value: Json) -> Result<PluginKind, ManifestFileError> {
+fn kind(value: Json, format: u64) -> Result<PluginKind, ManifestFileError> {
     let name = string(value, Field::top("kind"))?;
     wire::KINDS
         .into_iter()
-        .find(|&kind| wire::kind_name(kind) == name)
+        .find(|&kind| wire::kind_name(kind) == name && wire::kind_format(kind) <= format)
         .ok_or(ManifestFileError::UnknownKind)
 }
 
@@ -639,14 +665,18 @@ fn entry(value: Json, kind: PluginKind) -> Result<Entry, ManifestFileError> {
             .map_err(|error| ManifestFileError::BadPath { field: at, error })
     };
     match kind {
-        PluginKind::Component => {
+        PluginKind::Component | PluginKind::Script => {
             let any = object
                 .take(wire::ANY_TARGET)
                 .ok_or(ManifestFileError::EntryNotForKind)?;
             if !object.fields.is_empty() {
                 return Err(ManifestFileError::EntryNotForKind);
             }
-            Ok(Entry::Any(path(any)?))
+            let path = path(any)?;
+            if kind == PluginKind::Script && ScriptLanguage::of(path.as_str()).is_none() {
+                return Err(ManifestFileError::NotAScript);
+            }
+            Ok(Entry::Any(path))
         }
         PluginKind::MediaProcess => {
             let mut paths = Vec::with_capacity(object.fields.len());
@@ -785,7 +815,8 @@ pub fn encode(manifest: &PluginManifest, entry: &Entry, files: &[PackageFile]) -
         .iter()
         .map(|&capability| wire::capability_format(manifest.kind, capability))
         .max()
-        .unwrap_or(1);
+        .unwrap_or(1)
+        .max(wire::kind_format(manifest.kind));
     let mut out = json!({
         "format": MANIFEST_FORMAT,
         "version": format,

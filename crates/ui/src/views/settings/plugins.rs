@@ -478,6 +478,7 @@ fn row(plugin: &InstalledPlugin, palette: &Palette, language: Language) -> Div {
         match manifest.kind {
             PluginKind::MediaProcess => Key::PluginsRunsAsProgram,
             PluginKind::Component => Key::PluginsRunsSandboxed,
+            PluginKind::Script => Key::PluginsRunsAsScript,
         },
         language,
     );

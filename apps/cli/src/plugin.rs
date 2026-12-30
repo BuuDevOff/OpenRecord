@@ -247,7 +247,7 @@ fn describe(package: &CheckedPackage, new: &Added, out: &mut dyn Write) {
         "Runs",
         match manifest.kind {
             PluginKind::MediaProcess => "as a program, with your rights",
-            PluginKind::Component => "in a sandbox",
+            PluginKind::Component | PluginKind::Script => "in a sandbox",
         },
     );
     for (at, permission) in permissions(manifest).iter().enumerate() {

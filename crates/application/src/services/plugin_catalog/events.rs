@@ -27,10 +27,16 @@ pub enum PluginEventKind {
     Stopped {
         /// Its stops within the last 10 minutes, this one included.
         faults: u32,
+        /// Why, in the plugin's own words, if it said: a script's error
+        /// with its file and line (ADR-0454).
+        reason: Option<String>,
     },
     /// It stopped too often and was turned off until the user turns it
     /// on again.
-    TurnedOff,
+    TurnedOff {
+        /// Why it stopped the last time, as in [`Self::Stopped`].
+        reason: Option<String>,
+    },
     /// The user enabled it before, and it could not be started at launch:
     /// it was turned off.
     NotStarted(PluginHostError),
@@ -99,7 +105,10 @@ mod tests {
         PluginEvent {
             plugin: PluginId::parse("org.example.notes").unwrap(),
             name: "Notes".into(),
-            kind: PluginEventKind::Stopped { faults: n },
+            kind: PluginEventKind::Stopped {
+                faults: n,
+                reason: None,
+            },
         }
     }
 

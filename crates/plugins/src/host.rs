@@ -67,7 +67,7 @@ use openrecord_application::ports::plugin_host::{
 };
 use openrecord_application::ports::plugin_process::PluginLauncher;
 use openrecord_application::ports::viewers::PlatformViewers;
-use openrecord_domain::plugin::{Capability, PluginId, PluginManifest, PluginVersion};
+use openrecord_domain::plugin::{Capability, PluginId, PluginKind, PluginManifest, PluginVersion};
 use thiserror::Error;
 
 use self::layout::{INSTALLED_DIR, MARKETPLACE_DIR, PLUGIN_DATA_DIR, STAGING_DIR};
@@ -85,6 +85,10 @@ use crate::registry::{
 };
 use crate::supervisor::{CallHandler, Supervisor, SupervisorError};
 use crate::trust::TrustStore;
+
+/// The hidden command of `or` that runs a script: `or script-host <entry>
+/// --package <folder>` (ADR-0454).
+pub const SCRIPT_HOST_COMMAND: &str = "script-host";
 
 /// What the host is set up with.
 #[derive(Debug, Clone)]
@@ -112,6 +116,9 @@ pub struct HostConfig {
     /// What raises the threads between the mixer and an audio effect
     /// (ADR-0449); by default nothing does.
     pub realtime: Arc<dyn RealtimeThreads>,
+    /// The program that runs scripts, `or`, with its command
+    /// `script-host` (ADR-0454). Without it no script is turned on.
+    pub script_host: Option<PathBuf>,
 }
 
 impl HostConfig {
@@ -128,7 +135,15 @@ impl HostConfig {
             restart: RestartPolicy::default(),
             launcher: Arc::new(UnconfinedLauncher),
             realtime: Arc::new(NoRealtimeThreads),
+            script_host: None,
         }
+    }
+
+    /// Run scripts with `program`: `or`, beside Open Record's own.
+    #[must_use]
+    pub fn with_script_host(mut self, program: Option<PathBuf>) -> Self {
+        self.script_host = program;
+        self
     }
 
     /// Raise the threads between the mixer and an audio effect through
@@ -177,6 +192,8 @@ pub struct PluginChange {
     pub before: PluginState,
     /// Where it stands now.
     pub after: PluginState,
+    /// Why it said it could not go on, if it did ([`Supervisor::reason`]).
+    pub reason: Option<String>,
 }
 
 /// A package reviewed and staged.
@@ -325,6 +342,7 @@ impl PackageHost {
                     name: supervisor.manifest().name.clone(),
                     before,
                     after,
+                    reason: supervisor.reason().map(str::to_owned),
                 });
             }
         }
@@ -593,13 +611,8 @@ impl PackageHost {
         let checked = self.check_installed(inner, &entry.id, &entry.active)?;
         let data = self.data_folder(&entry.id);
         fs::create_dir_all(&data).map_err(|_| PluginHostError::Storage)?;
-        let mut program = self.version_folder(&entry.id, &entry.active);
-        program.extend(checked.entry.as_str().split('/'));
-        let launch = Launch {
-            program,
-            args: Vec::new(),
-            working_dir: data,
-        };
+        let folder = self.version_folder(&entry.id, &entry.active);
+        let launch = self.launch(&checked, folder, data)?;
         let mut supervisor = Supervisor::new(checked.file.into_manifest(), &entry.granted, launch)
             .map_err(|error| match error {
                 SupervisorError::Incompatible(error) => error.host_error(),
@@ -612,6 +625,39 @@ impl PackageHost {
         // A new supervisor is installed, and may always be enabled.
         let _ = supervisor.enable();
         Ok(supervisor)
+    }
+
+    /// How to start the plugin just `checked` in `folder`. A script is run
+    /// by the script host, which is told where it is.
+    fn launch(
+        &self,
+        checked: &CheckedPackage,
+        folder: PathBuf,
+        working_dir: PathBuf,
+    ) -> Result<Launch, PluginHostError> {
+        let entry = checked.entry.as_str();
+        if checked.file.manifest().kind != PluginKind::Script {
+            let mut program = folder;
+            program.extend(entry.split('/'));
+            return Ok(Launch {
+                program,
+                args: Vec::new(),
+                working_dir,
+            });
+        }
+        let program = self.config.script_host.clone();
+        Ok(Launch {
+            program: program
+                .filter(|program| program.is_file())
+                .ok_or(PluginHostError::NoScriptHost)?,
+            args: vec![
+                SCRIPT_HOST_COMMAND.into(),
+                entry.into(),
+                "--package".into(),
+                folder.into(),
+            ],
+            working_dir,
+        })
     }
 
     fn manifest_of(&self, id: &PluginId, installed: &Installed) -> Option<PluginManifest> {

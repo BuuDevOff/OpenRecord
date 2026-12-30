@@ -359,7 +359,11 @@ fn every_template_keeps_the_signing_key_out_of_git() {
             continue;
         }
         let inside = std::fs::read_dir(folder).unwrap();
-        folders.extend(inside.map(|entry| entry.unwrap().path()).filter(|path| path.is_dir()));
+        folders.extend(
+            inside
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| path.is_dir()),
+        );
     }
     assert!(checked >= 17, "{checked} templates");
 }

@@ -16,8 +16,10 @@ const LANGUAGES: [&str; 4] = ["js", "ts", "lua", "go"];
 /// a packaging or a key left there, nor what is said of the template itself.
 fn is_part(name: &str) -> bool {
     let left = [".seed", ".orplugin", ".exe", ".lock"];
-    !matches!(name, "target" | "build" | "package" | "node_modules" | "README.md")
-        && !left.iter().any(|end| name.ends_with(end))
+    !matches!(
+        name,
+        "target" | "build" | "package" | "node_modules" | "README.md"
+    ) && !left.iter().any(|end| name.ends_with(end))
 }
 
 /// The files of `folder`, by their path in it, in order.
