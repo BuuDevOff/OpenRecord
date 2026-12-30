@@ -28,6 +28,9 @@ again for each picture, though nothing in it had changed.
 4. Each panel replaces its own place in the pointer light's list, which is
    no longer emptied when the tab is drawn: a panel that is not drawn again
    still catches the light.
+5. GPUI does not keep the window control areas of a cached view. The shell
+   marks those of the title bar itself, in every frame, around the kept bar
+   (`title_bar::with_system_areas`).
 
 ## Consequences
 

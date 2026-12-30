@@ -15,8 +15,8 @@
 use std::sync::{Arc, OnceLock};
 
 use gpui::{
-    div, img, prelude::*, App, Div, FontWeight, Hsla, Image, MouseButton, Role, SharedString,
-    Stateful, Window, WindowControlArea,
+    div, img, prelude::*, AnyElement, App, Div, FontWeight, Hsla, Image, MouseButton, Role,
+    SharedString, Stateful, Window, WindowControlArea,
 };
 
 use crate::components::pointer_tooltip;
@@ -137,6 +137,45 @@ pub fn title_bar(
         bar = bar.child(div().w(px(spacing::L)));
     }
     bar
+}
+
+/// `bar`, the title bar drawn from GPUI's cache, with its areas for the
+/// system marked in every frame. A cached view keeps its hitboxes but not
+/// its [`WindowControlArea`]s: without these the window could not be moved,
+/// minimized, maximized or closed from the second frame on.
+///
+/// What moves the window is under the bar, where the tabs and the tools
+/// occlude it. The buttons occlude what is under them, so their areas are
+/// over the bar; they block nothing.
+pub(crate) fn with_system_areas(bar: AnyElement) -> Div {
+    let framed = div().relative().flex_none().w_full().h(px(HEIGHT));
+    if !draws_buttons() {
+        return framed.child(bar);
+    }
+    let over = |id: &'static str, area| {
+        let button = div()
+            .id(id)
+            .window_control_area(area)
+            .w(px(BUTTON_WIDTH))
+            .h_full();
+        #[cfg(test)]
+        let button = button.debug_selector(|| id.to_owned());
+        button
+    };
+    framed
+        .child(drag_area("system-drag").absolute().inset_0())
+        .child(bar)
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .right_0()
+                .h_full()
+                .flex()
+                .child(over("system-minimize", WindowControlArea::Min))
+                .child(over("system-maximize", WindowControlArea::Max))
+                .child(over("system-close", WindowControlArea::Close)),
+        )
 }
 
 /// Height of the bar of a panel's own window, in design pixels.

@@ -20,7 +20,7 @@ use super::production::ProductionEvent;
 use super::recovery::RecoveryView;
 use super::screen_reader;
 use super::settings::SettingsCategory;
-use super::title_bar::title_bar;
+use super::title_bar::{title_bar, with_system_areas};
 use super::update::{UpdateHandle, UpdateView};
 use super::update_question::UpdateQuestion;
 use super::welcome::{Welcome, WelcomeClosed};
@@ -701,14 +701,14 @@ impl Render for Shell {
             .text_color(palette.text)
             .text_size(px(font_size::BODY))
             .children(lights(&palette))
-            .child(screen_reader::cached(
+            .child(with_system_areas(screen_reader::cached(
                 self.title_bar.clone(),
                 StyleRefinement::default()
                     .w_full()
                     .h(px(super::title_bar::HEIGHT))
                     .flex_none(),
                 window.is_a11y_active(),
-            ))
+            )))
             .child(
                 div()
                     .relative()

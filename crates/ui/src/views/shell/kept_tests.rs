@@ -80,6 +80,27 @@ fn the_title_bar_is_as_wide_as_the_window() {
     assert_eq!(f32::from(bar.size.height), 44.0);
 }
 
+/// The system asks these areas what a press does, and GPUI forgets those
+/// of a view drawn from its cache.
+#[cfg(target_os = "windows")]
+#[test]
+fn the_window_buttons_answer_the_system_while_the_bar_is_kept() {
+    let (mut cx, shell) = open();
+    let kept = draws(&cx, &shell)[0];
+    let production = shell.read_with(&cx, |shell, _| shell.production.clone());
+    production.update(&mut cx, |production, cx| production.redraw_moving(cx));
+    frame(&mut cx);
+    assert_eq!(draws(&cx, &shell)[0], kept, "the bar is kept");
+    for (area, button) in [
+        ("system-minimize", "minimize"),
+        ("system-maximize", "maximize"),
+        ("system-close", "close"),
+    ] {
+        let area = cx.debug_bounds(area).expect("marked in this frame");
+        assert_eq!(Some(area), cx.debug_bounds(button), "{button}");
+    }
+}
+
 #[test]
 fn the_kept_parts_follow_their_owner_the_language_and_the_shortcuts() {
     let (mut cx, shell) = open();
