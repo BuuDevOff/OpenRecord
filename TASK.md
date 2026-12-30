@@ -406,6 +406,7 @@ _The first item is a one-time action. The others are standing rules that apply t
   - [ ] 12.9g Video filters made by plugins, on a source of a scene (owner, 2026-12-30). Done for the sources whose picture arrives in memory, such as a camera or an image (2026-12-30; ADR-0451), tried with a real plugin process. Left: displays, windows and games, which stay on the graphics card.
   - [ ] 12.9h The live viewer count of each platform for plugins (done, ADR-0450), and a free reference plugin that shows it, in its own public repository (done: `openrecord-viewer-counter`), with its page in the list (owner, 2026-12-30). Left: its release accepted in the list, and a real stream.
   - [x] 12.9i The page of the plugins on the site: discovery, categories and trends from real figures (owner, 2026-12-30).
+  - [x] 12.9j The Marketplace of the app as a discovery page: one plugin put forward, rows of trends, news and categories, a page for each plugin, and the user's own plugins (owner, 2026-12-30; ADR-0453).
   - [x] 12.9e A plugin nobody checked installs after a warning and a box to tick (owner, 2026-12-30; ADR-0448).
   - [x] 12.9f The `or` command: `or plugin add`, `delete` and `list`, put on the PATH by the Windows installer (owner, 2026-12-30; ADR-0448). Tried by hand on Windows; the installer and the PATH checked by release run 52705520500, which publishes nothing.
 

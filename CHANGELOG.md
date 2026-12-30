@@ -11,6 +11,14 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ## [Unreleased]
 
+### Added
+
+- The Marketplace is a discovery page: one plugin across the top, rows for what
+  is trending, new and updated and for each category, and a page for each plugin
+  with its pictures, its text, its downloads and its permissions. **My plugins**
+  shows those installed and those you added. Still nothing connects before you
+  press **Refresh the list**; what it read stays on the computer (ADR-0453).
+
 ## [0.9.0-beta.1] - 2026-12-30
 
 The first beta. The versions before it were used by several people on different

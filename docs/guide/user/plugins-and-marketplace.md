@@ -125,8 +125,15 @@ newer version and which the registry withdrew, from the list last read.
 
 ## The Marketplace tab
 
-The tab shows the plugins of Open Record's registry, from the last list it
-read, with the permissions each asks for. A company or a community can run its
+The tab has two pages. **Discover** puts one plugin forward, then shows rows of
+cards: what is trending, what is new, what was updated and each category, once
+the registry has enough plugins to fill them. Press a card for the plugin's own
+page, with its pictures, what it does, how often it was downloaded and the
+permissions it asks for. **My plugins** shows the plugins installed on this
+computer, whether each runs, and its update.
+
+The plugins are those of Open Record's registry, from the last list the tab
+read. A company or a community can run its
 own registry: named in `plugin-trust.json`
 ([the format](../plugin-sdk.md#signing-and-trust)), it takes the place of this
 one.
@@ -144,8 +151,8 @@ one.
   > Plugins with the same question as for a file: what it is, who signed
   it and what it may do. Nothing is installed before you allow it.
 
-**Added by you**, under the list, shows the plugins you added with
-`or plugin add`, where each comes from and what it asks for. **Install…** asks
+**Added by you**, in **My plugins**, shows the plugins you added with
+`or plugin add`, where each comes from, and that nobody checked them. **Install…** asks
 the same question, with the warning.
 
 A list that is not signed with the registry's key, is older than the last
@@ -153,7 +160,7 @@ one or has expired is refused, and the tab says why. A plugin the registry
 withdraws is turned off at the next refresh. Above the list, the tab says
 which plugins you have were withdrawn or have an update.
 
-**Open Settings > Plugins** leads to the installed plugins: their
+**Open Settings > Plugins**, in **My plugins**, leads to the installed plugins: their
 permissions, updates from a file, going back and uninstalling.
 
 ## The `or` command

@@ -6,8 +6,10 @@
 - **Related:** ADR-0320 (browsing the registry), ADR-0422 (one folder for
   plugins), ADR-0447 (plugins listed on the site), ADR-0448 (the signed list).
 - **Code:** `crates/application/src/ports/plugin_showcase.rs`;
+  `crates/ui/src/views/marketplace/`;
   `crates/updates/src/showcase.rs`; `apps/desktop/src/plugins.rs`.
 - **Tests:** `crates/updates/src/showcase_tests.rs`, `fuzz_tests.rs`;
+  `crates/ui/src/views/shell/registry_tests.rs`;
   `apps/desktop/src/plugins_install_tests.rs`.
 - **Supersedes / superseded by:** adds to ADR-0320 and ADR-0448.
 
@@ -21,11 +23,11 @@ it was downloaded, and what is new or trending. The Marketplace had none of it.
 ## Decision
 
 1. **It is read from the site's API**, `https://openrecord.studio/api`:
-   `plugins`, then `plugins/picture/<number>/<name>` for each picture that is
+   `plugins/window`, then `plugins/picture/<number>/<name>` for each picture that is
    not on the disk yet. `<name>` is `logo`, `banner` or `image-1` to `image-5`.
    A reference of any other form is refused, so the answer cannot send the app
-   elsewhere. No redirect is followed. The long texts are read from `plugins`
-   too: when the site leaves them out there, the app shows none.
+   elsewhere. No redirect is followed. The long texts come in
+   the first answer; the list of the site's own page leaves them out.
 2. **It is not signed, and decides nothing.** Which plugins exist, their names,
    versions, permissions and files come from the signed list alone. What the
    shop window says of a plugin that list does not hold is not shown.
@@ -52,6 +54,15 @@ it was downloaded, and what is new or trending. The Marketplace had none of it.
    cannot be read is left out until the next refresh.
 6. **Only Open Record's registry has one.** For a registry the user named in
    `plugin-trust.json`, the site is asked nothing.
+
+7. **The page is made of what is read.** With eight plugins or more, a row for
+   those trending, new and updated, and one for each category, when it has at
+   least three; with fewer, one list. A row the site has nothing for is not
+   there. A plugin without a picture gets a cover drawn from its category.
+8. **It costs nothing at rest.** Pictures are cut to the size they are drawn at,
+   off the interface thread, 48 at most, and given back when the page changes or
+   the tab is left. What moves answers the pointer or an arrow, then stops; with
+   reduced motion it does not move.
 
 `showcase.json` has a version. It is a copy of what the site says, so another
 version is not migrated: it counts as none, and the next refresh replaces it.
