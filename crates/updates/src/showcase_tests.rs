@@ -127,6 +127,7 @@ fn a_whole_answer_is_read_with_its_pictures_and_found_again_without_the_network(
     assert_eq!(shown.fresh, [id("org.example.clock")]);
     assert_eq!(shown.updated, [id("org.example.notes")]);
     assert_eq!(site.picture(&picture("1/image-1")), Some(WEBP.to_vec()));
+    assert_eq!(server.requests().len(), 6, "only the refresh connects");
     for head in server.requests() {
         let head = head.to_ascii_lowercase();
         assert!(head.contains("user-agent: openrecord\r\n"), "{head}");
