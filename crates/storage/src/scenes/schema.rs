@@ -1665,10 +1665,7 @@ impl SourceV1 {
                 device: device.map(TargetV1::into_target),
                 mode: mode.map(ModeV6::into_choice),
             },
-            KindV1::Plugin { plugin, settings } => {
-                let plugin = plugin.map(TargetV1::into_target);
-                SourceKind::Plugin { plugin, settings }
-            }
+            KindV1::Plugin { plugin, settings } => plugin_settings::kind(plugin, settings),
             KindV1::Browser(browser) => SourceKind::Browser(browser.into()),
             KindV1::Image { file } => SourceKind::Image { file },
             KindV1::Color {

@@ -1,7 +1,19 @@
 //! The settings of a plugin source in the scene file (version 20,
 //! ADR-0450), and the step that gives the sources of older files none.
 
-use super::Migration;
+use std::collections::BTreeMap;
+
+use openrecord_domain::source::SourceKind;
+
+use super::{Migration, TargetV1};
+
+/// The plugin source a file spells.
+pub(super) fn kind(plugin: Option<TargetV1>, settings: BTreeMap<String, String>) -> SourceKind {
+    SourceKind::Plugin {
+        plugin: plugin.map(TargetV1::into_target),
+        settings,
+    }
+}
 
 /// Version 19 to 20: no plugin source has a setting.
 pub(in crate::scenes) const V19_TO_V20: Migration = Migration {
