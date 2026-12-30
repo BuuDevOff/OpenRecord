@@ -207,6 +207,14 @@ The item's menu (right click, Shift+F10 or the Menu key) has a
 canvas and lets the edges pass outside it. They use the canvas of the list
 the item is in: 1920 × 1080 for PC, 1080 × 1920 for Mobile.
 
+**Blurred background.** In the menu of a source, it fills what the source
+leaves empty of its canvas with the source's own picture, enlarged and
+blurred: above and below a wide game on the Mobile canvas, at the sides of
+a tall video on the PC one. It follows the picture, its crop and its
+filters. Choose it again to turn it off. It changes nothing when the source
+already covers its canvas. A group or a nested scene has none: turn it on for
+the sources inside.
+
 **The transform editor.** **Edit transform…** opens the **Transform**
 panel for the items selected, on the PC canvas or on the Mobile one: with both
 on, its title says which. The numbers are in the pixels of that canvas. The panel

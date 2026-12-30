@@ -1176,6 +1176,7 @@ impl ScenesRail {
             Command::TurnBrowserSources(on) => self.turn_browser_sources(on, cx),
             Command::Arrange(item, how) => self.arrange_item(item, how, cx),
             Command::ScaleFilter(item, filter) => self.set_scale_filter(item, filter, cx),
+            Command::BlurredBackground(item, on) => self.set_blurred_background(item, on, cx),
             Command::SwitchCollection(index) => self.switch_collection(index, cx),
             Command::NewCollection => self.new_collection(cx),
             Command::DuplicateCollection => self.duplicate_collection(cx),

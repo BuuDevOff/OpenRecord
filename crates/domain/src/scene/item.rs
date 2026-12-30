@@ -55,6 +55,10 @@ pub struct SceneItem {
     /// How its source is sampled when it is drawn at another size;
     /// Automatic for groups and nested scenes (ADR-0293).
     pub scale_filter: ScaleFilter,
+    /// Whether what the item leaves empty of its canvas is filled with its
+    /// own picture, continued past its edges and blurred; never for groups
+    /// and nested scenes (ADR-0446).
+    pub blurred_background: bool,
 }
 
 impl SceneItem {
@@ -73,6 +77,7 @@ impl SceneItem {
             filters: Vec::new(),
             disabled_filters: DisabledFilters::NONE,
             scale_filter: ScaleFilter::Automatic,
+            blurred_background: false,
         }
     }
 

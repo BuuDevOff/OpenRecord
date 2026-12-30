@@ -57,21 +57,26 @@ pub(super) fn effect_scene(
             truncated: false,
         };
         let (drawn, mut why) = preview_scene(&single, scale, background, frame_of);
-        skipped.append(&mut why);
+        // The item's own layer, which comes next, says why it is not drawn.
+        if !layer.background {
+            skipped.append(&mut why);
+        }
         let effects = effects.get(index).unwrap_or(&plain);
         for mut port_layer in drawn.layers {
             port_layer.blend = effects.blend.into();
             port_layer.opacity = effects.opacity();
+            let mut chain = effects
+                .filters
+                .iter()
+                .filter_map(|filter| LayerFilter::from_scene(filter, mask_index(filter, mask_of)))
+                .collect::<Vec<_>>();
+            if layer.background {
+                chain.push(LayerFilter::Backdrop {
+                    crop: port_layer.crop.take(),
+                });
+            }
             scene.layers.push(port_layer);
-            chains.push(
-                effects
-                    .filters
-                    .iter()
-                    .filter_map(|filter| {
-                        LayerFilter::from_scene(filter, mask_index(filter, mask_of))
-                    })
-                    .collect::<Vec<_>>(),
-            );
+            chains.push(chain);
         }
     }
     if chains.iter().all(Vec::is_empty) {
@@ -115,6 +120,7 @@ mod tests {
             transform: Affine2::translation(f64::from(u32::try_from(source).unwrap()), 0.0),
             clips: Vec::new(),
             scale_filter: ScaleFilter::Automatic,
+            background: false,
         }
     }
 
@@ -266,5 +272,65 @@ mod tests {
                 invert: true,
             }]]
         );
+    }
+
+    #[test]
+    fn a_background_blurs_its_layer_after_the_filters_and_takes_the_crop() {
+        let size = openrecord_domain::scene::Crop {
+            left: 10,
+            ..openrecord_domain::scene::Crop::NONE
+        };
+        let of = RenderLayer {
+            crop: size,
+            content_size: Size::new(90, 100),
+            source_size: Size::new(100, 100),
+            ..layer(1)
+        };
+        let list = RenderList {
+            canvas: Size::new(1920, 1080),
+            layers: vec![
+                RenderLayer {
+                    background: true,
+                    ..of.clone()
+                },
+                of,
+            ],
+            unsized_sources: Vec::new(),
+            undrawn_sources: Vec::new(),
+            truncated: false,
+        };
+        let filters = vec![SourceFilter::ColorCorrection(ColorCorrection::default())];
+        let effects = LayerEffects {
+            filters,
+            ..LayerEffects::default()
+        };
+        let built = |frame: Option<FrameInfo>| {
+            effect_scene(
+                &list,
+                &[effects.clone(), effects.clone()],
+                1.0,
+                [0, 0, 0],
+                &move |_| frame,
+                &|_| None,
+            )
+        };
+        let drawn = built(Some(FrameInfo {
+            index: 0,
+            size: Size::new(100, 100),
+            uniform: false,
+        }));
+        let correction = LayerFilter::ColorCorrection(ColorCorrection::default());
+        let crop = drawn.scene.layers[1].crop;
+        assert_eq!(crop.map(|crop| (crop.x, crop.width)), Some((10, 90)));
+        assert_eq!(drawn.scene.layers[0].crop, None);
+        assert_eq!(
+            drawn.chains,
+            [
+                vec![correction, LayerFilter::Backdrop { crop }],
+                vec![correction]
+            ]
+        );
+        // Without a picture, the item says so once.
+        assert_eq!(built(None).skipped.len(), 1);
     }
 }

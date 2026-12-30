@@ -73,3 +73,26 @@ fn one_item_that_cannot_take_the_filter_refuses_all() {
     assert_eq!(service.snapshot(), before);
     assert_eq!(service.undo_depth(), depth);
 }
+
+#[test]
+fn a_blurred_background_is_one_undo_step_and_only_for_a_source() {
+    let show = show();
+    let service = &show.service;
+    let item = show.backdrop_item;
+    let blurred = || {
+        let snapshot = service.snapshot();
+        snapshot.item(show.main, item).unwrap().blurred_background
+    };
+    service
+        .set_item_blurred_background(show.main, item, true)
+        .unwrap();
+    assert!(blurred());
+    assert_eq!(service.undo().unwrap(), Some(EditLabel::BackgroundItem));
+    assert!(!blurred());
+    assert_eq!(service.redo().unwrap(), Some(EditLabel::BackgroundItem));
+    assert!(blurred());
+    assert_eq!(
+        service.set_item_blurred_background(show.main, show.overlay_in_main, true),
+        Err(SceneError::InvalidEffect(EffectProblem::NotASource))
+    );
+}

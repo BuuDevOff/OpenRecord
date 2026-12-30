@@ -499,6 +499,25 @@ impl SceneCollection {
         Ok(std::mem::replace(&mut target.scale_filter, filter))
     }
 
+    /// Fill what the item leaves empty of its canvas with its own picture,
+    /// blurred, or no longer; returns what it was. A group or a nested
+    /// scene takes no background (ADR-0446).
+    pub fn set_item_blurred_background(
+        &mut self,
+        scene: SceneId,
+        item: SceneItemId,
+        blurred: bool,
+    ) -> Result<bool, SceneError> {
+        let target = self.item_mut(scene, item, |current| {
+            if !blurred || matches!(current.content, ItemContent::Source(_)) {
+                Ok(())
+            } else {
+                Err(SceneError::InvalidEffect(EffectProblem::NotASource))
+            }
+        })?;
+        Ok(std::mem::replace(&mut target.blurred_background, blurred))
+    }
+
     /// Replace the filter chain of the item, every filter switched on;
     /// returns the previous chain. A group or a nested scene takes only an
     /// empty chain (ADR-0127).

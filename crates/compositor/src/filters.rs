@@ -18,6 +18,7 @@
 //! port's `LayerFilter`s per layer (ADR-0127). Not here yet: the source
 //! inspector that edits them.
 
+mod backdrop;
 mod cache;
 mod chroma_key;
 mod color;
@@ -31,6 +32,9 @@ use openrecord_media_core::{PixelFormat, VideoFrame};
 
 use crate::cpu_scene::{RgbaImage, ALPHA_SCALE};
 
+#[cfg(windows)]
+pub(crate) use backdrop::WEIGHTS as BACKDROP_WEIGHTS;
+pub use backdrop::{backdrop, BackdropConstants};
 pub(crate) use cache::FilterCache;
 pub use chroma_key::{chroma_key, key_pixel, ChromaKey, ChromaKeyConstants};
 pub use color::{color_correct, correct_color, ColorConstants, ColorCorrection};

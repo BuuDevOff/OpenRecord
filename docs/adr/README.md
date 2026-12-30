@@ -353,6 +353,7 @@ supersede an earlier one; we never edit history.
 | [0443](0443-a-preview-of-a-still-scene-sleeps.md) | A preview of a still scene sleeps | Proposed |
 | [0444](0444-the-chat-panel-in-one-column.md) | The chat panel in one narrow column | Proposed |
 | [0445](0445-the-performance-panel-to-the-thousandth.md) | The Performance panel, to the thousandth | Proposed |
+| [0446](0446-a-blurred-background-behind-a-source.md) | A blurred background behind a source | Proposed |
 
 ## Writing a new ADR
 

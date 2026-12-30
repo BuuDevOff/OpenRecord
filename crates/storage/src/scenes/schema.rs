@@ -1,4 +1,4 @@
-//! On-disk format of the scene collection, version 18 (ADR-0026,
+//! On-disk format of the scene collection, version 19 (ADR-0026,
 //! ADR-0127, ADR-0144, ADR-0139, ADR-0165, ADR-0164, ADR-0196, ADR-0193,
 //! ADR-0232, ADR-0239, ADR-0274, ADR-0306, ADR-0293,
 //! ADR-0313, ADR-0419).
@@ -6,7 +6,7 @@
 //! ```json
 //! {
 //!   "format": "openrecord.scenes",
-//!   "version": 18,
+//!   "version": 19,
 //!   "next_id": 6,
 //!   "active_scene": 1,
 //!   "collection": {
@@ -28,6 +28,7 @@
 //!             "crop": { "left": 0, "top": 0, "right": 0, "bottom": 0 },
 //!             "bounds": null },
 //!           "blend": "multiply", "scale_filter": "automatic",
+//!           "blurred_background": false,
 //!           "filters": [
 //!             { "type": "color_correction", "enabled": true, "brightness": 0.1,
 //!               "contrast": 1.0, "saturation": 1.2, "gamma": 1.0, "hue_shift_deg": 0.0,
@@ -40,7 +41,8 @@
 //!           "content": { "type": "source", "source": 3 } },
 //!         { "id": 5, "name": "Top", "visible": true, "locked": false,
 //!           "transform": { "…": "…" }, "blend": "normal",
-//!           "scale_filter": "bicubic", "filters": [],
+//!           "scale_filter": "bicubic",
+//!           "blurred_background": false, "filters": [],
 //!           "content": { "type": "group", "items": [] } }
 //!       ], "mobile_items": null }
 //!     ]
@@ -128,7 +130,9 @@
 //! them `none` and `null` (ADR-0305). Version 15 had no browser
 //! kind, so its step changes nothing (ADR-0313), nor does version 16's,
 //! which had no network kind (ADR-0304). Version 17 scenes had no
-//! `mobile_items`, and its step gives them `null` (ADR-0419). The types keep the suffix
+//! `mobile_items`, and its step gives them `null` (ADR-0419); version 18
+//! items had no `blurred_background`, and its step gives them `false`
+//! (ADR-0446). The types keep the suffix
 //! of the version that
 //! introduced them. They are private so that the domain stays free of
 //! serde.
@@ -152,10 +156,12 @@ use openrecord_domain::source::{
 };
 use serde::{Deserialize, Serialize};
 
+pub(super) use self::background::V18_TO_V19;
 pub(super) use self::mobile_items::V17_TO_V18;
 use self::scale_filter::ScaleFilterV14;
 pub(super) use self::scale_filter::V13_TO_V14;
 
+mod background;
 mod mobile_items;
 mod scale_filter;
 
@@ -163,7 +169,7 @@ mod scale_filter;
 pub(super) const FORMAT: &str = "openrecord.scenes";
 
 /// The version this build reads and writes.
-pub(super) const VERSION: u64 = 18;
+pub(super) const VERSION: u64 = 19;
 
 /// Largest file read or written, in bytes (16 MiB). A collection at the
 /// domain limits can encode larger than this: such a collection is not
@@ -187,6 +193,7 @@ pub(super) struct Migration {
 pub(super) const MIGRATIONS: &[Migration] = &[
     V1_TO_V2, V2_TO_V3, V3_TO_V4, V4_TO_V5, V5_TO_V6, V6_TO_V7, V7_TO_V8, V8_TO_V9, V9_TO_V10,
     V10_TO_V11, V11_TO_V12, V12_TO_V13, V13_TO_V14, V14_TO_V15, V15_TO_V16, V16_TO_V17, V17_TO_V18,
+    V18_TO_V19,
 ];
 
 /// Version 1 to 2: every item, group members included, gets the blend
@@ -1122,6 +1129,8 @@ struct ItemV1 {
     blend: BlendV2,
     /// Since version 14.
     scale_filter: ScaleFilterV14,
+    /// Since version 19.
+    blurred_background: bool,
     filters: Vec<FilterV3>,
     content: ContentV1,
 }
@@ -1457,6 +1466,7 @@ impl From<&SceneItem> for ItemV1 {
             transform: TransformV1::from(&item.transform),
             blend: BlendV2::from(item.blend),
             scale_filter: ScaleFilterV14::from(item.scale_filter),
+            blurred_background: item.blurred_background,
             filters: item
                 .filters
                 .iter()
@@ -1777,6 +1787,7 @@ impl ItemV1 {
             filters,
             disabled_filters,
             scale_filter: self.scale_filter.into(),
+            blurred_background: self.blurred_background,
         })
     }
 }

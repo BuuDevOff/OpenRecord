@@ -49,7 +49,8 @@ pub use preview::{
 pub use readback::{read_texture, write_texture, CpuImage, TextureReader};
 pub use scrgb::ScrgbEngine;
 pub use source_filter::{
-    filter_output_bind_flags, ChromaKeyParams, ColorFilterParams, MaskParams, SourceFilterEngine,
+    filter_output_bind_flags, BackdropParams, ChromaKeyParams, ColorFilterParams, MaskParams,
+    SourceFilterEngine,
 };
 pub use timing::{GpuTimer, TimerSpan};
 pub use upload::{upload_image, UploadSlot};

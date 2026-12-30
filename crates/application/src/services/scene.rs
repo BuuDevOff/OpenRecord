@@ -12,6 +12,7 @@
 //!
 //! See the type documentation for threading.
 
+mod background;
 mod canvases;
 mod collections;
 mod copying;

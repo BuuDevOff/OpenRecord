@@ -152,6 +152,15 @@ pub enum LayerFilter {
         /// Show where the mask hides, and hide where it shows.
         invert: bool,
     },
+    /// The blurred background of a layer (ADR-0446): `crop` of the source,
+    /// the whole of it when `None`, averaged into a picture 96 pixels long
+    /// and blurred, for the layer to draw enlarged. The only filter that
+    /// changes the size of its source, so it comes last, and the layer has
+    /// no crop of its own.
+    Backdrop {
+        /// The part of the source to blur.
+        crop: Option<Crop>,
+    },
 }
 
 impl LayerFilter {

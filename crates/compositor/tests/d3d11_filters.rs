@@ -28,8 +28,10 @@
 
 use std::sync::Arc;
 
+use openrecord_application::ports::compositor::Crop;
 use openrecord_compositor::filters::{
-    chroma_key, color_correct, image_mask, ChromaKey, ColorCorrection, ImageMask, MaskChannel,
+    backdrop, chroma_key, color_correct, image_mask, ChromaKey, ColorCorrection, ImageMask,
+    MaskChannel,
 };
 use openrecord_compositor::D3d11SourceFilters;
 use openrecord_gpu::d3d11::{
@@ -437,4 +439,37 @@ fn filters_chain_on_the_gpu_as_on_the_cpu() {
         &cpu_bytes(&cpu),
         &read_back(&device, &gpu),
     );
+}
+
+#[test]
+fn a_blurred_background_matches_the_cpu_reference_exactly() {
+    let device = warp();
+    let mut filters = D3d11SourceFilters::new(Arc::clone(&device)).expect("filters");
+    for format in FORMATS {
+        for (width, height) in SIZES.into_iter().chain([(640, 360), (3, 200)]) {
+            let source = noise(format, width, height);
+            let gpu_source = on_gpu(&device, &source);
+            let part = Crop {
+                x: width / 3,
+                y: height / 4,
+                width: width - width / 3,
+                height: height / 2,
+            };
+            for crop in [None, Some(part)] {
+                let case = format!("{crop:?} of {format:?} {width}x{height}");
+                let cpu = backdrop(crop, &source).expect("cpu");
+                let gpu = filters.backdrop(crop, &gpu_source).expect("gpu");
+                assert_eq!(cpu.size(), gpu.size(), "{case}");
+                assert_eq!(cpu_bytes(&cpu), read_back(&device, &gpu), "{case}");
+            }
+        }
+    }
+    let outside = Crop {
+        x: 1,
+        y: 0,
+        width: 64,
+        height: 1,
+    };
+    let source = on_gpu(&device, &noise(PixelFormat::Bgra8, 64, 36));
+    assert!(filters.backdrop(Some(outside), &source).is_err());
 }

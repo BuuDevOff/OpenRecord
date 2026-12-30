@@ -666,6 +666,7 @@ pub(crate) fn effects(item: &SceneItem) -> Result<(), SceneError> {
             if item.blend == BlendMode::Normal
                 && item.filters.is_empty()
                 && item.scale_filter == ScaleFilter::Automatic
+                && !item.blurred_background
             {
                 Ok(())
             } else {

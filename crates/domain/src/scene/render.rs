@@ -37,6 +37,10 @@
 //! mode and filter chain of the item that placed it (ADR-0127): only items
 //! showing a source carry them, so a layer's effects are its own item's.
 //! A layer's opacity is part of its effects ([`LayerEffects::opacity`]).
+//!
+//! An item with a blurred background gives two layers: the background, then
+//! the item. The background is left out where the item covers the whole
+//! canvas, or all of the nested scene it is in, as nothing of it would show (ADR-0446).
 
 use crate::canvas::Size;
 use crate::ids::{SceneId, SceneItemId, SourceId};
@@ -45,11 +49,11 @@ use crate::studio::StudioCanvas;
 
 use super::check::SceneError;
 use super::collection::SceneCollection;
-use super::effects::LayerEffects;
+use super::effects::{BlendMode, LayerEffects};
 use super::item::{ItemContent, Scene, SceneItem};
 use super::limits::{MAX_NESTING_DEPTH, MAX_RENDER_LAYERS, MAX_RENDER_VISITS};
 use super::scale_filter::ScaleFilter;
-use super::transform::{Affine2, Crop, RectF};
+use super::transform::{Affine2, Crop, PointF, RectF};
 
 /// A clip rectangle in some coordinate space, and the map from that space
 /// to canvas pixels.
@@ -84,6 +88,10 @@ pub struct RenderLayer {
     /// How the source is sampled, as the item that placed it asks
     /// (ADR-0293).
     pub scale_filter: ScaleFilter,
+    /// Whether this is the blurred background of the item, which covers the
+    /// canvas under the layer that follows it: the rest of the layer is
+    /// that of the item itself (ADR-0446).
+    pub background: bool,
 }
 
 /// What to draw for one scene, back to front.
@@ -187,6 +195,35 @@ fn usable(matrix: Affine2) -> bool {
     det != 0.0 && det.is_finite()
 }
 
+/// Whether content of `content` pixels, placed by `transform`, leaves
+/// nothing of `canvas` empty, nor of the innermost of `clips`.
+fn covers(transform: Affine2, content: Size, canvas: Size, clips: &[Clip]) -> bool {
+    /// Rounding of the maps, in content pixels: far below what shows.
+    const SLACK: f64 = 1e-3;
+    let Some(inverse) = transform.inverse() else {
+        return false;
+    };
+    let (width, height) = extent(content);
+    let (right, bottom) = extent(canvas);
+    let whole = Clip {
+        to_canvas: Affine2::IDENTITY,
+        rect: RectF::new(0.0, 0.0, right, bottom),
+    };
+    let Clip { to_canvas, rect } = *clips.last().unwrap_or(&whole);
+    let (right, bottom) = (rect.x + rect.width, rect.y + rect.height);
+    [
+        (rect.x, rect.y),
+        (right, rect.y),
+        (rect.x, bottom),
+        (right, bottom),
+    ]
+    .into_iter()
+    .all(|(x, y)| {
+        let at = inverse.apply(to_canvas.apply(PointF::new(x, y)));
+        (-SLACK..=width + SLACK).contains(&at.x) && (-SLACK..=height + SLACK).contains(&at.y)
+    })
+}
+
 fn extent(size: Size) -> (f64, f64) {
     (f64::from(size.width), f64::from(size.height))
 }
@@ -282,7 +319,11 @@ impl Walker<'_> {
             }
             return;
         };
-        self.list.layers.push(RenderLayer {
+        let effects = LayerEffects {
+            blend: item.blend,
+            filters: item.enabled_filters().cloned().collect(),
+        };
+        let layer = RenderLayer {
             path: path.to_vec(),
             source,
             source_size,
@@ -291,11 +332,20 @@ impl Walker<'_> {
             transform,
             clips: clips.to_vec(),
             scale_filter: item.scale_filter,
-        });
-        self.effects.push(LayerEffects {
-            blend: item.blend,
-            filters: item.enabled_filters().cloned().collect(),
-        });
+            background: false,
+        };
+        if item.blurred_background && !covers(transform, content_size, self.canvas, clips) {
+            self.list.layers.push(RenderLayer {
+                background: true,
+                ..layer.clone()
+            });
+            self.effects.push(LayerEffects {
+                blend: BlendMode::Normal,
+                ..effects.clone()
+            });
+        }
+        self.list.layers.push(layer);
+        self.effects.push(effects);
     }
 
     /// The place of its own `source` has on this canvas, if any.

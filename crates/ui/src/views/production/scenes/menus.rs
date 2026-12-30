@@ -187,6 +187,9 @@ pub(super) enum Command {
     /// Sample an item's source with this filter at another size
     /// (ADR-0293).
     ScaleFilter(ItemOn, ScaleFilter),
+    /// Fill what an item leaves empty of its canvas with its own picture,
+    /// blurred, or no longer (ADR-0446).
+    BlurredBackground(ItemOn, bool),
     /// Open the collection listed at `usize`.
     SwitchCollection(usize),
     NewCollection,
@@ -490,7 +493,8 @@ fn canvas_lines(item: ItemOn, on_both: Option<bool>, selection: &[SceneItemId]) 
 
 /// The Transform section of the item menu of `item`, which is `found`:
 /// the transform editor, which works on the PC canvas, then Fit, Fill,
-/// Stretch, Center and Reset (ADR-0029, ADR-0272).
+/// Stretch, Center and Reset (ADR-0029, ADR-0272), and the blurred
+/// background of a source (ADR-0446).
 fn transform_section(item: ItemOn, found: &SceneItem) -> Vec<MenuLine> {
     let mut lines = vec![MenuLine::Section(say(Key::RailTransform))];
     lines.push(entry(
@@ -509,6 +513,21 @@ fn transform_section(item: ItemOn, found: &SceneItem) -> Vec<MenuLine> {
             arrange(Key::RailFill, &[], Arrangement::Fill),
             arrange(Key::RailStretch, &[], Arrangement::Stretch),
         ]);
+    }
+    if matches!(found.content, ItemContent::Source(_)) {
+        let blurred = found.blurred_background;
+        lines.push(hinted(
+            entry(
+                say(Key::RailBlurredBackground),
+                &[],
+                Command::BlurredBackground(item, !blurred),
+            ),
+            Some(say(if blurred {
+                Key::RailBackgroundOn
+            } else {
+                Key::RailBackgroundOff
+            })),
+        ));
     }
     lines.extend([
         arrange(Key::RailCenter, &[], Arrangement::Center),

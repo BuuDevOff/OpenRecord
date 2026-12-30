@@ -164,6 +164,15 @@ pub enum Edit {
         /// The new filter.
         filter: ScaleFilter,
     },
+    /// Give an item a blurred background, or take it away (ADR-0446).
+    SetItemBlurredBackground {
+        /// The scene holding the item.
+        scene: SceneId,
+        /// The item.
+        item: SceneItemId,
+        /// Whether it has one.
+        blurred: bool,
+    },
     /// Several edits applied in order, all or none.
     Batch(Vec<Edit>),
 }
@@ -293,6 +302,18 @@ impl Edit {
                     scene,
                     item,
                     filter,
+                }
+            }
+            Self::SetItemBlurredBackground {
+                scene,
+                item,
+                blurred,
+            } => {
+                let blurred = collection.set_item_blurred_background(scene, item, blurred)?;
+                Self::SetItemBlurredBackground {
+                    scene,
+                    item,
+                    blurred,
                 }
             }
             Self::Batch(edits) => {

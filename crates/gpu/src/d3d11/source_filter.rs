@@ -1,6 +1,7 @@
 //! Source filters on Direct3D 11 (`TASK.md` 4.7): color correction, chroma
 //! key and image mask, each one full-viewport pass from a BGRA8 or RGBA8
-//! UNORM source to a texture of the same size and format.
+//! UNORM source to a texture of the same size and format, and the passes
+//! of a blurred background, whose output is smaller (ADR-0446).
 //!
 //! The caller derives every constant; the safe compositor crate keeps them
 //! and the CPU reference that computes the same thing
@@ -93,6 +94,25 @@ pub struct MaskParams {
     pub unused: [u32; 2],
 }
 
+/// Constants of the passes of a blurred background
+/// (`filter_backdrop.hlsl`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BackdropParams {
+    /// Left and top of the part of the source averaged.
+    pub origin: [u32; 2],
+    /// Its width and height.
+    pub part: [u32; 2],
+    /// Width and height of the output.
+    pub cells: [u32; 2],
+    /// 0, 0 to average the source into the output; 1, 0 or 0, 1 to blur
+    /// a picture of the output's size along its rows or its columns.
+    pub step: [u32; 2],
+    /// Blur weights of a pixel and of those one to six pixels away, which
+    /// add up to 4096 with both sides; the last is unused.
+    pub weights: [u32; 8],
+}
+
 /// Bind flags of textures a filter pass can write and later passes read.
 #[must_use]
 pub fn filter_output_bind_flags() -> u32 {
@@ -103,12 +123,14 @@ const FULLSCREEN_HLSL: &str = include_str!("shaders/fullscreen.hlsl");
 const COLOR_HLSL: &str = include_str!("shaders/filter_color.hlsl");
 const CHROMA_KEY_HLSL: &str = include_str!("shaders/filter_chroma_key.hlsl");
 const MASK_HLSL: &str = include_str!("shaders/filter_mask.hlsl");
+const BACKDROP_HLSL: &str = include_str!("shaders/filter_backdrop.hlsl");
 
 const VS_FULLSCREEN: usize = 0;
 const PS_COLOR: usize = 1;
 const PS_CHROMA_KEY: usize = 2;
 const PS_MASK: usize = 3;
-const SHADER_COUNT: usize = 4;
+const PS_BACKDROP: usize = 4;
+const SHADER_COUNT: usize = 5;
 
 const SHADERS: [ShaderSource; SHADER_COUNT] = [
     ShaderSource {
@@ -139,6 +161,13 @@ const SHADERS: [ShaderSource; SHADER_COUNT] = [
         target: c"ps_5_0",
         defines: &[],
     },
+    ShaderSource {
+        name: c"filter_backdrop.hlsl",
+        text: BACKDROP_HLSL,
+        entry: c"main",
+        target: c"ps_5_0",
+        defines: &[],
+    },
 ];
 
 /// Size of the one constant buffer: the largest constants, a multiple of
@@ -149,6 +178,7 @@ const _: () = {
     assert!(std::mem::size_of::<ColorFilterParams>() <= CONSTANTS_SIZE as usize);
     assert!(std::mem::size_of::<ChromaKeyParams>() <= CONSTANTS_SIZE as usize);
     assert!(std::mem::size_of::<MaskParams>() <= CONSTANTS_SIZE as usize);
+    assert!(std::mem::size_of::<BackdropParams>() <= CONSTANTS_SIZE as usize);
 };
 
 /// The filter shaders, compiled on first use, once per process.
@@ -171,6 +201,7 @@ pub struct SourceFilterEngine {
     color: ID3D11PixelShader,
     chroma_key: ID3D11PixelShader,
     mask: ID3D11PixelShader,
+    backdrop: ID3D11PixelShader,
     rasterizer: ID3D11RasterizerState,
     constants: ID3D11Buffer,
 }
@@ -192,6 +223,7 @@ impl SourceFilterEngine {
             color: pixel_shader(&device, &compiled.bytecode[PS_COLOR])?,
             chroma_key: pixel_shader(&device, &compiled.bytecode[PS_CHROMA_KEY])?,
             mask: pixel_shader(&device, &compiled.bytecode[PS_MASK])?,
+            backdrop: pixel_shader(&device, &compiled.bytecode[PS_BACKDROP])?,
             rasterizer: create_rasterizer(&device)?,
             constants: create_constants(&device)?,
             device,
@@ -219,7 +251,7 @@ impl SourceFilterEngine {
         source: &PooledTexture,
         output: &PooledTexture,
     ) -> Result<(), GpuError> {
-        self.run(guard, &self.color, params, &[source], output)
+        self.run(guard, &self.color, params, &[source], output, source.size())
     }
 
     /// Key `source` into `output`.
@@ -234,7 +266,14 @@ impl SourceFilterEngine {
         source: &PooledTexture,
         output: &PooledTexture,
     ) -> Result<(), GpuError> {
-        self.run(guard, &self.chroma_key, params, &[source], output)
+        self.run(
+            guard,
+            &self.chroma_key,
+            params,
+            &[source],
+            output,
+            source.size(),
+        )
     }
 
     /// Mask `source` by `mask` (a BGRA8 or RGBA8 UNORM texture of the sizes
@@ -263,7 +302,44 @@ impl SourceFilterEngine {
                 mask.size()
             )));
         }
-        self.run(guard, &self.mask, params, &[source, mask], output)
+        self.run(
+            guard,
+            &self.mask,
+            params,
+            &[source, mask],
+            output,
+            source.size(),
+        )
+    }
+
+    /// One pass of a blurred background: `source` averaged into `output`,
+    /// or blurred along one axis when `params` has a step.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::color_correct`], but `output` has the size `params`
+    /// gives; [`GpuError::Invalid`] when the part it names is not inside
+    /// `source`, or a picture to blur is not of that size.
+    pub fn backdrop(
+        &self,
+        guard: &ContextGuard<'_>,
+        params: &BackdropParams,
+        source: &PooledTexture,
+        output: &PooledTexture,
+    ) -> Result<(), GpuError> {
+        let (width, height) = source.size();
+        let read = if params.step == [0, 0] {
+            [0, 1].map(|axis| params.origin[axis].saturating_add(params.part[axis]))
+        } else {
+            params.cells
+        };
+        if read[0] > width || read[1] > height || params.part.contains(&0) {
+            return Err(GpuError::Invalid(format!(
+                "background constants {params:?} for a {width}x{height} texture"
+            )));
+        }
+        let size = (params.cells[0], params.cells[1]);
+        self.run(guard, &self.backdrop, params, &[source], output, size)
     }
 
     fn run<T: Copy>(
@@ -273,6 +349,7 @@ impl SourceFilterEngine {
         constants: &T,
         inputs: &[&PooledTexture],
         output: &PooledTexture,
+        (width, height): (u32, u32),
     ) -> Result<(), GpuError> {
         if guard.device().id() != self.device.id() {
             return Err(GpuError::WrongDevice(format!(
@@ -285,8 +362,7 @@ impl SourceFilterEngine {
             .iter()
             .map(|input| self.source_view(input))
             .collect::<Result<Vec<_>, _>>()?;
-        let (width, height) = inputs[0].size();
-        let target = self.output_view(output, inputs[0])?;
+        let target = self.output_view(output, inputs[0], (width, height))?;
         write_constants(guard, &self.constants, constants)?;
         let views: Vec<Option<ID3D11ShaderResourceView>> = views.into_iter().map(Some).collect();
         let slots = u32::try_from(views.len()).unwrap_or(0);
@@ -340,11 +416,12 @@ impl SourceFilterEngine {
     }
 
     /// A render-target view of `output`, a texture of this device distinct
-    /// from `source`, of its size and format.
+    /// from `source`, of its format and of `size`.
     fn output_view(
         &self,
         output: &PooledTexture,
         source: &PooledTexture,
+        size: (u32, u32),
     ) -> Result<ID3D11RenderTargetView, GpuError> {
         if output.device_id() != self.device.id() {
             return Err(GpuError::WrongDevice(format!(
@@ -359,15 +436,15 @@ impl SourceFilterEngine {
             ));
         }
         let desc: D3D11_TEXTURE2D_DESC = texture_desc(output.texture());
-        if output.size() != source.size()
+        if output.size() != size
             || output.format() != source.format()
             || desc.SampleDesc.Count != 1
             || desc.BindFlags & bind(D3D11_BIND_RENDER_TARGET.0) == 0
         {
             return Err(GpuError::Invalid(format!(
-                "a filter output must be a single-sampled render target of the source's size \
+                "a filter output must be a single-sampled render target of size \
                  {:?} and format {}, not {:?} of format {} with bind flags {:#x}",
-                source.size(),
+                size,
                 source.format().0,
                 output.size(),
                 output.format().0,

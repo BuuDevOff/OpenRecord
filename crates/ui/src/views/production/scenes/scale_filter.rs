@@ -72,6 +72,24 @@ impl ScenesRail {
             .set_item_scale_filter(scene, &[item.id], filter);
         self.apply(result, cx);
     }
+
+    /// Give the source of `item` a blurred background, or take it away
+    /// (ADR-0446).
+    pub(super) fn set_blurred_background(
+        &mut self,
+        item: ItemOn,
+        blurred: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(scene) = self.scene_id_on(item.canvas) else {
+            return;
+        };
+        self.pane = Pane::Sources;
+        let result = self
+            .service()
+            .set_item_blurred_background(scene, item.id, blurred);
+        self.apply(result, cx);
+    }
 }
 
 #[cfg(test)]
@@ -151,6 +169,21 @@ mod tests {
             );
         }
         assert_eq!(service.undo_depth(), depth + 5);
+        // The blurred background is turned on and off by one entry.
+        for (shown, blurred) in [("Off", true), ("On", false)] {
+            let (in_use, command) = found(&menu(item), "Blurred background").expect("the entry");
+            assert_eq!(in_use, shown);
+            rail.update_in(&mut cx, |rail, window, cx| {
+                rail.run_command(command, window, cx);
+            });
+            let snapshot = service.snapshot();
+            assert_eq!(
+                snapshot.item(scene, item).unwrap().blurred_background,
+                blurred
+            );
+        }
+        assert_eq!(service.undo_depth(), depth + 7);
+        assert_eq!(found(&menu(nested), "Blurred background"), None);
         // A nested scene has none: its items have their own.
         assert_eq!(found(&menu(nested), "Scale filter"), None);
 

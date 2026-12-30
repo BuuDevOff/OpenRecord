@@ -77,7 +77,8 @@ const fn timeless(filter: &LayerFilter) -> bool {
     match filter {
         LayerFilter::ColorCorrection(_)
         | LayerFilter::ChromaKey(_)
-        | LayerFilter::ImageMask { .. } => true,
+        | LayerFilter::ImageMask { .. }
+        | LayerFilter::Backdrop { .. } => true,
     }
 }
 

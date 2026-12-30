@@ -13,6 +13,10 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- **Blurred background**, in the menu of a source: what it leaves empty of its
+  canvas, above and below or at the sides, is filled with its own picture,
+  enlarged and blurred (ADR-0446). Scenes saved from now on cannot be opened by an
+  older version.
 - **An emoji picker in the chat.** Search in French or English, categories, the
   ones you just used, and the emotes seen in the chat (ADR-0444).
 - **Performance statistics tell two more things**, only if you turned them on: how

@@ -1,6 +1,7 @@
 //! Tests of the render list.
 
 use super::*;
+use crate::scene::effects::{ColorCorrection, SourceFilter};
 use crate::scene::transform::{Alignment, Bounds, BoundsFit, PointF, Transform, Vec2};
 use crate::source::{Source, SourceKind, SourceKindTag};
 
@@ -100,6 +101,7 @@ fn an_identity_item_is_the_identity_layer() {
             transform: Affine2::IDENTITY,
             clips: Vec::new(),
             scale_filter: ScaleFilter::Automatic,
+            background: false,
         }]
     );
 }
@@ -711,4 +713,72 @@ fn a_chat_widget_on_a_list_of_its_own_is_placed_by_its_item() {
             by_the_widget
         ]
     );
+}
+
+/// `item` with a blurred background.
+fn blurred(item: SceneItem) -> SceneItem {
+    SceneItem {
+        blurred_background: true,
+        ..item
+    }
+}
+
+#[test]
+fn a_blurred_background_comes_just_before_its_item_unless_nothing_of_it_shows() {
+    let brighter = SourceFilter::ColorCorrection(ColorCorrection::default());
+    let wide = SceneItem {
+        blend: BlendMode::Screen,
+        filters: vec![brighter],
+        ..blurred(placed(11, 1, at(100.0, 0.0)))
+    };
+    let collection = collection(
+        vec![color(1, 100, 50), color(2, 1920, 1080)],
+        vec![
+            // The second item covers the canvas.
+            scene(10, vec![wide, blurred(placed(12, 2, Transform::IDENTITY))]),
+            scene(20, vec![nested(21, 10, at(960.0, 0.0))]),
+        ],
+    );
+    let (list, effects) =
+        render_list_with_effects(&collection, SceneId::from_raw(10), CANVAS, &no_sizes).unwrap();
+    assert_eq!(paths(&list), [[11], [11], [12]]);
+    let backgrounds: Vec<bool> = list.layers.iter().map(|layer| layer.background).collect();
+    assert_eq!(backgrounds, [true, false, false]);
+    assert_eq!(
+        RenderLayer {
+            background: false,
+            ..list.layers[0].clone()
+        },
+        list.layers[1]
+    );
+    // It has the filters of the item, and is drawn over what is under it.
+    assert_eq!(effects[0].filters, effects[1].filters);
+    assert_eq!(effects[0].blend, BlendMode::Normal);
+    assert_eq!(effects[1].blend, BlendMode::Screen);
+    // In a nested scene, what counts is that scene's frame.
+    assert_eq!(paths(&render(&collection, 20)).len(), 3);
+}
+
+#[test]
+fn only_a_source_has_a_blurred_background() {
+    let scene = |item| {
+        SceneCollection::from_parts(
+            "Show".into(),
+            vec![color(1, 100, 50)],
+            vec![Scene {
+                id: SceneId::from_raw(10),
+                name: "Main".into(),
+                items: vec![item],
+                mobile_items: None,
+            }],
+        )
+    };
+    let member = placed(12, 1, Transform::IDENTITY);
+    assert!(scene(group(
+        11,
+        Transform::IDENTITY,
+        vec![blurred(member.clone())]
+    ))
+    .is_ok());
+    assert!(scene(blurred(group(11, Transform::IDENTITY, vec![member]))).is_err());
 }

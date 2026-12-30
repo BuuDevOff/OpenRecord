@@ -11,19 +11,19 @@
 
 use std::sync::Arc;
 
-use openrecord_application::ports::compositor::{CompositorError, LayerFilter};
+use openrecord_application::ports::compositor::{CompositorError, Crop, LayerFilter};
 use openrecord_gpu::d3d11::{
-    dxgi_format, filter_output_bind_flags, ChromaKeyParams, ColorFilterParams, ContextGuard,
-    D3d11Device, MaskParams, PooledTexture, SourceFilterEngine, TexturePool, TexturePoolConfig,
-    UploadSlot,
+    dxgi_format, filter_output_bind_flags, BackdropParams, ChromaKeyParams, ColorFilterParams,
+    ContextGuard, D3d11Device, MaskParams, PooledTexture, SourceFilterEngine, TexturePool,
+    TexturePoolConfig, UploadSlot,
 };
 use openrecord_media_core::{PixelFormat, VideoFrame};
 
 use crate::d3d11::{gpu_source, upload};
 use crate::engine_params::gpu_error;
 use crate::filters::{
-    image_mask_params, mask_image, ChromaKey, ChromaKeyConstants, ColorConstants, ColorCorrection,
-    ImageMask, MaskChannel, MaskConstants,
+    image_mask_params, mask_image, BackdropConstants, ChromaKey, ChromaKeyConstants,
+    ColorConstants, ColorCorrection, ImageMask, MaskChannel, MaskConstants, BACKDROP_WEIGHTS,
 };
 use crate::kept_uploads::FrameKey;
 
@@ -237,7 +237,38 @@ impl D3d11SourceFilters {
                 source,
                 mask_image(sources, mask)?,
             ),
+            LayerFilter::Backdrop { crop } => self.backdrop(crop, source),
         }
+    }
+
+    /// The blurred background of `crop` of `source`, as
+    /// [`crate::filters::backdrop`]: a smaller frame.
+    pub fn backdrop(
+        &mut self,
+        crop: Option<Crop>,
+        source: &VideoFrame,
+    ) -> Result<VideoFrame, CompositorError> {
+        let device = Arc::clone(self.engine.device());
+        let input = gpu_source(source, &device)?;
+        let constants = BackdropConstants::new(crop, input.size())?;
+        let params = backdrop_params(&constants);
+        let format = filtered_format(source)?;
+        let size = (constants.cells[0], constants.cells[1]);
+        let output = self.output(format, size)?;
+        let between = self.output(format, size)?;
+        {
+            let guard = device.lock_context();
+            for (step, from, to) in [
+                ([0, 0], input, &output),
+                ([1, 0], &output, &between),
+                ([0, 1], &between, &output),
+            ] {
+                self.engine
+                    .backdrop(&guard, &BackdropParams { step, ..params }, from, to)
+                    .map_err(gpu_error)?;
+            }
+        }
+        Ok(filtered_frame(source, format, size, output))
     }
 
     /// Run `pass` from the texture of `source` into a pooled texture and
@@ -256,29 +287,28 @@ impl D3d11SourceFilters {
     ) -> Result<VideoFrame, CompositorError> {
         let device = Arc::clone(self.engine.device());
         let input = gpu_source(source, &device)?;
-        let VideoFrame::Gpu {
-            format,
-            width,
-            height,
-            color_space,
-            pts,
-            ..
-        } = source
-        else {
-            unreachable!("gpu_source accepts GPU frames only");
-        };
-        if !matches!(format, PixelFormat::Bgra8 | PixelFormat::Rgba8) {
-            return Err(CompositorError::Unsupported(format!(
-                "filters take BGRA8 or RGBA8 frames, not {format:?}"
-            )));
+        let format = filtered_format(source)?;
+        let output = self.output(format, source.size())?;
+        {
+            let guard = device.lock_context();
+            pass(&self.engine, &guard, input, &output, &mut self.masks)?;
         }
-        let key = (*format, (*width, *height));
+        Ok(filtered_frame(source, format, source.size(), output))
+    }
+
+    /// A free output texture of `format` and `size`, from their pool.
+    fn output(
+        &mut self,
+        format: PixelFormat,
+        size: (u32, u32),
+    ) -> Result<PooledTexture, CompositorError> {
+        let key = (format, size);
         if let Some(found) = self.pools.iter().position(|pool| pool.key == key) {
             let entry = self.pools.remove(found);
             self.pools.push(entry);
         } else {
             let config = TexturePoolConfig {
-                format: dxgi_format(*format).ok_or_else(|| {
+                format: dxgi_format(format).ok_or_else(|| {
                     CompositorError::Unsupported(format!("no texture format for {format:?}"))
                 })?,
                 bind_flags: filter_output_bind_flags(),
@@ -286,7 +316,8 @@ impl D3d11SourceFilters {
                 capacity: POOL_CAPACITY,
                 max_textures: MAX_FILTER_OUTPUTS,
             };
-            let pool = TexturePool::new(Arc::clone(&device), config).map_err(gpu_error)?;
+            let pool =
+                TexturePool::new(Arc::clone(self.engine.device()), config).map_err(gpu_error)?;
             if self.pools.len() >= MAX_POOLS {
                 self.pools.remove(0);
             }
@@ -300,19 +331,46 @@ impl D3d11SourceFilters {
             unreachable!("pushed above");
         };
         pool.used = self.masks.call;
-        let output = pool.textures.acquire(*width, *height).map_err(gpu_error)?;
-        {
-            let guard = device.lock_context();
-            pass(&self.engine, &guard, input, &output, &mut self.masks)?;
-        }
-        Ok(VideoFrame::Gpu {
-            format: *format,
-            width: *width,
-            height: *height,
-            handle: output.into_handle(),
-            color_space: *color_space,
-            pts: *pts,
-        })
+        pool.textures.acquire(size.0, size.1).map_err(gpu_error)
+    }
+}
+
+/// The pixel format of `source`, if the filters take it.
+fn filtered_format(source: &VideoFrame) -> Result<PixelFormat, CompositorError> {
+    match source.format() {
+        format @ (PixelFormat::Bgra8 | PixelFormat::Rgba8) => Ok(format),
+        format => Err(CompositorError::Unsupported(format!(
+            "filters take BGRA8 or RGBA8 frames, not {format:?}"
+        ))),
+    }
+}
+
+/// `output`, of `format` and `size`, as a frame of `source`'s moment.
+fn filtered_frame(
+    source: &VideoFrame,
+    format: PixelFormat,
+    (width, height): (u32, u32),
+    output: PooledTexture,
+) -> VideoFrame {
+    VideoFrame::Gpu {
+        format,
+        width,
+        height,
+        handle: output.into_handle(),
+        color_space: source.color_space(),
+        pts: source.pts(),
+    }
+}
+
+fn backdrop_params(b: &BackdropConstants) -> BackdropParams {
+    let mut weights = [0; 8];
+    weights[..BACKDROP_WEIGHTS.len()].copy_from_slice(&BACKDROP_WEIGHTS);
+    BackdropParams {
+        origin: b.origin,
+        part: b.part,
+        cells: b.cells,
+        step: [0, 0],
+        weights,
     }
 }
 

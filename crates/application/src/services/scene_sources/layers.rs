@@ -11,7 +11,7 @@
 
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::SourceId;
-use openrecord_domain::scene::{Affine2, PointF, RectF, RenderLayer, RenderList};
+use openrecord_domain::scene::{Affine2, PointF, RectF, RenderLayer, RenderList, ScaleFilter};
 
 use crate::ports::compositor::{ClipEdge, Crop, Layer, LayerClip, Rect, Scene};
 
@@ -77,12 +77,86 @@ pub(crate) fn preview_scene(
             skipped.push((layer.source, Skipped::NoFrame));
             continue;
         };
-        match compositor_layer(layer, scale, frame) {
+        let backdrop = layer.background.then(|| backdrop(layer, list.canvas));
+        match compositor_layer(backdrop.as_ref().unwrap_or(layer), scale, frame) {
             Ok(drawn) => scene.layers.extend(drawn),
             Err(why) => skipped.push((layer.source, why)),
         }
     }
     (scene, skipped)
+}
+
+/// The blurred background of the item `layer` is the background of, as a
+/// layer (ADR-0446): its picture in the proportions the item gives it,
+/// turned by the nearest quarter turn and mirrored as the item is, centred
+/// on what the item can show in and just large enough to cover it: `canvas`,
+/// or the part of it the nested scenes leave.
+fn backdrop(layer: &RenderLayer, canvas: Size) -> RenderLayer {
+    let map = layer.transform;
+    let content = (
+        f64::from(layer.content_size.width),
+        f64::from(layer.content_size.height),
+    );
+    let side = if map.determinant() < 0.0 { -1.0 } else { 1.0 };
+    let (first_x, first_y) = (map.a * side, map.b * side);
+    let quarter = (first_y.atan2(first_x).to_degrees() / 90.0).round();
+    let width = content.0 * first_x.hypot(first_y);
+    let height = content.1 * map.c.hypot(map.d);
+    let (left, top, right, bottom) = shown(layer, canvas);
+    let (across, down) = (right - left, bottom - top);
+    let enlarged = if quarter.rem_euclid(2.0) == 0.0 {
+        (across / width).max(down / height)
+    } else {
+        (down / width).max(across / height)
+    };
+    let transform = Affine2::translation(left + across / 2.0, top + down / 2.0)
+        .compose(Affine2::rotation_deg(quarter * 90.0))
+        .compose(Affine2::scaling(
+            side * width * enlarged / content.0,
+            height * enlarged / content.1,
+        ))
+        .compose(Affine2::translation(-content.0 / 2.0, -content.1 / 2.0));
+    RenderLayer {
+        transform,
+        // The picture is smooth: the cheapest sampling draws it as well.
+        scale_filter: ScaleFilter::Bilinear,
+        ..layer.clone()
+    }
+}
+
+/// The left, top, right and bottom of what `layer` can show in: `canvas`,
+/// less what the nested scenes it is in cut.
+fn shown(layer: &RenderLayer, canvas: Size) -> (f64, f64, f64, f64) {
+    let whole: (f64, f64, f64, f64) = (0.0, 0.0, f64::from(canvas.width), f64::from(canvas.height));
+    let part = layer.clips.iter().fold(whole, |area, clip| {
+        let RectF {
+            x,
+            y,
+            width,
+            height,
+        } = clip.rect;
+        let corners = [
+            (x, y),
+            (x + width, y),
+            (x, y + height),
+            (x + width, y + height),
+        ]
+        .map(|(x, y)| clip.to_canvas.apply(PointF::new(x, y)));
+        let least = |of: fn(PointF) -> f64| corners.map(of).into_iter().fold(f64::MAX, f64::min);
+        let most = |of: fn(PointF) -> f64| corners.map(of).into_iter().fold(f64::MIN, f64::max);
+        (
+            area.0.max(least(|corner| corner.x)),
+            area.1.max(least(|corner| corner.y)),
+            area.2.min(most(|corner| corner.x)),
+            area.3.min(most(|corner| corner.y)),
+        )
+    });
+    if part.2 > part.0 && part.3 > part.1 {
+        part
+    } else {
+        // Nothing of it shows; the clips leave the layer out.
+        whole
+    }
 }
 
 /// The compositor layer for `layer` at `scale`, reading `frame`, or `None`
@@ -270,7 +344,7 @@ fn pixels(value: f64, max: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use openrecord_domain::ids::SceneItemId;
-    use openrecord_domain::scene::{Clip, Crop as EdgeCrop, ScaleFilter};
+    use openrecord_domain::scene::{Clip, Crop as EdgeCrop};
 
     use super::*;
 
@@ -292,6 +366,7 @@ mod tests {
             transform,
             clips: Vec::new(),
             scale_filter: ScaleFilter::Automatic,
+            background: false,
         }
     }
 
@@ -626,5 +701,73 @@ mod tests {
         });
         assert_eq!(scene.layers, Vec::new());
         assert_eq!(skipped, [(SourceId::from_raw(1), Skipped::Clipped)]);
+    }
+
+    /// The background of `of`, on a canvas of `canvas`.
+    fn background(of: RenderLayer, canvas: Size) -> Layer {
+        let size = of.source_size;
+        let list = RenderList {
+            canvas,
+            ..list(vec![RenderLayer {
+                background: true,
+                ..of
+            }])
+        };
+        let (scene, skipped) = preview_scene(&list, 1.0, [0, 0, 0], &|_| {
+            Some(frame(0, (size.width, size.height)))
+        });
+        assert_eq!(skipped, Vec::<(SourceId, Skipped)>::new());
+        scene.layers[0]
+    }
+
+    #[track_caller]
+    fn placed_at(layer: &Layer, [x, y, width, height]: [f32; 4]) {
+        let rect = layer.rect;
+        assert!(
+            close(rect.x, x)
+                && close(rect.y, y)
+                && close(rect.width, width)
+                && close(rect.height, height),
+            "{rect:?}"
+        );
+    }
+
+    #[test]
+    fn a_blurred_background_just_covers_the_canvas_in_the_items_proportions() {
+        let phone = Size::new(1080, 1920);
+        // A wide game across a tall canvas: as high as the canvas, centred.
+        let game = placed(0.0, 656.25, 0.5625, 0.5625, 0.0);
+        let drawn = background(layer(1, (1920, 1080), game), phone);
+        placed_at(&drawn, [-1166.6667, 0.0, 3413.3333, 1920.0]);
+        assert_eq!(drawn.scale_filter, ScaleFilter::Bilinear);
+        assert!(!drawn.mirrored && close(drawn.rotation_degrees, 0.0));
+        // A tall picture on a wide canvas: as wide as the canvas.
+        let tall = placed(600.0, 0.0, 0.5, 0.5, 0.0);
+        let drawn = background(layer(1, (1080, 1920), tall), Size::new(1920, 1080));
+        placed_at(&drawn, [0.0, -1166.6667, 1920.0, 3413.3333]);
+        // Mirrored, it stays so, and a slight turn is not followed.
+        let mirrored = placed(900.0, 300.0, -0.4, 0.4, 10.0);
+        let drawn = background(layer(1, (1920, 1080), mirrored), phone);
+        placed_at(&drawn, [-1166.6667, 0.0, 3413.3333, 1920.0]);
+        assert!(drawn.mirrored && close(drawn.rotation_degrees, 0.0));
+        // Turned upright, a wide picture covers with its other side.
+        let upright = placed(800.0, 0.0, 0.25, 0.25, 90.0);
+        let drawn = background(layer(1, (1600, 900), upright), phone);
+        assert!(close(drawn.rotation_degrees, 90.0));
+        placed_at(&drawn, [-420.0, 420.0, 1920.0, 1080.0]);
+    }
+
+    #[test]
+    fn a_background_in_a_nested_scene_covers_that_scene_only() {
+        let nested = Clip {
+            to_canvas: placed(960.0, 0.0, 0.5, 0.5, 0.0),
+            rect: RectF::new(0.0, 0.0, 1920.0, 1080.0),
+        };
+        let square = RenderLayer {
+            clips: vec![nested],
+            ..layer(1, (500, 500), placed(1000.0, 100.0, 0.5, 0.5, 0.0))
+        };
+        let drawn = background(square, Size::new(1920, 1080));
+        placed_at(&drawn, [960.0, -210.0, 960.0, 960.0]);
     }
 }

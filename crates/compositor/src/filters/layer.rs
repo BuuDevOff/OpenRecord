@@ -15,6 +15,7 @@ use std::sync::Arc;
 use openrecord_application::ports::compositor::{CompositorError, LayerFilter, Scene};
 use openrecord_media_core::VideoFrame;
 
+use super::backdrop::backdrop;
 use super::chroma_key::key_pass;
 use super::color::color_pass;
 use super::mask::mask_pass;
@@ -95,6 +96,7 @@ fn apply_work(
             mask_image(sources, mask)?,
             spare,
         ),
+        LayerFilter::Backdrop { crop } => backdrop(crop, work.frame()),
     }
 }
 

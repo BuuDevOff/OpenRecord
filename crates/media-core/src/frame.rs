@@ -131,6 +131,14 @@ impl VideoFrame {
         }
     }
 
+    /// Color space of the frame, regardless of its storage.
+    #[must_use]
+    pub fn color_space(&self) -> ColorSpace {
+        match self {
+            Self::Cpu { color_space, .. } | Self::Gpu { color_space, .. } => *color_space,
+        }
+    }
+
     /// `(width, height)` in pixels, regardless of storage.
     #[must_use]
     pub fn size(&self) -> (u32, u32) {
