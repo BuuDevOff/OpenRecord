@@ -371,7 +371,8 @@ ADR-0014.
   `status_interval` (1 s; bitrate from `bytes_sent()`, RTMP bytes without
   TLS overhead). The UI never waits on a worker. The last session's
   statuses stay readable until the next start.
-- Destinations that fail to resolve start as Failed(NotConfigured); SRT
+- Destinations that fail to resolve start as Failed(NotConfigured), or as
+  Failed(InvalidServerUrl) when their server URL is refused; SRT
   and WHIP as Failed(UnsupportedProtocol); unsupported codecs as
   Failed(UnsupportedCodec), all without network I/O.
 - Logs carry the destination id and fixed enums only: Reconnecting and
