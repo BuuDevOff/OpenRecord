@@ -12,11 +12,24 @@ pub(super) const fn kind_name(kind: PluginKind) -> &'static str {
     match kind {
         PluginKind::Component => "component",
         PluginKind::MediaProcess => "media-process",
+        PluginKind::Script => "script",
     }
 }
 
 /// Every kind, for reading.
-pub(super) const KINDS: [PluginKind; 2] = [PluginKind::Component, PluginKind::MediaProcess];
+pub(super) const KINDS: [PluginKind; 3] = [
+    PluginKind::Component,
+    PluginKind::MediaProcess,
+    PluginKind::Script,
+];
+
+/// The manifest format that first had plugins of `kind`.
+pub(super) const fn kind_format(kind: PluginKind) -> u64 {
+    match kind {
+        PluginKind::Component | PluginKind::MediaProcess => 1,
+        PluginKind::Script => 5,
+    }
+}
 
 /// The name of a capability written as a string. Storage is written as an
 /// object, `{"storage": {"quota_bytes": n}}`, and has none.
@@ -82,7 +95,7 @@ pub(super) const NAMED_CAPABILITIES: [Capability; 13] = [
 /// The key of the storage capability's object.
 pub(crate) const STORAGE: &str = "storage";
 
-/// The key of the one entry of a component.
+/// The key of the one entry of a component or a script.
 pub(super) const ANY_TARGET: &str = "any";
 
 /// The name of an operating system in a target key.

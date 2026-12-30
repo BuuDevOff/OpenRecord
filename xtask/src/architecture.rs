@@ -49,6 +49,7 @@ const CRATE_LAYERS: &[(&str, Layer)] = &[
     ("openrecord-muxing", Layer::Adapter),
     ("openrecord-platform", Layer::Adapter),
     ("openrecord-plugins", Layer::Adapter),
+    ("openrecord-plugin-scripts", Layer::Adapter),
     ("openrecord-recovery", Layer::Adapter),
     ("openrecord-storage", Layer::Adapter),
     ("openrecord-streaming", Layer::Adapter),
@@ -63,6 +64,12 @@ const CRATE_LAYERS: &[(&str, Layer)] = &[
     ("openrecord-tests", Layer::IntegrationTests),
     ("xtask", Layer::Tooling),
 ];
+
+/// The one adapter that may use another. The script host is a plugin's side of
+/// protocol 1, not Open Record's: it is written with the kit for plugins,
+/// which is in the plugin host's crate so that both sides share one protocol.
+/// It runs in a process of its own (ADR-0454).
+const PLUGIN_KIT_USER: (&str, &str) = ("openrecord-plugin-scripts", "openrecord-plugins");
 
 /// Layer of the workspace crate `name`, if it is classified.
 pub fn layer_of(name: &str) -> Option<Layer> {
@@ -171,7 +178,8 @@ pub fn check(packages: &[Package]) -> Vec<Violation> {
 
             if members.contains(name) {
                 if let Some(target) = layer_of(name) {
-                    if !layer.may_depend_on(target) {
+                    let kit = (package.name.as_str(), name) == PLUGIN_KIT_USER;
+                    if !kit && !layer.may_depend_on(target) {
                         violation(format!(
                             "{layer:?} must not depend on {target:?} (ADR-0002)"
                         ));
@@ -320,6 +328,18 @@ mod tests {
             reasons(&workspace),
             vec!["openrecord-capture -> openrecord-encoding: Adapter must not depend on Adapter (ADR-0002)"]
         );
+    }
+
+    #[test]
+    fn the_script_host_alone_uses_the_kit_for_plugins() {
+        let uses = |krate: &str, other: &str| {
+            let packages = [package(krate, vec![dep(other)]), package(other, vec![])];
+            reasons(&packages).len()
+        };
+        assert_eq!(uses("openrecord-plugin-scripts", "openrecord-plugins"), 0);
+        assert_eq!(uses("openrecord-plugins", "openrecord-plugin-scripts"), 1);
+        assert_eq!(uses("openrecord-plugin-scripts", "openrecord-storage"), 1);
+        assert_eq!(uses("openrecord-storage", "openrecord-plugins"), 1);
     }
 
     #[test]

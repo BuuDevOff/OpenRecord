@@ -27,7 +27,7 @@ to one layer, declared in `CRATE_LAYERS` in `xtask/src/architecture.rs`:
 | Media core | `openrecord-media-core` | nothing in the workspace; `thiserror` only |
 | GPU interop | `openrecord-gpu` | media-core; `thiserror`, `tracing`, `windows` only |
 | Application | `openrecord-application` | domain, media-core; `async-trait`, `bytes`, `crossbeam-channel`, `futures`, `thiserror`, `tracing` only |
-| Adapter | `audio`, `audio-codecs`, `audio-devices`, `capture`, `compositor`, `encoding`, `nvenc`, `muxing`, `platform`, `plugins`, `recovery`, `storage`, `streaming`, `telemetry`, `updates`, `virtual-camera`, `virtual-camera-source` (each `openrecord-…`) | domain, media-core, application, gpu; never another adapter |
+| Adapter | `audio`, `audio-codecs`, `audio-devices`, `capture`, `compositor`, `encoding`, `nvenc`, `muxing`, `platform`, `plugins`, `plugin-scripts`, `recovery`, `storage`, `streaming`, `telemetry`, `updates`, `virtual-camera`, `virtual-camera-source` (each `openrecord-…`) | domain, media-core, application, gpu; never another adapter, but for `plugin-scripts`, which is a plugin's side of protocol 1 and uses the kit in `plugins` (ADR-0454) |
 | UI | `openrecord-ui` | domain, media-core, application |
 | Composition root | `openrecord-desktop` (`apps/desktop`, binary `openrecord`) | every library crate |
 | Integration tests | `openrecord-tests` (`tests/`) | every library crate |

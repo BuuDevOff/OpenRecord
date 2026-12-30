@@ -1,0 +1,23 @@
+[package]
+name = "openrecord-plugin-scripts"
+description = "Runs a plugin that is a JavaScript or Lua script (ADR-0454)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+openrecord-domain.workspace = true
+openrecord-plugins.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+# The JavaScript engine: QuickJS-NG, built from its sources (MIT).
+rquickjs = { version = "0.15", default-features = false, features = ["std", "loader"] }
+# The Lua engine: Lua 5.4, built from its sources (MIT).
+mlua = { version = "0.12", default-features = false, features = ["lua54", "vendored"] }
+
+[lints]
+workspace = true

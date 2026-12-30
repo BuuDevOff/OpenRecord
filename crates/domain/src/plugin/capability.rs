@@ -9,6 +9,10 @@ pub enum PluginKind {
     Component,
     /// A separate native process, with the user's rights. Not a sandbox.
     MediaProcess,
+    /// A JavaScript or Lua script, run by Open Record's own script host in
+    /// a process of its own. It is offered only what it was granted
+    /// (ADR-0454).
+    Script,
 }
 
 /// How much a capability lets a plugin do. Installing a plugin that asks
@@ -84,10 +88,9 @@ impl Capability {
         }
     }
 
-    /// Whether a plugin of `kind` may ask for this capability: the media
-    /// capabilities are for media plugins only, but for an audio source,
-    /// which is small enough for a component (ADR-0342); the others are
-    /// for both kinds.
+    /// Whether a plugin of `kind` may ask for this capability: a component
+    /// takes part in no media but its own sound, which is small enough for
+    /// it (ADR-0342); media plugins and scripts may ask for all of them.
     #[must_use]
     pub fn allowed_for(&self, kind: PluginKind) -> bool {
         let media_only = matches!(
@@ -98,7 +101,7 @@ impl Capability {
                 | Self::StreamOutput
                 | Self::ReadViewers
         );
-        !media_only || kind == PluginKind::MediaProcess
+        !media_only || kind != PluginKind::Component
     }
 
     /// Whether `self` and `other` are the same capability, whatever their
@@ -164,10 +167,9 @@ mod tests {
     #[test]
     fn media_capabilities_but_an_audio_source_are_for_media_plugins_only() {
         for capability in ALL {
-            assert!(
-                capability.allowed_for(PluginKind::MediaProcess),
-                "{capability:?}"
-            );
+            for kind in [PluginKind::MediaProcess, PluginKind::Script] {
+                assert!(capability.allowed_for(kind), "{capability:?}");
+            }
         }
         let for_components: Vec<Capability> = ALL
             .into_iter()

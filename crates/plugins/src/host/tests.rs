@@ -1,6 +1,7 @@
 mod inspect;
 mod news;
 mod one_file;
+mod script;
 mod unvouched;
 
 use std::sync::Arc;

@@ -16,8 +16,29 @@ path = "src/main.rs"
 [dependencies]
 openrecord-domain.workspace = true
 openrecord-plugins.workspace = true
+openrecord-plugin-scripts.workspace = true
 openrecord-storage.workspace = true
 openrecord-updates.workspace = true
+serde_json.workspace = true
+# Turns the TypeScript of a plugin into JavaScript when it is packed, without
+# Node, and finds what its files import. MIT; without source maps. About 3.1 MiB
+# in a release build, measured on a program with nothing else (Windows x64).
+oxc_allocator = "=0.165.1"
+oxc_codegen = { version = "=0.165.1", default-features = false }
+oxc_diagnostics = "=0.165.1"
+oxc_parser = { version = "=0.165.1", default-features = false }
+oxc_semantic = "=0.165.1"
+oxc_span = "=0.165.1"
+oxc_transformer = "=0.165.1"
+
+# Runs scripts through the plugin host as the app does (ADR-0454).
+[dev-dependencies]
+openrecord-application.workspace = true
+openrecord-media-core.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+openrecord-platform.workspace = true
 
 [build-dependencies]
 winresource.workspace = true

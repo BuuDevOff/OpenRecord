@@ -139,6 +139,16 @@ their copyrights are acknowledged:
   LLVM exception. See https://github.com/bytecodealliance/wasmtime . Open
   Record runs component plugins with it (ADR-0311).
 
+- QuickJS-NG — Copyright (c) 2017-2026 Fabrice Bellard, (c) 2017-2024
+  Charlie Gordon, (c) 2023-2026 Ben Noordhuis, (c) 2023-2026 Saúl Ibarra
+  Corretgé, licensed under the MIT License. See
+  https://github.com/quickjs-ng/quickjs . The `or` program runs plugins
+  written in JavaScript with it, through `rquickjs` (MIT, ADR-0454).
+
+- Lua 5.4 — Copyright (C) 1994-2026 Lua.org, PUC-Rio, licensed under the
+  MIT License. See https://www.lua.org . The `or` program runs plugins
+  written in Lua with it, through `mlua` (MIT, ADR-0454).
+
 - CPAL, openh264, sentry-rust — see each project's
   repository for copyright and license information. These are listed here
   as planned integration targets; obligations will be transcribed into

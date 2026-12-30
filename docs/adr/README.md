@@ -361,6 +361,7 @@ supersede an earlier one; we never edit history.
 | [0451](0451-video-filters-made-by-plugins.md) | Video filters made by plugins, on the sources of a scene | Proposed |
 | [0452](0452-plugins-as-destinations-of-go-live.md) | Plugins as destinations of Go Live | Proposed |
 | [0453](0453-the-marketplaces-shop-window.md) | The Marketplace's shop window | Proposed |
+| [0454](0454-script-plugins-in-javascript-and-lua.md) | Script plugins, in JavaScript and Lua | Proposed |
 
 ## Writing a new ADR
 

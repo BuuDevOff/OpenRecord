@@ -269,8 +269,13 @@ impl Poller {
 /// Tell `events` of `change`.
 fn tell(events: &PluginEvents, change: PluginChange) {
     let kind = match change.after {
-        PluginState::Crashed { faults, .. } => PluginEventKind::Stopped { faults },
-        PluginState::Disabled(DisabledBy::TooManyFaults) => PluginEventKind::TurnedOff,
+        PluginState::Crashed { faults, .. } => PluginEventKind::Stopped {
+            faults,
+            reason: change.reason,
+        },
+        PluginState::Disabled(DisabledBy::TooManyFaults) => PluginEventKind::TurnedOff {
+            reason: change.reason,
+        },
         PluginState::Installed
         | PluginState::Enabled
         | PluginState::Running

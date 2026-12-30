@@ -52,6 +52,7 @@ use crate::protocol::{
     read_frame, write_frame, write_frame_with, Call, HostMessage, Outcome, PluginMessage,
     ProtocolError, PROTOCOL_VERSION,
 };
+use crate::runtime::STORE_FOLDER;
 
 /// What ended or broke a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -214,6 +215,8 @@ pub struct PluginSession<R, W> {
     next_id: u64,
     /// Media that came while a request waited for its reply.
     waiting: VecDeque<Event>,
+    /// The plugin says goodbye itself.
+    own_goodbye: bool,
 }
 
 impl<R: Read, W: Write> PluginSession<R, W> {
@@ -247,7 +250,30 @@ impl<R: Read, W: Write> PluginSession<R, W> {
             granted,
             next_id: 1,
             waiting: VecDeque::new(),
+            own_goodbye: false,
         })
+    }
+
+    /// From now on [`Event::Shutdown`] and [`SdkError::Shutdown`] come
+    /// before goodbye is said, for a plugin that has something to finish:
+    /// it says it with [`Self::goodbye`], within half a second. What it
+    /// asks for meanwhile is not answered any more.
+    pub fn say_goodbye_myself(&mut self) {
+        self.own_goodbye = true;
+    }
+
+    /// Say goodbye: the last message of a plugin that was asked to stop.
+    pub fn goodbye(&mut self) -> Result<(), SdkError> {
+        write_frame(&mut self.output, &PluginMessage::Goodbye {})?;
+        Ok(())
+    }
+
+    /// Tell the host why the plugin cannot go on, then exit: the user reads
+    /// it. At most 256 characters, on one line.
+    pub fn fail(&mut self, reason: &str) -> Result<(), SdkError> {
+        let reason = reason.to_owned();
+        write_frame(&mut self.output, &PluginMessage::Failed { reason })?;
+        Ok(())
     }
 
     /// The capabilities the host granted, by their manifest names
@@ -277,7 +303,7 @@ impl<R: Read, W: Write> PluginSession<R, W> {
                 } if answered == id => return Ok(outcome),
                 HostMessage::Ping { seq } => self.pong(seq)?,
                 HostMessage::Shutdown {} => {
-                    self.goodbye()?;
+                    self.asked_to_stop()?;
                     return Err(SdkError::Shutdown);
                 }
                 HostMessage::Reply { .. } | HostMessage::Hello { .. } => {
@@ -346,17 +372,23 @@ impl<R: Read, W: Write> PluginSession<R, W> {
     }
 
     /// Answer `block` with its samples, processed: as many as were given.
-    pub fn audio(&mut self, block: Block) -> Result<(), SdkError> {
-        let Block {
-            seq,
-            length,
-            samples,
-            ..
-        } = block;
+    pub fn audio(&mut self, mut block: Block) -> Result<(), SdkError> {
+        let samples = std::mem::take(&mut block.samples);
+        self.audio_with(block, &samples)
+    }
+
+    /// The same with `samples` kept elsewhere: those of `block` are left
+    /// aside.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "taking the request makes a second answer to it a compile error"
+    )]
+    pub fn audio_with(&mut self, block: Block, samples: &[f32]) -> Result<(), SdkError> {
+        let Block { seq, length, .. } = block;
         if samples.len() != length {
             return Err(SdkError::WrongSize);
         }
-        let bytes = samples_to_bytes(&samples);
+        let bytes = samples_to_bytes(samples);
         write_frame_with(
             &mut self.output,
             &PluginMessage::AudioBlock {
@@ -369,16 +401,25 @@ impl<R: Read, W: Write> PluginSession<R, W> {
     }
 
     /// Answer `picture` with its pixels, filtered: as many as were given.
-    pub fn filtered(&mut self, picture: Picture) -> Result<(), SdkError> {
-        let Picture {
-            seq, length, rgba, ..
-        } = picture;
+    pub fn filtered(&mut self, mut picture: Picture) -> Result<(), SdkError> {
+        let rgba = std::mem::take(&mut picture.rgba);
+        self.filtered_with(picture, &rgba)
+    }
+
+    /// The same with the pixels `rgba` kept elsewhere: those of `picture`
+    /// are left aside.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "taking the request makes a second answer to it a compile error"
+    )]
+    pub fn filtered_with(&mut self, picture: Picture, rgba: &[u8]) -> Result<(), SdkError> {
+        let Picture { seq, length, .. } = picture;
         if rgba.len() != length {
             return Err(SdkError::WrongSize);
         }
         let bytes = u32::try_from(length).map_err(|_| SdkError::WrongSize)?;
         let answer = PluginMessage::FilteredFrame { seq, bytes };
-        write_frame_with(&mut self.output, &answer, &rgba)?;
+        write_frame_with(&mut self.output, &answer, rgba)?;
         Ok(())
     }
 
@@ -418,6 +459,17 @@ impl<R: Read, W: Write> PluginSession<R, W> {
         Ok(())
     }
 
+    /// What an earlier or this run of the plugin stored under `key`, read
+    /// from `working_dir`, the folder the plugin was started in. `None`
+    /// when nothing is, or it cannot be read.
+    #[must_use]
+    pub fn load(&self, working_dir: &std::path::Path, key: &str) -> Option<String> {
+        let kept = self
+            .holds("storage")
+            .then(|| working_dir.join(STORE_FOLDER))?;
+        crate::component::load(&kept, key).ok().flatten()
+    }
+
     /// Send a log line; the host keeps it only in developer mode.
     pub fn log(&mut self, text: &str) -> Result<(), SdkError> {
         write_frame(
@@ -441,7 +493,7 @@ impl<R: Read, W: Write> PluginSession<R, W> {
                 Ok(Event::Tick(seq))
             }
             Ok(HostMessage::Shutdown {}) => {
-                self.goodbye()?;
+                self.asked_to_stop()?;
                 Ok(Event::Shutdown)
             }
             Ok(HostMessage::Reply { .. } | HostMessage::Hello { .. }) => Err(SdkError::Unexpected),
@@ -539,9 +591,11 @@ impl<R: Read, W: Write> PluginSession<R, W> {
         Ok(())
     }
 
-    fn goodbye(&mut self) -> Result<(), SdkError> {
-        write_frame(&mut self.output, &PluginMessage::Goodbye {})?;
-        Ok(())
+    fn asked_to_stop(&mut self) -> Result<(), SdkError> {
+        if self.own_goodbye {
+            return Ok(());
+        }
+        self.goodbye()
     }
 }
 
@@ -635,6 +689,25 @@ mod tests {
                 PluginMessage::Goodbye {},
             ]
         );
+    }
+
+    #[test]
+    fn a_plugin_may_finish_something_before_its_goodbye() {
+        let input = frames(&[hello(PROTOCOL_VERSION), HostMessage::Shutdown {}]);
+        let mut output = Vec::new();
+        let mut session = PluginSession::connect(input, &mut output, "a.b", "1.0.0").unwrap();
+        session.say_goodbye_myself();
+        assert_eq!(session.next_event(), Ok(Event::Shutdown));
+        session.log("finishing").unwrap();
+        session.goodbye().unwrap();
+        session.fail("main.lua:3: no luck").unwrap();
+        let log = PluginMessage::Log {
+            text: "finishing".into(),
+        };
+        let failed = PluginMessage::Failed {
+            reason: "main.lua:3: no luck".into(),
+        };
+        assert_eq!(sent(&output)[1..], [log, PluginMessage::Goodbye {}, failed]);
     }
 
     #[test]

@@ -5,7 +5,8 @@
 //! The description, `plugin.json`, is the manifest without `entry` and
 //! `files`, which are found here: each program becomes
 //! `bin/<system>/<its file name>`, with its size and SHA-256, and a
-//! component `bin/<its file name>` (ADR-0311). The result is read back as
+//! component `bin/<its file name>` (ADR-0311). A script keeps the paths its
+//! files have ([`pack_script`], ADR-0454). The result is read back as
 //! Open Record reads it before anything is written, a component compiled
 //! and its imports checked, so a package that leaves here is one Open
 //! Record accepts from a publisher it trusts.
@@ -21,7 +22,7 @@ use openrecord_domain::plugin::PluginKind;
 
 use crate::component::{self, ComponentError};
 use crate::manifest::{
-    decode, ManifestFileError, PackageFile, PackagePath, Target, MAX_MANIFEST_BYTES,
+    decode, ManifestFile, ManifestFileError, PackageFile, PackagePath, Target, MAX_MANIFEST_BYTES,
 };
 use crate::package::{archive, write_package, PackageError};
 use crate::signature::{hex, SigningKey};
@@ -51,6 +52,12 @@ pub enum PackError {
     /// A component runs on every system: it is one file.
     #[error("give one file for a component: it runs on every system")]
     OneComponent,
+    /// A script is packaged from its files, with [`pack_script`].
+    #[error("a plugin of kind `script` is packaged from its files, not from programs")]
+    NotPrograms,
+    /// The description is not that of a script.
+    #[error("the description's `kind` is not `script`")]
+    NotAScript,
     /// Open Record would refuse the component.
     #[error("the component is refused: {0}")]
     Component(#[from] ComponentError),
@@ -80,21 +87,142 @@ pub fn new_seed() -> io::Result<[u8; 32]> {
     Ok(seed)
 }
 
-/// Package the plugin described by the file `description`, with the
-/// `programs` that run it on each system, into the new folder `into`,
-/// signed with `key`. When the description's kind is `component`,
-/// `programs` is that component alone, and its system means nothing.
-pub fn pack(
-    description: &Path,
-    programs: &[(Target, PathBuf)],
-    into: &Path,
-    key: &SigningKey,
-) -> Result<PathBuf, PackError> {
-    if programs.is_empty() {
-        return Err(PackError::Programs);
+/// A plugin Open Record would accept, not written yet: what [`pack`]
+/// signs, and what an author is told of before.
+#[derive(Debug)]
+pub struct Draft {
+    bytes: Vec<u8>,
+    file: ManifestFile,
+    contents: Vec<(String, Vec<u8>)>,
+}
+
+impl Draft {
+    /// The plugin described by the file `description`, with the `programs`
+    /// that run it on each system. When its kind is `component`, `programs`
+    /// is that component alone, and its system means nothing.
+    pub fn of_programs(
+        description: &Path,
+        programs: &[(Target, PathBuf)],
+    ) -> Result<Self, PackError> {
+        if programs.is_empty() {
+            return Err(PackError::Programs);
+        }
+        let manifest = describe(description)?;
+        let kind = manifest.get("kind").and_then(Value::as_str);
+        if kind == Some("script") {
+            return Err(PackError::NotPrograms);
+        }
+        let component = kind == Some("component");
+        if component && programs.len() > 1 {
+            return Err(PackError::OneComponent);
+        }
+        let mut entry = Map::new();
+        let mut contents = Vec::new();
+        for (target, program) in programs {
+            let content = read(program)?;
+            let path = program
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(|name| {
+                    if component {
+                        format!("bin/{name}")
+                    } else {
+                        format!("bin/{target}/{name}")
+                    }
+                })
+                .filter(|path| PackagePath::parse(path).is_ok())
+                .ok_or_else(|| PackError::ProgramName(program.clone()))?;
+            let system = if component {
+                "any".to_owned()
+            } else {
+                target.to_string()
+            };
+            if entry.insert(system, json!(path)).is_some() {
+                return Err(PackError::Programs);
+            }
+            contents.push((path, content));
+        }
+        let draft = Self::new(manifest, entry, contents)?;
+        if draft.file.manifest().kind == PluginKind::Component {
+            component::check(&programs[0].1, draft.file.manifest())?;
+        }
+        Ok(draft)
     }
+
+    /// The script described by the file `description`. `files` are all its
+    /// files by their path in the package, `/` between folders, with their
+    /// bytes; `entry`, one of them, is the `.js` or `.lua` file that is
+    /// started. TypeScript is turned into JavaScript before.
+    pub fn of_script(
+        description: &Path,
+        entry: &str,
+        files: Vec<(String, Vec<u8>)>,
+    ) -> Result<Self, PackError> {
+        let manifest = describe(description)?;
+        if manifest.get("kind").and_then(Value::as_str) != Some("script") {
+            return Err(PackError::NotAScript);
+        }
+        let entry = Map::from_iter([("any".to_owned(), json!(entry))]);
+        Self::new(manifest, entry, files)
+    }
+
+    fn new(
+        mut manifest: Map<String, Value>,
+        entry: Map<String, Value>,
+        contents: Vec<(String, Vec<u8>)>,
+    ) -> Result<Self, PackError> {
+        let mut listed = Vec::new();
+        for (path, content) in &contents {
+            let file = PackageFile::of(path, content)
+                .map_err(|_| PackError::ProgramName(PathBuf::from(path)))?;
+            listed.push(json!({
+                "path": path,
+                "size": file.size,
+                "sha256": hex(&file.sha256),
+            }));
+        }
+        manifest.insert("entry".into(), entry.into());
+        manifest.insert("files".into(), listed.into());
+        // Strings, numbers, lists and objects only: serialising cannot fail.
+        let bytes = serde_json::to_vec_pretty(&manifest).unwrap_or_default();
+        let file = decode(&bytes)?;
+        Ok(Self {
+            bytes,
+            file,
+            contents,
+        })
+    }
+
+    /// What the plugin says of itself.
+    #[must_use]
+    pub fn file(&self) -> &ManifestFile {
+        &self.file
+    }
+
+    /// The files of the package, each with its path in it.
+    #[must_use]
+    pub fn contents(&self) -> &[(String, Vec<u8>)] {
+        &self.contents
+    }
+
+    /// Write the package into the new folder `into`, signed with `key`.
+    pub fn write(&self, into: &Path, key: &SigningKey) -> Result<PathBuf, PackError> {
+        if into.exists() {
+            return Err(PackError::Exists(into.to_path_buf()));
+        }
+        let files: Vec<(&str, &[u8])> = self
+            .contents
+            .iter()
+            .map(|(path, content)| (path.as_str(), content.as_slice()))
+            .collect();
+        write_package(into, &self.bytes, &files, Some(key)).map_err(PackError::Write)
+    }
+}
+
+/// The manifest in the file `description`, which lacks `entry` and `files`.
+fn describe(description: &Path) -> Result<Map<String, Value>, PackError> {
     let bytes = read(description)?;
-    let Ok(Value::Object(mut manifest)) = serde_json::from_slice(&bytes) else {
+    let Ok(Value::Object(manifest)) = serde_json::from_slice(&bytes) else {
         return Err(PackError::Description);
     };
     if bytes.len() > MAX_MANIFEST_BYTES
@@ -103,65 +231,34 @@ pub fn pack(
     {
         return Err(PackError::Description);
     }
-
-    let component = manifest.get("kind").and_then(Value::as_str) == Some("component");
-    if component && programs.len() > 1 {
-        return Err(PackError::OneComponent);
-    }
-    let mut entry = Map::new();
-    let mut listed = Vec::new();
-    let mut contents = Vec::new();
-    for (target, program) in programs {
-        let content = read(program)?;
-        let path = program
-            .file_name()
-            .and_then(|name| name.to_str())
-            .map(|name| {
-                if component {
-                    format!("bin/{name}")
-                } else {
-                    format!("bin/{target}/{name}")
-                }
-            })
-            .filter(|path| PackagePath::parse(path).is_ok())
-            .ok_or_else(|| PackError::ProgramName(program.clone()))?;
-        let file = PackageFile::of(&path, &content)
-            .map_err(|_| PackError::ProgramName(program.clone()))?;
-        listed.push(json!({
-            "path": path,
-            "size": file.size,
-            "sha256": hex(&file.sha256),
-        }));
-        let system = if component {
-            "any".to_owned()
-        } else {
-            target.to_string()
-        };
-        if entry.insert(system, json!(path)).is_some() {
-            return Err(PackError::Programs);
-        }
-        contents.push((path, content));
-    }
-    manifest.insert("entry".into(), entry.into());
-    manifest.insert("files".into(), listed.into());
-    // Strings, numbers, lists and objects only: serialising cannot fail.
-    let manifest = serde_json::to_vec_pretty(&manifest).unwrap_or_default();
-    let read_back = decode(&manifest)?;
-    if read_back.manifest().kind == PluginKind::Component {
-        component::check(&programs[0].1, read_back.manifest())?;
-    }
-
-    if into.exists() {
-        return Err(PackError::Exists(into.to_path_buf()));
-    }
-    let files: Vec<(&str, &[u8])> = contents
-        .iter()
-        .map(|(path, content)| (path.as_str(), content.as_slice()))
-        .collect();
-    write_package(into, &manifest, &files, Some(key)).map_err(PackError::Write)
+    Ok(manifest)
 }
 
-/// Write the signed package in `folder`, made by [`pack`], as the new file
+/// Package the plugin described by the file `description`, with the
+/// `programs` that run it on each system, into the new folder `into`,
+/// signed with `key`: [`Draft::of_programs`], written.
+pub fn pack(
+    description: &Path,
+    programs: &[(Target, PathBuf)],
+    into: &Path,
+    key: &SigningKey,
+) -> Result<PathBuf, PackError> {
+    Draft::of_programs(description, programs)?.write(into, key)
+}
+
+/// Package the script described by the file `description` into the new
+/// folder `into`, signed with `key`: [`Draft::of_script`], written.
+pub fn pack_script(
+    description: &Path,
+    entry: &str,
+    files: &[(String, Vec<u8>)],
+    into: &Path,
+    key: &SigningKey,
+) -> Result<PathBuf, PackError> {
+    Draft::of_script(description, entry, files.to_vec())?.write(into, key)
+}
+
+/// Write the signed package in `folder`, made by [`pack`] or [`pack_script`], as the new file
 /// `into`: `<id>-<version>.orplugin` (ADR-0346).
 pub fn one_file(folder: &Path, into: &Path) -> Result<(), PackError> {
     if into.exists() {

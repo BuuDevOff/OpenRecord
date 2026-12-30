@@ -1,38 +1,36 @@
 # Plugin templates
 
-One small, whole plugin per kind. Copy a folder, rename the package in
-`Cargo.toml`, and put your own identifier and version in both
-`src/main.rs` and `plugin.json`: Open Record stops a plugin whose two do
-not agree.
+One small, whole plugin per kind. The folders below are in Rust; the same kinds
+are in [`js`](js), [`ts`](ts) and [`lua`](lua), without `destination`.
+
+Do not copy a folder: the `or` command, installed with Open Record, holds these
+templates and puts your names in them.
+
+```sh
+or plugin new my-widget --language ts --kind widget
+or plugin key publisher.seed
+or plugin pack my-widget --key publisher.seed
+```
 
 | Folder | What the plugin does |
 |---|---|
 | [`source`](source) | draws a picture for each time Open Record asks for |
 | [`widget`](widget) | gives a text that Open Record draws |
 | [`audio-effect`](audio-effect) | processes a block of sound and hands it back |
+| [`video-filter`](video-filter) | gives the picture of a source back in shades of gray |
 | [`destination`](destination) | receives the encoded stream |
 
-Open Record's own tests build these four, package them with the tool
-below, install them and run them, so they work with the version of
-Open Record they are next to.
+Open Record's own tests start from these templates, package them, install them
+and run them, so they work with the version of Open Record they are next to.
 
-To build one, then make a key once, then package it, with Rust 1.100 or
-later (`rustup toolchain install 1.100.1`):
+One in Rust is built before it is packed, with `cargo build --release` and Rust
+1.100 or later (`rustup toolchain install 1.100.1`).
 
-```sh
-cargo build --release
-cargo install --git https://github.com/BuuDevOff/OpenRecord openrecord-plugins --bin openrecord-plugin-pack
-openrecord-plugin-pack new-key "$HOME/publisher.seed"
-openrecord-plugin-pack pack plugin.json "$HOME/publisher.seed" package target/release/example-source.exe
-```
-
-`publisher.seed` is your secret: whoever has it can sign plugins as you.
-The commands keep it in your home folder, out of your repository, and the
-`.gitignore` of each template leaves out `*.seed` in case one lands there.
-Keep a copy, since whoever trusts your key has to trust another if you
-lose it. `new-key` prints the public key, which your users add to their
-`plugin-trust.json`. The folder `package` is what they install from
-Settings > Plugins.
+`publisher.seed` is your secret: whoever has it can sign plugins as you. Keep it
+out of your repository; the `.gitignore` of each template leaves out `*.seed` in
+case one lands there. Keep a copy, since whoever trusts your key has to trust
+another if you lose it. `or plugin key` prints the public key, which your users
+can add to their `plugin-trust.json`.
 
 [`go`](go) holds a widget, an audio effect and a video filter written in Go;
 each has its own README.

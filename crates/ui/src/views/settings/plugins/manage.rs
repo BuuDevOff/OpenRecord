@@ -259,7 +259,8 @@ pub(super) fn package_why_text(error: PluginHostError, language: Language) -> &'
         | PluginHostError::WrongSystem
         | PluginHostError::NotGranted
         | PluginHostError::NotInstalled
-        | PluginHostError::Storage => return why_text(error, language),
+        | PluginHostError::Storage
+        | PluginHostError::NoScriptHost => return why_text(error, language),
     };
     text(key, language)
 }

@@ -16,6 +16,7 @@ pub(super) const FRAGMENTS: &[Key] = &[
     Key::PluginsWhyNotGranted,
     Key::PluginsWhyNotInstalled,
     Key::PluginsWhyStorage,
+    Key::PluginsWhyNoScriptHost,
     Key::PluginsWhyUnsigned,
     Key::PluginsWhyRevoked,
     Key::PluginsWhyNewerFormat,
@@ -50,6 +51,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::PluginsRunsSandboxed,
         "Runs in a sandbox inside Open Record.",
+    ),
+    (
+        Key::PluginsRunsAsScript,
+        "A script. Runs in a sandbox, with only the permissions below.",
     ),
     (
         Key::PluginsRollback,
@@ -148,12 +153,24 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PluginsWhyNotGranted, "it needs permissions you did not allow for this version. Install it again from its file to allow them."),
     (Key::PluginsWhyNotInstalled, "it is no longer installed."),
     (Key::PluginsWhyStorage, "the plugins folder could not be read or written."),
+    (
+        Key::PluginsWhyNoScriptHost,
+        "the program that runs scripts is missing. Install Open Record again.",
+    ),
     (Key::PluginsNoticeStopped, "{name} stopped unexpectedly"),
     (Key::PluginsNoticeStoppedBody, "Open Record starts it again in a moment."),
+    (
+        Key::PluginsNoticeStoppedWhy,
+        "The plugin reported this error: {reason}\nOpen Record starts it again in a moment.",
+    ),
     (Key::PluginsNoticeTurnedOff, "{name} was turned off"),
     (
         Key::PluginsNoticeTurnedOffBody,
         "It stopped 4 times in 10 minutes. Turn it on again in Settings > Plugins.",
+    ),
+    (
+        Key::PluginsNoticeTurnedOffWhy,
+        "It stopped 4 times in 10 minutes with this error: {reason}\nTurn it on again in Settings > Plugins.",
     ),
     (Key::PluginsNoticeNotStarted, "{name} could not be started"),
     (Key::PluginsNoticeNotStartedBody, "It was turned off: {reason}"),

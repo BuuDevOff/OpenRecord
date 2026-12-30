@@ -183,6 +183,28 @@ or plugin delete "My plugin"
   plugin already installed stays: uninstall it in Settings > Plugins.
 - **`list`** shows the plugins you added.
 
+It also makes plugins, in JavaScript, TypeScript, Lua, Go or Rust. Nothing else
+has to be installed for the first three:
+
+```
+or plugin new my-widget --language js
+or plugin key publisher.seed
+or plugin pack my-widget --key publisher.seed
+```
+
+- **`new`** starts a plugin that works, from a template. `--kind` chooses what it
+  does: `widget`, `source` (not in Go), `audio-effect`, `video-filter` or, in
+  Rust, `destination`. It never writes into a folder that has files in it.
+- **`key`** makes the secret key you sign your plugins with. One is enough for
+  all of them. Keep the file private, and keep a copy.
+- **`check`** says whether Open Record would accept the plugin, and what the
+  package would hold.
+- **`pack`** makes the `.orplugin` file, which you install as
+  [any other](#installing-a-plugin) and can give to your users.
+
+`or plugin <command> --help` lists the options. How to write the plugin itself is
+in the [plugin SDK guide](../plugin-sdk.md#start-with-the-or-command).
+
 In the Linux archive, `or` is beside `openrecord`; on macOS it is in
 `Open Record.app/Contents/MacOS`. Neither is on the PATH: link it there
 yourself. In the fish shell, type `command or plugin`, as `or` is a word of its

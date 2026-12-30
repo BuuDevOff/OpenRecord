@@ -1,0 +1,6 @@
+# What `or plugin pack` writes.
+*.orplugin
+/node_modules
+
+# The key you sign with: a secret, never to be committed.
+*.seed

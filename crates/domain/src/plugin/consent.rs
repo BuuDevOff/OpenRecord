@@ -158,6 +158,15 @@ mod tests {
     }
 
     #[test]
+    fn a_script_runs_in_a_sandbox_and_asks_as_a_component_does() {
+        let prompt = ConsentPrompt::new(&manifest(PluginKind::Script, &[]), &[]);
+        assert!(!prompt.runs_as_program && !prompt.needs_check_box);
+        let asked = [Capability::VideoFilter];
+        let prompt = ConsentPrompt::new(&manifest(PluginKind::Script, &asked), &asked);
+        assert!(!prompt.runs_as_program && prompt.needs_check_box);
+    }
+
+    #[test]
     fn an_update_shows_only_what_it_adds() {
         let before = manifest(PluginKind::Component, &[Capability::Notify]);
         let after = manifest(

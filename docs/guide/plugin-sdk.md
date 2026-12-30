@@ -7,8 +7,9 @@ Written against `main` as of 2026-12-22. The design is in
 [ADR-0215](../adr/0215-plugin-host-interface-over-stdio.md) and
 [ADR-0233](../adr/0233-plugin-packages-trust-and-registry.md).
 
-**What works and what does not.** A plugin is a separate program that
-speaks protocol 1 on its standard input and output. Open Record checks
+**What works and what does not.** A plugin is a script, in JavaScript or Lua
+([the shortest way](#a-script-in-javascript-typescript-or-lua)), or a separate
+program that speaks protocol 1 on its standard input and output. Open Record checks
 its package, installs it from Settings > Plugins, starts it once the user
 turned it on after a permission prompt, answers its heartbeats, shows its
 notifications and keeps what it stores (ADR-0256, ADR-0290). Since host
@@ -35,21 +36,106 @@ How the host works inside the app is in the developer guide's
 
 ## Contents
 
-1. [Start from a template](#start-from-a-template)
-2. [A plugin in Rust](#a-plugin-in-rust)
-3. [A plugin in Go](#a-plugin-in-go)
-4. [Protocol 1 for other languages](#protocol-1-for-other-languages)
-5. [The package](#the-package)
-6. [Signing and trust](#signing-and-trust)
-7. [The registry](#the-registry)
-8. [List your plugin on the site](#list-your-plugin-on-the-site)
-9. [Install, update, roll back, uninstall](#install-update-roll-back-uninstall)
+1. [Start with the `or` command](#start-with-the-or-command)
+2. [A script in JavaScript, TypeScript or Lua](#a-script-in-javascript-typescript-or-lua)
+3. [A plugin in Rust](#a-plugin-in-rust)
+4. [A plugin in Go](#a-plugin-in-go)
+5. [Protocol 1 for other languages](#protocol-1-for-other-languages)
+6. [The package](#the-package)
+7. [Signing and trust](#signing-and-trust)
+8. [The registry](#the-registry)
+9. [List your plugin on the site](#list-your-plugin-on-the-site)
+10. [Install, update, roll back, uninstall](#install-update-roll-back-uninstall)
 
-## Start from a template
+## Start with the `or` command
 
-`templates/plugins/` holds a whole plugin of each kind. Copy the folder,
-rename the package, and put your identifier and version in both
-`src/main.rs` and `plugin.json`.
+`or` is installed with Open Record on Windows
+([the user guide](user/plugins-and-marketplace.md#the-or-command) says where it
+is on Linux and macOS). From nothing to a plugin you can install:
+
+```sh
+or plugin new my-widget --language ts
+or plugin key publisher.seed
+or plugin pack my-widget --key publisher.seed
+```
+
+Then, in Open Record, **Settings > Plugins > Install from a file…** takes
+`my-widget/org.example.my-widget-1.0.0.orplugin`.
+
+**`or plugin new <folder> --language <language>`** copies a template, which `or`
+holds: it works offline and asks nothing. The folder must be new or empty.
+
+| `--language` | Kinds | What you need |
+|---|---|---|
+| `js`, `ts`, `lua` | `widget`, `source`, `audio-effect`, `video-filter` | nothing else |
+| `go` | `widget`, `audio-effect`, `video-filter` | Go 1.24 or later |
+| `rust` | `widget`, `source`, `audio-effect`, `video-filter`, `destination` | Rust 1.100 or later |
+
+`--kind` is `widget` when left out. `--id`, `--name` and `--publisher` fill in
+`plugin.json`; left out, the identifier is `org.example.` and the folder's name,
+and the publisher `Example`. Change both before you share the plugin. In Go and
+Rust the identifier and the version are in the source code too: Open Record stops
+a plugin whose two do not agree.
+
+**`or plugin key <file>`** makes your secret key: see
+[Signing and trust](#signing-and-trust). It is never shown nor written over
+another file. The command prints the public key.
+
+**`or plugin check [folder]`** reads the plugin as `pack` does, says what is wrong
+or lists the files the package would hold, and writes nothing in your folder. It
+does not run the plugin.
+
+**`or plugin pack [folder] --key <file> [--out <file>]`** does the same, then
+writes the signed file, `<identifier>-<version>.orplugin` in the plugin's folder
+unless `--out` says otherwise. It never writes over a file: change
+`plugin_version`, or remove the old one.
+
+### What is packed
+
+**A script plugin** starts with `main.js`, `main.ts` or `main.lua`, one of them,
+beside `plugin.json`. The package holds:
+
+- in JavaScript and TypeScript, the main file and those it imports; in Lua, every
+  `.lua` file of the folder, but those that start with `---@meta`, which are
+  for editors;
+- everything in the folder `assets`, for the script to read with
+  `host.readText("assets/names.txt")` (`host.read_text` in Lua).
+
+Nothing else goes in, nor any file or folder whose name starts with a dot. A
+`.seed` file in `assets` is refused.
+
+A script imports `openrecord` and the plugin's own files, by a path that starts
+with `./` or `../`. The ending may be left out, and a TypeScript file may be
+imported as `./text`, `./text.js` or `./text.ts`: `pack` writes the name the
+package has. A package from npm cannot be imported: put its code in your folder.
+
+**TypeScript** becomes JavaScript in `pack`, without Node: the types are taken
+out, and `enum` and the like are turned into plain code. **The types are not
+checked there.** Your editor shows type errors as you write, with the
+`tsconfig.json` and the `openrecord.d.ts` of the template; `tsc` in the folder
+lists them all. The JavaScript templates have the same help, and those in Lua
+have `openrecord.lua` for the Lua language server. A line number in an error of
+the running plugin is that of the JavaScript in the package, which may differ
+from yours.
+
+**A compiled plugin** is packed with the program your build made:
+`target/release/<name>` of `cargo build --release`, or what `go build` leaves in
+the folder. Give another with `--program <file>`, and several systems with one
+`--program <system>=<file>` each:
+
+```sh
+or plugin pack notes --key publisher.seed --program windows-x86_64=win/notes.exe --program linux-x86_64=linux/notes
+```
+
+Without them, the plugin runs only on the system it was packed on. A WebAssembly
+[component](#a-component-instead-of-a-program) is given the same way:
+`--program counter.wasm`.
+
+### The templates
+
+`templates/plugins/` holds them: those in Rust in a folder for each kind, the
+others in `js`, `ts`, `lua` and `go`, where the same kinds do the same.
+[A plugin in Go](#a-plugin-in-go) says how to get its kit.
 
 | Template | Identifier | Capabilities | What it does |
 |---|---|---|---|
@@ -59,14 +145,99 @@ rename the package, and put your identifier and version in both
 | [`video-filter`](../../templates/plugins/video-filter) | `org.openrecord.example.grayscale` | `video-filter` | gives the picture of a source back in shades of gray |
 | [`destination`](../../templates/plugins/destination) | `org.openrecord.example.destination` | `stream-output`, `storage` | writes the encoded video to `stream.bin` in its data folder, then stores how many packets came |
 
-The workspace builds these files themselves, and
-`crates/plugins/tests/example_plugins.rs` packages each with the tool
-below, has the package host review, install, enable and run it, asks it
-for pictures or hands it a picture, sound or a stream, and checks what comes back.
+The workspace builds those in Rust, and
+`crates/plugins/tests/example_plugins.rs` packages each, has the package host
+review, install, enable and run it, asks it for pictures or hands it a picture,
+sound or a stream, and checks what comes back. `apps/cli/tests/script_plugins.rs`
+does so for each script template, from `or plugin new` on.
 
 ```sh
 cargo test -p openrecord-plugins --test example_plugins
+cargo test -p openrecord-cli --test script_plugins
 ```
+
+## A script in JavaScript, TypeScript or Lua
+
+A script is one file that gives functions, and Open Record calls them
+([ADR-0454](../adr/0454-script-plugins-in-javascript-and-lua.md)). It needs no
+compiler and runs on every system. Its user is told that it runs in a sandbox.
+
+```js
+// main.js
+import { definePlugin } from "openrecord";
+
+export default definePlugin({
+  draw(host, ask) {
+    return new Date().toLocaleTimeString();
+  },
+});
+```
+
+```lua
+-- main.lua
+return {
+  draw = function(host, ask)
+    return os.date("%H:%M:%S")
+  end,
+}
+```
+
+`or plugin new` starts one that works. Its `plugin.json` says `"version": 5`,
+`"kind": "script"` and `"host_api": "0.1.3"`, and `or plugin pack` adds
+`"entry": {"any": "main.js"}`. Other scripts, pictures and data go in the same
+package. TypeScript is turned into JavaScript when the plugin is packed: the
+package holds the `.js`.
+
+Everything that is offered, with its types, is in
+[`openrecord.d.ts`](../../sdk/js/openrecord.d.ts) for JavaScript and TypeScript
+and in [`openrecord.lua`](../../sdk/lua/openrecord.lua) for Lua. Put the one you
+need next to your code and your editor completes and checks it. A test holds both
+files to what the engines give. Names are written `likeThis` in JavaScript and
+`like_this` in Lua.
+
+| Function | Called | Permission |
+|---|---|---|
+| `start`, `stop` | first and last | |
+| `tick` | about once a second | |
+| `draw` | for a picture: return a text, `{ width, height, rgba }`, or nothing when it did not change | `video-source` |
+| `audio` | with a block of sound, changed in place | `audio-effect` |
+| `sound` | for the next milliseconds of the plugin's own sound | `audio-source` |
+| `filter` | with a picture of a source, changed in place | `video-filter` |
+| `viewers` | when the number of viewers changed | `read-viewers` |
+| `streamStart`, `packet`, `streamEnd` | with the encoded stream | `stream-output` |
+| `pictureEnd`, `audioEnd`, `filterEnd` | when a picture, a place of the mixer or a source is gone | |
+
+`settings` lists what the user can set on each source. `host` has `notify`,
+`store`, `load`, `log`, `holds`, `readText` and `readBytes`.
+
+**What a script has, and has not.** Its language and the files of its package.
+No network, file, process, environment or timer: no `fetch`, `setTimeout` or
+`require("fs")` in JavaScript, no `io`, `package` or `debug` in Lua, and of `os`
+only `time`, `clock`, `date` and `difftime`. `import "./colors.js"` and
+`require("lib.colors")` read the package and nothing else. A JavaScript function
+may be `async`, but there is nothing to wait for.
+
+**Limits.**
+
+- One call lasts 1 second at most, and sound has to be back much sooner: a block
+  lasts a few milliseconds.
+- The script has the memory of `"limits": {"memory_bytes": 67108864}`, 64 MiB
+  when it is left out.
+- The samples and pixels a function is given are gone when it returns. Copy what
+  you keep.
+- A text is the same in every source of the plugin. For one that follows each
+  source's settings, draw a picture.
+- **Do not loop over the pixels of a moving picture.** One channel of
+  1280 x 720 took 112 ms in JavaScript, and Lua is slower. `host.recolor` (a
+  table of 256 levels for each channel) and `host.colorMatrix`
+  (`color_matrix` in Lua) did a whole 1920 x 1080 picture in 5 ms. Keep the
+  pixels you draw into, rather than making new ones each time.
+
+**When it goes wrong**, the script stops and the user is shown the error with its
+file and line, such as `main.js:12: ReferenceError: x is not defined`. Open
+Record starts it again, and turns it off at the fourth error in 10 minutes.
+`console.log` and `print` write to the plugin's log, which Open Record does not
+show yet.
 
 ## A plugin in Rust
 
@@ -137,6 +308,8 @@ The handlers are `Start`, `Tick`, `Draw`, `Audio`, `Sound`, `Filter`,
 `AudioEnd` and `FilterEnd` for what is over. The kit answers the heartbeats,
 even while a handler works, and keeps standard output for the protocol.
 
+`or plugin new <folder> --language go` starts one, and
+`go get github.com/BuuDevOff/OpenRecord/sdk/go@main` in its folder gets the kit.
 [`templates/plugins/go`](../../templates/plugins/go) holds a widget, an audio
 effect and a video filter, with the command that builds them for the four
 systems from any of them. The result is a program like any other: package and
@@ -165,6 +338,7 @@ anything after the object is refused, and the plugin is stopped.
 | plugin to host | `request` | `id`, `call`: `{"op":"notify","text"}` or `{"op":"store","key","value"}` |
 | host to plugin | `reply` | `id`, `outcome`: `"done"` or `{"refused":"not-granted"}` and the like |
 | plugin to host | `log` | `text` |
+| plugin to host | `failed` | `reason`, 1 to 256 characters on one line: why the plugin cannot go on. Its last message, shown to the user. Since host API 0.1.3 |
 | host to plugin | `shutdown` | none |
 | plugin to host | `goodbye` | none, then exit |
 
@@ -361,8 +535,9 @@ The manifest, format 1 (`docs/architecture/plugins.md` section 2):
 }
 ```
 
-A manifest that asks for `stream-output` says `"version": 2`, and a
-component's that asks for `audio-source` `"version": 3`; every other one
+A manifest that asks for `stream-output` says `"version": 2`, a
+component's that asks for `audio-source` `"version": 3`, one that asks for
+`read-viewers` `"version": 4`, and a script's `"version": 5`; every other one
 stays in format 1, which older versions of Open Record read too.
 
 The host refuses a package with a file or folder the manifest does not
@@ -370,8 +545,10 @@ list, a link, a listed file missing or of another size or SHA-256, more
 than 256 MiB in all, a manifest over 64 KiB, or an entry for another
 system.
 
-`openrecord-plugin-pack` writes such a folder from `plugin.json`, the
-manifest without its `entry` and `files`, and one program per system:
+[`or plugin pack`](#start-with-the-or-command) writes it for you, as one file,
+from `plugin.json`: the manifest without its `entry` and `files`.
+`openrecord-plugin-pack` writes the folder itself, from the same file and one
+program per system, for a compiled plugin:
 
 ```sh
 openrecord-plugin-pack new-key "$HOME/publisher.seed"
@@ -390,9 +567,12 @@ plugin in any language. It hashes the programs, checks the manifest, and a
 component's imports and exports, as Open Record will, and signs; it never
 writes over a key or a package. It is a binary of `crates/plugins`
 (`cargo build --release -p openrecord-plugins --bin openrecord-plugin-pack`);
-from Rust, `openrecord_plugins::pack::pack` does the same.
+from Rust, `openrecord_plugins::pack::pack` does the same, and
+`openrecord_plugins::pack::pack_script` packages a script from its files.
 
 ### One file for your users
+
+`or plugin pack` makes this file. From a folder made by the other tool,
 
 ```sh
 openrecord-plugin-pack one-file package org.example.notes-1.0.0.orplugin
@@ -417,7 +597,7 @@ then the 32-byte public key. What is signed is the ASCII text
 `openrecord-plugin-manifest-v1`, a zero byte, then the exact bytes of
 `openrecord-plugin.json`. The manifest hashes every file, so the
 signature covers the whole package. Keep the 32-byte secret seed that
-`new-key` wrote offline, and keep a copy: whoever trusts your key has to
+`or plugin key` wrote offline, and keep a copy: whoever trusts your key has to
 trust another if you lose it. Your users need the public key it printed.
 
 The user decides whom to trust in `plugin-trust.json`, in the

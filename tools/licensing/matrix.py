@@ -43,7 +43,7 @@ SYSTEMS = {
     "macOS": ("mac-x64", "mac-arm64"),
 }
 # The crates whose artifacts reach users.
-SHIPPED = ("openrecord-desktop", "openrecord-virtual-camera-source")
+SHIPPED = ("openrecord-desktop", "openrecord-cli", "openrecord-virtual-camera-source")
 
 KINDS = ("linked", "proc-macro", "build", "native", "dev", "not built")
 KIND_NAMES = {"native": "build (native macOS host)"}
@@ -398,7 +398,7 @@ def blocks(matrix):
             ["`Cargo.lock`", len(third), "`cargo metadata` without a platform filter"],
             ["Union over the six targets", len(everything), "`cargo metadata --filter-platform`"],
             ["Built for at least one target", len(built), "`cargo tree`, and the build crates of a native macOS host"],
-            ["Linked on at least one target", len(linked), "`cargo tree -e normal,no-proc-macro` on the two shipped crates"],
+            ["Linked on at least one target", len(linked), "`cargo tree -e normal,no-proc-macro` on the three shipped crates"],
             ["cargo-deny's graph", len(matrix.in_deny), "`cargo deny list`"],
         ],
         ["---", "---:", "---"],

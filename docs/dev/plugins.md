@@ -26,7 +26,10 @@ object) and
   standard input and output, or a **WebAssembly component** that runs
   inside Open Record in a sandbox
   ([ADR-0311](../adr/0311-component-plugins-in-a-wasmtime-sandbox.md)).
-  There is no shared library loading.
+  There is no shared library loading. Or it is **a JavaScript or Lua script**,
+  run by `or script-host` in a process of its own, by
+  `crates/plugin-scripts`
+  ([ADR-0454](../adr/0454-script-plugins-in-javascript-and-lua.md)).
 - The shipped app **opens the plugin host**, lists installed plugins in
   Settings > Plugins, turns them on and off after a permission prompt,
   and starts those the user turned on at the next launch.
@@ -84,7 +87,7 @@ The modules of `openrecord-plugins`:
 | `runtime` | `PluginRuntime`: polls the host on a thread of its own while a plugin runs |
 | `media` | `PluginMedia`: pictures, sound and streams exchanged with a running plugin, shared by its supervisor and its users |
 | `sounds` | The sound of the running plugins for the audio engine: `PluginRuntime` implements the port `PluginSounds` |
-| `pack` | Packages and signs a plugin for its author; `openrecord-plugin-pack` on the command line |
+| `pack` | Packages and signs a plugin for its author; `or plugin pack` (`apps/cli/src/author`) and `openrecord-plugin-pack` on the command line |
 | `component` | Runs a component plugin on wasmtime: `ComponentLauncher` speaks protocol 1 for it, so the supervisor treats it as a process; the sandbox, its limits and the check of its imports |
 | `sdk` | `PluginSession`, the plugin side of the protocol for plugins written in Rust |
 
