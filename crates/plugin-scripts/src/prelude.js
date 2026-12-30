@@ -12,8 +12,12 @@
   const log = (...values) => raw.log(values.map(show).join(" "));
   const text = (value) => (typeof value === "string" ? value : show(value));
   // Memory handed over is counted and freed by the host: it stays put.
-  delete ArrayBuffer.prototype.transfer;
-  delete ArrayBuffer.prototype.transferToFixedLength;
+  // Only what is known to leave it there is kept, so that a method a later
+  // engine adds is not a way around the limit.
+  const kept = ["constructor", "byteLength", "maxByteLength", "resizable", "resize", "detached", "immutable", "slice", Symbol.toStringTag];
+  for (const key of Reflect.ownKeys(ArrayBuffer.prototype)) {
+    if (!kept.includes(key)) delete ArrayBuffer.prototype[key];
+  }
   globalThis.console = Object.freeze({ log, info: log, warn: log, error: log, debug: log });
   return Object.freeze({
     pluginId: raw.pluginId,

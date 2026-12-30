@@ -19,10 +19,10 @@ const TYPES: &str = include_str!("../../../../sdk/js/openrecord.d.ts");
 const ANNOTATIONS: &str = include_str!("../../../../sdk/lua/openrecord.lua");
 
 /// A host that keeps what is logged.
-struct Heard {
-    files: Rc<Files>,
-    clock: Clock,
-    logs: RefCell<Vec<String>>,
+pub(super) struct Heard {
+    pub(super) files: Rc<Files>,
+    pub(super) clock: Clock,
+    pub(super) logs: RefCell<Vec<String>>,
 }
 
 impl Host for Heard {

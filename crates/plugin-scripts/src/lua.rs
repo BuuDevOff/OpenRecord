@@ -2,12 +2,13 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::mem::ManuallyDrop;
 use std::path::Path;
 use std::rc::Rc;
 
 use mlua::{
     AnyUserData, Error, Function, HookTriggers, Lua, LuaOptions, LuaString, MetaMethod, StdLib,
-    Table, UserData, UserDataMethods, Value, Variadic, VmState,
+    Table, UserData, UserDataMethods, Value, VmState,
 };
 use openrecord_plugins::protocol::media::{picture_bytes, MAX_BLOCK_SAMPLES, MAX_CHANNELS};
 use serde_json::json;
@@ -16,7 +17,7 @@ use crate::buffers;
 use crate::clock::TOO_LONG;
 use crate::event::{Answer, Answering, Engine, Event, Fault, Given, InPlace};
 use crate::files::Files;
-use crate::host::Host;
+use crate::host::{start_of, whole, Host, LONG_PATH, MOST_TEXT};
 
 const PRELUDE: &str = include_str!("prelude.lua");
 
@@ -246,6 +247,9 @@ impl LuaScript {
         })
         .map_err(|error| not_started(&error))?;
         let source = host.files().text(entry).map_err(|why| Fault::new(&why))?;
+        // Not taken down when the script fails to load, as in `serve`: what it
+        // left to run as its memory goes would hide why.
+        let lua = ManuallyDrop::new(lua);
         let chunk = lua.load(source).set_name(chunk_name(entry));
         let chunk = chunk.set_mode(mlua::chunk::ChunkMode::Text);
         let plugin: Value = host
@@ -257,7 +261,7 @@ impl LuaScript {
             return Err(Fault::at(Some(entry), what));
         };
         Ok(Self {
-            lua,
+            lua: ManuallyDrop::into_inner(lua),
             host,
             plugin,
             offered,
@@ -333,7 +337,7 @@ impl Engine for LuaScript {
     fn settings(&self) -> Result<Option<serde_json::Value>, Fault> {
         let read = || match self.plugin.get("settings")? {
             Value::Nil => Ok(None),
-            settings => to_json(&settings, MAX_DEPTH).map(Some),
+            settings => to_json(&settings, MAX_DEPTH, &mut { MOST_TEXT }).map(Some),
         };
         self.host
             .clock()
@@ -407,7 +411,7 @@ impl Made {
         };
         match self {
             Self::Nothing => answer(Answer::Nothing),
-            Self::Text(text) => answer(Answer::Text(&text.to_string_lossy())),
+            Self::Text(text) => answer(Answer::Text(&start_of(&text.as_bytes()))),
             &Self::Picture(width, height, ref picture) => pixels(picture, &mut |rgba| {
                 answer(Answer::Picture {
                     width,
@@ -445,7 +449,10 @@ fn sound(value: &Value) -> mlua::Result<Sound> {
     match value {
         Value::UserData(buffer) if buffer.is::<Samples>() => Ok(Sound::Buffer(buffer.clone())),
         Value::Table(list) => {
-            let read = list.sequence_values::<f64>();
+            // One more than a block holds is refused with the size.
+            let most = MAX_BLOCK_SAMPLES * u32::from(MAX_CHANNELS) + 1;
+            let most = usize::try_from(most).unwrap_or(usize::MAX);
+            let read = list.sequence_values::<f64>().take(most);
             let list = read
                 .map(|value| value.map(sample))
                 .collect::<Result<_, _>>();
@@ -490,11 +497,22 @@ fn made(answered: &Value, name: &str) -> mlua::Result<Made> {
 }
 
 /// A table of settings as JSON: a list when it has a first item.
-fn to_json(value: &Value, depth: u8) -> mlua::Result<serde_json::Value> {
+fn to_json(value: &Value, depth: u8, left: &mut usize) -> mlua::Result<serde_json::Value> {
     let wrong = |what: &str| Err(Error::runtime(what.to_owned()));
     let Some(depth) = depth.checked_sub(1) else {
         return wrong("they are nested too deep");
     };
+    // The same text may be there many times over: what is made of it counts.
+    let mut spend = |bytes: usize| {
+        *left = left.checked_sub(bytes).ok_or_else(|| {
+            Error::runtime(format!("they hold more than {} KiB", MOST_TEXT / 1024))
+        })?;
+        mlua::Result::Ok(())
+    };
+    spend(match value {
+        Value::String(text) => text.as_bytes().len() + 1,
+        _ => 1,
+    })?;
     Ok(match value {
         Value::Boolean(yes) => json!(yes),
         Value::Integer(number) => json!(number),
@@ -502,14 +520,17 @@ fn to_json(value: &Value, depth: u8) -> mlua::Result<serde_json::Value> {
         Value::String(text) => json!(text.to_string_lossy()),
         Value::Table(table) if table.raw_len() > 0 || table.is_empty() => {
             let items = table.sequence_values::<Value>();
-            let items = items.map(|item| to_json(&item?, depth));
+            let items = items.map(|item| to_json(&item?, depth, left));
             serde_json::Value::Array(items.collect::<Result<_, _>>()?)
         }
         Value::Table(table) => {
             let mut fields = serde_json::Map::new();
-            for pair in table.pairs::<String, Value>() {
+            for pair in table.pairs::<LuaString, Value>() {
                 let (key, value) = pair?;
-                fields.insert(key, to_json(&value, depth)?);
+                let name = whole(&key.as_bytes()).map(std::borrow::Cow::into_owned);
+                let name = name.ok_or_else(|| Error::runtime("a key is too long"))?;
+                *left = left.saturating_sub(name.len());
+                fields.insert(name, to_json(&value, depth, left)?);
             }
             fields.into()
         }
@@ -529,46 +550,49 @@ fn offer(lua: &Lua, host: &Rc<dyn Host>, outside: &Outside) -> mlua::Result<Tabl
             })?
         }};
     }
-    let words = |lua: &Lua, words: &[Value]| -> mlua::Result<String> {
-        let tostring: Function = lua.globals().raw_get("tostring")?;
-        let texts = words.iter().map(|word| match word {
-            Value::String(text) => Ok(text.to_string_lossy()),
-            other => tostring
-                .call::<LuaString>(other)
-                .map(|text| text.to_string_lossy()),
-        });
-        Ok(texts.collect::<mlua::Result<Vec<_>>>()?.join("\t"))
-    };
-    lua.load(PRELUDE).set_name("=openrecord").exec()?;
-    let print = function!(h, lua, |all: Variadic<Value>| {
-        h.log(&words(lua, &all)?);
+    let printer: Function = lua.load(PRELUDE).set_name("=openrecord").eval()?;
+    let log = function!(h, lua, |text: LuaString| {
+        h.log(&start_of(&text.as_bytes()));
         Ok(())
     });
+    let print: Function = printer.call(log)?;
     lua.globals().set("print", print.clone())?;
     lua.globals().set("require", require(lua, host)?)?;
     let to = lua.create_table()?;
     to.set("log", print)?;
     to.set("plugin_id", host.plugin_id())?;
     to.set("version", host.version())?;
-    let notify = function!(h, lua, |text: String| h
-        .notify(&text)
-        .map_err(Error::runtime));
+    let notify = function!(h, lua, |text: LuaString| {
+        match whole(&text.as_bytes()) {
+            Some(text) => h.notify(&text).map_err(Error::runtime),
+            None => Ok(h.too_long("notify")),
+        }
+    });
     to.set("notify", notify)?;
-    let store = function!(h, lua, |key: String, value: String| h
-        .store(&key, &value)
-        .map_err(Error::runtime));
+    let store = function!(h, lua, |key: LuaString, value: LuaString| {
+        match (whole(&key.as_bytes()), whole(&value.as_bytes())) {
+            (Some(key), Some(value)) => h.store(&key, &value).map_err(Error::runtime),
+            _ => Ok(h.too_long("store")),
+        }
+    });
     to.set("store", store)?;
-    to.set("load", function!(h, lua, |key: String| Ok(h.load(&key))))?;
-    to.set(
-        "holds",
-        function!(h, lua, |name: String| Ok(h.holds(&name))),
-    )?;
-    let read_text = function!(h, lua, |path: String| h
-        .files()
-        .text(&path)
-        .map_err(Error::runtime));
+    let load = function!(h, lua, |key: LuaString| {
+        Ok(whole(&key.as_bytes()).and_then(|key| h.load(&key)))
+    });
+    to.set("load", load)?;
+    let holds = function!(h, lua, |name: LuaString| {
+        Ok(whole(&name.as_bytes()).is_some_and(|name| h.holds(&name)))
+    });
+    to.set("holds", holds)?;
+    let read_text = function!(h, lua, |path: LuaString| {
+        let path = path.as_bytes();
+        let path = whole(&path).ok_or_else(|| Error::runtime(LONG_PATH))?;
+        h.files().text(&path).map_err(Error::runtime)
+    });
     to.set("read_text", read_text)?;
-    let read_bytes = function!(h, lua, |path: String| {
+    let read_bytes = function!(h, lua, |path: LuaString| {
+        let path = path.as_bytes();
+        let path = whole(&path).ok_or_else(|| Error::runtime(LONG_PATH))?;
         let bytes = h.files().read(&path).map_err(Error::runtime)?;
         lua.create_string(bytes)
     });
@@ -605,18 +629,25 @@ fn offer_buffers(lua: &Lua, to: &Table, outside: &Outside) -> mlua::Result<()> {
     let recolor = lua.create_function(|_, (picture, tables): (Table, Table)| {
         let mut read = [None; 4];
         for (slot, name) in read.iter_mut().zip(["red", "green", "blue", "alpha"]) {
-            let levels: Option<Vec<f64>> = tables.get(name)?;
+            let levels: Option<Table> = tables.get(name)?;
+            let levels = levels.map(|levels| numbers(&levels, 256)).transpose()?;
             let table = levels.map(|levels| buffers::table(&levels));
             *slot = table.transpose().map_err(Error::runtime)?;
         }
         edit(&picture, |rgba| buffers::recolor(rgba, &read))
     })?;
     to.set("recolor", recolor)?;
-    let mix = lua.create_function(|_, (picture, matrix): (Table, Vec<f64>)| {
-        let rows = buffers::rows(&matrix).map_err(Error::runtime)?;
+    let mix = lua.create_function(|_, (picture, matrix): (Table, Table)| {
+        let rows = buffers::rows(&numbers(&matrix, 12)?).map_err(Error::runtime)?;
         edit(&picture, |rgba| buffers::mix(rgba, &rows))
     })?;
     to.set("color_matrix", mix)
+}
+
+/// The numbers of `list`, one more than `most` at most: no caller takes that
+/// many.
+fn numbers(list: &Table, most: usize) -> mlua::Result<Vec<f64>> {
+    list.sequence_values().take(most + 1).collect()
 }
 
 fn edit(picture: &Table, change: impl FnOnce(&mut [u8])) -> mlua::Result<()> {
@@ -634,7 +665,9 @@ fn require(lua: &Lua, host: &Rc<dyn Host>) -> mlua::Result<Function> {
     // None while a file is being read, so that two that need each other are
     // told so.
     let loaded = RefCell::<HashMap<String, Option<Value>>>::default();
-    lua.create_function(move |lua, name: String| {
+    lua.create_function(move |lua, name: LuaString| {
+        let name = name.as_bytes();
+        let name = whole(&name).ok_or_else(|| Error::runtime(LONG_PATH))?;
         let stem = name.strip_suffix(".lua").unwrap_or(&name);
         let path = format!("{}.lua", stem.trim_start_matches("./").replace('.', "/"));
         let known = loaded.borrow().get(&path).cloned();
@@ -690,7 +723,8 @@ fn message(error: &Error) -> String {
 }
 
 fn first_line(text: &str) -> String {
-    text.lines().next().unwrap_or_default().to_owned()
+    let line = text.lines().next().unwrap_or_default();
+    start_of(line.as_bytes()).into_owned()
 }
 
 /// What the user is told of `error`.

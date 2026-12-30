@@ -1,5 +1,6 @@
 //! What a script may ask: the host in both languages.
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -17,6 +18,25 @@ use crate::files::Files;
 const REQUESTS_PER_SECOND: u32 = 100;
 const LOGS_PER_SECOND: u32 = 50;
 
+const INVALID: &str = "the text or the key breaks a rule";
+
+/// The most bytes of a text taken out of an engine, whose own limit does not
+/// count what is made of it here: as much as a message holds.
+pub(crate) const MOST_TEXT: usize = 64 * 1024;
+
+/// The first [`MOST_TEXT`] bytes of a script's text.
+pub(crate) fn start_of(text: &[u8]) -> Cow<'_, str> {
+    String::from_utf8_lossy(&text[..text.len().min(MOST_TEXT)])
+}
+
+/// A script's text, unless it has more than [`MOST_TEXT`] bytes.
+pub(crate) fn whole(text: &[u8]) -> Option<Cow<'_, str>> {
+    (text.len() <= MOST_TEXT).then(|| start_of(text))
+}
+
+/// Said of a path that [`whole`] does not take.
+pub(crate) const LONG_PATH: &str = "a path this long names no file of the package";
+
 /// What the engines offer to the script.
 pub(crate) trait Host {
     /// Show a notification. Whether it is.
@@ -27,6 +47,11 @@ pub(crate) trait Host {
     fn load(&self, key: &str) -> Option<String>;
     /// Write a log line.
     fn log(&self, text: &str);
+    /// Refuse `what`, asked with a text that [`whole`] does not take.
+    fn too_long(&self, what: &str) -> bool {
+        self.log(&format!("{what} was refused: {INVALID}"));
+        false
+    }
     /// Whether the user granted the permission `name`.
     fn holds(&self, name: &str) -> bool;
     fn files(&self) -> &Rc<Files>;
@@ -127,7 +152,7 @@ impl<R: Read, W: Write> Link<R, W> {
         let why = match refusal {
             Refusal::NotGranted => "the plugin does not hold this permission",
             Refusal::OverQuota => "over the limit",
-            Refusal::Invalid => "the text or the key breaks a rule",
+            Refusal::Invalid => INVALID,
             Refusal::Failed => "Open Record could not do it",
         };
         self.log(&format!("{what} was refused: {why}"));

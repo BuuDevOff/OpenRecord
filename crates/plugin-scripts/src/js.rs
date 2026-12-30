@@ -1,6 +1,7 @@
 //! Scripts in JavaScript, in QuickJS.
 
 use std::cell::{Cell, RefCell};
+use std::mem::ManuallyDrop;
 use std::rc::Rc;
 
 use openrecord_plugins::manifest::ScriptLanguage;
@@ -8,15 +9,16 @@ use rquickjs::function::{Args, Func};
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::module::Declared;
 use rquickjs::{
-    context::intrinsic, ArrayBuffer, CatchResultExt, CaughtError, Context, Ctx, Exception,
-    Function, IntoJs, Module, Object, Persistent, Promise, Runtime, TypedArray, Value,
+    context::intrinsic, Array, ArrayBuffer, CString, CatchResultExt, CaughtError, Coerced, Context,
+    Ctx, Exception, Function, IntoJs, Module, Object, Persistent, Promise, Runtime, TypedArray,
+    Value,
 };
 
 use crate::buffers;
 use crate::clock::TOO_LONG;
 use crate::event::{Answer, Answering, Engine, Event, Fault, Given, InPlace};
 use crate::files::{beside, Files};
-use crate::host::Host;
+use crate::host::{start_of, whole, Host, LONG_PATH};
 
 /// The module every script may import, for `definePlugin`.
 const KIT: &str = "openrecord";
@@ -58,7 +60,7 @@ pub(crate) struct Js {
     offered: Persistent<Object<'static>>,
     rejected: Rc<Rejected>,
     /// Last: the engine aborts when a value outlives it.
-    context: Context,
+    context: ManuallyDrop<Context>,
 }
 
 struct Resolve(Rc<Files>);
@@ -150,6 +152,9 @@ impl Js {
         )));
         let source = host.files().text(entry).map_err(|why| Fault::new(&why))?;
         let clock = host.clock().clone();
+        // Never taken down, as in `serve`: a script that fails to load is told
+        // of whatever it left behind.
+        let context = ManuallyDrop::new(context);
         let (plugin, offered) = context.with(|ctx| {
             let offered = offered(&ctx, &host).catch(&ctx).map_err(|e| fault(&e))?;
             let plugin = clock.time(|| {
@@ -184,8 +189,10 @@ impl Js {
     /// Run what the top level left to do.
     fn finish_loading(&self) -> Result<(), Fault> {
         self.context.with(|ctx| {
-            let drained = self.host.clock().time(|| drain(&ctx).catch(&ctx));
-            drained.map_err(|error| self.said(&error))
+            // An error may have getters: it is read against the clock too.
+            let drained = || drain(&ctx).catch(&ctx);
+            let clock = self.host.clock();
+            clock.time(|| drained().map_err(|error| self.said(&error)))
         })?;
         self.check_rejected()
     }
@@ -267,11 +274,16 @@ impl Engine for Js {
             let read = || {
                 let plugin = self.plugin.clone().restore(&ctx)?;
                 let settings: Value<'_> = plugin.get("settings")?;
-                let text = ctx.json_stringify(settings)?;
-                text.map(|text| text.to_string()).transpose()
+                let Some(text) = ctx.json_stringify(settings)? else {
+                    return Ok(None);
+                };
+                let text = text.to_cstring()?;
+                let read = whole(text.as_bytes()).map(std::borrow::Cow::into_owned);
+                read.map(Some)
+                    .ok_or_else(|| throw(&ctx, "settings: they hold more than 64 KiB"))
             };
-            let text = self.host.clock().time(|| read().catch(&ctx));
-            let text = text.map_err(|error| fault(&error))?;
+            let read = || read().catch(&ctx).map_err(|error| fault(&error));
+            let text: Option<String> = self.host.clock().time(read)?;
             text.map(|text| serde_json::from_str(&text))
                 .transpose()
                 .map_err(|error| Fault::new(&format!("settings: {error}")))
@@ -284,7 +296,7 @@ impl Engine for Js {
         self.context.with(|ctx| {
             // The memory lent to the script, taken back after the call.
             let mut lent = Vec::new();
-            let called = self.host.clock().time(|| {
+            let run = || {
                 let start = || {
                     let plugin = self.plugin.clone().restore(&ctx)?;
                     let given = event.given().map(|given| give(&ctx, given, &mut lent));
@@ -300,8 +312,11 @@ impl Engine for Js {
                     None => Ok(Made::Nothing),
                 }
                 .catch(&ctx)
-            });
-            let done = called.map_err(|error| self.said(&error)).and_then(|made| {
+            };
+            // An error may have getters: it is read against the clock too.
+            let clock = self.host.clock();
+            let called = clock.time(|| run().map_err(|error| self.said(&error)));
+            let done = called.and_then(|made| {
                 self.check_rejected()?;
                 made.hand_to(answer)
                     .map_err(|why| Fault::new(&format!("{name}: {why}")))
@@ -418,7 +433,8 @@ fn made<'js>(answered: &Value<'js>, name: &str) -> rquickjs::Result<Made<'js>> {
     }
     if name == "draw" {
         if let Some(text) = answered.as_string() {
-            return Ok(Made::Text(text.to_string()?));
+            let text = text.clone().to_cstring()?;
+            return Ok(Made::Text(start_of(text.as_bytes()).into_owned()));
         }
     }
     let wrong = || {
@@ -535,27 +551,44 @@ fn offered<'js>(ctx: &Ctx<'js>, host: &Rc<dyn Host>) -> rquickjs::Result<Object<
     let raw = Object::new(ctx.clone())?;
     raw.set("pluginId", host.plugin_id())?;
     raw.set("version", host.version())?;
-    raw.set("log", function!(h, ctx, |text: String| h.log(&text)))?;
-    let notify = function!(h, ctx, |text: String| h
-        .notify(&text)
-        .map_err(|e| throw(&ctx, &e)));
+    raw.set(
+        "log",
+        function!(h, ctx, |text: CString<'js>| h
+            .log(&start_of(text.as_bytes()))),
+    )?;
+    let notify = function!(h, ctx, |text: CString<'js>| {
+        let Some(text) = whole(text.as_bytes()) else {
+            return Ok(h.too_long("notify"));
+        };
+        h.notify(&text).map_err(|e| throw(&ctx, &e))
+    });
     raw.set("notify", notify)?;
-    let store = function!(h, ctx, |key: String, value: String| h
-        .store(&key, &value)
-        .map_err(|e| throw(&ctx, &e)));
+    let store = function!(h, ctx, |key: CString<'js>, value: CString<'js>| {
+        let (Some(key), Some(value)) = (whole(key.as_bytes()), whole(value.as_bytes())) else {
+            return Ok(h.too_long("store"));
+        };
+        h.store(&key, &value).map_err(|e| throw(&ctx, &e))
+    });
     raw.set("store", store)?;
-    let load = function!(h, ctx, |key: String| match h.load(&key) {
+    let load = function!(h, ctx, |key: CString<'js>| match whole(key.as_bytes())
+        .and_then(|key| h.load(&key))
+    {
         Some(value) => value.into_js(&ctx),
         None => Ok(Value::new_null(ctx.clone())),
     });
     raw.set("load", load)?;
-    raw.set("holds", function!(h, ctx, |name: String| h.holds(&name)))?;
-    let read_text = function!(h, ctx, |path: String| h
-        .files()
-        .text(&path)
-        .map_err(|e| throw(&ctx, &e)));
+    raw.set(
+        "holds",
+        function!(h, ctx, |name: CString<'js>| whole(name.as_bytes())
+            .is_some_and(|name| h.holds(&name))),
+    )?;
+    let read_text = function!(h, ctx, |path: CString<'js>| {
+        let path = whole(path.as_bytes()).ok_or_else(|| throw(&ctx, LONG_PATH))?;
+        h.files().text(&path).map_err(|e| throw(&ctx, &e))
+    });
     raw.set("readText", read_text)?;
-    let read_bytes = function!(h, ctx, |path: String| {
+    let read_bytes = function!(h, ctx, |path: CString<'js>| {
+        let path = whole(path.as_bytes()).ok_or_else(|| throw(&ctx, LONG_PATH))?;
         let bytes = h.files().read(&path).map_err(|e| throw(&ctx, &e))?;
         TypedArray::<u8>::new_copy(ctx.clone(), bytes)
     });
@@ -566,14 +599,25 @@ fn offered<'js>(ctx: &Ctx<'js>, host: &Rc<dyn Host>) -> rquickjs::Result<Object<
     prelude.call((raw,))
 }
 
+/// The numbers of `list`; none when it has more than `most`, which no caller
+/// takes.
+fn numbers(list: &Array<'_>, most: usize) -> rquickjs::Result<Vec<f64>> {
+    if list.len() > most {
+        return Ok(Vec::new());
+    }
+    list.iter().collect()
+}
+
 #[expect(clippy::needless_pass_by_value, reason = "as the engine calls it")]
 fn recolor<'js>(
     ctx: Ctx<'js>,
     rgba: TypedArray<'js, u8>,
-    tables: Vec<Option<Vec<f64>>>,
+    tables: Array<'js>,
 ) -> rquickjs::Result<()> {
     let mut read = [None; 4];
-    for (slot, levels) in read.iter_mut().zip(tables) {
+    for (at, slot) in read.iter_mut().enumerate() {
+        let levels: Option<Array<'js>> = tables.get(at)?;
+        let levels = levels.map(|levels| numbers(&levels, 256)).transpose()?;
         let table = levels.map(|levels| buffers::table(&levels));
         *slot = table.transpose().map_err(|e| throw(&ctx, &e))?;
     }
@@ -584,9 +628,9 @@ fn recolor<'js>(
 fn color_matrix<'js>(
     ctx: Ctx<'js>,
     rgba: TypedArray<'js, u8>,
-    matrix: Vec<f64>,
+    matrix: Array<'js>,
 ) -> rquickjs::Result<()> {
-    let rows = buffers::rows(&matrix).map_err(|e| throw(&ctx, &e))?;
+    let rows = buffers::rows(&numbers(&matrix, 12)?).map_err(|e| throw(&ctx, &e))?;
     edit(&rgba, |rgba| buffers::mix(rgba, &rows)).map_err(|e| throw(&ctx, &e))
 }
 
@@ -596,12 +640,28 @@ fn caught<'js>(_ctx: &Ctx<'js>, reason: Value<'js>) -> CaughtError<'js> {
     exception.map_or(CaughtError::Value(reason), CaughtError::Exception)
 }
 
-/// What the user is told of `error`.
+/// What `exception` has under `name`, as a text. A getter of the script may
+/// run, so the clock has to.
+fn text_of(exception: &Exception<'_>, name: &str) -> Option<String> {
+    let read = || {
+        let value: Option<Coerced<rquickjs::String<'_>>> = exception.get(name)?;
+        let text = value.map(|text| text.0.to_cstring()).transpose()?;
+        rquickjs::Result::Ok(text.map(|text| start_of(text.as_bytes()).into_owned()))
+    };
+    read().unwrap_or_else(|_| {
+        // Its own error is not the one to tell.
+        drop(exception.ctx().catch());
+        None
+    })
+}
+
+/// What the user is told of `error`. Code of the script may run: called
+/// against the clock.
 fn fault(error: &CaughtError<'_>) -> Fault {
     match error {
         CaughtError::Exception(exception) => {
-            let name: Option<String> = exception.get("name").ok();
-            let message = exception.message().filter(|text| !text.is_empty());
+            let name = text_of(exception, "name");
+            let message = text_of(exception, "message").filter(|text| !text.is_empty());
             let message = match (name.filter(|name| name != "Error"), message) {
                 // What the engine says once the clock is over.
                 (Some(name), Some(message))
@@ -619,7 +679,9 @@ fn fault(error: &CaughtError<'_>) -> Fault {
             Fault::new("the script used all the memory it may have")
         }
         CaughtError::Value(value) => {
-            let thrown = value.as_string().and_then(|text| text.to_string().ok());
+            let thrown = value.as_string().cloned();
+            let thrown = thrown.and_then(|text| text.to_cstring().ok());
+            let thrown = thrown.map(|text| start_of(text.as_bytes()).into_owned());
             Fault::new(&thrown.unwrap_or_else(|| {
                 format!("the script threw a value of type {}", value.type_name())
             }))
@@ -634,7 +696,7 @@ fn fault(error: &CaughtError<'_>) -> Fault {
 /// `main.js:12`, the first place of the script in `exception`'s stack:
 /// lines such as `at draw (main.js:12:5)` or `at main.js:12:5`.
 fn place(exception: &Exception<'_>) -> Option<String> {
-    let stack = exception.stack()?;
+    let stack = text_of(exception, "stack")?;
     stack.lines().find_map(|line| {
         let line = line.trim().strip_prefix("at ")?;
         let inside = line.rsplit_once('(').map_or(line, |(_, inside)| inside);
