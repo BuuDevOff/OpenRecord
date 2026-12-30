@@ -29,7 +29,10 @@ const PROGRAM: &str = if cfg!(windows) {
 };
 /// Files of the Linux archive that a package of the system, a build folder
 /// or `~/bin` does not have beside the program.
-const BESIDE: [&str; 2] = ["openrecord.desktop", "THIRD-PARTY-NOTICES.html"];
+const BESIDE: [&str; 2] = [
+    "fr.buudevoff.openrecord.desktop",
+    "THIRD-PARTY-NOTICES.html",
+];
 /// The argument the new program is started with.
 const REPLACES: &str = "--replaces-running";
 /// How long the new program waits for the old one to end.
@@ -336,6 +339,19 @@ fn unpack(_: &Path, _: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The names are those the release really puts in the Linux archive.
+    #[test]
+    fn an_extracted_release_is_known_by_files_the_release_holds() {
+        let staged = include_str!("../../../tools/release/stage.sh");
+        let shipped = [
+            include_str!("../../../.github/workflows/release.yml"),
+            staged,
+        ];
+        for name in BESIDE {
+            assert!(shipped.iter().any(|text| text.contains(name)), "{name}");
+        }
+    }
 
     /// A folder of the test's own, removed at its end.
     struct Folder(PathBuf);

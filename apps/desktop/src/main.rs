@@ -353,7 +353,6 @@ fn main() {
         clips,
         stream_service,
     );
-    viewer_counts::start(&services);
     let conditions = routing_conditions(&mut services, &recorder, &live, &audio, &program, &inbox);
     let background = keep_clips(&mut services, &program, canvases.as_deref(), &shelf, &run);
     let readers = start_readers(&run, &mut services, program.outputs, canvases.as_deref());
@@ -876,13 +875,15 @@ fn send_reports(run: &lifecycle::Run, first: &lifecycle::FirstSteps) {
 /// and the adaptive policy.
 type Readers = (Option<performance::Measuring>, Option<AdaptiveLoop>);
 
-/// Start both, once the outputs' ports of `services` are final.
+/// Start both, once the outputs' ports of `services` are final, and what
+/// tells the viewers to the plugins that ask.
 fn start_readers(
     run: &lifecycle::Run,
     services: &mut UiServices,
     outputs: Arc<ProgramOutputs>,
     canvases: Option<&recording::canvases::Canvases>,
 ) -> Readers {
+    viewer_counts::start(services);
     let measuring = measure_performance(run, services, Arc::clone(&outputs), canvases);
     (measuring, adaptive::start(services, outputs))
 }
