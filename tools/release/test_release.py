@@ -85,6 +85,15 @@ class Notes(unittest.TestCase):
         self.assertIn("Free code signing provided by\n  [SignPath.io]", signed)
         self.assertIn("docs/code-signing-policy.md", signed)
 
+    def test_the_notes_say_which_stage_the_version_is_at(self):
+        beta = release.downloads("0.9.0-beta.1")
+        self.assertIn("- This is a beta: settings files", beta)
+        self.assertNotIn("alpha", beta)
+        self.assertIn("- This is an alpha: settings files", release.downloads("0.9.0-alpha.4"))
+        for text in (beta, release.downloads("1.0.0")):
+            self.assertIn("\n- The program and its installer are not code-signed", text)
+        self.assertNotIn("settings files", release.downloads("1.0.0"))
+
     def test_a_link_of_the_changelog_leads_somewhere_from_the_release_page(self):
         with tempfile.TemporaryDirectory() as folder:
             Path(folder, "CHANGELOG.md").write_text("## [1.0.0]\n\n### Added\n\n- [Matrix](docs/m.md)\n", encoding="utf-8")

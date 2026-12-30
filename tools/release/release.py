@@ -151,6 +151,17 @@ WINDOWS_SIGNED = """- The program and its installer are code-signed. Free code s
   [Code signing policy](https://github.com/BuuDevOff/OpenRecord/blob/main/docs/code-signing-policy.md)"""
 
 
+def stage_note(label: str) -> str:
+    """What the notes say of an alpha or a beta; nothing of another version."""
+    stage = label.partition("-")[2]
+    for name, called in (("alpha", "an alpha"), ("beta", "a beta")):
+        if stage.startswith(name):
+            return f"""- This is {called}: settings files and interfaces can still change.
+  Do not rely on it for recordings you cannot afford to lose.
+"""
+    return ""
+
+
 def downloads(label: str, windows_signed: bool = False) -> str:
     signatures = WINDOWS_SIGNED if windows_signed else UNSIGNED
     return f"""
@@ -184,9 +195,7 @@ On Linux and macOS:
 Each download holds `LICENSE`, `NOTICE`, `README.md`, `CHANGELOG.md` and
 `THIRD-PARTY-NOTICES.html` (the licenses of the bundled dependencies).
 
-- This is an alpha build: settings files and interfaces can still change.
-  Do not rely on it for recordings you cannot afford to lose.
-{signatures}
+{stage_note(label)}{signatures}
 - Every file above carries an attestation that this repository's workflow
   built it from the tagged commit:
   `gh attestation verify <file> --repo BuuDevOff/OpenRecord`.
