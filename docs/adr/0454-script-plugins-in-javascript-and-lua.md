@@ -111,6 +111,11 @@ measured.
 
 ## Consequences
 
+- One adapter now uses another: `openrecord-plugin-scripts` is a plugin's side
+  of protocol 1, and the kit for that is in `openrecord-plugins`, with the
+  protocol both sides share. `xtask check-architecture` allows this pair and no
+  other. A crate for the kit alone would undo the exception.
+- The AppImage now holds `or` too: it did not, and no script would have run.
 - Two C libraries are built into `or`, not into the app.
   `tools/release/about.hbs` holds their notices and those of the crates that
   only `or` links, by hand: the notices are made from the app's dependencies.

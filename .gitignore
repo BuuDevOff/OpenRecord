@@ -100,6 +100,9 @@ tokens.json
 *.webm
 *.flv
 *.ts
+# MPEG streams, not TypeScript: the kit and the templates of plugins.
+!/sdk/**/*.ts
+!/templates/**/*.ts
 *.m4a
 *.aac
 *.wav
