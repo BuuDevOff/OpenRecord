@@ -8,8 +8,12 @@
 //! services: each row is a [`ChatLine`](openrecord_application::services::chat::ChatLine),
 //! already sanitized for drawing, so a message is drawn as plain text
 //! only. Emotes are drawn as their code, set apart in the accent colour,
-//! and avatars are not drawn, until the user turns emote pictures or
+//! and an author as their initial, until the user turns emote pictures or
 //! avatars on with the panel's switches ([`pictures`], ADR-0280).
+//!
+//! [`toolbar`] draws what is over the messages, [`draw`] a message,
+//! [`composer`] the card one writes in and [`picker`] the emoji
+//! (ADR-0444).
 //!
 //! The list follows the newest message while it shows its last row. Once
 //! the user scrolled up, the rows they read stay where they are: new ones
@@ -30,41 +34,45 @@
 //! Nothing here logs a message, an author or a channel name, and element
 //! identifiers carry indexes only.
 
+mod composer;
+mod draw;
 pub mod model;
+mod picker;
 mod pictures;
 #[cfg(test)]
 mod pictures_tests;
 #[cfg(test)]
 mod tests;
+mod toolbar;
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, Context, Div, Entity, FontWeight, Role, ScrollHandle, SharedString, Stateful,
-    Subscription, Toggled, Window,
+    div, prelude::*, AnyElement, Bounds, Context, Div, Entity, EventEmitter, Focusable, FontWeight,
+    Hsla, Pixels, Role, ScrollHandle, SharedString, Stateful, Subscription, Window,
 };
 use openrecord_application::ports::chat::{LocalClock, UnknownLocalClock};
 use openrecord_application::services::chat::ChatService;
 use openrecord_domain::chat::limits::MAX_OUTGOING_CHARS;
-use openrecord_domain::chat::{
-    AuthorBadge, ChatEntry, ChatFilter, ChatMessageId, ChatTitle, LinkFilter, Segment,
-};
+use openrecord_domain::chat::{ChatEntry, ChatFilter, ChatMessageId, ChatTitle, LinkFilter};
 use openrecord_domain::ids::DestinationId;
-use openrecord_domain::platform::{self, PlatformId};
+use openrecord_domain::platform::PlatformId;
 
 use self::model::{ChatRow, TargetRow, MAX_SHOWN};
+use self::picker::EmojiPicker;
 use self::pictures::PanelPictures;
 use crate::components::{
-    button, empty_state, ghost_button, platform_badge, tab_stop, ButtonKind, TextInput,
-    TextInputEvent,
+    button, icon, motion, tab_stop, ButtonKind, IconName, TextInput, TextInputEvent,
 };
 use crate::exposure::ExposedInWindow;
 use crate::locale::{fill, language, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::{Appearance, Palette};
-use crate::tokens::{font_size, px, radius, spacing, with_alpha};
+use crate::tokens::{font_size, icon_size, px, radius, spacing};
 
 /// How often a panel that can be seen asks the service whether anything changed.
 pub const POLL: Duration = Duration::from_millis(250);
@@ -76,8 +84,25 @@ const MAX_READING: usize = 2 * MAX_SHOWN;
 /// Most bytes typed in a filter field.
 const FILTER_BYTES: usize = 256;
 
-/// Side of a message's platform badge.
-const BADGE: f32 = 16.0;
+/// Widest the sentence of an empty list runs.
+const EMPTY_WIDTH: f32 = 240.0;
+
+/// The panel asks for the page where destinations are added and turned on.
+pub struct OpenDestinations;
+
+impl EventEmitter<OpenDestinations> for ChatPanel {}
+
+/// Where the composer's card was drawn last.
+type ComposerBounds = Rc<Cell<Option<Bounds<Pixels>>>>;
+
+/// What the bar over the messages has open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Card {
+    /// The search field and the filters.
+    Search,
+    /// The switches of the pictures.
+    Pictures,
+}
 
 /// The chat panel.
 pub struct ChatPanel {
@@ -119,6 +144,13 @@ pub struct ChatPanel {
     search: Entity<TextInput>,
     user: Entity<TextInput>,
     message: Entity<TextInput>,
+    /// The emoji picker, which writes in `message`.
+    picker: Entity<EmojiPicker>,
+    composer_bounds: ComposerBounds,
+    /// What the bar has open.
+    card: Option<Card>,
+    /// The field that takes the focus once drawn, as the picker's does.
+    to_focus: Option<Entity<TextInput>>,
     /// The list's scroll; new messages scroll it to the bottom only when
     /// it shows its last row.
     scroll: ScrollHandle,
@@ -148,8 +180,10 @@ impl ChatPanel {
         let message = cx.new(|cx| {
             let label = text(Key::ChatMessage, language);
             // Room past the cap, so a long paste is refused, not cut.
-            TextInput::plain(label, label, MAX_OUTGOING_CHARS * 4 + 64, cx)
+            TextInput::plain(label, label, MAX_OUTGOING_CHARS * 4 + 64, cx).bare()
         });
+        let composer_bounds = ComposerBounds::default();
+        let picker = cx.new(|cx| EmojiPicker::new(message.clone(), composer_bounds.clone(), cx));
         let subscriptions = vec![
             cx.subscribe(&search, |panel: &mut Self, input, event, cx| {
                 if matches!(event, TextInputEvent::Changed) {
@@ -172,12 +206,14 @@ impl ChatPanel {
             cx.subscribe(&message, |panel: &mut Self, _, event, cx| match event {
                 TextInputEvent::Submitted => panel.send(cx),
                 TextInputEvent::Changed => {
-                    if panel.outcome.take().is_some() {
-                        cx.notify();
-                    }
+                    // The button and the count follow what is typed.
+                    panel.outcome = None;
+                    cx.notify();
                 }
                 TextInputEvent::Cancelled => {}
             }),
+            // Its button is lit while it is open.
+            cx.observe(&picker, |_, _, cx| cx.notify()),
         ];
         let mut panel = Self {
             revision: None,
@@ -201,6 +237,10 @@ impl ChatPanel {
             search,
             user,
             message,
+            picker,
+            composer_bounds,
+            card: None,
+            to_focus: None,
             scroll: ScrollHandle::new(),
             polling: false,
             unseen: false,
@@ -429,6 +469,56 @@ impl ChatPanel {
         self.refresh(cx);
     }
 
+    /// Open or close `card`; one is open at a time.
+    fn toggle_card(&mut self, card: Card, cx: &mut Context<'_, Self>) {
+        self.card = (self.card != Some(card)).then_some(card);
+        cx.notify();
+    }
+
+    /// Open or close the search, its field ready to type in.
+    fn open_search(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.toggle_card(Card::Search, cx);
+        if self.card.is_some() {
+            self.to_focus = Some(self.search.clone());
+        } else {
+            focus_next(&self.message, window, cx);
+        }
+    }
+
+    /// List every message again, whatever its words, author or links.
+    fn clear_filters(&mut self, cx: &mut Context<'_, Self>) {
+        for field in [&self.search, &self.user] {
+            field.update(cx, |field, cx| field.set_text("", cx));
+        }
+        if let Some(chat) = chat(cx) {
+            chat.set_text_filter("");
+            chat.set_user_filter("");
+        }
+        self.set_links(LinkFilter::Any, cx);
+    }
+
+    /// Open or close the emoji picker, with the emotes of the rows listed.
+    fn toggle_picker(&mut self, cx: &mut Context<'_, Self>) {
+        let emotes = picker::emotes_of(&self.rows);
+        self.picker.update(cx, |picker, cx| {
+            if picker.is_open() {
+                picker.close(cx);
+            } else {
+                picker.open(emotes, cx);
+            }
+        });
+        cx.notify();
+    }
+
+    /// Write to `author`: their name in the message, ready to go on.
+    fn mention(&mut self, author: &str, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let name = author.trim_start_matches('@');
+        self.message.update(cx, |field, cx| {
+            field.insert_word(&format!("@{name}"), window, cx);
+        });
+        focus_next(&self.message, window, cx);
+    }
+
     fn toggle_target(&mut self, destination: DestinationId, cx: &mut Context<'_, Self>) {
         let Some(chat) = chat(cx) else {
             return;
@@ -454,6 +544,7 @@ impl ChatPanel {
         let Some(chat) = chat(cx) else {
             return;
         };
+        self.picker.update(cx, EmojiPicker::close);
         let language = language(cx);
         let typed = self.message.read(cx).text().to_owned();
         self.outcome = Some(match chat.send(&typed) {
@@ -534,259 +625,210 @@ impl ChatPanel {
         self.refresh(cx);
     }
 
-    fn filters(
+    /// What is wrong, in one card with the button that tries again, then
+    /// what there is to know.
+    fn states(
         &self,
         language: Language,
         palette: &Palette,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
-    ) -> Div {
-        let all = self.selected_platforms.is_empty();
-        let every = chip("chat-platform-all", all, palette)
-            .debug_selector(|| "chat-platform-all".to_owned())
-            .aria_label(text(Key::ChatAllPlatforms, language))
-            .on_click(cx.listener(|panel, _, _, cx| panel.set_platforms(BTreeSet::new(), cx)))
-            .child(text(Key::ChatAllPlatforms, language));
-        let every = tab_stop(every, "chat-platform-all", radius::SM, palette, window, cx);
-        let mut chips = div().flex().flex_wrap().gap(px(spacing::XS)).child(every);
-        for (index, platform) in self.platforms.iter().enumerate() {
-            let on = self.selected_platforms.contains(platform);
-            let name = model::platform_name(platform);
-            let next = model::toggled(&self.selected_platforms, platform);
-            let one = chip(("chat-platform", index), on, palette)
-                .debug_selector(move || format!("chat-platform-{index}"))
-                .aria_label(SharedString::from(name.clone()))
-                .on_click(cx.listener(move |panel, _, _, cx| {
-                    panel.set_platforms(next.clone(), cx);
-                }))
-                .child(badge(platform, BADGE - 2.0))
-                .child(name);
-            chips = chips.child(tab_stop(
-                one,
-                ("chat-platform", index),
-                radius::SM,
-                palette,
-                window,
-                cx,
-            ));
-        }
-        let links = [
-            (LinkFilter::Any, Key::ChatLinksAny, "chat-links-any"),
-            (LinkFilter::OnlyLinks, Key::ChatLinksOnly, "chat-links-only"),
-            (LinkFilter::NoLinks, Key::ChatLinksNone, "chat-links-none"),
-        ]
-        .into_iter()
-        .fold(
-            div().flex().flex_wrap().gap(px(spacing::XS)),
-            |row, (links, key, id)| {
-                let one = chip(id, self.links == links, palette)
-                    .debug_selector(move || id.to_owned())
-                    .aria_label(text(key, language))
-                    .on_click(cx.listener(move |panel, _, _, cx| panel.set_links(links, cx)))
-                    .child(text(key, language));
-                row.child(tab_stop(one, id, radius::SM, palette, window, cx))
-            },
-        );
-        div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .gap(px(spacing::XS))
-            .child(chips)
-            .child(
-                div()
-                    .flex()
-                    .gap(px(spacing::XS))
-                    .child(div().flex_1().min_w(px(0.0)).child(self.search.clone()))
-                    .child(div().flex_1().min_w(px(0.0)).child(self.user.clone())),
-            )
-            .child(links)
-            .child(pictures::switches(
-                self.pictures.settings(),
-                language,
-                palette,
-                |id, on| chip(id, on, palette),
-                |switch, id, next| {
-                    let switch = switch.on_click(cx.listener(move |panel, _, _, cx| {
-                        panel.set_pictures(next, cx);
-                    }));
-                    tab_stop(switch, id, radius::SM, palette, window, cx)
-                },
-            ))
-    }
-
-    fn row(&self, index: usize, row: &ChatRow, palette: &Palette) -> Stateful<Div> {
-        let author = row
-            .author_rgb
-            .map_or(palette.text, |rgb| with_alpha(rgb, 1.0));
-        let mut content = div()
-            .flex()
-            .flex_wrap()
-            .items_baseline()
-            .gap_x(px(spacing::XS))
-            .child(
-                div()
-                    .text_size(px(font_size::CAPTION))
-                    .text_color(palette.text_faint)
-                    .child(row.time.clone()),
-            )
-            .children(self.pictures.avatar(row))
-            .children(
-                row.badges
-                    .iter()
-                    .map(|&badge| author_badge(badge, self.language, palette)),
-            )
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(author)
-                    .child(row.author.clone()),
-            );
-        if row.removed {
-            content = content.child(
-                div()
-                    .italic()
-                    .text_color(palette.text_muted)
-                    .child(text(Key::ChatRemoved, self.language)),
-            );
-        } else {
-            content = content.child(row.segments.iter().enumerate().fold(
-                div().max_w_full().flex().flex_wrap().items_baseline(),
-                |line, (at, segment)| {
-                    line.child(match segment {
-                        // No wider than the row, or it is cut and not wrapped.
-                        Segment::Text(text) => {
-                            div().max_w_full().child(text.clone()).into_any_element()
-                        }
-                        Segment::Emote { code, image } => self
-                            .pictures
-                            .emote(index, at, code, image.as_ref(), palette.accent_text)
-                            .unwrap_or_else(|| {
-                                div()
-                                    .text_color(palette.accent_text)
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(code.clone())
-                                    .into_any_element()
-                            }),
-                    })
-                },
-            ));
-        }
-        div()
-            .id(("chat-row", index))
-            .debug_selector(move || format!("chat-row-{index}"))
-            .role(Role::ListItem)
-            .aria_label(SharedString::from(row.label.clone()))
-            .flex()
-            .gap(px(spacing::XS))
-            .text_size(px(font_size::BODY))
-            .text_color(palette.text)
-            .child(badge(&row.platform, BADGE).mt(px(1.0)))
-            .child(content.flex_1().min_w(px(0.0)))
-    }
-
-    fn composer(
-        &self,
-        language: Language,
-        palette: &Palette,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) -> Div {
-        let mut selector = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(spacing::XS))
-            .child(
-                div()
-                    .text_size(px(font_size::CAPTION))
-                    .text_color(palette.text_muted)
-                    .child(text(Key::ChatSendTo, language)),
-            );
-        if self.targets.is_empty() {
-            selector = selector.child(
-                div()
-                    .text_size(px(font_size::CAPTION))
-                    .text_color(palette.text_faint)
-                    .child(text(Key::ChatNoTargets, language)),
-            );
-        }
-        for (index, target) in self.targets.iter().enumerate() {
-            let destination = target.destination;
-            let label = if target.can_send {
-                target.label.clone()
-            } else {
-                format!("{} · {}", target.label, text(Key::ChatReadOnly, language))
-            };
-            let mut button = ghost_button(
-                ("chat-target", index),
-                target.selected,
-                !target.can_send,
-                palette,
-            )
-            .debug_selector(move || format!("chat-target-{index}"))
-            .role(Role::Button)
-            .aria_label(SharedString::from(label.clone()))
-            .aria_toggled(if target.selected {
-                Toggled::True
-            } else {
-                Toggled::False
-            })
-            .px(px(spacing::S))
-            .text_size(px(font_size::CAPTION))
-            .child(label);
-            if target.can_send {
-                button = button.on_click(
-                    cx.listener(move |panel, _, _, cx| panel.toggle_target(destination, cx)),
-                );
-                button = tab_stop(
-                    button,
-                    ("chat-target", index),
-                    radius::SM,
-                    palette,
-                    window,
-                    cx,
-                );
-            }
-            selector = selector.child(button);
-        }
-        let outcome = self.outcome.as_ref().map(|(lines, ok)| {
+    ) -> Vec<AnyElement> {
+        let line = |glyph: IconName, color: Hsla, words: String| {
             div()
-                .id("chat-outcome")
-                .debug_selector(|| "chat-outcome".to_owned())
-                .role(Role::Status)
-                .aria_label(SharedString::from(lines.join(" ")))
+                .flex()
+                .gap(px(6.0))
                 .text_size(px(font_size::CAPTION))
-                .text_color(if *ok {
-                    palette.text_muted
-                } else {
-                    palette.error_text
-                })
-                .children(lines.iter().map(|line| div().child(line.clone())))
-        });
-        let send = button(
-            "chat-send",
-            text(Key::ChatSend, language),
-            ButtonKind::Primary,
-            false,
-            palette,
-        )
-        .debug_selector(|| "chat-send".to_owned())
-        .on_click(cx.listener(|panel, _, _, cx| panel.send(cx)));
-        div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .gap(px(spacing::XS))
-            .child(selector)
-            .child(
+                .text_color(color)
+                .child(icon(glyph, icon_size::SM, color).mt(px(2.0)))
+                .child(div().flex_1().min_w(px(0.0)).child(words))
+        };
+        let mut states = Vec::new();
+        if !self.failures.is_empty() {
+            let retry = self.can_retry.then(|| {
+                let label = text(Key::ChatTryAgain, language);
+                let retry = button("chat-retry", label, ButtonKind::Secondary, false, palette)
+                    .debug_selector(|| "chat-retry".to_owned())
+                    .on_click(cx.listener(|_, _, _, cx| Self::reload_targets(true, cx)));
+                let retry = tab_stop(retry, "chat-retry", radius::MD, palette, window, cx);
+                div().flex().child(retry)
+            });
+            let color = palette.error_text;
+            states.push(
                 div()
                     .flex()
-                    .gap(px(spacing::XS))
-                    .child(div().flex_1().min_w(px(0.0)).child(self.message.clone()))
-                    .child(tab_stop(send, "chat-send", radius::MD, palette, window, cx)),
+                    .flex_col()
+                    .flex_none()
+                    .gap(px(6.0))
+                    .p(px(spacing::S))
+                    .rounded(px(radius::MD))
+                    .border_1()
+                    .border_color(Hsla { a: 0.4, ..color })
+                    .children(self.failures.iter().enumerate().map(|(index, failure)| {
+                        div()
+                            .id(("chat-failure", index))
+                            .debug_selector(move || format!("chat-failure-{index}"))
+                            .role(Role::Alert)
+                            .aria_label(SharedString::from(failure.clone()))
+                            .child(line(IconName::Warning, color, failure.clone()))
+                    }))
+                    .children(retry)
+                    .into_any_element(),
+            );
+        }
+        for note in &self.notes {
+            states.push(
+                line(IconName::Info, palette.text_muted, note.clone())
+                    .flex_none()
+                    .into_any_element(),
+            );
+        }
+        states
+    }
+
+    /// What the list says when it is empty, with the way to a first chat
+    /// when none is connected.
+    fn nothing(
+        &self,
+        language: Language,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<Div> {
+        let (title, body) = self.empty?;
+        let accent = palette.accent_text;
+        let filtered = self.joined.1 > 0 && body.is_empty();
+        let open = (self.joined.1 == 0 && !body.is_empty()).then(|| {
+            let label = text(Key::ChatOpenDestinations, language);
+            let open = button(
+                "chat-destinations",
+                label,
+                ButtonKind::Secondary,
+                false,
+                palette,
             )
-            .children(outcome)
+            .debug_selector(|| "chat-destinations".to_owned())
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(OpenDestinations)));
+            let id = "chat-destinations";
+            let open = tab_stop(open, id, radius::MD, palette, window, cx);
+            div().mt(px(spacing::S)).child(open)
+        });
+        Some(
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(6.0))
+                .p(px(spacing::M))
+                .text_center()
+                .child(
+                    div()
+                        .size(px(44.0))
+                        .mb(px(spacing::XS))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(Hsla { a: 0.14, ..accent })
+                        .child(icon(
+                            if filtered {
+                                IconName::Search
+                            } else {
+                                IconName::Chat
+                            },
+                            20.0,
+                            accent,
+                        )),
+                )
+                .child(
+                    div()
+                        .max_w(px(EMPTY_WIDTH))
+                        .text_size(px(font_size::BODY))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(palette.text)
+                        .child(title),
+                )
+                .when(!body.is_empty(), |list| {
+                    list.child(
+                        div()
+                            .max_w(px(EMPTY_WIDTH))
+                            .text_size(px(font_size::LABEL))
+                            .text_color(palette.text_muted)
+                            .child(body),
+                    )
+                })
+                .children(open),
+        )
+    }
+
+    /// The messages, or why there is none.
+    fn messages(
+        &self,
+        language: Language,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Stateful<Div> {
+        let nothing = self.nothing(language, palette, window, cx);
+        let showing = (self.unread == 0 && self.rows.len() >= MAX_SHOWN).then(|| {
+            let count = self.rows.len().to_string();
+            div()
+                .flex_none()
+                .pb(px(spacing::XS))
+                .text_center()
+                .text_size(px(font_size::CAPTION))
+                .text_color(palette.text_faint)
+                .child(fill(Key::ChatShowingLast, language, &[("count", &count)]))
+        });
+        let mut rows: Vec<Stateful<Div>> = Vec::with_capacity(self.rows.len());
+        for (index, row) in self.rows.iter().enumerate() {
+            let before = index.checked_sub(1).and_then(|at| self.rows.get(at));
+            let follows = before.is_some_and(|before| model::follows(before, row));
+            rows.push(self.row(index, row, follows, palette, cx));
+        }
+        div()
+            .id("chat-messages")
+            .debug_selector(|| "chat-messages".to_owned())
+            .role(Role::List)
+            .aria_label(SharedString::from(self.title(language)))
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .flex()
+            .flex_col()
+            .children(nothing)
+            .children(showing)
+            .children(rows)
+    }
+
+    /// Over the end of the list while it is read back: how many came, and
+    /// the way to them.
+    fn newer(
+        &self,
+        language: Language,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<impl IntoElement> {
+        (self.unread > 0).then(|| {
+            let count = self.unread.to_string();
+            let label = fill(Key::ChatNewMessages, language, &[("count", &count)]);
+            let newer = button("chat-newest", label, ButtonKind::Primary, false, palette)
+                .debug_selector(|| "chat-newest".to_owned())
+                .occlude()
+                .on_click(cx.listener(|panel, _, _, cx| panel.go_to_newest(cx)));
+            let newer = tab_stop(newer, "chat-newest", radius::MD, palette, window, cx);
+            div()
+                .absolute()
+                .bottom(px(spacing::S))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(motion::enter(div().child(newer), "chat-newest-in"))
+        })
     }
 }
 
@@ -794,60 +836,22 @@ impl Render for ChatPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let language = language(cx);
         self.relabel(language, cx);
+        if let Some(field) = self.to_focus.take() {
+            focus_next(&field, window, cx);
+        }
         let probe = self.exposed.probe(window, cx, Self::exposure_changed);
         self.keep_polling(cx);
+        // At its end, the list stays there whatever takes room beside it: a
+        // card that opens, a hint of the composer, another width.
+        if self.scroll.max_offset().y + self.scroll.offset().y < px(0.5) {
+            self.scroll.scroll_to_bottom();
+        }
         let palette = cx.global::<Appearance>().settings.palette();
-        let filters = self.filters(language, &palette, window, cx);
+        let toolbar = self.toolbar(language, &palette, window, cx);
+        let states = self.states(language, &palette, window, cx);
+        let messages = self.messages(language, &palette, window, cx);
+        let newer = self.newer(language, &palette, window, cx);
         let composer = self.composer(language, &palette, window, cx);
-        let status = (self.joined.1 > 0).then(|| {
-            fill(
-                Key::ChatChannelsJoined,
-                language,
-                &[
-                    ("joined", &self.joined.0.to_string()),
-                    ("total", &self.joined.1.to_string()),
-                ],
-            )
-        });
-        let showing = (self.unread == 0 && self.rows.len() >= MAX_SHOWN).then(|| {
-            fill(
-                Key::ChatShowingLast,
-                language,
-                &[("count", &self.rows.len().to_string())],
-            )
-        });
-        let caption = |line: String| {
-            div()
-                .text_size(px(font_size::CAPTION))
-                .text_color(palette.text_faint)
-                .child(line)
-        };
-        let rows: Vec<Stateful<Div>> = self
-            .rows
-            .iter()
-            .enumerate()
-            .map(|(index, row)| self.row(index, row, &palette))
-            .collect();
-        let retry = self.can_retry.then(|| {
-            let label = text(Key::ChatTryAgain, language);
-            let retry = button("chat-retry", label, ButtonKind::Secondary, false, &palette)
-                .debug_selector(|| "chat-retry".to_owned())
-                .on_click(cx.listener(|_, _, _, cx| Self::reload_targets(true, cx)));
-            let retry = tab_stop(retry, "chat-retry", radius::MD, &palette, window, cx);
-            div().flex().flex_none().child(retry)
-        });
-        let newer = (self.unread > 0).then(|| {
-            let count = self.unread.to_string();
-            let label = fill(Key::ChatNewMessages, language, &[("count", &count)]);
-            let newer = button("chat-newest", label, ButtonKind::Secondary, false, &palette)
-                .debug_selector(|| "chat-newest".to_owned())
-                .on_click(cx.listener(|panel, _, _, cx| panel.go_to_newest(cx)));
-            let newer = tab_stop(newer, "chat-newest", radius::MD, &palette, window, cx);
-            div().flex().flex_none().justify_center().child(newer)
-        });
-        let empty = self
-            .empty
-            .map(|(title, body)| empty_state(title, body, &palette));
         div()
             .id("chat-panel")
             .flex_1()
@@ -855,41 +859,27 @@ impl Render for ChatPanel {
             .flex()
             .flex_col()
             .gap(px(spacing::S))
-            .child(filters)
-            .children(status.map(caption))
-            .children(self.failures.iter().enumerate().map(|(index, failure)| {
-                div()
-                    .id(("chat-failure", index))
-                    .debug_selector(move || format!("chat-failure-{index}"))
-                    .role(Role::Alert)
-                    .aria_label(SharedString::from(failure.clone()))
-                    .text_size(px(font_size::CAPTION))
-                    .text_color(palette.error_text)
-                    .child(failure.clone())
-            }))
-            .children(retry)
-            .children(self.notes.iter().cloned().map(caption))
-            .children(showing.map(caption))
+            .child(toolbar)
+            .children(states)
             .child(
                 div()
-                    .id("chat-messages")
-                    .debug_selector(|| "chat-messages".to_owned())
-                    .role(Role::List)
-                    .aria_label(SharedString::from(self.title(language)))
+                    .relative()
                     .flex_1()
                     .min_h(px(0.0))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::XS))
-                    .children(empty)
-                    .children(rows),
+                    .child(messages)
+                    .children(newer)
+                    .child(self.picker.clone()),
             )
-            .children(newer)
             .child(composer)
             .child(probe)
     }
+}
+
+/// Give the focus to `field` once the press that asks for it is done with:
+/// what was pressed takes it until then.
+fn focus_next(field: &Entity<TextInput>, window: &mut Window, cx: &mut gpui::App) {
+    let focus = field.focus_handle(cx);
+    window.defer(cx, move |window, cx| window.focus(&focus, cx));
 }
 
 /// The chat of the services, if the services are there.
@@ -904,66 +894,4 @@ fn clock(cx: &gpui::App) -> Arc<dyn LocalClock> {
         || Arc::new(UnknownLocalClock) as Arc<dyn LocalClock>,
         |services| Arc::clone(&services.local_clock),
     )
-}
-
-/// A small toggle in a row of filters.
-fn chip(id: impl Into<gpui::ElementId>, on: bool, palette: &Palette) -> Stateful<Div> {
-    ghost_button(id, on, false, palette)
-        .role(Role::Button)
-        .aria_toggled(if on { Toggled::True } else { Toggled::False })
-        .flex()
-        .items_center()
-        .gap(px(spacing::XS))
-        .px(px(spacing::S))
-        .text_size(px(font_size::CAPTION))
-}
-
-/// An author's badge as a small tag. The row's label says it in words.
-fn author_badge(badge: AuthorBadge, language: Language, palette: &Palette) -> Div {
-    let own = badge == AuthorBadge::Broadcaster;
-    div()
-        .flex_none()
-        .self_center()
-        .px(px(spacing::XS))
-        .rounded(px(4.0))
-        .border_1()
-        .border_color(if own {
-            palette.accent_text
-        } else {
-            palette.text_faint
-        })
-        .text_size(px(font_size::CAPTION - 2.0))
-        .font_weight(FontWeight::BOLD)
-        .text_color(if own {
-            palette.accent_text
-        } else {
-            palette.text_muted
-        })
-        .child(model::badge_name(badge, language))
-}
-
-/// The badge of `platform`: the catalog's, or a grey tile with its
-/// initial for a platform the catalog does not know.
-fn badge(platform: &PlatformId, size: f32) -> Div {
-    if let Some(info) = platform::find(platform) {
-        platform_badge(info, size)
-    } else {
-        let initial: String = platform
-            .as_str()
-            .chars()
-            .find(|c| c.is_alphanumeric())
-            .map_or_else(String::new, |c| c.to_uppercase().collect());
-        div()
-            .flex_none()
-            .size(px(size))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px((size * 0.28).round()))
-            .bg(with_alpha(platform::UNBRANDED_RGB, 1.0))
-            .text_size(px((size * 0.5).round()))
-            .font_weight(FontWeight::BOLD)
-            .text_color(with_alpha(0x00FF_FFFF, 0.92))
-            .child(initial)
-    }
 }

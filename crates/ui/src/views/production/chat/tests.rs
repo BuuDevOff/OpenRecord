@@ -596,6 +596,8 @@ fn the_empty_chat_says_whether_a_chat_is_connected() {
     );
 }
 
+#[path = "compose_tests.rs"]
+mod compose;
 #[path = "join_tests.rs"]
 mod join;
 

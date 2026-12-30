@@ -109,12 +109,22 @@ pub enum IconName {
     Download,
     /// A favourite: a star.
     Star,
+    /// The chat: a speech bubble with two lines.
+    Chat,
+    /// Send a message: a paper plane.
+    Send,
+    /// Choose an emoji: a smiling face.
+    Smile,
+    /// Filters: three lines, each shorter.
+    Filter,
+    /// Keep a panel open: a drawing pin.
+    Pin,
 }
 
 #[cfg(test)]
 impl IconName {
     /// Every icon.
-    pub const ALL: [Self; 49] = [
+    pub const ALL: [Self; 54] = [
         Self::Eye,
         Self::EyeOff,
         Self::Lock,
@@ -164,6 +174,11 @@ impl IconName {
         Self::Shield,
         Self::Download,
         Self::Star,
+        Self::Chat,
+        Self::Send,
+        Self::Smile,
+        Self::Filter,
+        Self::Pin,
     ];
 
     /// File name of the drawing, without the folder.
@@ -218,6 +233,11 @@ impl IconName {
             Self::Shield => "shield.svg",
             Self::Download => "download.svg",
             Self::Star => "star.svg",
+            Self::Chat => "chat.svg",
+            Self::Send => "send.svg",
+            Self::Smile => "smile.svg",
+            Self::Filter => "filter.svg",
+            Self::Pin => "pin.svg",
         }
     }
 }

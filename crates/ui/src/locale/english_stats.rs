@@ -23,7 +23,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::StatsUpload, "Upload"),
     // Figures.
     (Key::StatsQuantiles, "{p50} / {p95} / {p99} ms"),
-    (Key::StatsKilobits, "{rate} kbit/s"),
     (Key::StatsMegabits, "{rate} Mbit/s"),
     (Key::StatsNoneLost, "None lost"),
     (Key::StatsLostOne, "One lost"),

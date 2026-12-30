@@ -6,6 +6,7 @@
 //!   repository, with no ingest URL and no credentials;
 //! - `chat` or `performance`: open that drawer at start (the last one
 //!   listed wins, since one drawer is open at a time);
+//! - `messages`: put sample messages in the chat;
 //! - `mixer-collapsed`: start with the mixer collapsed.
 //!
 //! Unknown tokens are ignored. Release builds compile none of this: the
@@ -15,6 +16,8 @@
 
 use openrecord_application::errors::ApplicationError;
 use openrecord_application::ports::destinations::DestinationRepository;
+use openrecord_application::services::chat::ChatService;
+use openrecord_domain::chat::{ChatAuthor, ChatMessage, Segment, UnixMillis};
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::PlatformId;
 use openrecord_domain::stream::{Destination, Protocol};
@@ -31,6 +34,8 @@ pub struct DemoFlags {
     pub seed_channels: bool,
     /// Drawer open at start.
     pub drawer: Option<Drawer>,
+    /// Put sample messages in the chat.
+    pub messages: bool,
     /// Start with the mixer collapsed.
     pub mixer_collapsed: bool,
 }
@@ -43,6 +48,7 @@ pub fn parse(value: &str) -> DemoFlags {
             "1" | "channels" => flags.seed_channels = true,
             "chat" => flags.drawer = Some(Drawer::Chat),
             "performance" => flags.drawer = Some(Drawer::Performance),
+            "messages" => flags.messages = true,
             "mixer-collapsed" => flags.mixer_collapsed = true,
             _ => {}
         }
@@ -91,6 +97,38 @@ pub fn seed_channels(repository: &dyn DestinationRepository) -> Result<(), Appli
     Ok(())
 }
 
+/// Sample messages, a minute apart but those one author writes in a row.
+pub fn seed_messages(chat: &ChatService) {
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(0));
+    let text = |text: &str| Segment::Text(text.to_owned());
+    let emote = |code: &str| Segment::Emote {
+        code: code.to_owned(),
+        image: None,
+    };
+    let lines = [
+        ("twitch", "NovaPlays", vec![text("salut tout le monde "), emote("HeyGuys")]),
+        ("twitch", "NovaPlays", vec![text("le son est nickel aujourd'hui")]),
+        ("youtube", "Marc Delatour", vec![text("Quel est ton setup pour le micro ? Je cherche quelque chose qui ne prend pas trop de place sur le bureau.")]),
+        ("kick", "late_night_42", vec![text("GG \u{1f525}\u{1f525}")]),
+        ("twitch", "a_very_long_name_that_has_to_truncate", vec![emote("PogChamp"), text(" ce clutch")]),
+        ("youtube", "Lina", vec![text("https://example.com/planning")]),
+        ("youtube", "Lina", vec![text("le planning de la semaine")]),
+        ("kick", "Zed", vec![text("on y va \u{1f680}")]),
+    ];
+    for (index, (platform, author, said)) in (0_i64..).zip(lines) {
+        let sent = UnixMillis::from_millis(at - (8 - index) * 61_000);
+        let platform = PlatformId::new(platform);
+        chat.receive(ChatMessage::new(
+            platform,
+            sent,
+            ChatAuthor::new(author),
+            said,
+        ));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use openrecord_application::in_memory::InMemoryDestinationRepository;
@@ -116,6 +154,7 @@ mod tests {
             DemoFlags {
                 seed_channels: true,
                 drawer: Some(Drawer::Chat),
+                messages: false,
                 mixer_collapsed: true,
             }
         );

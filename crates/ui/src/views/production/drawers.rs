@@ -16,7 +16,7 @@ use super::surfaces::Drawer;
 use super::transport::reachable;
 use super::ProductionView;
 use crate::components::{
-    ghost_button, glass_panel, icon_button, kept_focus, stat_row, tooltip, IconName, GHOST_HEIGHT,
+    glass_panel, icon_button, kept_focus, stat_lines, stat_row, tooltip, IconName, GHOST_HEIGHT,
 };
 use crate::locale::{language, say, text, Key};
 use crate::theme::Palette;
@@ -59,34 +59,22 @@ pub(super) fn chat(
     let language = language(cx);
     let pinned = view.surfaces.is_chat_pinned();
     let title = view.chat.read(cx).title(language);
-    let pin = icon_button(
-        "chat-pin",
-        if pinned {
-            IconName::Lock
+    let pin = icon_button("chat-pin", IconName::Pin, pinned, palette)
+        .aria_description(text(Key::ChatPinned, language))
+        .aria_toggled(if pinned {
+            Toggled::True
         } else {
-            IconName::LockOpen
-        },
-        pinned,
-        palette,
-    )
-    .aria_description(text(Key::ChatPinned, language))
-    .aria_toggled(if pinned {
-        Toggled::True
-    } else {
-        Toggled::False
-    })
-    .on_click(cx.listener(move |view, _, _, cx| {
-        view.surfaces.set_chat_pinned(!pinned);
-        view.request_redraw(cx);
-    }));
+            Toggled::False
+        })
+        .on_click(cx.listener(move |view, _, _, cx| {
+            view.surfaces.set_chat_pinned(!pinned);
+            view.request_redraw(cx);
+        }));
     let pin_label = text(if pinned { Key::ChatUnpin } else { Key::ChatPin }, language);
     let pin = header_button(pin, "chat-pin", pin_label, palette, window, cx);
-    let hide = ghost_button("chat-hide", false, false, palette)
-        .w(px(GHOST_HEIGHT))
-        .text_size(px(font_size::BODY + 1.0))
+    let hide = icon_button("chat-hide", IconName::Close, false, palette)
         .aria_keyshortcuts(shown_shortcut(cx, CHAT).aria)
-        .on_click(cx.listener(|view, _, _, cx| view.toggle_drawer(Drawer::Chat, cx)))
-        .child("×");
+        .on_click(cx.listener(|view, _, _, cx| view.toggle_drawer(Drawer::Chat, cx)));
     let hide_label = text(Key::ChatHide, language);
     let hide = header_button(hide, "chat-hide", hide_label, palette, window, cx);
     glass_panel(palette)
@@ -228,7 +216,7 @@ pub(super) fn performance_body(
                     readout.system_gpu.clone(),
                     palette,
                 ))
-                .child(stat_row(
+                .child(stat_lines(
                     say(Key::PanelMemoryInUse),
                     readout.system_memory.clone(),
                     palette,
@@ -268,7 +256,7 @@ fn caption(text: impl Into<SharedString>, palette: &Palette) -> Div {
         .child(text.into())
 }
 
-/// The × at the end of a drawer header. Esc does the same.
+/// The cross at the end of a drawer header. Esc does the same.
 fn close_button(
     id: &'static str,
     label: &'static str,
@@ -276,11 +264,8 @@ fn close_button(
     window: &mut Window,
     cx: &mut Context<'_, ProductionView>,
 ) -> impl IntoElement {
-    let button = ghost_button(id, false, false, palette)
-        .w(px(GHOST_HEIGHT))
-        .text_size(px(font_size::BODY + 1.0))
+    let button = icon_button(id, IconName::Close, false, palette)
         .aria_keyshortcuts(shown_shortcut(cx, CLOSE).aria)
-        .on_click(cx.listener(|view, _, _, cx| view.close_drawer(cx)))
-        .child("×");
+        .on_click(cx.listener(|view, _, _, cx| view.close_drawer(cx)));
     header_button(button, id, label, palette, window, cx)
 }

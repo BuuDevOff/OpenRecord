@@ -8,11 +8,13 @@
 //! None of these types holds a name, an identifier or a label: only
 //! numbers.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
 use openrecord_application::ports::performance_reports::Spread;
-use openrecord_application::services::encode_loop::{LatencyHistogram, LATENCY_BUCKETS_MICROS};
+use openrecord_application::services::encode_loop::{
+    LatencyHistogram, RecentLatencies, LATENCY_BUCKETS_MICROS, RECENT_LATENCIES,
+};
 
 /// Buckets of a [`Histogram`]: one per bound of
 /// [`LATENCY_BUCKETS_MICROS`], then one for everything slower. The same
@@ -53,9 +55,9 @@ impl Counter {
 
 /// p50, p95, p99, mean and maximum of a [`Histogram`].
 ///
-/// Quantiles follow the encode loop's rule (ADR-0050): the upper bound of
-/// the bucket that holds the sample of that rank, never more than the
-/// largest sample. Mean and maximum are exact.
+/// Quantiles are those of the last [`RECENT_LATENCIES`] samples, to the
+/// microsecond (ADR-0445): what the video does now, as measured. Count,
+/// mean and maximum are those of every sample.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LatencySummary {
     /// Samples recorded.
@@ -74,8 +76,7 @@ pub struct LatencySummary {
 
 /// A histogram of durations in fixed buckets, shared between threads.
 ///
-/// [`Self::record`] is three relaxed atomic updates and a compare loop on
-/// the sum; it never allocates or locks. A summary taken while another
+/// [`Self::record`] is five atomic updates and a compare loop on the sum; it never allocates or locks. A summary taken while another
 /// thread records may count a sample in the sum and not yet in its
 /// bucket: its mean is then a little high for that one read.
 #[derive(Debug)]
@@ -83,6 +84,9 @@ pub struct Histogram {
     counts: [AtomicU64; BUCKETS],
     total_nanos: AtomicU64,
     max_nanos: AtomicU64,
+    /// The last samples in microseconds, a ring, and how many were written.
+    recent: [AtomicU32; RECENT_LATENCIES],
+    written: AtomicU64,
 }
 
 impl Default for Histogram {
@@ -108,11 +112,36 @@ impl Histogram {
             counts: [const { AtomicU64::new(0) }; BUCKETS],
             total_nanos: AtomicU64::new(0),
             max_nanos: AtomicU64::new(0),
+            recent: [const { AtomicU32::new(0) }; RECENT_LATENCIES],
+            written: AtomicU64::new(0),
         }
+    }
+
+    /// Keep `micros` as the newest sample.
+    fn keep(&self, micros: u32) {
+        let at = self.written.fetch_add(1, Ordering::Relaxed);
+        #[allow(clippy::cast_possible_truncation)] // Less than the room.
+        let place = (at % RECENT_LATENCIES as u64) as usize;
+        self.recent[place].store(micros, Ordering::Relaxed);
+    }
+
+    /// The last samples, those of `extra` after them.
+    fn recent_with(&self, extra: &LatencyHistogram) -> RecentLatencies {
+        let mut recent = RecentLatencies::default();
+        let written = self.written.load(Ordering::Relaxed);
+        let room = RECENT_LATENCIES as u64;
+        for at in written.saturating_sub(room)..written {
+            #[allow(clippy::cast_possible_truncation)] // Less than the room.
+            let place = (at % room) as usize;
+            recent.push(self.recent[place].load(Ordering::Relaxed));
+        }
+        recent.extend(extra.recent());
+        recent
     }
 
     /// Count one sample.
     pub fn record(&self, latency: Duration) {
+        self.keep(RecentLatencies::micros(latency));
         let nanos = nanos(latency);
         // The maximum and the sum first, so a reader that sees the
         // sample in its bucket also sees it in both.
@@ -132,6 +161,9 @@ impl Histogram {
             if count > 0 {
                 saturating_add(cell, count, Ordering::Release);
             }
+        }
+        for micros in other.recent().iter() {
+            self.keep(micros);
         }
     }
 
@@ -187,13 +219,16 @@ impl Histogram {
         if count == 0 {
             return LatencySummary::default();
         }
-        let quantile = |per_mille: u64| Some(quantile(&counts, count, max, per_mille));
+        let [p50, p95, p99] = self
+            .recent_with(extra)
+            .quantiles([500, 950, 990])
+            .map_or([None; 3], |found| found.map(Some));
         LatencySummary {
             count,
             mean: Some(Duration::from_nanos(total / count)),
-            p50: quantile(500),
-            p95: quantile(950),
-            p99: quantile(990),
+            p50,
+            p95,
+            p99,
             max: Some(max),
         }
     }
@@ -450,7 +485,7 @@ mod tests {
     }
 
     #[test]
-    fn the_histogram_reports_p50_p95_p99_as_bucket_bounds() {
+    fn the_histogram_reports_p50_p95_p99_as_measured() {
         let histogram = Histogram::new();
         // 90 samples of 1.5 ms, 5 of 7 ms, 4 of 15 ms and one of 40 ms.
         for _ in 0..90 {
@@ -465,9 +500,9 @@ mod tests {
         histogram.record(ms(40));
         let summary = histogram.summary();
         assert_eq!(summary.count, 100);
-        assert_eq!(summary.p50, Some(ms(2)));
-        assert_eq!(summary.p95, Some(ms(8)));
-        assert_eq!(summary.p99, Some(ms(16)));
+        assert_eq!(summary.p50, Some(us(1_500)));
+        assert_eq!(summary.p95, Some(ms(7)));
+        assert_eq!(summary.p99, Some(ms(15)));
         assert_eq!(summary.max, Some(ms(40)));
         // (90 * 1.5 + 5 * 7 + 4 * 15 + 40) / 100 = 2.7 ms.
         assert_eq!(summary.mean, Some(us(2_700)));
@@ -478,10 +513,8 @@ mod tests {
         let histogram = Histogram::new();
         histogram.record(us(1_100));
         let summary = histogram.summary();
-        // The bucket goes up to 2 ms, the sample is 1.1 ms.
         assert_eq!(summary.p50, Some(us(1_100)));
         assert_eq!(summary.p99, Some(us(1_100)));
-        // Past the last bound: the largest sample.
         histogram.record(Duration::from_secs(3));
         assert_eq!(histogram.summary().p99, Some(Duration::from_secs(3)));
     }
@@ -501,9 +534,10 @@ mod tests {
         assert_eq!(summary.count, theirs.count());
         assert_eq!(summary.mean, theirs.mean());
         assert_eq!(summary.max, theirs.max());
-        assert_eq!(summary.p50, theirs.quantile(500));
-        assert_eq!(summary.p95, theirs.quantile(950));
-        assert_eq!(summary.p99, theirs.quantile(990));
+        // Every sample fits in the ring: the exact quantiles of both.
+        let exact = theirs.recent().quantiles([500, 950, 990]);
+        let told = [summary.p50, summary.p95, summary.p99];
+        assert_eq!(exact.map(|found| found.map(Some)), Some(told));
         assert_eq!(ours.bucket_counts(), theirs.bucket_counts());
     }
 

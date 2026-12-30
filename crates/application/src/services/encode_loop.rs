@@ -14,6 +14,7 @@
 //! frame budget, when one is given.
 
 use std::collections::VecDeque;
+use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -101,6 +102,92 @@ pub const LATENCY_BUCKETS_MICROS: [u64; 20] = [
     20_000, 25_000, 33_000, 50_000, 67_000, 100_000, 250_000,
 ];
 
+/// Samples a [`RecentLatencies`] keeps: about eight seconds of a video at
+/// 60 pictures a second.
+pub const RECENT_LATENCIES: usize = 512;
+
+/// The last durations measured, each to the microsecond: a figure drawn
+/// with three decimals says one that was measured, where a bucket of a
+/// [`LatencyHistogram`] only bounds it (ADR-0445).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct RecentLatencies {
+    micros: [u32; RECENT_LATENCIES],
+    /// Durations measured since the start; the next one goes at this
+    /// place, modulo the room.
+    taken: u64,
+}
+
+impl Default for RecentLatencies {
+    fn default() -> Self {
+        Self {
+            micros: [0; RECENT_LATENCIES],
+            taken: 0,
+        }
+    }
+}
+
+impl fmt::Debug for RecentLatencies {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RecentLatencies")
+            .field("taken", &self.taken)
+            .finish_non_exhaustive()
+    }
+}
+
+impl RecentLatencies {
+    /// `latency` in whole microseconds, at most an hour and some.
+    #[must_use]
+    pub fn micros(latency: Duration) -> u32 {
+        u32::try_from(latency.as_micros()).unwrap_or(u32::MAX)
+    }
+
+    /// Keep `micros`, over the oldest one once full.
+    pub fn push(&mut self, micros: u32) {
+        #[allow(clippy::cast_possible_truncation)] // Less than the room.
+        let place = (self.taken % RECENT_LATENCIES as u64) as usize;
+        self.micros[place] = micros;
+        self.taken += 1;
+    }
+
+    /// The durations kept, oldest first, in microseconds.
+    pub fn iter(&self) -> impl Iterator<Item = u32> + '_ {
+        let room = RECENT_LATENCIES as u64;
+        (self.taken.saturating_sub(room)..self.taken).map(move |at| {
+            #[allow(clippy::cast_possible_truncation)] // Less than the room.
+            let place = (at % room) as usize;
+            self.micros[place]
+        })
+    }
+
+    /// Keep those of `newer` after these.
+    pub fn extend(&mut self, newer: &Self) {
+        for micros in newer.iter() {
+            self.push(micros);
+        }
+    }
+
+    /// The duration at each of `per_mille`/1000 of those kept (nearest
+    /// rank); `None` when there is none.
+    #[must_use]
+    pub fn quantiles<const N: usize>(&self, per_mille: [u64; N]) -> Option<[Duration; N]> {
+        #[allow(clippy::cast_possible_truncation)] // At most the room.
+        let count = self.taken.min(RECENT_LATENCIES as u64) as usize;
+        if count == 0 {
+            return None;
+        }
+        // Full or not, the ones kept are the first `count`.
+        let mut sorted = self.micros;
+        let sorted = &mut sorted[..count];
+        sorted.sort_unstable();
+        Some(per_mille.map(|per_mille| {
+            let rank = (count as u64 * per_mille.min(1000)).div_ceil(1000).max(1);
+            #[allow(clippy::cast_possible_truncation)] // At most `count`.
+            let at = rank as usize - 1;
+            Duration::from_micros(u64::from(sorted[at]))
+        }))
+    }
+}
+
 /// A histogram of durations in fixed buckets: recording a sample never
 /// allocates. Quantiles are the upper bound of the bucket that holds them,
 /// never more than the largest sample.
@@ -109,6 +196,7 @@ pub struct LatencyHistogram {
     counts: [u64; LATENCY_BUCKETS_MICROS.len() + 1],
     total_nanos: u64,
     max_nanos: u64,
+    recent: RecentLatencies,
 }
 
 impl LatencyHistogram {
@@ -117,6 +205,7 @@ impl LatencyHistogram {
         let micros = u64::try_from(latency.as_micros()).unwrap_or(u64::MAX);
         let bucket = LATENCY_BUCKETS_MICROS.partition_point(|bound| *bound < micros);
         self.counts[bucket] += 1;
+        self.recent.push(RecentLatencies::micros(latency));
         let nanos = u64::try_from(latency.as_nanos()).unwrap_or(u64::MAX);
         self.total_nanos = self.total_nanos.saturating_add(nanos);
         self.max_nanos = self.max_nanos.max(nanos);
@@ -129,6 +218,13 @@ impl LatencyHistogram {
         }
         self.total_nanos = self.total_nanos.saturating_add(other.total_nanos);
         self.max_nanos = self.max_nanos.max(other.max_nanos);
+        self.recent.extend(&other.recent);
+    }
+
+    /// The last samples, as measured.
+    #[must_use]
+    pub fn recent(&self) -> &RecentLatencies {
+        &self.recent
     }
 
     /// Samples recorded.
@@ -835,6 +931,30 @@ mod tests {
 
     /// An encoder that holds 45 pictures, more than rav1e's slowest
     /// preset, still has each of them timed.
+    #[test]
+    fn the_last_durations_are_told_as_measured() {
+        let mut recent = RecentLatencies::default();
+        assert_eq!(recent.quantiles([500]), None);
+        for micros in [4_123, 981, 33_456] {
+            recent.push(micros);
+        }
+        let us = |micros| Duration::from_micros(micros);
+        assert_eq!(
+            recent.quantiles([0, 500, 950]),
+            Some([us(981), us(4_123), us(33_456)])
+        );
+        // Past the room, the oldest go; merged ones come after.
+        let mut newer = RecentLatencies::default();
+        for micros in 1..=1_000 {
+            newer.push(micros);
+        }
+        assert_eq!(newer.iter().next(), Some(489));
+        assert_eq!(newer.quantiles([0, 1000]), Some([us(489), us(1_000)]));
+        recent.extend(&newer);
+        assert_eq!(recent.quantiles([0]), Some([us(489)]));
+        assert_eq!(recent.iter().last(), Some(1_000));
+    }
+
     #[test]
     fn every_input_is_timed_behind_a_deep_lookahead() {
         let (input_tx, input_rx) = unbounded();

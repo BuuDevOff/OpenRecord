@@ -3836,8 +3836,6 @@ keys! {
     StatsUpload = "production.stats.upload",
     /// p50, p95 and p99 of a latency, in milliseconds.
     StatsQuantiles = "production.stats.quantiles",
-    /// A bitrate below 1 Mbit/s.
-    StatsKilobits = "production.stats.kilobits",
     /// A bitrate from 1 Mbit/s.
     StatsMegabits = "production.stats.megabits",
     /// The dropped frames pill when none was lost.
@@ -4561,6 +4559,32 @@ keys! {
     ChatReasonMessageRefused = "production.chat.reason_message_refused",
     ChatTimeUtc = "production.chat.time_utc",
     ChatMessageLabel = "production.chat.message_label",
+    // Its search, its options and its emoji picker (ADR-0444).
+    /// Every platform, or messages with and without links: one word.
+    ChatAll = "production.chat.all",
+    ChatSearchOpen = "production.chat.search_open",
+    ChatSearchActive = "production.chat.search_active",
+    /// The button of the pictures' switches.
+    ChatOptions = "production.chat.options",
+    ChatLinks = "production.chat.links",
+    ChatClearFilters = "production.chat.clear_filters",
+    ChatOpenDestinations = "production.chat.open_destinations",
+    /// How long the message typed is, near the limit.
+    ChatCount = "production.chat.count",
+    /// The button that opens the emoji picker.
+    ChatEmoji = "production.chat.emoji",
+    ChatEmojiSearch = "production.chat.emoji_search",
+    ChatEmojiNone = "production.chat.emoji_none",
+    ChatEmojiFound = "production.chat.emoji_found",
+    ChatEmojiRecent = "production.chat.emoji_recent",
+    ChatEmojiEmotes = "production.chat.emoji_emotes",
+    ChatEmojiSmileys = "production.chat.emoji_smileys",
+    ChatEmojiGestures = "production.chat.emoji_gestures",
+    ChatEmojiGaming = "production.chat.emoji_gaming",
+    ChatEmojiNature = "production.chat.emoji_nature",
+    ChatEmojiFood = "production.chat.emoji_food",
+    ChatEmojiObjects = "production.chat.emoji_objects",
+    ChatEmojiSymbols = "production.chat.emoji_symbols",
     // The chat and alert widget editors, and the alerts drawn on the
     // canvas (ADR-0239).
     SourceKindAlertWidget = "production.scenes.source_kind_alert_widget",

@@ -124,6 +124,8 @@ pub struct TextInput {
     /// Hides a revealed secret when focus leaves the field. Created on
     /// first render, which is the first time a window is at hand.
     focus_out: Option<(WindowId, Subscription)>,
+    /// Whether what is around the field draws its frame (see [`Self::bare`]).
+    bare: bool,
 }
 
 impl TextInput {
@@ -219,7 +221,38 @@ impl TextInput {
             scroll_x: px(0.0),
             selecting: false,
             focus_out: None,
+            bare: false,
         }
+    }
+
+    /// This field without its frame, its glow and its ring: part of a card
+    /// that draws them around everything it holds.
+    #[must_use]
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
+        self
+    }
+
+    /// Put `text` at the caret, over the selection, as if it was typed:
+    /// a button's way to write in the field.
+    pub fn insert(&mut self, text: &str, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.is_enabled() {
+            self.buffer.paste(text);
+            self.text_changed(window, cx);
+        }
+    }
+
+    /// Put `word` at the caret, set apart from what is before it and ready
+    /// for what comes after by one space.
+    pub fn insert_word(&mut self, word: &str, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let start = self.buffer.selected_range().start;
+        let before = self.buffer.plain_text().get(..start).unwrap_or_default();
+        let joined = before
+            .chars()
+            .next_back()
+            .is_some_and(|c| !c.is_whitespace());
+        let space = if joined { " " } else { "" };
+        self.insert(&format!("{space}{word} "), window, cx);
     }
 
     /// The text of a plain field. Empty for a secret field: borrow a
@@ -824,12 +857,15 @@ impl Render for TextInput {
             .gap(px(spacing::XS))
             .w_full()
             .h(px(FIELD_HEIGHT))
-            .px(px(spacing::M))
-            .rounded(px(radius::MD))
-            .border_1()
-            .border_color(border)
-            .bg(palette.well)
-            .shadow(vec![shade.clone()])
+            .when(!self.bare, |field| {
+                field
+                    .px(px(spacing::M))
+                    .rounded(px(radius::MD))
+                    .border_1()
+                    .border_color(border)
+                    .bg(palette.well)
+                    .shadow(vec![shade.clone()])
+            })
             .text_size(px(font_size::BODY))
             .text_color(palette.text)
             .child(div().flex_1().min_w_0().overflow_hidden().child(element));
@@ -850,7 +886,9 @@ impl Render for TextInput {
             .cursor(CursorStyle::IBeam)
             // Any focus lights the glow; the border keeps its colour, so an
             // invalid field stays red while it is edited.
-            .focus(move |style| style.shadow(vec![shade, glow]))
+            .when(!self.bare, |field| {
+                field.focus(move |style| style.shadow(vec![shade, glow]))
+            })
             .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
@@ -858,7 +896,7 @@ impl Render for TextInput {
             .on_mouse_move(cx.listener(Self::on_mouse_move));
         // The ring follows the keyboard, as in every other control: a
         // click into the field shows the caret and the glow, no ring.
-        if keyboard && self.focus.is_focused(window) {
+        if keyboard && !self.bare && self.focus.is_focused(window) {
             let ring = focus_ring(radius::MD, 1.0, &palette);
             #[cfg(test)]
             let ring = ring.debug_selector(|| "text-input-ring".to_owned());

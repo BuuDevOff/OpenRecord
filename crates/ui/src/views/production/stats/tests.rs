@@ -53,11 +53,11 @@ fn busy() -> MediaSnapshot {
 fn latencies_read_as_p50_p95_p99_in_milliseconds() {
     assert_eq!(
         quantiles(&figures(4, 5, 12), Language::English),
-        "4.0 / 5.0 / 12.0 ms"
+        "4.000 / 5.000 / 12.000 ms"
     );
     assert_eq!(
         quantiles(&figures(30, 99, 250), Language::English),
-        "30.0 / 99.0 / 250 ms"
+        "30.000 / 99.000 / 250.000 ms"
     );
     assert_eq!(
         quantiles(&LatencyFigures::default(), Language::English),
@@ -72,13 +72,13 @@ fn latencies_read_as_p50_p95_p99_in_milliseconds() {
 }
 
 #[test]
-fn the_upload_reads_in_megabits_and_kilobits() {
-    assert_eq!(upload(Some(775_000.0), Language::English), "6.2 Mbit/s");
-    assert_eq!(upload(Some(100_000.0), Language::English), "800 kbit/s");
-    assert_eq!(upload(Some(0.0), Language::English), "0 kbit/s");
+fn the_upload_reads_in_megabits() {
+    assert_eq!(upload(Some(775_000.0), Language::English), "6.200 Mbit/s");
+    assert_eq!(upload(Some(100_000.0), Language::English), "0.800 Mbit/s");
+    assert_eq!(upload(Some(0.0), Language::English), "0.000 Mbit/s");
     assert_eq!(upload(None, Language::English), DASH);
     assert_eq!(upload(Some(f64::NAN), Language::English), DASH);
-    assert_eq!(bitrate(2_500_000.0, Language::English), "2.5 Mbit/s");
+    assert_eq!(bitrate(2_500_000.0, Language::English), "2.500 Mbit/s");
 }
 
 #[test]
@@ -91,10 +91,10 @@ fn a_reading_fills_every_figure_and_nothing_read_is_dashes() {
     assert_eq!(MediaReadout::default().lost_capture, DASH);
 
     let shown = MediaReadout::from_snapshot(&busy(), Language::English);
-    assert_eq!(shown.frame_time, "4.0 / 5.0 / 12.0 ms");
-    assert_eq!(shown.capture_to_output, "18.2 / 25.0 / 40.0 ms");
-    assert_eq!(shown.capture_to_preview, "30.0 / 45.0 / 250 ms");
-    assert_eq!(shown.encode, "6.0 / 9.0 / 16.0 ms");
+    assert_eq!(shown.frame_time, "4.000 / 5.000 / 12.000 ms");
+    assert_eq!(shown.capture_to_output, "18.250 / 25.000 / 40.000 ms");
+    assert_eq!(shown.capture_to_preview, "30.000 / 45.000 / 250.000 ms");
+    assert_eq!(shown.encode, "6.000 / 9.000 / 16.000 ms");
     assert_eq!(
         [
             &shown.lost_capture,
@@ -105,7 +105,7 @@ fn a_reading_fills_every_figure_and_nothing_read_is_dashes() {
         ["1", "2", "3", "40"]
     );
     assert_eq!(shown.audio_underruns, "7");
-    assert_eq!(shown.upload, "6.2 Mbit/s");
+    assert_eq!(shown.upload, "6.200 Mbit/s");
     assert_eq!(
         shown.lost_summary,
         Some(("46 lost".into(), StatusTone::Warning))
@@ -140,7 +140,7 @@ fn the_pill_counts_the_frames_lost_in_both_languages() {
         pill(46, Language::French),
         ("46 perdues".into(), StatusTone::Warning)
     );
-    assert_eq!(upload(Some(775_000.0), Language::French), "6.2 Mbit/s");
+    assert_eq!(upload(Some(775_000.0), Language::French), "6,200 Mbit/s");
 }
 
 // ----- the panel in a headless window ---------------------------------------

@@ -5,7 +5,12 @@ use super::Key;
 /// The keys of the chat panel and the chat widget whose French text is
 /// the English one.
 #[cfg(test)]
-pub(super) const SAME_AS_ENGLISH: &[Key] = &[Key::ChatTimeUtc, Key::ChatBadgeVip];
+pub(super) const SAME_AS_ENGLISH: &[Key] = &[
+    Key::ChatTimeUtc,
+    Key::ChatBadgeVip,
+    Key::ChatCount,
+    Key::ChatEmojiSmileys,
+];
 
 /// The keys of the chat panel and the chat widget with their French
 /// text.
@@ -98,6 +103,28 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Une fois activées, les images sont chargées depuis les serveurs de la plateforme.",
     ),
     // Writing.
+    // Search, options and the emoji picker (ADR-0444).
+    (Key::ChatAll, "Tout"),
+    (Key::ChatSearchOpen, "Rechercher et filtrer"),
+    (Key::ChatSearchActive, "Rechercher et filtrer\u{a0}: un filtre est actif"),
+    (Key::ChatOptions, "Images"),
+    (Key::ChatLinks, "Liens"),
+    (Key::ChatClearFilters, "Effacer les filtres"),
+    (Key::ChatOpenDestinations, "Ouvrir les destinations"),
+    (Key::ChatCount, "{count} / {max}"),
+    (Key::ChatEmoji, "Emojis"),
+    (Key::ChatEmojiSearch, "Rechercher un emoji"),
+    (Key::ChatEmojiNone, "Aucun emoji trouvé."),
+    (Key::ChatEmojiFound, "Résultats"),
+    (Key::ChatEmojiRecent, "Récents"),
+    (Key::ChatEmojiEmotes, "Emotes vues dans ce chat"),
+    (Key::ChatEmojiSmileys, "Smileys"),
+    (Key::ChatEmojiGestures, "Gestes et cœurs"),
+    (Key::ChatEmojiGaming, "Jeux et fêtes"),
+    (Key::ChatEmojiNature, "Animaux et nature"),
+    (Key::ChatEmojiFood, "Nourriture et boissons"),
+    (Key::ChatEmojiObjects, "Objets et voyages"),
+    (Key::ChatEmojiSymbols, "Symboles"),
     (Key::ChatSendTo, "Envoyer à\u{a0}:"),
     (
         Key::ChatNoTargets,

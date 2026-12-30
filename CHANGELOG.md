@@ -13,6 +13,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- **An emoji picker in the chat.** Search in French or English, categories, the
+  ones you just used, and the emotes seen in the chat (ADR-0444).
 - **Performance statistics tell two more things**, only if you turned them on: how
   far the computer's sound is from the picture (ADR-0437), and why the graphics
   card did not encode when the processor did (ADR-0436).
@@ -59,6 +61,13 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Changed
 
+- **The chat panel is redrawn.** The filters are behind one button, messages show
+  the author and the platform at a glance, those one person writes in a row are
+  grouped, and the message, its channels and its buttons are one card. A press on a
+  name writes to that person (ADR-0444).
+- **The Performance panel says three decimals** for percentages, memory, times and
+  rates. Its p50, p95 and p99 are computed on the last 512 times measured, and no
+  longer rounded to fixed steps (ADR-0445).
 - A new picture of the preview redraws the preview only. The title bar, the
   channels, the mixer's header and the transport bar are drawn again when they
   change (ADR-0438).

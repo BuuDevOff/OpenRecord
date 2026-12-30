@@ -30,6 +30,8 @@ pub struct ChatRow {
     pub platform: PlatformId,
     /// The platform's name, for the badge's label.
     pub platform_name: String,
+    /// When it was sent.
+    pub at: UnixMillis,
     /// When it was sent, as `HH:MM` (with ` UTC` when the time zone is
     /// unknown).
     pub time: String,
@@ -131,6 +133,7 @@ pub fn row(line: &ChatLine, offset: Option<i32>, language: Language) -> ChatRow 
         id: line.id,
         platform: line.platform.clone(),
         platform_name,
+        at: line.sent_at,
         time,
         author: line.author.clone(),
         badges: line.badges.clone(),
@@ -140,6 +143,19 @@ pub fn row(line: &ChatLine, offset: Option<i32>, language: Language) -> ChatRow 
         removed: line.deleted,
         label,
     }
+}
+
+/// How long after a message the next one of the same author still goes on
+/// with it.
+const SAME_TALK_MS: i64 = 2 * 60 * 1000;
+
+/// Whether `row` goes on with `before`, the one listed above it: the same
+/// author on the same platform, soon after. Its name is not said again.
+pub fn follows(before: &ChatRow, row: &ChatRow) -> bool {
+    let apart = row.at.as_millis().saturating_sub(before.at.as_millis());
+    before.platform == row.platform
+        && before.author == row.author
+        && (0..=SAME_TALK_MS).contains(&apart)
 }
 
 /// What the list says when it has no row, if anything: no chat joined,
@@ -285,6 +301,10 @@ pub fn toggled(selected: &BTreeSet<PlatformId>, platform: &PlatformId) -> BTreeS
 pub struct TargetRow {
     /// The destination.
     pub destination: DestinationId,
+    /// Its platform.
+    pub platform: PlatformId,
+    /// Its channel.
+    pub channel: String,
     /// Its platform's name and its channel, such as `Twitch · nova`.
     pub label: String,
     /// Whether messages go to it.
@@ -300,6 +320,8 @@ pub fn target_rows(targets: &[TargetChoice]) -> Vec<TargetRow> {
         .iter()
         .map(|choice| TargetRow {
             destination: choice.target.destination,
+            platform: choice.target.platform.clone(),
+            channel: choice.target.channel.clone(),
             label: chat_name(&choice.target.platform, &choice.target.channel),
             selected: choice.selected,
             can_send: choice.target.can_send,
@@ -460,6 +482,32 @@ mod tests {
             row.label,
             "nova sur Twitch à 00:00 UTC\u{a0}: Message supprimé."
         );
+    }
+
+    #[test]
+    fn a_message_goes_on_with_the_one_above_of_the_same_author_soon_after() {
+        let chat = ChatService::default();
+        for (platform, at) in [
+            ("twitch", 0),
+            ("twitch", 119_000),
+            ("youtube", 120_000),
+            ("youtube", 241_000),
+        ] {
+            chat.receive(message(platform, at, "hello"));
+        }
+        let rows: Vec<ChatRow> = chat
+            .view(10)
+            .lines()
+            .iter()
+            .map(|line| row(line, Some(0), Language::English))
+            .collect();
+        let found: Vec<bool> = rows
+            .windows(2)
+            .map(|two| follows(&two[0], &two[1]))
+            .collect();
+        // Another platform, then more than two minutes.
+        assert_eq!(found, [true, false, false]);
+        assert!(!follows(&rows[1], &rows[0]), "never before it");
     }
 
     #[test]

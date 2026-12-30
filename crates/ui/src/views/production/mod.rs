@@ -95,7 +95,7 @@ use self::actions::{
 use self::camera_setup::CameraSetup;
 use self::capture::CaptureState;
 use self::channels::ChannelList;
-use self::chat::ChatPanel;
+use self::chat::{ChatPanel, OpenDestinations};
 use self::controls::{CameraAction, Hint};
 use self::delay_control::{AddChannel, QuickDelay};
 use self::held_shortcut::HeldShortcut;
@@ -446,10 +446,8 @@ impl ProductionView {
         let (live, record) = outputs(has_scene(cx));
         let library = cx.new(LibraryView::new);
         let delay = cx.new(QuickDelay::new);
-        let adds_channel = cx.subscribe(&delay, |_, _, _: &AddChannel, cx| {
-            cx.emit(ProductionEvent::OpenDestinationSettings);
-        });
         let chat = cx.new(ChatPanel::new);
+        let (adds_channel, first_chat) = Self::ways_to_settings(&delay, &chat, cx);
         let stats = cx.new(StatsPanel::new);
         let workspace = Self::workspace(&stage, &studio, cx);
         Self::save_as_it_goes(cx);
@@ -508,13 +506,31 @@ impl ProductionView {
                 asks,
                 first_scene,
                 adds_channel,
+                first_chat,
             ],
             outside_stops: Vec::new(),
             outside_views: Vec::new(),
             #[cfg(debug_assertions)]
             seed_demo_channels: false,
         }
-        .with_demo()
+        .with_demo(cx)
+    }
+
+    /// The panels that lead to the page of the destinations: the delay with
+    /// no channel, and the chat with none connected.
+    fn ways_to_settings(
+        delay: &Entity<QuickDelay>,
+        chat: &Entity<ChatPanel>,
+        cx: &mut Context<'_, Self>,
+    ) -> (Subscription, Subscription) {
+        (
+            cx.subscribe(delay, |_, _, _: &AddChannel, cx| {
+                cx.emit(ProductionEvent::OpenDestinationSettings);
+            }),
+            cx.subscribe(chat, |_, _, _: &OpenDestinations, cx| {
+                cx.emit(ProductionEvent::OpenDestinationSettings);
+            }),
+        )
     }
 
     /// The panes, around `stage` and the studio's bar.
@@ -539,9 +555,12 @@ impl ProductionView {
 
     /// Debug builds: apply the `OPENRECORD_UI_DEMO` switch (see [`demo`]).
     #[cfg(debug_assertions)]
-    fn with_demo(mut self) -> Self {
+    fn with_demo(mut self, cx: &gpui::App) -> Self {
         let flags = demo::from_env();
         self.seed_demo_channels = flags.seed_channels;
+        if flags.messages {
+            demo::seed_messages(&cx.global::<UiServices>().chat);
+        }
         if let Some(drawer) = flags.drawer {
             self.surfaces.toggle(drawer);
         }
@@ -554,7 +573,7 @@ impl ProductionView {
 
     /// Release builds have no demo switch.
     #[cfg(not(debug_assertions))]
-    fn with_demo(self) -> Self {
+    fn with_demo(self, _: &gpui::App) -> Self {
         self
     }
 
@@ -868,7 +887,11 @@ impl ProductionView {
         let readout = ResourceReadout::from_snapshot(snapshot, priming);
         if readout != self.readout {
             self.readout = readout;
-            self.request_redraw(cx);
+            // Only the Performance panel shows them: closed, a thousandth
+            // more or less draws nothing.
+            if self.surfaces.is_open(Drawer::Performance) {
+                self.request_redraw(cx);
+            }
         }
     }
 

@@ -1,17 +1,17 @@
 //! Resource figures as the user reads them (TASK.md 13.1, UI side).
 //!
-//! [`ResourceReadout`] holds the formatted strings, so the view compares
-//! what is displayed, not raw measurements: a change below the shown
-//! precision (3.2 % to 3.4 %) does not redraw anything. Both the compact
-//! readout in the transport bar and the Performance panel read the same
-//! value.
+//! [`ResourceReadout`] holds the formatted strings of the Performance
+//! panel, so the view compares what is displayed, not raw measurements.
+//! The panel says every figure to the thousandth (ADR-0445); the compact
+//! readout in the transport bar, read at a glance, says whole ones
+//! ([`percent`], [`bytes`]).
 //!
 //! Nothing here estimates: a value the monitor did not measure is a dash.
 
 use gpui::SharedString;
 use openrecord_application::ports::resources::{GpuEngine, ResourceSnapshot};
 
-use crate::locale::{say, say_with, Key};
+use crate::locale::{current, say, say_with, thousandths, Key};
 
 /// What a figure shows when it was not measured.
 pub const DASH: &str = "—";
@@ -57,6 +57,34 @@ pub fn bytes(value: Option<u64>) -> String {
     say_with(Key::PanelGib, &[("count", &gib.to_string())])
 }
 
+/// `value` as a percentage with three decimals, clamped to 0..=100. A dash
+/// when it was not measured or is not a number.
+pub fn exact_percent(value: Option<f32>) -> String {
+    match value {
+        Some(value) if value.is_finite() => {
+            let value = f64::from(value.clamp(0.0, 100.0));
+            format!("{} %", thousandths(value, current()))
+        }
+        _ => DASH.to_owned(),
+    }
+}
+
+/// `value` bytes with three decimals: MiB below 1 GiB, GiB above. A dash
+/// when it was not measured.
+pub fn exact_bytes(value: Option<u64>) -> String {
+    let Some(value) = value else {
+        return DASH.to_owned();
+    };
+    let (key, unit) = if value < GIB {
+        (Key::PanelMib, MIB)
+    } else {
+        (Key::PanelGib, GIB)
+    };
+    #[allow(clippy::cast_precision_loss)] // Far past the third decimal.
+    let count = value as f64 / unit as f64;
+    say_with(key, &[("count", &thousandths(count, current()))])
+}
+
 /// `numerator / denominator`, rounded half up.
 fn rounded_div(numerator: u128, denominator: u128) -> u128 {
     (numerator + denominator / 2) / denominator
@@ -67,10 +95,13 @@ fn rounded_div(numerator: u128, denominator: u128) -> u128 {
 pub fn memory_of(used: Option<u64>, total: Option<u64>) -> String {
     match (used, total) {
         (None, _) => DASH.to_owned(),
-        (Some(used), None) => bytes(Some(used)),
+        (Some(used), None) => exact_bytes(Some(used)),
         (Some(used), Some(total)) => say_with(
             Key::PanelMemoryOf,
-            &[("used", &bytes(Some(used))), ("total", &bytes(Some(total)))],
+            &[
+                ("used", &exact_bytes(Some(used))),
+                ("total", &exact_bytes(Some(total))),
+            ],
         ),
     }
 }
@@ -156,19 +187,19 @@ impl ResourceReadout {
             if priming {
                 SharedString::new_static(DASH)
             } else {
-                percent(value).into()
+                exact_percent(value).into()
             }
         };
         let cpu = rate(snapshot.process_cpu_percent);
         let gpu = rate(snapshot.process_gpu_percent);
-        let memory: SharedString = bytes(snapshot.process_memory_bytes).into();
-        let vram: SharedString = bytes(snapshot.process_gpu_memory_bytes).into();
+        let memory: SharedString = exact_bytes(snapshot.process_memory_bytes).into();
+        let vram: SharedString = exact_bytes(snapshot.process_gpu_memory_bytes).into();
         Self {
             label: readout_label(&cpu, &gpu, &memory, &vram),
             process_cpu: cpu,
             process_gpu: gpu,
             process_gpu_name: engine_name(snapshot.process_gpu_engine.filter(|_| !priming)),
-            process_resident: bytes(snapshot.process_resident_bytes).into(),
+            process_resident: exact_bytes(snapshot.process_resident_bytes).into(),
             process_memory: memory,
             process_vram: vram,
             system_cpu: rate(snapshot.system_cpu_percent),
@@ -236,12 +267,25 @@ mod tests {
     }
 
     #[test]
+    fn the_panel_says_every_figure_to_the_thousandth() {
+        assert_eq!(exact_percent(None), DASH);
+        assert_eq!(exact_percent(Some(f32::NAN)), DASH);
+        assert_eq!(exact_percent(Some(-1.0)), "0.000 %");
+        assert_eq!(exact_percent(Some(0.0374)), "0.037 %");
+        assert_eq!(exact_percent(Some(140.0)), "100.000 %");
+        assert_eq!(exact_bytes(None), DASH);
+        assert_eq!(exact_bytes(Some(512)), "0.000 MiB");
+        assert_eq!(exact_bytes(Some(153 * MIB + 489 * KIB)), "153.478 MiB");
+        assert_eq!(exact_bytes(Some(37 * GIB + 400 * MIB)), "37.391 GiB");
+    }
+
+    #[test]
     fn memory_reads_used_of_total() {
         assert_eq!(
             memory_of(Some(12 * GIB), Some(64 * GIB)),
-            "12.0 GiB of 64.0 GiB"
+            "12.000 GiB of 64.000 GiB"
         );
-        assert_eq!(memory_of(Some(300 * MIB), None), "300 MiB");
+        assert_eq!(memory_of(Some(300 * MIB), None), "300.000 MiB");
         assert_eq!(memory_of(None, Some(64 * GIB)), DASH);
         assert_eq!(memory_of(None, None), DASH);
     }
@@ -265,18 +309,18 @@ mod tests {
     #[test]
     fn a_snapshot_formats_every_figure() {
         let readout = ResourceReadout::from_snapshot(&measured(), false);
-        assert_eq!(readout.process_cpu, "3 %");
-        assert_eq!(readout.process_gpu, "8 %");
+        assert_eq!(readout.process_cpu, "3.200 %");
+        assert_eq!(readout.process_gpu, "8.000 %");
         assert_eq!(readout.process_gpu_name, Key::PanelGpuEncoder);
-        assert_eq!(readout.process_resident, "120 MiB");
-        assert_eq!(readout.process_memory, "300 MiB");
-        assert_eq!(readout.process_vram, "512 MiB");
-        assert_eq!(readout.system_cpu, "17 %");
-        assert_eq!(readout.system_gpu, "21 %");
-        assert_eq!(readout.system_memory, "12.0 GiB of 64.0 GiB");
+        assert_eq!(readout.process_resident, "120.000 MiB");
+        assert_eq!(readout.process_memory, "300.000 MiB");
+        assert_eq!(readout.process_vram, "512.000 MiB");
+        assert_eq!(readout.system_cpu, "17.000 %");
+        assert_eq!(readout.system_gpu, "21.000 %");
+        assert_eq!(readout.system_memory, "12.000 GiB of 64.000 GiB");
         assert_eq!(
             readout.label,
-            "Open Record uses CPU 3 %, GPU 8 %, memory 300 MiB, video memory 512 MiB. \
+            "Open Record uses CPU 3.200 %, GPU 8.000 %, memory 300.000 MiB, video memory 512.000 MiB. \
              Shows details."
         );
     }
@@ -292,8 +336,8 @@ mod tests {
         let readout = ResourceReadout::from_snapshot(&measured(), true);
         assert_eq!(readout.process_cpu, DASH);
         assert_eq!(readout.system_gpu, DASH);
-        assert_eq!(readout.process_memory, "300 MiB");
-        assert_eq!(readout.system_memory, "12.0 GiB of 64.0 GiB");
+        assert_eq!(readout.process_memory, "300.000 MiB");
+        assert_eq!(readout.system_memory, "12.000 GiB of 64.000 GiB");
     }
 
     #[test]
@@ -301,7 +345,7 @@ mod tests {
         let live = ResourceReadout::from_snapshot(&measured(), false);
         let stopped = live.without_rates();
         assert_eq!(stopped, ResourceReadout::from_snapshot(&measured(), true));
-        assert_eq!(stopped.process_vram, "512 MiB");
+        assert_eq!(stopped.process_vram, "512.000 MiB");
         assert_eq!(stopped.process_cpu, DASH);
     }
 
@@ -310,8 +354,8 @@ mod tests {
         let before = ResourceReadout::from_snapshot(&measured(), false);
         let after = ResourceReadout::from_snapshot(
             &ResourceSnapshot {
-                process_cpu_percent: Some(3.4),
-                process_memory_bytes: Some(300 * MIB + 100 * KIB),
+                process_cpu_percent: Some(3.200_01),
+                process_memory_bytes: Some(300 * MIB + 100),
                 ..measured()
             },
             false,
@@ -319,7 +363,7 @@ mod tests {
         assert_eq!(before, after);
         let moved = ResourceReadout::from_snapshot(
             &ResourceSnapshot {
-                process_cpu_percent: Some(3.6),
+                process_cpu_percent: Some(3.201),
                 ..measured()
             },
             false,

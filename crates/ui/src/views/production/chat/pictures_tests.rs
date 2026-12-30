@@ -193,6 +193,8 @@ fn pictures_are_read_and_drawn_only_once_turned_on() {
     }
     assert_eq!(*rig.fetcher.asked.lock().unwrap(), Vec::<String>::new());
     assert_eq!(drawn(&rig), Vec::<String>::new());
+    assert!(rig.cx.debug_bounds("chat-pictures-note").is_none());
+    click(&mut rig, "chat-options");
     assert!(rig.cx.debug_bounds("chat-pictures-note").is_some());
 
     click(&mut rig, "chat-pictures-emotes");
@@ -238,6 +240,7 @@ fn a_picture_no_row_has_is_forgotten_by_gpui() {
         });
         frames(&mut rig.cx, 2);
     };
+    click(&mut rig, "chat-options");
     click(&mut rig, "chat-pictures-emotes");
     click(&mut rig, "chat-pictures-avatars");
     poll_until(&mut rig, "both", |rig| drawn(rig).len() == 2);

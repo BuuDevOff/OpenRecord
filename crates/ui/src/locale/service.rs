@@ -259,7 +259,7 @@ fn value_words(name: &str, value: &str, language: Language, depth: usize) -> Str
 }
 
 /// `value` with the point of its decimals as a comma: "1.5" is "1,5".
-fn decimal_comma(value: &str) -> String {
+pub(super) fn decimal_comma(value: &str) -> String {
     let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
     match value.split_once('.') {
         Some((before, after))

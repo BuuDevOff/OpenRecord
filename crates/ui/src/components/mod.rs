@@ -53,7 +53,7 @@ pub use slider::slider;
 pub use splitter::{
     splitter, splitter_drag_value, Grows, Splitter, SplitterAxis, SplitterInput, SplitterValue,
 };
-pub use stat::stat_row;
+pub use stat::{stat_lines, stat_row};
 pub use status_pill::{status_dot, status_pill, StatusTone};
 pub use steps::steps;
 pub use tab_bar::tab_bar;

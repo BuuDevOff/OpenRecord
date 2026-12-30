@@ -24,9 +24,9 @@ use openrecord_application::ports::resources::{LatencyFigures, MediaMeters, Medi
 
 use super::readout::DASH;
 use super::sampling::{SamplerGate, Tick, SAMPLE_PERIOD};
-use crate::components::{stat_row, status_pill, StatusTone};
+use crate::components::{stat_lines, stat_row, status_pill, StatusTone};
 use crate::exposure::ExposedInWindow;
-use crate::locale::{fill, language, text, Key, Language};
+use crate::locale::{fill, language, text, thousandths, Key, Language};
 use crate::services::UiServices;
 use crate::theme::{Appearance, Palette};
 use crate::tokens::{font_size, px};
@@ -37,17 +37,12 @@ mod tests;
 /// Height of a section title row.
 const SECTION_TITLE: f32 = 24.0;
 
-/// `latency` in milliseconds: one decimal below 100 ms, whole above.
-fn millis(latency: Duration) -> String {
-    let ms = latency.as_secs_f64() * 1_000.0;
-    if ms < 100.0 {
-        format!("{ms:.1}")
-    } else {
-        format!("{ms:.0}")
-    }
+/// `latency` in milliseconds, to the microsecond.
+fn millis(latency: Duration, language: Language) -> String {
+    thousandths(latency.as_secs_f64() * 1_000.0, language)
 }
 
-/// p50, p95 and p99 of `figures`, as `"4.0 / 5.0 / 12.0 ms"`; a dash
+/// p50, p95 and p99 of `figures`, as `"4.021 / 5.310 / 12.004 ms"`; a dash
 /// without samples.
 pub fn quantiles(figures: &LatencyFigures, language: Language) -> String {
     match (figures.p50, figures.p95, figures.p99) {
@@ -55,27 +50,23 @@ pub fn quantiles(figures: &LatencyFigures, language: Language) -> String {
             Key::StatsQuantiles,
             language,
             &[
-                ("p50", &millis(p50)),
-                ("p95", &millis(p95)),
-                ("p99", &millis(p99)),
+                ("p50", &millis(p50, language)),
+                ("p95", &millis(p95, language)),
+                ("p99", &millis(p99, language)),
             ],
         ),
         _ => DASH.to_owned(),
     }
 }
 
-/// `bits` per second as `"6.2 Mbit/s"`, or whole kbit/s below
-/// 1 Mbit/s; a dash for a figure that is not a rate.
+/// `bits` per second as `"6.200 Mbit/s"`; a dash for a figure that is not
+/// a rate.
 pub fn bitrate(bits: f64, language: Language) -> String {
     if !bits.is_finite() || bits < 0.0 {
         return DASH.to_owned();
     }
-    let (key, rate) = if bits < 1_000_000.0 {
-        (Key::StatsKilobits, format!("{:.0}", bits / 1_000.0))
-    } else {
-        (Key::StatsMegabits, format!("{:.1}", bits / 1_000_000.0))
-    };
-    fill(key, language, &[("rate", &rate)])
+    let rate = thousandths(bits / 1_000_000.0, language);
+    fill(Key::StatsMegabits, language, &[("rate", &rate)])
 }
 
 /// The upload of `bytes_per_second`; a dash when not measured.
@@ -272,6 +263,11 @@ impl Render for StatsPanel {
             stat_row(text(key, language), value.clone(), &palette)
                 .debug_selector(move || id.to_owned())
         };
+        // Three figures are wider than what a name leaves them.
+        let times = |id: &'static str, key: Key, value: &SharedString| {
+            stat_lines(text(key, language), value.clone(), &palette)
+                .debug_selector(move || id.to_owned())
+        };
         let pill = readout.lost_summary.as_ref().map(|(label, tone)| {
             status_pill(label.clone(), *tone, &palette)
                 .debug_selector(|| "stats-lost-summary".to_owned())
@@ -282,22 +278,22 @@ impl Render for StatsPanel {
             .flex_col()
             .child(
                 section(Key::StatsRender, language, &palette)
-                    .child(row(
+                    .child(times(
                         "stats-frame-time",
                         Key::StatsFrameTime,
                         &readout.frame_time,
                     ))
-                    .child(row(
+                    .child(times(
                         "stats-capture-output",
                         Key::StatsCaptureToOutput,
                         &readout.capture_to_output,
                     ))
-                    .child(row(
+                    .child(times(
                         "stats-capture-preview",
                         Key::StatsCaptureToPreview,
                         &readout.capture_to_preview,
                     ))
-                    .child(row("stats-encode", Key::StatsEncode, &readout.encode)),
+                    .child(times("stats-encode", Key::StatsEncode, &readout.encode)),
             )
             .child(
                 div()

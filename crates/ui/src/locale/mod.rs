@@ -18,6 +18,7 @@ pub(crate) mod asked;
 mod catalog;
 #[cfg(test)]
 mod coverage_tests;
+pub mod emoji;
 mod english;
 mod english_adaptive;
 mod english_audio;
@@ -400,6 +401,16 @@ pub fn choose(choice: LanguageChoice, cx: &mut App) {
         .with_choice(choice);
     set(locale, cx);
     cx.refresh_windows();
+}
+
+/// `value` with three decimals, as `language` writes them: "12.345", or
+/// "12,345" in French.
+pub fn thousandths(value: f64, language: Language) -> String {
+    let written = format!("{value:.3}");
+    match language {
+        Language::English => written,
+        Language::French => service::decimal_comma(&written),
+    }
 }
 
 #[cfg(test)]

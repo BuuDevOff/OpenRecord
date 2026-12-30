@@ -351,6 +351,8 @@ supersede an earlier one; we never edit history.
 | [0440](0440-the-encoders-device-lives-while-an-output-runs.md) | The encoder's device lives while an output runs | Proposed |
 | [0441](0441-the-driver-gives-back-what-it-keeps-of-gone-textures.md) | The driver gives back what it keeps of textures that are gone | Proposed |
 | [0443](0443-a-preview-of-a-still-scene-sleeps.md) | A preview of a still scene sleeps | Proposed |
+| [0444](0444-the-chat-panel-in-one-column.md) | The chat panel in one narrow column | Proposed |
+| [0445](0445-the-performance-panel-to-the-thousandth.md) | The Performance panel, to the thousandth | Proposed |
 
 ## Writing a new ADR
 

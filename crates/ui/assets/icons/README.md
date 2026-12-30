@@ -60,5 +60,10 @@ link, script or embedded image, and at most 1 KiB (checked by the
 | `shield.svg` | privacy |
 | `download.svg` | updates |
 | `star.svg` | a favourite |
+| `chat.svg` | the chat |
+| `send.svg` | send a message |
+| `smile.svg` | choose an emoji |
+| `filter.svg` | filter a list |
+| `pin.svg` | keep a panel open |
 
 Licence: the project's own licence.

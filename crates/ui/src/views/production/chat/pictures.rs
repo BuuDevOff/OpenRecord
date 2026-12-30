@@ -27,12 +27,10 @@ use openrecord_application::services::chat::pictures::{
 use openrecord_domain::chat::{ImageRef, Segment};
 
 use super::model::ChatRow;
-use crate::locale::{text, Key, Language};
-use crate::theme::Palette;
-use crate::tokens::{font_size, px, spacing};
+use crate::locale::Key;
+use crate::tokens::px;
 
-/// Height of an emote picture and side of an avatar, about a line of
-/// body text.
+/// Height of an emote picture, about a line of body text.
 pub const PICTURE: f32 = 20.0;
 
 /// One picture as the panel draws it.
@@ -152,17 +150,16 @@ impl PanelPictures {
         &self.drawn
     }
 
-    /// The avatar of `row`, as a small circle, if it is drawn.
-    pub fn avatar(&self, row: &ChatRow) -> Option<Div> {
+    /// The avatar of `row`, as a circle `size` wide, if it is drawn.
+    pub fn avatar(&self, row: &ChatRow, size: f32) -> Option<Div> {
         let drawn = self.drawn.get(row.avatar.as_ref()?.as_str())?;
         Some(
             div()
                 .flex_none()
-                .self_center()
-                .size(px(PICTURE))
+                .size(px(size))
                 .rounded_full()
                 .overflow_hidden()
-                .child(img(Arc::clone(&drawn.image)).size(px(PICTURE))),
+                .child(img(Arc::clone(&drawn.image)).size(px(size)).rounded_full()),
         )
     }
 
@@ -203,48 +200,27 @@ impl PanelPictures {
     }
 }
 
-/// The two switches and the sentence under them. `toggle` is called with
-/// the switches as they would be after a press.
-pub fn switches(
-    settings: PictureSettings,
-    language: Language,
-    palette: &Palette,
-    chip: impl Fn(&'static str, bool) -> gpui::Stateful<Div>,
-    mut toggle: impl FnMut(gpui::Stateful<Div>, &'static str, PictureSettings) -> gpui::Stateful<Div>,
-) -> Div {
-    let entries = [
+/// The two switches: identifier, name, whether it is on, and the settings
+/// as they would be after a press.
+pub fn switches(settings: PictureSettings) -> [(&'static str, Key, bool, PictureSettings); 2] {
+    [
         (
+            "chat-pictures-emotes",
+            Key::ChatEmotePictures,
+            settings.emotes,
             PictureSettings {
                 emotes: !settings.emotes,
                 ..settings
             },
-            settings.emotes,
-            Key::ChatEmotePictures,
-            "chat-pictures-emotes",
         ),
         (
+            "chat-pictures-avatars",
+            Key::ChatAvatars,
+            settings.avatars,
             PictureSettings {
                 avatars: !settings.avatars,
                 ..settings
             },
-            settings.avatars,
-            Key::ChatAvatars,
-            "chat-pictures-avatars",
         ),
-    ];
-    let mut row = div().flex().flex_wrap().items_center().gap(px(spacing::XS));
-    for (next, on, key, id) in entries {
-        let switch = chip(id, on)
-            .debug_selector(move || id.to_owned())
-            .aria_label(text(key, language))
-            .child(text(key, language));
-        row = row.child(toggle(switch, id, next));
-    }
-    row.child(
-        div()
-            .debug_selector(|| "chat-pictures-note".to_owned())
-            .text_size(px(font_size::CAPTION))
-            .text_color(palette.text_faint)
-            .child(text(Key::ChatPicturesNote, language)),
-    )
+    ]
 }

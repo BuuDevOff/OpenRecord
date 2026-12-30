@@ -45,3 +45,34 @@ pub fn stat_row(
                 .child(value.into()),
         )
 }
+
+/// [`stat_row`] for a value nearly as wide as the panel: under its label,
+/// so neither is cut. A dash, for what is not measured, stays beside it.
+pub fn stat_lines(
+    label: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+    palette: &Palette,
+) -> Div {
+    let value = value.into();
+    if value.as_ref() == "\u{2014}" {
+        return stat_row(label, value, palette);
+    }
+    div()
+        .flex()
+        .flex_col()
+        .pb(px(spacing::XS))
+        .child(
+            div()
+                .truncate()
+                .text_color(palette.text_muted)
+                .child(label.into()),
+        )
+        .child(
+            div()
+                .self_end()
+                .whitespace_nowrap()
+                .text_color(palette.text)
+                .font_features(tabular_digits())
+                .child(value),
+        )
+}
