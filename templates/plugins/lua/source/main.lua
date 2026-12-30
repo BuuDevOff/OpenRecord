@@ -8,6 +8,7 @@ local PIXELS_PER_SECOND = 60
 local BLACK = string.char(0, 0, 0, 255)
 local WHITE = string.char(255, 255, 255, 255)
 
+---@type openrecord.Plugin
 return {
   draw = function(host, ask)
     local left = ask.time_us * PIXELS_PER_SECOND // 1000000 % WIDTH

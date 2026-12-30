@@ -94,7 +94,8 @@ unless `--out` says otherwise. It never writes over a file: change
 beside `plugin.json`. The package holds:
 
 - in JavaScript and TypeScript, the main file and those it imports; in Lua, every
-  `.lua` file of the folder;
+  `.lua` file of the folder, but those that start with `---@meta`, which are
+  for editors;
 - everything in the folder `assets`, for the script to read with
   `host.readText("assets/names.txt")` (`host.read_text` in Lua).
 
@@ -110,7 +111,8 @@ package has. A package from npm cannot be imported: put its code in your folder.
 out, and `enum` and the like are turned into plain code. **The types are not
 checked there.** Your editor shows type errors as you write, with the
 `tsconfig.json` and the `openrecord.d.ts` of the template; `tsc` in the folder
-lists them all. A line number in an error of the running plugin is that of the
+lists them all. The JavaScript templates have the same help, and those in Lua
+have `openrecord.lua` for the Lua language server. A line number in an error of the running plugin is that of the
 JavaScript in the package, which may differ from yours.
 
 **A compiled plugin** is packed with the program your build made:

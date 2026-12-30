@@ -11,6 +11,13 @@ const TEMPLATES: &str = "../../templates/plugins";
 /// The languages with a folder of their own there. Those in Rust, which the
 /// tests of `openrecord-plugins` build, are beside them.
 const LANGUAGES: [&str; 4] = ["js", "ts", "lua", "go"];
+/// What tells an editor what Open Record offers, by language: each template
+/// has a copy.
+const TYPES: [(&str, &str); 3] = [
+    ("js", "../../sdk/js/openrecord.d.ts"),
+    ("ts", "../../sdk/js/openrecord.d.ts"),
+    ("lua", "../../sdk/lua/openrecord.lua"),
+];
 
 /// Whether a file or folder of a template is part of it: not what a build,
 /// a packaging or a key left there, nor what is said of the template itself.
@@ -48,6 +55,12 @@ fn embed_templates() {
     let mut add = |language: &str, kind: &Path| {
         let mut files = Vec::new();
         files_of(kind, "", &mut files);
+        for (_, types) in TYPES.iter().filter(|(its, _)| *its == language) {
+            println!("cargo:rerun-if-changed={types}");
+            let path = fs::canonicalize(types).expect("the types of a script");
+            let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+            files.push((name, path));
+        }
         let kind = kind.file_name().unwrap().to_str().unwrap();
         for (name, path) in files {
             let path = path.to_str().expect("a plain path");

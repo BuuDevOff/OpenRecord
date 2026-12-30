@@ -13,6 +13,9 @@ use crate::Failure;
 
 /// The folder whose files are all packed.
 const ASSETS: &str = "assets/";
+/// How a Lua file starts that only describes things to an editor, as the
+/// kit's `openrecord.lua`: it is never run.
+const FOR_EDITORS: &[u8] = b"---@meta";
 /// More files than a package may have: a folder that is no plugin's.
 const MOST_FILES: usize = 20_000;
 
@@ -190,7 +193,10 @@ pub fn script(folder: &Path) -> Result<Script, Failure> {
     let mut packed = if is(main, "lua") {
         let mut scripts = BTreeMap::new();
         for name in files.iter().filter(|name| is(name, "lua")) {
-            scripts.insert(name.clone(), read(folder, name)?);
+            let script = read(folder, name)?;
+            if !script.starts_with(FOR_EDITORS) {
+                scripts.insert(name.clone(), script);
+            }
         }
         scripts
     } else {

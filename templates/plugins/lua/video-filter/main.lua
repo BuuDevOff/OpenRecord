@@ -10,6 +10,7 @@ local MATRIX = {
   0.2126, 0.7152, 0.0722, 0,
 }
 
+---@type openrecord.Plugin
 return {
   filter = function(host, picture)
     host.color_matrix(picture, MATRIX)

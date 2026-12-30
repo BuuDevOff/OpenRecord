@@ -2,6 +2,7 @@
 -- and is changed in place.
 local GAIN = 0.5
 
+---@type openrecord.Plugin
 return {
   audio = function(host, block)
     local samples = block.samples
