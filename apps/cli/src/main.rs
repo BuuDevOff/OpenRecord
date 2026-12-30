@@ -3,8 +3,10 @@
 //!
 //! It works on Open Record's files, whether the app runs or not, and only
 //! on those the app reads again: it never opens the plugin host, which one
-//! program at a time may hold. Each group of commands has a module.
+//! program at a time may hold. Each group of commands has a module. Those of
+//! an author, who makes a plugin, read and write nothing of Open Record's.
 
+mod author;
 mod command;
 mod plugin;
 
@@ -47,12 +49,22 @@ fn run(command: &Command, out: &mut dyn Write) -> Result<(), Failure> {
         }
         Command::Plugin(plugin) => plugin,
     };
-    let config = openrecord_storage::config_dir()
-        .ok_or("this account has no folder for Open Record's settings.")?;
-    let plugins = Plugins::of(&config);
+    let plugins = || {
+        openrecord_storage::config_dir()
+            .map(|config| Plugins::of(&config))
+            .ok_or("this account has no folder for Open Record's settings.")
+    };
     match plugin {
-        PluginCommand::Add(what) => plugins.add(what, &ReleaseFiles::new(), out),
-        PluginCommand::Delete(what) => plugins.delete(what, out),
-        PluginCommand::List => plugins.list(out),
+        PluginCommand::Add(what) => plugins()?.add(what, &ReleaseFiles::new(), out),
+        PluginCommand::Delete(what) => plugins()?.delete(what, out),
+        PluginCommand::List => plugins()?.list(out),
+        PluginCommand::New(new) => author::new(new, out),
+        PluginCommand::Key(file) => author::key(file, out),
+        PluginCommand::Check(project) => author::check(project, out),
+        PluginCommand::Pack {
+            project,
+            key,
+            out: file,
+        } => author::pack(project, key, file.as_deref(), out),
     }
 }

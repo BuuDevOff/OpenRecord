@@ -226,11 +226,11 @@ impl Plugins {
 }
 
 /// Print a line. A reader that left is no error.
-fn say(out: &mut dyn Write, line: &str) {
+pub(crate) fn say(out: &mut dyn Write, line: &str) {
     let _ = writeln!(out, "{line}");
 }
 
-fn row(out: &mut dyn Write, name: &str, value: &str) {
+pub(crate) fn row(out: &mut dyn Write, name: &str, value: &str) {
     say(out, &format!("  {name:<12} {value}"));
 }
 
@@ -264,7 +264,7 @@ fn describe(package: &CheckedPackage, new: &Added, out: &mut dyn Write) {
     }
 }
 
-fn permissions(manifest: &PluginManifest) -> Vec<String> {
+pub(crate) fn permissions(manifest: &PluginManifest) -> Vec<String> {
     if manifest.capabilities.is_empty() {
         return vec!["none".to_owned()];
     }

@@ -21,7 +21,7 @@ use openrecord_domain::plugin::PluginKind;
 
 use crate::component::{self, ComponentError};
 use crate::manifest::{
-    decode, ManifestFileError, PackageFile, PackagePath, Target, MAX_MANIFEST_BYTES,
+    decode, ManifestFile, ManifestFileError, PackageFile, PackagePath, Target, MAX_MANIFEST_BYTES,
 };
 use crate::package::{archive, write_package, PackageError};
 use crate::signature::{hex, SigningKey};
@@ -80,21 +80,134 @@ pub fn new_seed() -> io::Result<[u8; 32]> {
     Ok(seed)
 }
 
-/// Package the plugin described by the file `description`, with the
-/// `programs` that run it on each system, into the new folder `into`,
-/// signed with `key`. When the description's kind is `component`,
-/// `programs` is that component alone, and its system means nothing.
-pub fn pack(
-    description: &Path,
-    programs: &[(Target, PathBuf)],
-    into: &Path,
-    key: &SigningKey,
-) -> Result<PathBuf, PackError> {
-    if programs.is_empty() {
-        return Err(PackError::Programs);
+/// A plugin Open Record would accept, not written yet: what [`pack`]
+/// signs, and what an author is told of before.
+#[derive(Debug)]
+pub struct Draft {
+    bytes: Vec<u8>,
+    file: ManifestFile,
+    contents: Vec<(String, Vec<u8>)>,
+}
+
+impl Draft {
+    /// The plugin described by the file `description`, with the `programs`
+    /// that run it on each system. When its kind is `component`, `programs`
+    /// is that component alone, and its system means nothing.
+    pub fn of_programs(
+        description: &Path,
+        programs: &[(Target, PathBuf)],
+    ) -> Result<Self, PackError> {
+        if programs.is_empty() {
+            return Err(PackError::Programs);
+        }
+        let manifest = describe(description)?;
+        let component = manifest.get("kind").and_then(Value::as_str) == Some("component");
+        if component && programs.len() > 1 {
+            return Err(PackError::OneComponent);
+        }
+        let mut entry = Map::new();
+        let mut contents = Vec::new();
+        for (target, program) in programs {
+            let content = read(program)?;
+            let path = program
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(|name| {
+                    if component {
+                        format!("bin/{name}")
+                    } else {
+                        format!("bin/{target}/{name}")
+                    }
+                })
+                .filter(|path| PackagePath::parse(path).is_ok())
+                .ok_or_else(|| PackError::ProgramName(program.clone()))?;
+            let system = if component {
+                "any".to_owned()
+            } else {
+                target.to_string()
+            };
+            if entry.insert(system, json!(path)).is_some() {
+                return Err(PackError::Programs);
+            }
+            contents.push((path, content));
+        }
+        let draft = Self::new(manifest, entry, contents)?;
+        if draft.file.manifest().kind == PluginKind::Component {
+            component::check(&programs[0].1, draft.file.manifest())?;
+        }
+        Ok(draft)
     }
+
+    /// The plugin described by the file `description`, made of `contents`,
+    /// each with its path in the package, of which `entry` starts it on
+    /// every system.
+    pub fn of_files(
+        description: &Path,
+        entry: &str,
+        contents: Vec<(String, Vec<u8>)>,
+    ) -> Result<Self, PackError> {
+        let manifest = describe(description)?;
+        let entry = Map::from_iter([("any".to_owned(), json!(entry))]);
+        Self::new(manifest, entry, contents)
+    }
+
+    fn new(
+        mut manifest: Map<String, Value>,
+        entry: Map<String, Value>,
+        contents: Vec<(String, Vec<u8>)>,
+    ) -> Result<Self, PackError> {
+        let mut listed = Vec::new();
+        for (path, content) in &contents {
+            let file = PackageFile::of(path, content)
+                .map_err(|_| PackError::ProgramName(PathBuf::from(path)))?;
+            listed.push(json!({
+                "path": path,
+                "size": file.size,
+                "sha256": hex(&file.sha256),
+            }));
+        }
+        manifest.insert("entry".into(), entry.into());
+        manifest.insert("files".into(), listed.into());
+        // Strings, numbers, lists and objects only: serialising cannot fail.
+        let bytes = serde_json::to_vec_pretty(&manifest).unwrap_or_default();
+        let file = decode(&bytes)?;
+        Ok(Self {
+            bytes,
+            file,
+            contents,
+        })
+    }
+
+    /// What the plugin says of itself.
+    #[must_use]
+    pub fn file(&self) -> &ManifestFile {
+        &self.file
+    }
+
+    /// The files of the package, each with its path in it.
+    #[must_use]
+    pub fn contents(&self) -> &[(String, Vec<u8>)] {
+        &self.contents
+    }
+
+    /// Write the package into the new folder `into`, signed with `key`.
+    pub fn write(&self, into: &Path, key: &SigningKey) -> Result<PathBuf, PackError> {
+        if into.exists() {
+            return Err(PackError::Exists(into.to_path_buf()));
+        }
+        let files: Vec<(&str, &[u8])> = self
+            .contents
+            .iter()
+            .map(|(path, content)| (path.as_str(), content.as_slice()))
+            .collect();
+        write_package(into, &self.bytes, &files, Some(key)).map_err(PackError::Write)
+    }
+}
+
+/// The manifest in the file `description`, which lacks `entry` and `files`.
+fn describe(description: &Path) -> Result<Map<String, Value>, PackError> {
     let bytes = read(description)?;
-    let Ok(Value::Object(mut manifest)) = serde_json::from_slice(&bytes) else {
+    let Ok(Value::Object(manifest)) = serde_json::from_slice(&bytes) else {
         return Err(PackError::Description);
     };
     if bytes.len() > MAX_MANIFEST_BYTES
@@ -103,62 +216,19 @@ pub fn pack(
     {
         return Err(PackError::Description);
     }
+    Ok(manifest)
+}
 
-    let component = manifest.get("kind").and_then(Value::as_str) == Some("component");
-    if component && programs.len() > 1 {
-        return Err(PackError::OneComponent);
-    }
-    let mut entry = Map::new();
-    let mut listed = Vec::new();
-    let mut contents = Vec::new();
-    for (target, program) in programs {
-        let content = read(program)?;
-        let path = program
-            .file_name()
-            .and_then(|name| name.to_str())
-            .map(|name| {
-                if component {
-                    format!("bin/{name}")
-                } else {
-                    format!("bin/{target}/{name}")
-                }
-            })
-            .filter(|path| PackagePath::parse(path).is_ok())
-            .ok_or_else(|| PackError::ProgramName(program.clone()))?;
-        let file = PackageFile::of(&path, &content)
-            .map_err(|_| PackError::ProgramName(program.clone()))?;
-        listed.push(json!({
-            "path": path,
-            "size": file.size,
-            "sha256": hex(&file.sha256),
-        }));
-        let system = if component {
-            "any".to_owned()
-        } else {
-            target.to_string()
-        };
-        if entry.insert(system, json!(path)).is_some() {
-            return Err(PackError::Programs);
-        }
-        contents.push((path, content));
-    }
-    manifest.insert("entry".into(), entry.into());
-    manifest.insert("files".into(), listed.into());
-    // Strings, numbers, lists and objects only: serialising cannot fail.
-    let manifest = serde_json::to_vec_pretty(&manifest).unwrap_or_default();
-    let read_back = decode(&manifest)?;
-    if read_back.manifest().kind == PluginKind::Component {
-        component::check(&programs[0].1, read_back.manifest())?;
-    }
-
-    if into.exists() {
-        return Err(PackError::Exists(into.to_path_buf()));
-    }
-    let files: Vec<(&str, &[u8])> = contents
-        .iter()
-        .map(|(path, content)| (path.as_str(), content.as_slice()))
-        .collect();
-    write_package(into, &manifest, &files, Some(key)).map_err(PackError::Write)
+/// Package the plugin described by the file `description`, with the
+/// `programs` that run it on each system, into the new folder `into`,
+/// signed with `key`: [`Draft::of_programs`], written.
+pub fn pack(
+    description: &Path,
+    programs: &[(Target, PathBuf)],
+    into: &Path,
+    key: &SigningKey,
+) -> Result<PathBuf, PackError> {
+    Draft::of_programs(description, programs)?.write(into, key)
 }
 
 /// Write the signed package in `folder`, made by [`pack`], as the new file
