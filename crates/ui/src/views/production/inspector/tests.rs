@@ -246,7 +246,10 @@ fn presses_edit_the_scene_through_the_service_and_undo_restores_each_step() {
     assert!(item(&rig).disabled_filters.contains(1));
     click(&mut rig, "inspector-up-1");
     let moved = item(&rig);
-    assert_eq!(FilterKind::of(&moved.filters[0]), FilterKind::ChromaKey);
+    assert_eq!(
+        FilterKind::of(&moved.filters[0]),
+        Some(FilterKind::ChromaKey)
+    );
     assert!(moved.disabled_filters.contains(0));
     assert!(!moved.disabled_filters.contains(1));
 

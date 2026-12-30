@@ -267,7 +267,7 @@ fn read_all<M: serde::de::DeserializeOwned>(input: &[u8]) -> Vec<M> {
 #[test]
 fn fuzz_plugin_messages_read_by_the_host() {
     let seed = plugin_stream();
-    assert_eq!(read_all::<PluginMessage>(&seed).len(), 11);
+    assert_eq!(read_all::<PluginMessage>(&seed).len(), 12);
     harness::check_with(
         "plugin messages",
         vec![seed],
@@ -295,7 +295,7 @@ fn fuzz_plugin_messages_read_by_the_host() {
 #[test]
 fn fuzz_host_messages_read_by_a_plugin() {
     let seed = host_stream();
-    assert_eq!(read_all::<HostMessage>(&seed).len(), 12);
+    assert_eq!(read_all::<HostMessage>(&seed).len(), 14);
     harness::check_with(
         "host messages",
         vec![seed],
