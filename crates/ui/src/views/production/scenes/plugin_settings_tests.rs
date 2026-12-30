@@ -162,7 +162,7 @@ fn the_settings_of_a_plugin_follow_it_with_the_ones_in_use_marked() {
     let set = SettingValues::from([
         ("platform".into(), "twitch".into()),
         ("name".into(), "false".into()),
-        ("logo".into(), "C:\\Me\\mine.png".into()),
+        ("logo".into(), "C:/Me/mine.png".into()),
     ]);
     let lines = labels(&setting_lines(SOURCE, &offered(), &set));
     assert_eq!(
