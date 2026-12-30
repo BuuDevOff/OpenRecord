@@ -285,11 +285,12 @@ mod tests {
             v("0.1.0-alpha.3"),
             v("0.8.3-alpha.3"),
             v("0.9.0-alpha.4"),
+            v("0.9.0-beta.1"),
         ];
-        for earlier in &published[..4] {
-            assert_eq!(offered_update(earlier, &published), Some(&published[4]));
+        for earlier in &published[..5] {
+            assert_eq!(offered_update(earlier, &published), Some(&published[5]));
         }
-        assert_eq!(offered_update(&published[4], &published), None);
+        assert_eq!(offered_update(&published[5], &published), None);
     }
 
     #[test]

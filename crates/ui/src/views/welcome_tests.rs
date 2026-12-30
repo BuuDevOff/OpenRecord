@@ -16,6 +16,7 @@ use openrecord_application::ports::welcome::WelcomeStore;
 use openrecord_application::services::safe_mode::StartupMode;
 
 use super::super::settings::telemetry_consent::Question;
+use super::super::title_bar;
 use super::*;
 use crate::locale::Locale;
 
@@ -322,6 +323,26 @@ fn alpha(seen: bool, kept: Option<TelemetryConsent>, mode: StartupMode) -> Opene
         startup.ask_telemetry = kept.is_none();
         (startup.consent, startup.statistics, startup.usage) = (answer, answer, answer);
     })
+}
+
+/// The question, its help and the closed page speak of this version: they
+/// change when a version leaves the beta.
+#[test]
+fn the_consent_names_the_stage_of_this_version() {
+    for language in Language::ALL {
+        let Some(badge) = title_bar::stage_badge(env!("CARGO_PKG_VERSION")) else {
+            return;
+        };
+        let stage = text(badge, language);
+        for key in [
+            Key::WelcomeAskNeeded,
+            Key::WelcomeAskNeededChange,
+            Key::ClosedHelp,
+        ] {
+            let said = text(key, language).to_lowercase();
+            assert!(said.contains(stage), "{language:?}: {said}");
+        }
+    }
 }
 
 #[test]
