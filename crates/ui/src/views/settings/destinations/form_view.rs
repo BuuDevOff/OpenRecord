@@ -156,27 +156,22 @@ fn server_label(
 }
 
 impl SettingsView {
-    pub(super) fn render_form(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Page {
-        let Flow::Form(form) = &self.destinations.flow else {
-            return column();
-        };
-        let model = form.model.clone();
-        let form_saving = form.saving;
-        let (channel, url, key) = (form.channel.clone(), form.url.clone(), form.key.clone());
-        let passphrase = form.passphrase.clone();
-        let latency = form.latency.shown();
-        let video_kbps = form.video_kbps.clone();
-        let (title, category) = (form.title.clone(), form.category.clone());
-        let adding = model.mode == FormMode::Add;
-        let platform = model.platform;
-
+    /// The title of the form, with the way back to the platforms while one
+    /// is added.
+    fn form_header(
+        &mut self,
+        adding: bool,
+        plugin: bool,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
         let header = page_header(
             if adding {
                 say(Key::DestAdd)
             } else {
                 say(Key::DestEditTitle)
             },
-            if adding && platform.is_plugin() {
+            if adding && plugin {
                 say(Key::DestPluginDetail)
             } else if adding {
                 say(Key::DestAddSummary)
@@ -185,7 +180,7 @@ impl SettingsView {
             },
             palette,
         );
-        let header = if adding {
+        if adding {
             let back_focus = self.focus.get("back-to-platforms", 0, cx);
             let back = self
                 .focusable(
@@ -204,8 +199,24 @@ impl SettingsView {
             header_with_action(header, back)
         } else {
             header
-        };
+        }
+    }
 
+    pub(super) fn render_form(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Page {
+        let Flow::Form(form) = &self.destinations.flow else {
+            return column();
+        };
+        let model = form.model.clone();
+        let form_saving = form.saving;
+        let (channel, url, key) = (form.channel.clone(), form.url.clone(), form.key.clone());
+        let passphrase = form.passphrase.clone();
+        let latency = form.latency.shown();
+        let video_kbps = form.video_kbps.clone();
+        let (title, category) = (form.title.clone(), form.category.clone());
+        let adding = model.mode == FormMode::Add;
+        let platform = model.platform;
+
+        let header = self.form_header(adding, platform.is_plugin(), palette, cx);
         let errors = model.errors.clone();
         let mut panel = settings_panel(palette)
             .id("destination-form")
