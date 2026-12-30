@@ -336,6 +336,19 @@ pub fn current() -> Language {
     CURRENT.with(Cell::get)
 }
 
+/// The name of `platform` in `language`: its own, or the word for a plugin
+/// (ADR-0452).
+pub(crate) fn platform_name(
+    platform: &openrecord_domain::platform::PlatformInfo,
+    language: Language,
+) -> &'static str {
+    if platform.is_plugin() {
+        text(Key::DestPluginName, language)
+    } else {
+        platform.name
+    }
+}
+
 /// Set the [`Locale`] global and what [`current`] reads.
 fn set(locale: Locale, cx: &mut App) {
     CURRENT.with(|current| current.set(locale.language()));

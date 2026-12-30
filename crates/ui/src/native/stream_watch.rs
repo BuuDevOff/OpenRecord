@@ -91,6 +91,9 @@ fn failure_message(failure: StreamFailure, language: Language) -> &'static str {
         StreamFailure::Handshake => Key::StreamWhyHandshake,
         StreamFailure::Rejected => Key::StreamWhyRejected,
         StreamFailure::Protocol => Key::StreamWhyProtocol,
+        StreamFailure::PluginNotRunning => Key::StreamWhyPluginOff,
+        StreamFailure::PluginBehind => Key::StreamWhyPluginBehind,
+        StreamFailure::PluginRefused => Key::StreamWhyPluginRefused,
         StreamFailure::Internal => Key::StreamWhyInternal,
     };
     text(key, language)

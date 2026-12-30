@@ -46,6 +46,9 @@ pub fn short_reason(failure: StreamFailure, language: Language) -> &'static str 
         StreamFailure::Handshake => Key::StreamHandshake,
         StreamFailure::Rejected => Key::StreamRejected,
         StreamFailure::Protocol => Key::StreamProtocolError,
+        StreamFailure::PluginNotRunning => Key::StreamPluginOff,
+        StreamFailure::PluginBehind => Key::StreamPluginBehind,
+        StreamFailure::PluginRefused => Key::StreamPluginRefused,
         StreamFailure::Internal => Key::StreamInternal,
     };
     text(key, language)
@@ -70,6 +73,9 @@ pub fn failure_message(failure: StreamFailure, language: Language) -> &'static s
         StreamFailure::Handshake => Key::StreamWhyHandshake,
         StreamFailure::Rejected => Key::StreamWhyRejected,
         StreamFailure::Protocol => Key::StreamWhyProtocol,
+        StreamFailure::PluginNotRunning => Key::StreamWhyPluginOff,
+        StreamFailure::PluginBehind => Key::StreamWhyPluginBehind,
+        StreamFailure::PluginRefused => Key::StreamWhyPluginRefused,
         StreamFailure::Internal => Key::StreamWhyInternal,
     };
     text(key, language)

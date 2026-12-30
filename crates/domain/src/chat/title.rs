@@ -35,7 +35,7 @@ impl ChatTitle {
             return Self::Global;
         };
         match platform::find(only) {
-            Some(info) if !info.is_custom() => Self::Provider {
+            Some(info) if !info.is_custom() && !info.is_plugin() => Self::Provider {
                 platform: only.clone(),
                 name: info.name,
             },

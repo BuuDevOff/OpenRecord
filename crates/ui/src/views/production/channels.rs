@@ -29,7 +29,10 @@ use openrecord_application::ports::panel_windows::PanelKind;
 use openrecord_application::ports::streaming::{DestinationStatus, LinkStatus};
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::{self, PlatformInfo};
-use openrecord_domain::stream::{simultaneous, Destination, DestinationState, Protocol};
+use openrecord_domain::plugin::PluginId;
+use openrecord_domain::stream::{
+    addressed_plugin, simultaneous, Destination, DestinationState, Protocol,
+};
 
 use super::layout::{header_meta, panel_header};
 use super::stream_status::{link_line, CongestionWatch};
@@ -39,7 +42,7 @@ use crate::components::{
     button, empty_state, ghost_button, glass_panel, platform_badge, status_dot, tab_stop, toggle,
     ButtonKind, StatusTone,
 };
-use crate::locale::{fill, say, text, Key, Language, Reason, Sentence};
+use crate::locale::{fill, platform_name, say, text, Key, Language, Reason, Sentence};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 
@@ -70,6 +73,7 @@ pub fn protocol_label(protocol: Protocol) -> &'static str {
         Protocol::Rtmps => "RTMPS",
         Protocol::Srt => "SRT",
         Protocol::Whip => "WHIP",
+        Protocol::Plugin => say(Key::DestPluginName),
     }
 }
 
@@ -178,9 +182,14 @@ impl ChannelRow {
         } else {
             SharedString::from(channel.to_owned())
         };
-        let platform_name =
-            platform.map_or(text(UNKNOWN_PLATFORM, language), |platform| platform.name);
+        let platform_name = platform.map_or(text(UNKNOWN_PLATFORM, language), |platform| {
+            platform_name(platform, language)
+        });
         let protocol = protocol_label(destination.protocol);
+        // A plugin has no protocol to say: which one it is instead.
+        let address = destination.ingest_url.as_deref();
+        let plugin = address.and_then(addressed_plugin);
+        let reached = plugin.as_ref().map_or(protocol, PluginId::as_str);
         let report = live.map(|live| link_line(live, congested_now, language));
         let status = if report.as_ref().is_some_and(|line| line.congested) {
             congested(language)
@@ -197,7 +206,7 @@ impl ChannelRow {
                     &[
                         ("status", status.label),
                         ("platform", platform_name),
-                        ("protocol", protocol),
+                        ("protocol", reached),
                     ],
                 )
                 .into()
@@ -951,6 +960,23 @@ mod tests {
         assert_eq!(row.platform_name, "Custom server");
         assert_eq!(row.channel, "studio-main");
         assert_eq!(row.detail, "Offline · Custom server · RTMPS");
+    }
+
+    #[test]
+    fn a_plugin_shows_which_one_it_is_in_the_language_of_the_row() {
+        let mut relay = destination(1, PlatformId::new("plugin"), "My relay", true);
+        relay.protocol = Protocol::Plugin;
+        relay.ingest_url = Some("plugin://org.example.relay".into());
+        for (language, detail) in [
+            (Language::English, "Offline · Plugin · org.example.relay"),
+            (
+                Language::French,
+                "Hors ligne · Extension · org.example.relay",
+            ),
+        ] {
+            let row = ChannelRow::from_destination(&relay, false, language);
+            assert_eq!(row.detail, detail);
+        }
     }
 
     #[test]

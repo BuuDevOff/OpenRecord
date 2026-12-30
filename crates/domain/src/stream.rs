@@ -7,6 +7,7 @@ use std::time::Duration;
 use crate::errors::DomainError;
 use crate::ids::DestinationId;
 use crate::platform::PlatformId;
+use crate::plugin::PluginId;
 
 pub mod delay;
 pub mod metadata;
@@ -28,11 +29,14 @@ pub enum Protocol {
     Srt,
     /// WHIP (WebRTC-HTTP Ingestion Protocol).
     Whip,
+    /// No network protocol: the stream is handed to an installed plugin,
+    /// whose address is `plugin://` and its identifier (ADR-0452).
+    Plugin,
 }
 
 impl Protocol {
     /// Every protocol, in the order the UI lists them.
-    pub const ALL: [Self; 4] = [Self::Rtmp, Self::Rtmps, Self::Srt, Self::Whip];
+    pub const ALL: [Self; 5] = [Self::Rtmp, Self::Rtmps, Self::Srt, Self::Whip, Self::Plugin];
 
     /// URL scheme of the protocol's server URLs, lower case: `rtmp`,
     /// `rtmps`, `srt`, or `https` for WHIP (RFC 9725, section 5: "HTTPS
@@ -44,8 +48,24 @@ impl Protocol {
             Self::Rtmps => "rtmps",
             Self::Srt => "srt",
             Self::Whip => "https",
+            Self::Plugin => "plugin",
         }
     }
+}
+
+/// The address of the plugin `plugin` as a destination.
+#[must_use]
+pub fn plugin_address(plugin: &PluginId) -> String {
+    format!("{}://{plugin}", Protocol::Plugin.scheme())
+}
+
+/// The plugin `address` names, if it is the address of one.
+#[must_use]
+pub fn addressed_plugin(address: &str) -> Option<PluginId> {
+    let (scheme, plugin) = address.split_once("://")?;
+    (scheme == Protocol::Plugin.scheme())
+        .then(|| PluginId::parse(plugin).ok())
+        .flatten()
 }
 
 /// A channel the user configured to stream to. Credentials (stream keys,
@@ -281,11 +301,28 @@ mod tests {
                 "{protocol:?} has scheme {scheme}"
             );
         }
-        assert_eq!(seen.len(), 4);
+        assert_eq!(seen.len(), 5);
         assert_eq!(Protocol::Rtmp.scheme(), "rtmp");
         assert_eq!(Protocol::Rtmps.scheme(), "rtmps");
         assert_eq!(Protocol::Srt.scheme(), "srt");
         assert_eq!(Protocol::Whip.scheme(), "https");
+    }
+
+    #[test]
+    fn the_address_of_a_plugin_names_it_and_nothing_else_does() {
+        let plugin = PluginId::parse("org.example.relay").unwrap();
+        let address = plugin_address(&plugin);
+        assert_eq!(address, "plugin://org.example.relay");
+        assert_eq!(addressed_plugin(&address), Some(plugin));
+        for other in [
+            "org.example.relay",
+            "rtmp://org.example.relay",
+            "plugin://relay",
+            "plugin://org.example.relay/key",
+            "plugin://org.example.relay?key=1",
+        ] {
+            assert_eq!(addressed_plugin(other), None, "{other}");
+        }
     }
 
     #[test]

@@ -179,6 +179,23 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::DestSaving, "Saving…"),
     (Key::DestSave, "Save changes"),
     (Key::DestAnyServer, "Any RTMP, RTMPS, SRT or WHIP server"),
+    (Key::DestPluginName, "Plugin"),
+    (Key::DestPluginDetail, "An installed plugin"),
+    (Key::DestPluginChoice, "Which plugin"),
+    (
+        Key::DestPluginHelp,
+        "It gets the picture and the sound of your stream, and no stream key. It must be on in Settings > Plugins. It gets nothing while the stream goes through your relay.",
+    ),
+    (Key::DestPluginNone, "Choose a plugin."),
+    (
+        Key::DestPluginNoneInstalled,
+        "No installed plugin may receive your stream. The Marketplace lists plugins to install.",
+    ),
+    (Key::DestPluginMissing, "Not installed, or not allowed to receive your stream"),
+    (
+        Key::DestPluginTaken,
+        "{channel} already uses this plugin, which takes one stream at a time.",
+    ),
     (Key::DestRegionAccount, "Per account"),
     (Key::DestRegionGlobal, "Global"),
     (Key::DestRegionStream, "Per stream"),

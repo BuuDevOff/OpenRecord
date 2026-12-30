@@ -1,5 +1,5 @@
-//! On-disk format of the destination list, versions 1, 2 and 3 (ADR-0014,
-//! ADR-0178, ADR-0190).
+//! On-disk format of the destination list, versions 1 to 4 (ADR-0014,
+//! ADR-0178, ADR-0190, ADR-0452).
 //!
 //! ```json
 //! {
@@ -49,6 +49,11 @@
 //! build cannot read (a title too long, a missing field) leaves its
 //! destination without one.
 //!
+//! Version 4 adds the protocol `plugin`, whose `ingest_url` is `plugin://`
+//! and the identifier of the plugin (ADR-0452). It is written once a
+//! destination is one, so that an older build says the file is newer
+//! instead of reading it as damaged.
+//!
 //! The file never holds a secret. Unknown fields are ignored when reading,
 //! and are lost when the file is written again: any change that adds a
 //! field must therefore raise `version`, so that an older build refuses the
@@ -69,7 +74,7 @@ use serde::{Deserialize, Serialize};
 pub(super) const FORMAT: &str = "openrecord.destinations";
 
 /// The newest version this build reads and writes.
-pub(super) const VERSION: u64 = 3;
+pub(super) const VERSION: u64 = 4;
 
 /// The version written while no destination has a stream profile or
 /// metadata.
@@ -78,6 +83,10 @@ const VERSION_WITHOUT_PROFILES: u64 = 1;
 /// The version written while destinations have profiles but none has
 /// metadata; the first that reads `stream`.
 const VERSION_WITH_PROFILES: u64 = 2;
+
+/// The version written once a destination has metadata; the first that
+/// reads `metadata`.
+const VERSION_WITH_METADATA: u64 = 3;
 
 /// A destination, with the stream profile and the metadata saved with it.
 pub(super) type Record = (
@@ -130,7 +139,7 @@ struct DestinationV2 {
     /// Read loosely: see [`parse_stream`]. Never written in version 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stream: Option<serde_json::Value>,
-    /// Read loosely: see [`parse_metadata`]. Written in version 3 only.
+    /// Read loosely: see [`parse_metadata`]. Written from version 3 on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     metadata: Option<serde_json::Value>,
 }
@@ -159,7 +168,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Contents, DecodeError> {
     }
     let version = envelope.version;
     match version {
-        VERSION_WITHOUT_PROFILES | VERSION_WITH_PROFILES | VERSION => {}
+        VERSION_WITHOUT_PROFILES..=VERSION => {}
         newer if newer > VERSION => return Err(DecodeError::Newer(newer)),
         _ => return Err(DecodeError::Corrupt),
     }
@@ -177,7 +186,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Contents, DecodeError> {
         {
             return Err(DecodeError::Corrupt);
         }
-        let protocol = parse_protocol(&entry.protocol).ok_or(DecodeError::Corrupt)?;
+        let protocol = parse_protocol(&entry.protocol)
+            .filter(|protocol| *protocol != Protocol::Plugin || version >= VERSION)
+            .ok_or(DecodeError::Corrupt)?;
         // Version 1 has no profiles: a `stream` there is an unknown field.
         let profile = entry
             .stream
@@ -186,7 +197,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Contents, DecodeError> {
         // Before version 3, `metadata` is an unknown field.
         let metadata = entry
             .metadata
-            .filter(|_| version >= VERSION)
+            .filter(|_| version >= VERSION_WITH_METADATA)
             .and_then(parse_metadata);
         destinations.push((
             Destination {
@@ -214,10 +225,15 @@ pub(super) fn encode(profile: &str, destinations: &[Record]) -> serde_json::Resu
     let metadata = destinations
         .iter()
         .any(|(_, _, metadata)| metadata.is_some());
+    let plugins = destinations
+        .iter()
+        .any(|(d, _, _)| d.protocol == Protocol::Plugin);
     let file = FileV2 {
         format: FORMAT.to_owned(),
-        version: if metadata {
+        version: if plugins {
             VERSION
+        } else if metadata {
+            VERSION_WITH_METADATA
         } else if profiles {
             VERSION_WITH_PROFILES
         } else {
@@ -340,6 +356,7 @@ fn protocol_tag(protocol: Protocol) -> &'static str {
         Protocol::Rtmps => "rtmps",
         Protocol::Srt => "srt",
         Protocol::Whip => "whip",
+        Protocol::Plugin => "plugin",
     }
 }
 
@@ -502,6 +519,27 @@ mod tests {
     }
 
     #[test]
+    fn a_plugin_round_trips_in_version_4_and_is_no_destination_before() {
+        let mut list = records(sample());
+        list[1].0.platform = PlatformId::new("plugin");
+        list[1].0.protocol = Protocol::Plugin;
+        list[1].0.ingest_url = Some("plugin://org.example.relay".into());
+        let bytes = encode("0123456789abcdef", &list).unwrap();
+        assert_eq!(version_of(&bytes), 4);
+        assert_eq!(decode(&bytes).unwrap().destinations, list);
+        list[0].1 = Some(DestinationProfile::default());
+        list[0].2 = Some(StreamMetadata::new("Night run", "509658").unwrap());
+        let bytes = encode("0123456789abcdef", &list).unwrap();
+        assert_eq!(version_of(&bytes), 4);
+        assert_eq!(decode(&bytes).unwrap().destinations, list);
+
+        let older = String::from_utf8(bytes)
+            .unwrap()
+            .replace("\"version\": 4", "\"version\": 3");
+        assert_eq!(decode(older.as_bytes()), Err(DecodeError::Corrupt));
+    }
+
+    #[test]
     fn metadata_this_build_cannot_read_is_dropped_alone() {
         let metadata = "\"metadata\":{\"title\":\"Hello\",\"category\":\"33\"}";
         let good = ENTRY.replace("\"enabled\"", &format!("{metadata},\"enabled\""));
@@ -610,8 +648,8 @@ mod tests {
 
     #[test]
     fn newer_versions_are_reported_with_their_number() {
-        let bytes = b"{\"format\":\"openrecord.destinations\",\"version\":4,\"profile\":7}";
-        assert_eq!(decode(bytes), Err(DecodeError::Newer(4)));
+        let bytes = b"{\"format\":\"openrecord.destinations\",\"version\":5,\"profile\":7}";
+        assert_eq!(decode(bytes), Err(DecodeError::Newer(5)));
     }
 
     #[test]

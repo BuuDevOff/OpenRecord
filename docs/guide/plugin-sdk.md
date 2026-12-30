@@ -23,9 +23,11 @@ input of the user's audio routing
 Since host API 0.1.3 a plugin that holds `audio-effect` is offered in the
 effects of the mixer
 ([ADR-0449](../adr/0449-audio-effects-made-by-plugins.md)).
-Destinations are not in the app yet: Go Live offers no plugin for them, so
-one runs and is handed nothing outside the tests. The capabilities for scenes, outputs, chat and `video-filter`
-can be granted, and no message uses them yet.
+One that holds `stream-output` can be a channel of Go Live: the user adds it in
+Settings > Destinations
+([ADR-0452](../adr/0452-plugins-as-destinations-of-go-live.md)). The
+capabilities for scenes, outputs, chat and `video-filter` can be granted, and no
+message uses them yet.
 How the host works inside the app is in the developer guide's
 [plugins page](../dev/plugins.md).
 
@@ -186,6 +188,19 @@ in order and within the 10 ms a block lasts. The effect delays the sound by
 20 ms, and a block that comes back later is heard as it was; the card of the
 effect says how many. Settings are the plugin's own: a file in its data
 folder.
+
+**A destination.** `stream-start` comes when the user goes live with the channel
+on, then the packets, the first a keyframe whose `dts_us` is 0, then
+`stream-end`. A new `stream-start` is a new stream, with times from 0 again: the
+user stopped the channel and started it, or the plugin was too slow. Sound that
+was made a little before the first picture has a negative time. `config` is the
+decoder configuration record of the codec (`avcC`, `hvcC`, `av1C`, or the
+`AudioSpecificConfig` of AAC). There is one audio track, 0. Read without
+waiting for your network: past 256 packets or 16 MiB not read, the channel is
+congested and pictures are left out up to the next keyframe. You are given no
+stream key and no channel name; keep your own settings in your data folder. The
+app shows the channel as live while you take the packets, so tell the user with
+a notification when your server refuses them.
 
 **A sound of its own.** `make-sound` (`seq`, `ms`) is answered in order
 with `sound-block` (`seq`, `sample_rate`, `channels`, `bytes`) and the

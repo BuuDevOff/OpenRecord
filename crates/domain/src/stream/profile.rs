@@ -90,19 +90,20 @@ impl fmt::Display for StreamCodec {
 /// Whether `platform` takes video in `codec`, as the catalog documents it:
 /// the platforms that name a codec name H.264 and no platform names
 /// another (ADR-0014), so H.264 goes everywhere and another codec only to
-/// a custom server, whose owner decides what it takes.
+/// a custom server, whose owner decides what it takes, and to a plugin,
+/// which is told the codec.
 #[must_use]
 pub fn platform_takes_codec(platform: &PlatformInfo, codec: StreamCodec) -> bool {
-    codec == StreamCodec::H264 || platform.is_custom()
+    codec == StreamCodec::H264 || platform.is_custom() || platform.is_plugin()
 }
 
 /// Whether a stream over `protocol` carries video in `codec`, as the
 /// streaming adapters do (ADR-0312): RTMP and RTMPS every one, SRT no AV1,
-/// and WHIP H.264 only.
+/// WHIP H.264 only, and a plugin every one.
 #[must_use]
 pub const fn protocol_carries_codec(protocol: Protocol, codec: StreamCodec) -> bool {
     match protocol {
-        Protocol::Rtmp | Protocol::Rtmps => true,
+        Protocol::Rtmp | Protocol::Rtmps | Protocol::Plugin => true,
         Protocol::Srt => !matches!(codec, StreamCodec::Av1),
         Protocol::Whip => matches!(codec, StreamCodec::H264),
     }

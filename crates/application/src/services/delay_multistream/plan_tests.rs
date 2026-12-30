@@ -27,7 +27,9 @@ fn on(raw: u64, platform: &str, seconds: u32) -> DestinationDelay {
 #[test]
 fn catalog_platforms_are_public_and_the_custom_server_exempt() {
     // Self-hosted catalog entries too: who watches them is not known.
-    for platform in ["twitch", "youtube", "kick", "tiktok", "facebook", "owncast"] {
+    for platform in [
+        "twitch", "youtube", "kick", "tiktok", "facebook", "owncast", "plugin",
+    ] {
         assert_eq!(
             Exposure::of_platform(&PlatformId::new(platform)),
             Exposure::Public,

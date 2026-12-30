@@ -43,7 +43,7 @@ impl Channel {
     pub(super) fn platform_name(&self, language: Language) -> &'static str {
         self.platform.map_or_else(
             || text(Key::PlatformUnknown, language),
-            |platform| platform.name,
+            |platform| crate::locale::platform_name(platform, language),
         )
     }
 

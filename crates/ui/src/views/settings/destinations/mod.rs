@@ -31,6 +31,9 @@ mod list;
 #[cfg(test)]
 mod on_air_tests;
 mod picker;
+mod plugin_choice;
+#[cfg(test)]
+mod plugin_choice_tests;
 mod srt_latency;
 mod stream_metadata;
 mod stream_profile;
@@ -48,12 +51,12 @@ use openrecord_application::services::destinations::{
 };
 use openrecord_domain::canvas::CanvasSet;
 use openrecord_domain::ids::DestinationId;
-use openrecord_domain::platform::{PlatformCategory, PlatformInfo};
+use openrecord_domain::platform::{PlatformCategory, PlatformInfo, PLUGIN};
 use openrecord_domain::stream::metadata::StreamMetadata;
 use openrecord_domain::stream::profile::DestinationProfile;
 use openrecord_domain::stream::{Destination, Protocol};
 
-use self::catalog::{find_in, is_selectable, visible, UNKNOWN_PLATFORM};
+use self::catalog::{find_in, is_selectable, offers_plugin, visible, UNKNOWN_PLATFORM};
 use self::edited_on_air::{connects_elsewhere, follow, Edited};
 use self::form::{key_label, FormMode, FormModel, Valid, URL_MAX_LEN};
 use super::SettingsView;
@@ -288,6 +291,8 @@ fn key_placeholder(protocol: Protocol) -> &'static str {
         Protocol::Rtmp | Protocol::Rtmps => say(Key::DestPasteKey),
         Protocol::Srt => say(Key::DestPasteStreamId),
         Protocol::Whip => say(Key::DestPasteToken),
+        // Neither field is shown for a plugin.
+        Protocol::Plugin => "",
     }
 }
 
@@ -298,6 +303,7 @@ fn url_placeholder(protocol: Protocol) -> &'static str {
         Protocol::Rtmps => "rtmps://ingest.example.com/live",
         Protocol::Srt => "srt://ingest.example.com:9000",
         Protocol::Whip => "https://ingest.example.com/whip",
+        Protocol::Plugin => "",
     }
 }
 
@@ -369,16 +375,21 @@ impl SettingsView {
     fn on_search_event(&mut self, event: TextInputEvent, cx: &mut Context<'_, Self>) {
         match event {
             TextInputEvent::Changed => cx.notify(),
-            // Enter picks the best match.
+            // Enter picks the best match, a plugin when only it matches.
             TextInputEvent::Submitted => {
                 let Flow::Picker(picker) = &self.destinations.flow else {
                     return;
                 };
                 let query = picker.search.read(cx).text().to_owned();
+                let plugin = !query.trim().is_empty()
+                    && offers_plugin(&query, picker.category, crate::locale::language(cx));
                 let first = visible(self.catalog, &query, picker.category)
                     .into_iter()
                     .find(|platform| is_selectable(platform))
-                    .copied();
+                    .map(|platform| match platform {
+                        custom if plugin && custom.is_custom() => PLUGIN,
+                        platform => *platform,
+                    });
                 if let Some(platform) = first {
                     self.open_add(&platform, cx);
                 }
@@ -590,6 +601,7 @@ impl SettingsView {
         }));
         self.destinations.notice = None;
         self.load_canvases(cx);
+        self.load_plugins(cx);
         cx.notify();
     }
 

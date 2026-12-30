@@ -22,6 +22,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::StreamHandshake, "Handshake not completed"),
     (Key::StreamRejected, "Stream key rejected"),
     (Key::StreamProtocolError, "Bad data from server"),
+    (Key::StreamPluginOff, "Plugin not running"),
+    (Key::StreamPluginBehind, "Plugin too slow"),
+    (Key::StreamPluginRefused, "Plugin not available"),
     (Key::StreamInternal, "Fault in Open Record"),
     (
         Key::StreamWhyNotConfigured,
@@ -71,6 +74,15 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::StreamWhyProtocol,
         "the server sent data that breaks the protocol",
     ),
+    (Key::StreamWhyPluginOff, "the plugin is not running"),
+    (
+        Key::StreamWhyPluginBehind,
+        "the plugin does not keep up with the stream",
+    ),
+    (
+        Key::StreamWhyPluginRefused,
+        "the plugin may not take the stream, or already takes another channel's",
+    ),
     (
         Key::StreamWhyInternal,
         "an internal error stopped the stream",
@@ -106,6 +118,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::StreamDoCertificate,
         "Check the server address in Settings > Destinations and this computer's date and time. If both are right, tell whoever runs the server that its certificate is not trusted.",
+    ),
+    (
+        Key::StreamDoPlugin,
+        "In Settings > Plugins, check that the plugin is on, and in Settings > Destinations that no other channel uses it. Then press Retry on the channel's row.",
     ),
     (
         Key::StreamDoAgain,

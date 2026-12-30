@@ -71,6 +71,9 @@ pub const fn overhead_percent(protocol: Protocol) -> u32 {
         Protocol::Rtmps => RTMP_OVERHEAD_PERCENT + TLS_OVERHEAD_PERCENT,
         Protocol::Srt => SRT_OVERHEAD_PERCENT,
         Protocol::Whip => WHIP_OVERHEAD_PERCENT,
+        // What the plugin does with the stream is not known: it counts as
+        // sent once, as it is.
+        Protocol::Plugin => 0,
     }
 }
 

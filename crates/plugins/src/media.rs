@@ -56,6 +56,11 @@ const MAX_BLOCKS: usize = 64;
 /// refused: 16 MiB, more than two seconds of a 50 Mbit/s stream.
 const MAX_QUEUED_BYTES: usize = 16 * 1024 * 1024;
 
+/// Packets that may wait too, more than two seconds of a stream at 60
+/// pictures a second: half of what the process's queue holds, so that a
+/// plugin behind on the stream still gets its heartbeats and the end.
+const MAX_QUEUED_PACKETS: usize = 256;
+
 /// Why a plugin did not take what Open Record had for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Error)]
 pub enum MediaError {
@@ -150,16 +155,24 @@ impl From<HostMessage> for Outbound {
     }
 }
 
-/// Bytes counted as waiting for the plugin until dropped.
+/// What waits for the plugin.
+#[derive(Debug, Default)]
+struct Waiting {
+    bytes: AtomicUsize,
+    packets: AtomicUsize,
+}
+
+/// A packet counted as waiting for the plugin until dropped.
 #[derive(Debug)]
 struct Queued {
-    total: Arc<AtomicUsize>,
+    total: Arc<Waiting>,
     bytes: usize,
 }
 
 impl Drop for Queued {
     fn drop(&mut self) {
-        self.total.fetch_sub(self.bytes, Ordering::AcqRel);
+        self.total.bytes.fetch_sub(self.bytes, Ordering::AcqRel);
+        self.total.packets.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -171,7 +184,7 @@ struct Wire {
     run: u64,
     outbound: SyncSender<Outbound>,
     roles: Roles,
-    queued: Arc<AtomicUsize>,
+    queued: Arc<Waiting>,
     streaming: bool,
 }
 
@@ -211,6 +224,8 @@ struct State {
     missed: u64,
     /// The blocks it processed too late, kept as long.
     late_blocks: u64,
+    /// A destination hands it a stream, or is about to.
+    claimed: bool,
 }
 
 /// One plugin's media, shared by its supervisor, its reader thread and
@@ -441,6 +456,39 @@ impl PluginMedia {
         self.state().late_blocks
     }
 
+    /// Whether a process that takes streams runs.
+    pub(crate) fn takes_streams(&self) -> Result<(), MediaError> {
+        let state = self.state();
+        let wire = state.wire.as_ref().ok_or(MediaError::NotRunning)?;
+        if wire.roles.receives {
+            Ok(())
+        } else {
+            Err(MediaError::NotTaken)
+        }
+    }
+
+    /// Whether the process that runs was told of a stream that goes on.
+    pub(crate) fn is_streaming(&self) -> bool {
+        let state = self.state();
+        state.wire.as_ref().is_some_and(|wire| wire.streaming)
+    }
+
+    /// Keep the plugin's stream for one destination, over its processes;
+    /// `false` when another has it.
+    pub(crate) fn claim_stream(&self) -> bool {
+        !std::mem::replace(&mut self.state().claimed, true)
+    }
+
+    /// Let another destination have it.
+    pub(crate) fn release_stream(&self) {
+        self.state().claimed = false;
+    }
+
+    /// Whether a packet of `length` bytes is one a plugin can be sent.
+    pub(crate) fn fits(length: usize) -> bool {
+        u32::try_from(length).is_ok_and(|bytes| (1..=MAX_PACKET_BYTES).contains(&bytes))
+    }
+
     /// Tell the plugin that a stream of these tracks starts. One already
     /// started is ended first.
     pub fn start_stream(
@@ -490,10 +538,13 @@ impl PluginMedia {
             .as_ref()
             .filter(|wire| wire.streaming)
             .ok_or(MediaError::NotRunning)?;
-        if wire.queued.load(Ordering::Acquire) + length > MAX_QUEUED_BYTES {
+        if wire.queued.bytes.load(Ordering::Acquire) + length > MAX_QUEUED_BYTES
+            || wire.queued.packets.load(Ordering::Acquire) >= MAX_QUEUED_PACKETS
+        {
             return Err(MediaError::Behind);
         }
-        wire.queued.fetch_add(length, Ordering::AcqRel);
+        wire.queued.bytes.fetch_add(length, Ordering::AcqRel);
+        wire.queued.packets.fetch_add(1, Ordering::AcqRel);
         let queued = Queued {
             total: Arc::clone(&wire.queued),
             bytes: length,

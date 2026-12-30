@@ -209,6 +209,9 @@ impl fmt::Display for PlatformId {
 /// Identifier of the user-defined endpoint entry.
 pub const CUSTOM_ID: &str = "custom";
 
+/// Identifier of [`PLUGIN`].
+pub const PLUGIN_ID: &str = "plugin";
+
 /// Neutral grey used as [`PlatformInfo::brand_rgb`] when no official brand
 /// page states the platform's colour.
 pub const UNBRANDED_RGB: u32 = 0x0064_6A73;
@@ -323,6 +326,12 @@ impl PlatformInfo {
         self.id == CUSTOM_ID
     }
 
+    /// Whether this stands for an installed plugin ([`PLUGIN`]).
+    #[must_use]
+    pub fn is_plugin(&self) -> bool {
+        self.id == PLUGIN_ID
+    }
+
     /// Whether an account can be linked to one of its destinations: to
     /// stream, or, on Kick, which streams with a key only, to write in its
     /// chat through the platform's public API (ADR-0305).
@@ -383,6 +392,15 @@ pub const CUSTOM: PlatformInfo = PlatformInfo {
     restrictions: "",
     rtmp_audio_tracks: 1,
     docs_url: "",
+};
+
+/// An installed plugin that takes the stream (ADR-0452). No platform, so
+/// not in [`PLATFORMS`], but [`find`] knows it.
+pub const PLUGIN: PlatformInfo = PlatformInfo {
+    id: PLUGIN_ID,
+    name: "Plugin",
+    ingest: &[issued(Protocol::Plugin, "Installed plugin")],
+    ..CUSTOM
 };
 
 /// An endpoint over `protocol` whose server the platform issues per
@@ -790,10 +808,13 @@ pub static PLATFORMS: &[PlatformInfo] = &[
     CUSTOM,
 ];
 
-/// The catalog entry for `id`, if any.
+/// The catalog entry for `id`, or [`PLUGIN`], if any.
 #[must_use]
 pub fn find(id: &PlatformId) -> Option<&'static PlatformInfo> {
-    PLATFORMS.iter().find(|platform| platform.id == id.as_str())
+    PLATFORMS
+        .iter()
+        .chain(std::iter::once(&PLUGIN))
+        .find(|platform| platform.id == id.as_str())
 }
 
 #[cfg(test)]
@@ -825,6 +846,16 @@ mod tests {
             Some("Custom server")
         );
         assert!(find(&PlatformId::new("no-such-platform")).is_none());
+    }
+
+    #[test]
+    fn a_plugin_is_known_without_being_a_platform_of_the_catalog() {
+        let plugin = find(&PlatformId::new(PLUGIN_ID)).unwrap();
+        assert!(plugin.is_plugin() && !plugin.is_custom() && !plugin.offers_sign_in());
+        assert!(PLATFORMS.iter().all(|platform| !platform.is_plugin()));
+        for protocol in Protocol::ALL {
+            assert_eq!(plugin.supports(protocol), protocol == Protocol::Plugin);
+        }
     }
 
     #[test]

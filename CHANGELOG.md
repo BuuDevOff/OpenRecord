@@ -43,6 +43,9 @@ them back.
   ones after Open Record's own, for a source, a bus or a track. An effect of a
   plugin adds 20 ms, and the sound goes on without it when the plugin is off or
   stops (ADR-0449). Checked by tests, not by ear.
+- **Plugins as destinations.** An installed plugin can receive your live stream,
+  as a channel without a stream key (ADR-0452). Checked by tests, not on a real
+  stream.
 - **Settings for each source of a plugin**, in the menu of the source, when the
   plugin offers some. One plugin can show different things in different places
   (ADR-0450).

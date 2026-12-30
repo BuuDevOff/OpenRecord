@@ -66,7 +66,8 @@ impl ViewerWatch {
         let mut seen: Vec<(&PlatformId, &str)> = Vec::new();
         for destination in destinations.iter().filter(|one| one.enabled) {
             let channel = (&destination.platform, destination.channel.trim());
-            if destination.platform.as_str() == "custom" || seen.contains(&channel) {
+            let own = ["custom", "plugin"].contains(&destination.platform.as_str());
+            if own || seen.contains(&channel) {
                 continue;
             }
             seen.push(channel);

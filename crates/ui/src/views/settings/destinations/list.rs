@@ -8,7 +8,7 @@ use gpui::{
     Stateful, Toggled,
 };
 use openrecord_domain::platform::PlatformInfo;
-use openrecord_domain::stream::Destination;
+use openrecord_domain::stream::{addressed_plugin, Destination};
 
 use super::catalog::{find_in, name_of, UNKNOWN_PLATFORM};
 use super::form::{automatic_endpoint, protocol_label};
@@ -163,12 +163,16 @@ impl SettingsView {
         let id = destination.id;
         let raw = id.get();
         let channel: SharedString = destination.channel.clone().into();
-        let detail = format!(
-            "{} · {} · {}",
-            name_of(&platform),
-            protocol_label(destination.protocol),
-            server_text(&platform, destination)
-        );
+        let address = destination.ingest_url.as_deref();
+        let detail = match address.and_then(addressed_plugin) {
+            Some(plugin) => format!("{} · {plugin}", name_of(&platform)),
+            None => format!(
+                "{} · {} · {}",
+                name_of(&platform),
+                protocol_label(destination.protocol),
+                server_text(&platform, destination)
+            ),
+        };
         let edit_focus = self.focus.get("edit-destination", raw, cx);
         let remove_focus = self.focus.get("remove-destination", raw, cx);
         let confirming = self.destinations.confirm_remove == Some(id);

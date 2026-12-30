@@ -110,12 +110,13 @@ fn feed_in_steps(rig: &Rig, count: i64, ids: &[DestinationId], base: usize) {
 }
 
 #[test]
-fn every_platform_takes_h264_and_only_a_custom_server_takes_more() {
+fn every_platform_takes_h264_and_only_a_custom_server_or_a_plugin_takes_more() {
     for platform in ["twitch", "youtube", "kick", "custom"] {
         assert!(platform_takes(&PlatformId::new(platform), VideoCodec::H264));
     }
     for codec in [VideoCodec::Av1, VideoCodec::Hevc] {
         assert!(platform_takes(&PlatformId::custom(), codec));
+        assert!(platform_takes(&PlatformId::new("plugin"), codec));
         for platform in ["twitch", "youtube", "kick"] {
             assert!(
                 !platform_takes(&PlatformId::new(platform), codec),

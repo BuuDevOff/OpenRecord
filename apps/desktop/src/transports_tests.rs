@@ -15,7 +15,7 @@ use openrecord_application::ports::streaming::{
 };
 use openrecord_application::services::destinations::DestinationDraft;
 use openrecord_application::services::streaming::StreamSession;
-use openrecord_domain::platform::PlatformId;
+use openrecord_domain::platform::{PlatformId, PLUGIN};
 use openrecord_domain::stream::Protocol;
 use openrecord_media_core::FrameRate;
 
@@ -44,7 +44,8 @@ fn layout(audio: AudioCodec) -> StreamLayout {
     }
 }
 
-/// Go live, as the app does, on one custom server saved in Settings.
+/// Go live, as the app does, on one custom server, or one plugin, saved in
+/// Settings.
 fn live_on(
     service: &StreamingService,
     protocol: Protocol,
@@ -56,7 +57,11 @@ fn live_on(
         .destination_service
         .add(
             &DestinationDraft {
-                platform: PlatformId::custom(),
+                platform: if protocol == Protocol::Plugin {
+                    PLUGIN.platform_id()
+                } else {
+                    PlatformId::custom()
+                },
                 channel: "test".to_owned(),
                 protocol,
                 ingest_url: Some(url),
@@ -134,6 +139,26 @@ fn a_whip_destination_gets_an_offer_with_its_token() {
         assert!(Instant::now() < deadline, "{:?}", session.statuses());
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// A plugin that does not run is waited for, as a closed server is.
+#[test]
+fn a_plugin_is_a_destination_of_the_app() {
+    let service = stream_service();
+    let address = "plugin://org.example.relay".to_owned();
+    let session = live_on(&service, Protocol::Plugin, address, AudioCodec::Aac);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !matches!(
+        session.statuses()[0].status,
+        LinkStatus::Reconnecting {
+            reason: StreamFailure::PluginNotRunning,
+            ..
+        }
+    ) {
+        assert!(Instant::now() < deadline, "{:?}", session.statuses());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    session.abort();
 }
 
 #[test]

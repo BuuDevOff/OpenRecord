@@ -116,7 +116,7 @@ pub mod upload;
 
 use bytes::Bytes;
 use openrecord_domain::ids::DestinationId;
-use openrecord_domain::platform::{self, PlatformId, PlatformInfo};
+use openrecord_domain::platform::{self, PlatformId};
 use openrecord_domain::stream::delay::StreamDelay;
 use openrecord_domain::stream::simultaneous;
 use openrecord_domain::stream::Destination;
@@ -192,10 +192,11 @@ pub const THROUGH_RELAY: &str =
 
 /// Whether `platform` takes video in `codec`, as the catalog documents
 /// it: H.264 everywhere, any codec the transport carries on a custom
-/// server, nothing else (see the module documentation).
+/// server or to a plugin, nothing else (see the module documentation).
 #[must_use]
 pub fn platform_takes(platform: &PlatformId, codec: VideoCodec) -> bool {
-    codec == VideoCodec::H264 || platform::find(platform).is_some_and(PlatformInfo::is_custom)
+    codec == VideoCodec::H264
+        || platform::find(platform).is_some_and(|info| info.is_custom() || info.is_plugin())
 }
 
 /// The gate of [`StreamingService::start_gated`] for [`platform_takes`].

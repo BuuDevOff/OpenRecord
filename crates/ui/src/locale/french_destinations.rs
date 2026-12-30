@@ -167,6 +167,26 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::DestRemovePassphrase, "Supprimer la phrase secrète"),
     (Key::DestSaving, "Enregistrement…"),
     (Key::DestSave, "Enregistrer les modifications"),
+    (Key::DestPluginName, "Extension"),
+    (Key::DestPluginDetail, "Une extension installée"),
+    (Key::DestPluginChoice, "Quelle extension"),
+    (
+        Key::DestPluginHelp,
+        "Elle reçoit l’image et le son de votre stream, et aucune clé de stream. Elle doit être activée dans Paramètres > Extensions. Elle ne reçoit rien quand le stream passe par votre relais.",
+    ),
+    (Key::DestPluginNone, "Choisissez une extension."),
+    (
+        Key::DestPluginNoneInstalled,
+        "Aucune extension installée ne peut recevoir votre stream. Le Marketplace liste des extensions à installer.",
+    ),
+    (
+        Key::DestPluginMissing,
+        "Pas installée, ou pas autorisée à recevoir votre stream",
+    ),
+    (
+        Key::DestPluginTaken,
+        "{channel} utilise déjà cette extension, qui prend un seul stream à la fois.",
+    ),
     (
         Key::DestAnyServer,
         "N’importe quel serveur RTMP, RTMPS, SRT ou WHIP",

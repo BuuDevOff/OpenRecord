@@ -24,6 +24,7 @@ use openrecord_domain::platform::{AuthMethod, IngestEndpoint, PlatformId, Platfo
 use openrecord_domain::stream::profile::DestinationProfile;
 use openrecord_domain::stream::{Destination, Protocol, ServerOrigin};
 
+use super::plugin_choice::{self, PluginChoice};
 use super::stream_metadata::MetadataChoices;
 use super::stream_profile::StreamChoices;
 use crate::locale::{say, say_with, Key, Sentence};
@@ -44,7 +45,7 @@ const SECRET_IN_URL: Key = Key::DestSecretInUrl;
 /// field of its own (TASK.md 9.3d).
 const SRT_SECRET_IN_URL: Key = Key::DestSrtSecretInUrl;
 
-/// Every protocol, in the order the custom server offers them.
+/// Every network protocol, in the order the custom server offers them.
 pub(in crate::views::settings) const ALL_PROTOCOLS: [Protocol; 4] = [
     Protocol::Rtmp,
     Protocol::Rtmps,
@@ -59,6 +60,7 @@ pub(in crate::views::settings) fn protocol_label(protocol: Protocol) -> &'static
         Protocol::Rtmps => "RTMPS",
         Protocol::Srt => "SRT",
         Protocol::Whip => "WHIP",
+        Protocol::Plugin => say(Key::DestPluginName),
     }
 }
 
@@ -69,6 +71,7 @@ pub(in crate::views::settings) fn scheme(protocol: Protocol) -> &'static str {
         Protocol::Rtmps => "rtmps",
         Protocol::Srt => "srt",
         Protocol::Whip => "https",
+        Protocol::Plugin => "plugin",
     }
 }
 
@@ -86,6 +89,8 @@ pub(in crate::views::settings) fn key_label(protocol: Protocol) -> &'static str 
         Protocol::Srt => say(Key::DestKeyStreamId),
         // RFC 9725 section 4.4: a bearer token.
         Protocol::Whip => say(Key::DestKeyToken),
+        // A plugin gets no key: the field is not shown.
+        Protocol::Plugin => "",
     }
 }
 
@@ -96,6 +101,7 @@ fn example_url(protocol: Protocol) -> &'static str {
         Protocol::Rtmps => "rtmps://ingest.example.com/live",
         Protocol::Srt => "srt://ingest.example.com:9000",
         Protocol::Whip => "https://ingest.example.com/whip",
+        Protocol::Plugin => "plugin://org.example.relay",
     }
 }
 
@@ -236,7 +242,8 @@ pub(in crate::views::settings) enum KeyNeed {
     Required,
     /// A key may be entered; empty keeps the saved one, if any.
     Optional,
-    /// The platform only offers sign-in: there is no key field.
+    /// The platform only offers sign-in, or is a plugin: there is no key
+    /// field.
     NotUsed,
 }
 
@@ -357,6 +364,9 @@ pub(in crate::views::settings) struct FormModel {
     pub stream: StreamChoices,
     /// The Title section (ADR-0190).
     pub metadata: MetadataChoices,
+    /// The plugins to choose from, once read, for a destination that is
+    /// one (ADR-0452).
+    pub plugins: Option<Vec<PluginChoice>>,
 }
 
 /// What the form knows of the SRT passphrase.
@@ -392,6 +402,7 @@ impl FormModel {
             latency: String::new(),
             stream: StreamChoices::new(DestinationProfile::default()),
             metadata: MetadataChoices::default(),
+            plugins: None,
         }
     }
 
@@ -422,6 +433,7 @@ impl FormModel {
             latency: String::new(),
             stream: StreamChoices::new(DestinationProfile::default()),
             metadata: MetadataChoices::default(),
+            plugins: None,
         };
         (model, url)
     }
@@ -459,7 +471,7 @@ impl FormModel {
 
     /// What the key field asks for.
     pub fn key_need(&self) -> KeyNeed {
-        if self.platform.auth == AuthMethod::OAuth {
+        if self.platform.auth == AuthMethod::OAuth || self.platform.is_plugin() {
             KeyNeed::NotUsed
         } else if self.key_cleared {
             KeyNeed::Required
@@ -525,7 +537,9 @@ impl FormModel {
                 existing,
                 self.editing(),
             ),
-            url: if self.url_required() {
+            url: if self.platform.is_plugin() {
+                plugin_choice::error(url, existing, self.editing())
+            } else if self.url_required() {
                 url_error(url, self.protocol)
             } else {
                 None
@@ -782,6 +796,7 @@ pub(in crate::views::settings) fn key_error(
             Protocol::Rtmp | Protocol::Rtmps => say(Key::DestKeyMissing),
             Protocol::Srt => say(Key::DestStreamIdMissing),
             Protocol::Whip => say(Key::DestTokenMissing),
+            Protocol::Plugin => return None,
         };
         return (need == KeyNeed::Required).then(|| message.to_owned());
     }
@@ -797,6 +812,7 @@ pub(in crate::views::settings) fn key_error(
                 Protocol::Rtmp | Protocol::Rtmps => say(Key::DestKeySpaces),
                 Protocol::Srt => say(Key::DestStreamIdSpaces),
                 Protocol::Whip => say(Key::DestTokenSpaces),
+                Protocol::Plugin => return None,
             }
             .to_owned(),
         );

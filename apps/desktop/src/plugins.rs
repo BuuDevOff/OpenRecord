@@ -215,11 +215,13 @@ fn for_run(
 }
 
 /// From now on the scenes that show a plugin find it (ADR-0306), and the
-/// audio engine the ones whose sound the routing plays (ADR-0342).
+/// audio engine the ones whose sound the routing plays (ADR-0342), and Go
+/// Live those that take the stream (ADR-0452).
 fn show_and_hear(running: &RunningPlugins) {
     if let Some(runtime) = &running.runtime {
         crate::plugin_pictures::follow(runtime);
         crate::plugin_sounds::follow(runtime);
+        crate::plugin_destinations::follow(runtime);
     }
 }
 

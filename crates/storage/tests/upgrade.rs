@@ -95,7 +95,8 @@ const SCENES: &[Fixture] = fixtures!("scenes":
     "v17.json", "v18.json", "v19.json",
 );
 
-const DESTINATIONS: &[Fixture] = fixtures!("destinations": "v1.json", "v2.json", "v3.json");
+const DESTINATIONS: &[Fixture] =
+    fixtures!("destinations": "v1.json", "v2.json", "v3.json", "v4.json");
 
 const WORKSPACE: &[Fixture] = fixtures!("workspace": "v1.json", "v2.json");
 

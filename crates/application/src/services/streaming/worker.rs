@@ -77,6 +77,7 @@ fn is_retryable(error: PublishError, ever_live: bool) -> bool {
         | StreamFailure::NoAacEncoder
         | StreamFailure::InvalidServerUrl
         | StreamFailure::Certificate
+        | StreamFailure::PluginRefused
         | StreamFailure::Internal => false,
         StreamFailure::Rejected => ever_live,
         _ => error.is_retryable(),
@@ -406,6 +407,7 @@ mod tests {
             F::UnsupportedCodec,
             F::InvalidServerUrl,
             F::Certificate,
+            F::PluginRefused,
             F::Internal,
         ] {
             assert!(
@@ -425,6 +427,8 @@ mod tests {
             F::Tls,
             F::Handshake,
             F::Protocol,
+            F::PluginNotRunning,
+            F::PluginBehind,
         ] {
             assert!(
                 is_retryable(PublishError::retryable(failure), false),

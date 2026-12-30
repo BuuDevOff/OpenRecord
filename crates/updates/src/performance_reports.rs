@@ -321,6 +321,7 @@ fn stream(to: &StreamedTo) -> Value {
             Protocol::Rtmps => "rtmps",
             Protocol::Srt => "srt",
             Protocol::Whip => "whip",
+            Protocol::Plugin => "plugin",
         },
         "platform": match to.platform {
             Some(PlatformCategory::Gaming) => "gaming",

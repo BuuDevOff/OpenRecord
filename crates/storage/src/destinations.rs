@@ -546,15 +546,15 @@ mod tests {
     fn a_newer_format_is_refused_and_left_untouched() {
         let dir = TempDir::new("repo-newer");
         let path = dir.path().join(DESTINATIONS_FILE);
-        let newer = b"{\"format\":\"openrecord.destinations\",\"version\":4,\"profile\":\"0123456789abcdef\",\"destinations\":[],\"groups\":[]}\n";
+        let newer = b"{\"format\":\"openrecord.destinations\",\"version\":5,\"profile\":\"0123456789abcdef\",\"destinations\":[],\"groups\":[]}\n";
         fs::write(&path, newer).unwrap();
         let error = JsonDestinationRepository::open(&path).unwrap_err();
         assert!(
             matches!(
                 error,
                 DestinationFileError::NewerSchema {
-                    found: 4,
-                    supported: 3,
+                    found: 5,
+                    supported: 4,
                     ..
                 }
             ),

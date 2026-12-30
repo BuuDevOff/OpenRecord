@@ -53,7 +53,7 @@ impl Endpoint {
         let tls = match protocol {
             Protocol::Rtmp => false,
             Protocol::Rtmps => true,
-            Protocol::Srt | Protocol::Whip => {
+            Protocol::Srt | Protocol::Whip | Protocol::Plugin => {
                 return Err(PublishError::fatal(StreamFailure::UnsupportedProtocol))
             }
         };

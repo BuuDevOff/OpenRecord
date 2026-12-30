@@ -65,6 +65,7 @@ fn channels_are_asked_on_air_only_and_added_up_by_platform() {
         channel(4, "tiktok", "t"),
         channel(6, "twitch", "nova"),
         channel(7, "custom", "mine"),
+        channel(8, "plugin", "relay"),
         off,
     ];
     let start = Instant::now();

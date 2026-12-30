@@ -32,7 +32,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::{self, AuthMethod, PlatformId, PlatformInfo};
-use openrecord_domain::stream::{Destination, Protocol, ServerOrigin};
+use openrecord_domain::stream::{addressed_plugin, Destination, Protocol, ServerOrigin};
 use openrecord_domain::DomainError;
 use thiserror::Error;
 use tracing::warn;
@@ -149,7 +149,8 @@ pub struct PublishTarget {
     pub protocol: Protocol,
     /// Server URL, without the stream key.
     pub server_url: String,
-    /// The stream key. `None` only for a custom server that needs none.
+    /// The stream key. `None` only for a custom server that needs none, and
+    /// always for a plugin.
     pub stream_key: Option<Secret>,
     /// The SRT passphrase, if one is stored. Always `None` for a protocol
     /// other than SRT.
@@ -227,6 +228,8 @@ pub enum UrlProblem {
     Fragment,
     /// An SRT URL carries a `passphrase` or `streamid` parameter.
     SrtSecretInQuery,
+    /// The address does not name a plugin and nothing else.
+    NoPlugin,
 }
 
 impl fmt::Display for UrlProblem {
@@ -253,6 +256,7 @@ impl fmt::Display for UrlProblem {
                 "the URL contains a user name or password; put credentials in the stream key field",
             ),
             Self::Fragment => f.write_str("the URL contains a # fragment"),
+            Self::NoPlugin => f.write_str("the address does not name a plugin"),
             Self::SrtSecretInQuery => f.write_str(
                 "the SRT URL contains a passphrase or streamid; put the passphrase in its field and the stream ID in the stream key field",
             ),
@@ -383,6 +387,7 @@ fn protocol_name(protocol: Protocol) -> &'static str {
         Protocol::Rtmps => "RTMPS",
         Protocol::Srt => "SRT",
         Protocol::Whip => "WHIP",
+        Protocol::Plugin => "a plugin",
     }
 }
 
@@ -444,7 +449,8 @@ pub fn validate_draft(draft: &DestinationDraft) -> Result<CheckedDestination, De
 /// - the channel name is trimmed, and must be 1 to 100 characters without
 ///   control characters;
 /// - a platform that documents endpoints accepts only their protocols; the
-///   custom server and platforms that document none accept any protocol;
+///   custom server and platforms that document none accept any network
+///   protocol, and [`Protocol::Plugin`] goes with [`platform::PLUGIN`] alone;
 /// - without a URL, the platform must document a fixed server for the
 ///   protocol; a URL must pass [`validate_ingest_url`].
 pub fn validate_draft_for(
@@ -455,7 +461,9 @@ pub fn validate_draft_for(
         return Err(DestinationError::OAuthRequired);
     }
     let channel = validate_channel(&draft.channel).map_err(DestinationError::InvalidChannel)?;
-    if !info.is_custom() && !info.ingest.is_empty() && !info.supports(draft.protocol) {
+    let unsupported =
+        !info.is_custom() && !info.ingest.is_empty() && !info.supports(draft.protocol);
+    if unsupported || (draft.protocol == Protocol::Plugin) != info.is_plugin() {
         return Err(DestinationError::UnsupportedProtocol {
             platform: info.platform_id(),
             protocol: draft.protocol,
@@ -559,8 +567,14 @@ pub fn validate_srt_passphrase(passphrase: Secret) -> Result<Secret, PassphraseP
 /// from 1 to 65535, no `user:password@` part and no `#` fragment. An RTMP
 /// or RTMPS URL needs a path, which names the application (ADR-0023). An
 /// SRT URL must not carry `passphrase` or `streamid`: those are secrets and
-/// belong in the credential store.
+/// belong in the credential store. The address of a plugin holds its
+/// identifier and nothing else.
 pub fn validate_ingest_url(url: &str, protocol: Protocol) -> Result<(), UrlProblem> {
+    if protocol == Protocol::Plugin {
+        return addressed_plugin(url)
+            .map(|_| ())
+            .ok_or(UrlProblem::NoPlugin);
+    }
     if url.len() > MAX_INGEST_URL_BYTES {
         return Err(UrlProblem::TooLong);
     }
@@ -1100,11 +1114,15 @@ impl DestinationService {
                 .ok_or(DestinationError::IngestUrlRequired)?
                 .to_owned(),
         };
-        let stream_key = self
-            .credentials
-            .load(credential(destination.id, CredentialKind::StreamKey))
-            .map_err(DestinationError::Storage)?;
-        if stream_key.is_none() && !info.is_custom() {
+        // A plugin never gets one, not even one left there by hand.
+        let stream_key = if info.is_plugin() {
+            None
+        } else {
+            self.credentials
+                .load(credential(destination.id, CredentialKind::StreamKey))
+                .map_err(DestinationError::Storage)?
+        };
+        if stream_key.is_none() && !info.is_custom() && !info.is_plugin() {
             return Err(DestinationError::MissingStreamKey(destination.id));
         }
         // Only SRT reads the passphrase, so other protocols cost no extra
@@ -1410,7 +1428,8 @@ mod tests {
     fn platforms_without_endpoints_and_custom_servers_accept_any_protocol_with_a_url() {
         let f = fixture();
         for platform in ["tiktok", "custom"] {
-            for protocol in Protocol::ALL {
+            let network = Protocol::ALL.into_iter();
+            for protocol in network.filter(|protocol| *protocol != Protocol::Plugin) {
                 let url = format!("{}://ingest.example.com:4000/app", protocol.scheme());
                 assert!(
                     f.service
@@ -1570,6 +1589,44 @@ mod tests {
             ("rtmp://host//app/", Protocol::Rtmp),
         ] {
             assert_eq!(validate_ingest_url(url, protocol), Ok(()), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_plugin_is_a_destination_of_its_own_and_gets_no_key() {
+        let address = "plugin://org.example.relay";
+        let f = fixture();
+        let to_plugin = draft("plugin", Protocol::Plugin, Some(address));
+        let id = f.service.add(&to_plugin, Some(Secret::new(KEY))).unwrap();
+        let target = f.service.resolve_publish_target(id).unwrap();
+        assert_eq!(target.protocol, Protocol::Plugin);
+        assert_eq!(target.server_url, address);
+        assert_eq!(target.stream_key, None);
+
+        // Neither goes with anything else.
+        for (platform, protocol, url) in [
+            ("custom", Protocol::Plugin, address),
+            ("tiktok", Protocol::Plugin, address),
+            ("twitch", Protocol::Plugin, address),
+            ("plugin", Protocol::Rtmp, "rtmp://host/app"),
+        ] {
+            assert!(
+                matches!(
+                    validate_draft(&draft(platform, protocol, Some(url))),
+                    Err(DestinationError::UnsupportedProtocol { .. })
+                ),
+                "{platform} over {protocol:?}"
+            );
+        }
+        assert!(matches!(
+            validate_draft(&draft("plugin", Protocol::Plugin, None)),
+            Err(DestinationError::IngestUrlRequired)
+        ));
+        for wrong in ["plugin://relay", "plugin://org.example.relay/key", "relay"] {
+            assert!(matches!(
+                validate_draft(&draft("plugin", Protocol::Plugin, Some(wrong))),
+                Err(DestinationError::InvalidIngestUrl(UrlProblem::NoPlugin))
+            ));
         }
     }
 

@@ -176,7 +176,9 @@ impl SettingsView {
             } else {
                 say(Key::DestEditTitle)
             },
-            if adding {
+            if adding && platform.is_plugin() {
+                say(Key::DestPluginDetail)
+            } else if adding {
                 say(Key::DestAddSummary)
             } else {
                 say(Key::DestEditSummary)
@@ -228,27 +230,35 @@ impl SettingsView {
                 channel,
                 FieldMessage::error_or_help(errors.channel.clone(), say(Key::DestChannelHelp)),
                 palette,
-            ))
-            .child(field(
-                say(Key::DestProtocol),
-                self.protocol_control(&model, palette, cx),
-                protocol_message(model.protocol, crate::locale::language(cx)),
-                palette,
             ));
-        panel = panel.child(self.server_field(&model, url, palette, cx));
         let language = crate::locale::language(cx);
-        panel = panel.children(srt_latency::section(
-            model.protocol,
-            latency,
-            language,
-            palette,
-        ));
-        panel = secret_fields(panel, &model, key, passphrase, palette);
+        if platform.is_plugin() {
+            let chosen = url.read(cx).text().to_owned();
+            panel = panel.child(self.plugin_field(&model, &chosen, language, palette, cx));
+        } else {
+            panel = panel
+                .child(field(
+                    say(Key::DestProtocol),
+                    self.protocol_control(&model, palette, cx),
+                    protocol_message(model.protocol, language),
+                    palette,
+                ))
+                .child(self.server_field(&model, url, palette, cx))
+                .children(srt_latency::section(
+                    model.protocol,
+                    latency,
+                    language,
+                    palette,
+                ));
+            panel = secret_fields(panel, &model, key, passphrase, palette);
+        }
         if model.passphrase_removable() {
             panel = panel.child(self.passphrase_removal(model.passphrase.remove, palette, cx));
         }
         panel = panel.child(self.stream_section(video_kbps, palette, cx));
-        panel = panel.child(self.metadata_section(title, category, palette));
+        if !platform.is_plugin() {
+            panel = panel.child(self.metadata_section(title, category, palette));
+        }
         if let Some(notes) = self.platform_notes(&platform, palette, cx) {
             panel = panel.child(notes);
         }
@@ -309,11 +319,30 @@ impl SettingsView {
     ) -> Stateful<Div> {
         let selected = model.endpoint == choice;
         let (label, address) = server_label(&model.platform, model, choice);
-        let focus = self.focus.get(
-            "server-choice",
-            u64::try_from(position).unwrap_or(u64::MAX),
+        self.radio_row(
+            ("server-choice", position),
+            selected,
+            label,
+            address.to_owned(),
+            palette,
             cx,
-        );
+        )
+        .on_click(cx.listener(move |view, _, _, cx| view.set_form_endpoint(choice, cx)))
+    }
+
+    /// One row of a list where one is chosen: `label`, then `detail`.
+    pub(super) fn radio_row(
+        &mut self,
+        (name, position): (&'static str, usize),
+        selected: bool,
+        label: String,
+        detail: String,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Stateful<Div> {
+        let focus = self
+            .focus
+            .get(name, u64::try_from(position).unwrap_or(u64::MAX), cx);
         let shared = palette.shared;
         let mark = div()
             .flex_none()
@@ -340,7 +369,7 @@ impl SettingsView {
             mark
         };
         let row = div()
-            .id(("server-choice", position))
+            .id((name, position))
             .role(Role::RadioButton)
             .aria_label(SharedString::from(label.clone()))
             .aria_toggled(if selected {
@@ -371,7 +400,7 @@ impl SettingsView {
                         palette.text_faint
                     })
                     .truncate()
-                    .child(address),
+                    .child(detail),
             );
         let row = if selected {
             row.bg(palette.selected)
@@ -380,7 +409,6 @@ impl SettingsView {
             row.cursor_pointer().hover(move |style| style.bg(hover))
         };
         self.focusable(row, &focus, radius::MD, palette)
-            .on_click(cx.listener(move |view, _, _, cx| view.set_form_endpoint(choice, cx)))
     }
 
     /// The platform's restrictions and a link to its guide, if it has
@@ -510,6 +538,8 @@ fn identity(model: &FormModel, palette: &Palette) -> Div {
     let platform = &model.platform;
     let detail = if is_custom(platform) {
         say(Key::DestAnyServer).to_owned()
+    } else if platform.is_plugin() {
+        say(Key::DestPluginDetail).to_owned()
     } else {
         format!(
             "{} · {}",

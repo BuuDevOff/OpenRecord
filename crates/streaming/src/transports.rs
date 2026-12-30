@@ -1,7 +1,10 @@
 //! Every protocol behind one [`PublishTransport`] (ADR-0312).
 
+use std::sync::Arc;
+
 use openrecord_application::ports::streaming::{
-    AbortSignal, PublishConnection, PublishError, PublishTransport, StreamLayout, TransportCaps,
+    AbortSignal, PublishConnection, PublishError, PublishTransport, StreamFailure, StreamLayout,
+    TransportCaps,
 };
 use openrecord_application::services::destinations::PublishTarget;
 use openrecord_domain::stream::Protocol;
@@ -18,25 +21,29 @@ pub struct StreamTransports {
     pub srt: SrtTransport,
     /// WHIP.
     pub whip: WhipTransport,
+    /// The plugins that take the stream (ADR-0452); without them, a
+    /// destination that is one is refused.
+    pub plugins: Option<Arc<dyn PublishTransport>>,
 }
 
 impl StreamTransports {
-    fn of(&self, protocol: Protocol) -> &dyn PublishTransport {
-        match protocol {
+    fn of(&self, protocol: Protocol) -> Option<&dyn PublishTransport> {
+        Some(match protocol {
             Protocol::Rtmp | Protocol::Rtmps => &self.rtmp,
             Protocol::Srt => &self.srt,
             Protocol::Whip => &self.whip,
-        }
+            Protocol::Plugin => return self.plugins.as_deref(),
+        })
     }
 }
 
 impl PublishTransport for StreamTransports {
     fn capabilities(&self, protocol: Protocol) -> Option<TransportCaps> {
-        self.of(protocol).capabilities(protocol)
+        self.of(protocol)?.capabilities(protocol)
     }
 
     fn target_capabilities(&self, target: &PublishTarget) -> Option<TransportCaps> {
-        self.of(target.protocol).target_capabilities(target)
+        self.of(target.protocol)?.target_capabilities(target)
     }
 
     fn connect(
@@ -45,7 +52,9 @@ impl PublishTransport for StreamTransports {
         layout: &StreamLayout,
         abort: &AbortSignal,
     ) -> Result<Box<dyn PublishConnection>, PublishError> {
-        self.of(target.protocol).connect(target, layout, abort)
+        self.of(target.protocol)
+            .ok_or(PublishError::fatal(StreamFailure::UnsupportedProtocol))?
+            .connect(target, layout, abort)
     }
 }
 
@@ -58,13 +67,19 @@ mod tests {
 
     use super::*;
 
+    fn network() -> impl Iterator<Item = Protocol> {
+        let all = Protocol::ALL.into_iter();
+        all.filter(|protocol| *protocol != Protocol::Plugin)
+    }
+
     #[test]
     fn every_protocol_has_a_transport_with_its_own_codecs() {
         let transports = StreamTransports::default();
         let caps = |protocol| transports.capabilities(protocol).unwrap();
-        for protocol in Protocol::ALL {
+        for protocol in network() {
             assert!(caps(protocol).supports_video(VideoCodec::H264));
         }
+        assert_eq!(transports.capabilities(Protocol::Plugin), None);
         assert!(caps(Protocol::Rtmps).supports_video(VideoCodec::Av1));
         assert!(!caps(Protocol::Srt).supports_video(VideoCodec::Av1));
         assert!(caps(Protocol::Srt).supports_audio(AudioCodec::Aac));
@@ -77,7 +92,7 @@ mod tests {
     #[test]
     fn the_codecs_offered_for_a_protocol_are_those_its_transport_carries() {
         let transports = StreamTransports::default();
-        for protocol in Protocol::ALL {
+        for protocol in network() {
             let caps = transports.capabilities(protocol).unwrap();
             for (offered, codec) in [
                 (StreamCodec::H264, VideoCodec::H264),

@@ -136,7 +136,7 @@ impl PublishTransport for RtmpTransport {
     fn capabilities(&self, protocol: Protocol) -> Option<TransportCaps> {
         match protocol {
             Protocol::Rtmp | Protocol::Rtmps => Some(RTMP_CAPS),
-            Protocol::Srt | Protocol::Whip => None,
+            Protocol::Srt | Protocol::Whip | Protocol::Plugin => None,
         }
     }
 

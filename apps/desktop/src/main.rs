@@ -138,6 +138,7 @@ mod notices;
 mod one_instance;
 mod opus_outputs;
 mod performance;
+mod plugin_destinations;
 mod plugin_pictures;
 mod plugin_sounds;
 mod plugins;
@@ -620,10 +621,14 @@ fn routing_conditions(
 }
 
 /// A streaming service over every protocol a destination may use: RTMP
-/// and RTMPS (ADR-0023), SRT and WHIP (ADR-0312). Opens nothing.
+/// and RTMPS (ADR-0023), SRT and WHIP (ADR-0312), and over the plugins that
+/// take the stream (ADR-0452). Opens nothing.
 fn stream_service() -> StreamingService {
     StreamingService::new(
-        Arc::new(StreamTransports::default()),
+        Arc::new(StreamTransports {
+            plugins: Some(plugin_destinations::shared()),
+            ..StreamTransports::default()
+        }),
         StreamingConfig::default(),
     )
 }

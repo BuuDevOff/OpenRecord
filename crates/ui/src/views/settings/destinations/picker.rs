@@ -6,10 +6,11 @@ use crate::views::settings::page::settings_panel;
 use std::rc::Rc;
 
 use gpui::{div, prelude::*, Context, Div, FontWeight, KeyDownEvent, Role, SharedString, Stateful};
-use openrecord_domain::platform::{AuthMethod, PlatformCategory, PlatformInfo};
+use openrecord_domain::platform::{AuthMethod, PlatformCategory, PlatformInfo, PLUGIN};
 
 use super::catalog::{
-    auth_label, category_counts, category_label, is_custom, is_selectable, platform_count, visible,
+    auth_label, category_counts, category_label, is_custom, is_selectable, name_of, offers_plugin,
+    platform_count, visible,
 };
 use super::Flow;
 use crate::components::{button, platform_badge, segmented, ButtonKind, OnChange};
@@ -42,7 +43,7 @@ impl SettingsView {
         let category = picker.category;
         let query = search.read(cx).text().trim().to_owned();
         let catalog = self.catalog;
-        let shown = visible(catalog, &query, category);
+        let mut shown = visible(catalog, &query, category);
         let counts = category_counts(catalog);
 
         let cancel_focus = self.focus.get("cancel-picker", 0, cx);
@@ -78,7 +79,15 @@ impl SettingsView {
         if !counts.is_empty() {
             panel = panel.child(self.category_filter(&counts, category, palette, cx));
         }
-        if let Some(caption) = result_caption(&query, &shown, catalog, category) {
+        let caption = result_caption(&query, &shown, catalog, category);
+        // A plugin comes last, before the custom server.
+        let plugin = offers_plugin(&query, category, crate::locale::language(cx));
+        if plugin {
+            shown.insert(shown.len().saturating_sub(1), &PLUGIN);
+        }
+        // "No platform" would be said over the plugin that was looked for.
+        let only_plugin = plugin && !query.is_empty() && shown.len() == 2;
+        if let Some(caption) = caption.filter(|_| !only_plugin) {
             panel = panel.child(note(caption, palette));
         }
         if shown.iter().any(|platform| !is_selectable(platform)) {
@@ -119,6 +128,8 @@ impl SettingsView {
         let category = category_label(platform.category, language);
         let detail = if is_custom(platform) {
             "RTMP, RTMPS, SRT, WHIP"
+        } else if platform.is_plugin() {
+            say(Key::DestPluginDetail)
         } else if platform.auth == AuthMethod::OAuth {
             crate::locale::text(crate::locale::Key::AccountsSignInOnly, language)
         } else {
@@ -127,7 +138,7 @@ impl SettingsView {
         let tile = div()
             .id(("platform-tile", index))
             .role(Role::ListItem)
-            .aria_label(platform.name)
+            .aria_label(name_of(platform))
             .flex()
             .flex_none()
             .items_center()
@@ -150,9 +161,9 @@ impl SettingsView {
                         div()
                             .font_weight(FontWeight::MEDIUM)
                             .truncate()
-                            .child(platform.name),
+                            .child(name_of(platform)),
                     )
-                    .child(caption(category, palette))
+                    .children((!platform.is_plugin()).then(|| caption(category, palette)))
                     .child(caption(detail, palette)),
             );
         if !selectable {

@@ -306,13 +306,19 @@ pub enum StreamFailure {
     Rejected,
     /// The server broke the protocol.
     Protocol,
+    /// The plugin that takes the stream does not run.
+    PluginNotRunning,
+    /// The plugin took nothing for too long.
+    PluginBehind,
+    /// The plugin does not take streams, or takes another channel's.
+    PluginRefused,
     /// A bug or an unexpected state in Open Record.
     Internal,
 }
 
 impl StreamFailure {
     /// Every value, for exhaustive tests and documentation.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 19] = [
         Self::NotConfigured,
         Self::UnsupportedProtocol,
         Self::UnsupportedCodec,
@@ -328,6 +334,9 @@ impl StreamFailure {
         Self::Handshake,
         Self::Rejected,
         Self::Protocol,
+        Self::PluginNotRunning,
+        Self::PluginBehind,
+        Self::PluginRefused,
         Self::Internal,
     ];
 
@@ -350,6 +359,11 @@ impl StreamFailure {
             Self::Handshake => "the server did not complete the protocol handshake",
             Self::Rejected => "the server rejected the stream; check the stream key",
             Self::Protocol => "the server sent data that breaks the protocol",
+            Self::PluginNotRunning => "the plugin is not running",
+            Self::PluginBehind => "the plugin does not keep up with the stream",
+            Self::PluginRefused => {
+                "the plugin may not take the stream, or already takes another channel's"
+            }
             Self::Internal => "an internal error stopped the stream",
         }
     }
@@ -833,7 +847,7 @@ mod tests {
             let error = PublishError::fatal(failure);
             assert_eq!(error.to_string(), failure.message());
         }
-        assert_eq!(seen.len(), 16);
+        assert_eq!(seen.len(), 19);
     }
 
     #[test]

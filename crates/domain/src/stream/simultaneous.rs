@@ -276,7 +276,8 @@ pub fn terms(platform: &PlatformId) -> Option<&'static Terms> {
 /// The rule of `platform`, as far as Open Record knows it.
 #[must_use]
 pub fn simultaneous_streams(platform: &PlatformId) -> SimultaneousStreams {
-    if platform.as_str() == platform::CUSTOM_ID {
+    // Where a plugin sends the stream is not known: it is no platform.
+    if [platform::CUSTOM_ID, platform::PLUGIN_ID].contains(&platform.as_str()) {
         return SimultaneousStreams::Allowed;
     }
     terms(platform).map_or(SimultaneousStreams::NotDocumented, |entry| entry.rule)
@@ -394,6 +395,7 @@ mod tests {
             SimultaneousStreams::NotDocumented
         );
         assert_eq!(terms(&PlatformId::custom()), None);
+        assert!(notes(&ids(&["youtube", "plugin"])).is_empty());
     }
 
     #[test]

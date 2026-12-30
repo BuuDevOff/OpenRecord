@@ -174,7 +174,7 @@ pub(super) fn section(
     palette: &Palette,
 ) -> Option<Div> {
     let carries = match protocol {
-        Protocol::Rtmp | Protocol::Rtmps => return None,
+        Protocol::Rtmp | Protocol::Rtmps | Protocol::Plugin => return None,
         Protocol::Srt => Key::TransportSrtCarries,
         Protocol::Whip => Key::TransportWhipCarries,
     };

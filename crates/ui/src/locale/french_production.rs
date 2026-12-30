@@ -22,6 +22,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::StreamHandshake, "Négociation inachevée"),
     (Key::StreamRejected, "Clé de stream refusée"),
     (Key::StreamProtocolError, "Données serveur erronées"),
+    (Key::StreamPluginOff, "Extension arrêtée"),
+    (Key::StreamPluginBehind, "Extension trop lente"),
+    (Key::StreamPluginRefused, "Extension indisponible"),
     (Key::StreamInternal, "Panne dans Open Record"),
     (
         Key::StreamWhyNotConfigured,
@@ -71,6 +74,15 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::StreamWhyProtocol,
         "le serveur a envoyé des données qui enfreignent le protocole",
     ),
+    (Key::StreamWhyPluginOff, "l’extension n’est pas en marche"),
+    (
+        Key::StreamWhyPluginBehind,
+        "l’extension ne suit pas le rythme du stream",
+    ),
+    (
+        Key::StreamWhyPluginRefused,
+        "l’extension ne peut pas prendre le stream, ou prend déjà celui d’une autre chaîne",
+    ),
     (
         Key::StreamWhyInternal,
         "une erreur interne a arrêté le stream",
@@ -106,6 +118,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::StreamDoCertificate,
         "Vérifiez l’adresse du serveur dans Paramètres > Destinations, ainsi que la date et l’heure de cet ordinateur. Si tout est juste, signalez au responsable du serveur que son certificat n’est pas reconnu.",
+    ),
+    (
+        Key::StreamDoPlugin,
+        "Dans Paramètres > Extensions, vérifiez que l’extension est activée, et dans Paramètres > Destinations qu’aucune autre chaîne ne l’utilise. Appuyez ensuite sur Réessayer sur la ligne de la chaîne.",
     ),
     (
         Key::StreamDoAgain,

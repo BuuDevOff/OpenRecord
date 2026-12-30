@@ -20,6 +20,9 @@ pub(crate) fn stream_advice(failure: StreamFailure, language: Language) -> &'sta
         | StreamFailure::Protocol => Key::StreamDoServer,
         StreamFailure::ConnectionLost | StreamFailure::Stalled => Key::StreamDoNetwork,
         StreamFailure::Certificate | StreamFailure::Tls => Key::StreamDoCertificate,
+        StreamFailure::PluginNotRunning
+        | StreamFailure::PluginBehind
+        | StreamFailure::PluginRefused => Key::StreamDoPlugin,
         StreamFailure::Internal => Key::StreamDoAgain,
     };
     text(key, language)

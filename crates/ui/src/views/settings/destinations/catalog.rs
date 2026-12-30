@@ -7,7 +7,7 @@
 
 use crate::locale::{text, Key, Language};
 use openrecord_domain::platform::{
-    AuthMethod, PlatformCategory, PlatformId, PlatformInfo, CUSTOM, CUSTOM_ID,
+    AuthMethod, PlatformCategory, PlatformId, PlatformInfo, CUSTOM, CUSTOM_ID, PLUGIN, PLUGIN_ID,
 };
 
 /// Every category, in the order the filter lists them.
@@ -42,7 +42,7 @@ pub(in crate::views::settings) fn name_of(platform: &PlatformInfo) -> &'static s
     if platform.id.is_empty() {
         crate::locale::say(crate::locale::Key::DestUnknownPlatform)
     } else {
-        platform.name
+        crate::locale::platform_name(platform, crate::locale::current())
     }
 }
 
@@ -83,12 +83,32 @@ pub(in crate::views::settings) fn is_custom(platform: &PlatformInfo) -> bool {
     platform.id == CUSTOM_ID
 }
 
-/// The entry of `catalog` for `id`.
+/// The entry of `catalog` for `id`, or the plugin's, which is in none.
 pub(in crate::views::settings) fn find_in<'a>(
     catalog: &'a [PlatformInfo],
     id: &PlatformId,
 ) -> Option<&'a PlatformInfo> {
-    catalog.iter().find(|platform| platform.id == id.as_str())
+    let plugin = (id.as_str() == PLUGIN_ID).then_some(&PLUGIN);
+    catalog
+        .iter()
+        .find(|platform| platform.id == id.as_str())
+        .or(plugin)
+}
+
+/// Whether the picker offers a plugin for `query` within `category`: with
+/// the services of the user's own, and by its name in English or in
+/// `language`.
+pub(in crate::views::settings) fn offers_plugin(
+    query: &str,
+    category: Option<PlatformCategory>,
+    language: Language,
+) -> bool {
+    let query = query.trim().to_lowercase();
+    let named = crate::locale::platform_name(&PLUGIN, language);
+    category.is_none_or(|category| category == PLUGIN.category)
+        && [PLUGIN.name, named]
+            .into_iter()
+            .any(|name| name.to_lowercase().contains(&query))
 }
 
 /// How many platforms of `catalog`, the custom server aside, fall in each

@@ -47,6 +47,7 @@
 pub mod added;
 pub mod compatibility;
 pub mod component;
+pub mod destinations;
 mod durable;
 mod effects;
 pub mod gate;
