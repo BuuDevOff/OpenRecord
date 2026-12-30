@@ -12,6 +12,7 @@ mod emergency_reserve;
 mod platform;
 mod plugin_host;
 mod plugin_registry;
+mod plugin_showcase;
 mod recording_library;
 mod settings_archive;
 mod volume_space;
@@ -23,6 +24,7 @@ pub use platform::{
 };
 pub use plugin_host::{HostCalls, InMemoryPluginHost};
 pub use plugin_registry::{InMemoryPluginRegistry, RegistryCalls};
+pub use plugin_showcase::InMemoryPluginShowcase;
 pub use recording_library::{InMemoryRecordingLibrary, InMemoryRecycleBin};
 pub use settings_archive::UnavailableSettingsArchive;
 pub use volume_space::InMemoryVolumeSpace;

@@ -39,6 +39,7 @@ use openrecord_application::ports::notifications::SystemNotifier;
 use openrecord_application::ports::plugin_filters::{NoSourceFilters, SourceFilterOffers};
 use openrecord_application::ports::plugin_pictures::PluginPictures;
 use openrecord_application::ports::plugin_registry::{AddedPluginsPort, PluginRegistryPort};
+use openrecord_application::ports::plugin_showcase::PluginShowcasePort;
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::program::{CaptureTargets, ProgramPreview};
 use openrecord_application::ports::projector::ProjectorFeeds;
@@ -532,6 +533,9 @@ pub struct UiServices {
     /// The plugin registry the user's trust file names, browsed in the
     /// Marketplace (ADR-0320); `None` without one.
     pub plugin_registry: Option<Arc<dyn PluginRegistryPort>>,
+    /// The pictures and the lists of the Marketplace (ADR-0453); `None`
+    /// for a registry the user named.
+    pub plugin_showcase: Option<Arc<dyn PluginShowcasePort>>,
     /// The plugins the user added to the Marketplace's list with
     /// `or plugin add` (ADR-0448); `None` without a plugin host.
     pub added_plugins: Option<Arc<dyn AddedPluginsPort>>,
@@ -677,6 +681,7 @@ impl UiServices {
             plugins: None,
             plugins_folder: None,
             plugin_registry: None,
+            plugin_showcase: None,
             added_plugins: None,
             system_notifier: None,
             system_permissions: Arc::new(InMemorySystemPermissions::default()),
