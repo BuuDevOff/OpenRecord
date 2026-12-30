@@ -37,6 +37,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
+use openrecord_application::ports::audio::{RealtimeClass, RealtimeGuard, RealtimeThreads};
 use openrecord_application::ports::plugin_process::{
     LimitHit, PluginChild, PluginLaunch, PluginLauncher, PluginPipes, ProcessLimits,
 };
@@ -108,12 +109,14 @@ impl PluginProcess {
     /// Start `launch`'s program through `launcher`, under `limits`, with
     /// piped standard input and output. `media` takes the pictures and
     /// the sound the plugin answers with, none until
-    /// [`PluginProcess::open_media`].
+    /// [`PluginProcess::open_media`]. With `realtime` the threads of its
+    /// pipes are raised and its process runs before those that can wait.
     pub fn spawn(
         launcher: &dyn PluginLauncher,
         launch: &Launch,
         limits: ProcessLimits,
         media: Arc<PluginMedia>,
+        realtime: Option<&Arc<dyn RealtimeThreads>>,
     ) -> io::Result<Self> {
         let PluginPipes {
             input,
@@ -124,10 +127,11 @@ impl PluginProcess {
             args: &launch.args,
             working_dir: &launch.working_dir,
             limits,
+            in_time: realtime.is_some(),
         })?;
         match (
-            start_reader(output, Arc::clone(&media)),
-            start_writer(input),
+            start_reader(output, Arc::clone(&media), realtime.cloned()),
+            start_writer(input, realtime.cloned()),
         ) {
             (Ok(inbound), Ok(outbound)) => Ok(Self {
                 child,
@@ -205,11 +209,13 @@ impl Drop for PluginProcess {
 fn start_reader(
     stdout: Box<dyn Read + Send>,
     media: Arc<PluginMedia>,
+    realtime: Option<Arc<dyn RealtimeThreads>>,
 ) -> io::Result<Receiver<Result<PluginMessage, ProtocolError>>> {
     let (sender, receiver) = mpsc::sync_channel(INBOUND_QUEUE);
     thread::Builder::new()
         .name("plugin-reader".into())
         .spawn(move || {
+            let _raised = raise(realtime.as_deref());
             let mut reader = BufReader::new(stdout);
             loop {
                 let read = read_frame::<_, PluginMessage>(&mut reader);
@@ -245,11 +251,20 @@ fn start_reader(
     Ok(receiver)
 }
 
-fn start_writer(stdin: Box<dyn Write + Send>) -> io::Result<SyncSender<Outbound>> {
+/// Raise this thread, as long as the guard is kept.
+fn raise(realtime: Option<&dyn RealtimeThreads>) -> Option<Box<dyn RealtimeGuard>> {
+    realtime?.promote_current_thread(RealtimeClass::Audio)
+}
+
+fn start_writer(
+    stdin: Box<dyn Write + Send>,
+    realtime: Option<Arc<dyn RealtimeThreads>>,
+) -> io::Result<SyncSender<Outbound>> {
     let (sender, receiver) = mpsc::sync_channel::<Outbound>(OUTBOUND_QUEUE);
     thread::Builder::new()
         .name("plugin-writer".into())
         .spawn(move || {
+            let _raised = raise(realtime.as_deref());
             let mut writer = BufWriter::new(stdin);
             while let Ok(outbound) = receiver.recv() {
                 if write_frame_with(&mut writer, &outbound.message, outbound.payload()).is_err() {
@@ -380,6 +395,7 @@ mod tests {
         let folder = std::env::temp_dir();
         UnconfinedLauncher
             .launch(&PluginLaunch {
+                in_time: false,
                 program: Path::new("/bin/sh"),
                 args: &["-c".into(), script.into()],
                 working_dir: &folder,

@@ -7,6 +7,7 @@ use openrecord_domain::audio_routing::{DeviceRef, InputKind};
 
 use crate::ports::audio::{AudioDeviceBackend, AudioDeviceError, AudioFlow, EndpointState};
 use crate::ports::audio_inputs::{AudioInputOffers, InputOffer, InputOffers};
+use crate::ports::plugin_effects::{NoPluginEffects, PluginEffects};
 use crate::ports::plugin_sounds::{NoPluginSounds, PluginSoundSource, PluginSounds};
 
 /// The active endpoints and the running applications of a backend, and
@@ -16,6 +17,7 @@ use crate::ports::plugin_sounds::{NoPluginSounds, PluginSoundSource, PluginSound
 pub struct BackendInputOffers {
     backend: Arc<dyn AudioDeviceBackend>,
     plugins: Arc<dyn PluginSounds>,
+    effects: Arc<dyn PluginEffects>,
 }
 
 impl BackendInputOffers {
@@ -25,6 +27,7 @@ impl BackendInputOffers {
         Self {
             backend,
             plugins: NoPluginSounds::shared(),
+            effects: NoPluginEffects::shared(),
         }
     }
 
@@ -32,6 +35,13 @@ impl BackendInputOffers {
     #[must_use]
     pub fn with_plugins(mut self, plugins: Arc<dyn PluginSounds>) -> Self {
         self.plugins = plugins;
+        self
+    }
+
+    /// These, and the effects of `effects`.
+    #[must_use]
+    pub fn with_effects(mut self, effects: Arc<dyn PluginEffects>) -> Self {
+        self.effects = effects;
         self
     }
 }
@@ -102,6 +112,10 @@ impl AudioInputOffers for BackendInputOffers {
 
     fn plugins(&self) -> Vec<PluginSoundSource> {
         self.plugins.sources()
+    }
+
+    fn effects(&self) -> Vec<PluginSoundSource> {
+        self.effects.effects()
     }
 }
 

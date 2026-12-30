@@ -31,7 +31,9 @@
 //! An EQ lists its bands in order, `null` for an unused one; trailing
 //! unused bands are not written. Effect types are `eq`, `compressor`,
 //! `limiter`, `gate`, `delay`, `reverb` and `denoise`; the values are
-//! the domain's, unconverted (dB, ms, Hz, linear shares).
+//! the domain's, unconverted (dB, ms, Hz, linear shares). Version 15 adds
+//! `plugin`, the effect a plugin makes:
+//! `{ "type": "plugin", "plugin": "org.example.gain" }`.
 
 use std::collections::BTreeMap;
 
@@ -39,8 +41,9 @@ use openrecord_domain::audio_routing::limits::MAX_EFFECT_PRESETS;
 use openrecord_domain::audio_routing::{
     CompressorSettings, DelaySettings, DenoiseSettings, Detector, Effect, EffectChain,
     EffectPreset, EffectPresetId, EffectSlot, EqBand, EqSettings, FilterKind, GateMode,
-    GateSettings, LimiterSettings, NodeRef, ReverbSettings, EQ_BANDS,
+    GateSettings, LimiterSettings, NodeRef, PluginEffect, ReverbSettings, EQ_BANDS,
 };
+use openrecord_domain::plugin::PluginId;
 use serde::{Deserialize, Serialize};
 
 use super::{node_from, node_to, NodeV1};
@@ -141,6 +144,10 @@ enum EffectV2 {
     Denoise {
         reduction_db: f32,
         sensitivity_db: f32,
+    },
+    /// Since version 15: the effect a plugin makes, by its identifier.
+    Plugin {
+        plugin: String,
     },
 }
 
@@ -255,13 +262,16 @@ fn effect_to(effect: &Effect) -> EffectV2 {
             reduction_db: s.reduction_db,
             sensitivity_db: s.sensitivity_db,
         },
+        Effect::Plugin(effect) => EffectV2::Plugin {
+            plugin: effect.as_str().to_owned(),
+        },
     }
 }
 
 // ---- file to domain ------------------------------------------------------
 
-/// The chains of a file. `None` when a node has two entries or an EQ
-/// more than [`EQ_BANDS`] bands; ranges are left to validation. An entry
+/// The chains of a file. `None` when a node has two entries, an EQ
+/// more than [`EQ_BANDS`] bands or a plugin no valid identifier; ranges are left to validation. An entry
 /// with an empty chain (never written, only hand-made) is dropped: the
 /// document keeps no empty chain.
 pub(super) fn effects_from(entries: Vec<ChainEntryV2>) -> Option<BTreeMap<NodeRef, EffectChain>> {
@@ -418,5 +428,8 @@ fn effect_from(effect: EffectV2) -> Option<Effect> {
             reduction_db,
             sensitivity_db,
         }),
+        EffectV2::Plugin { plugin } => {
+            Effect::Plugin(PluginEffect::new(&PluginId::parse(&plugin).ok()?))
+        }
     })
 }

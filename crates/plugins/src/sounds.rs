@@ -16,7 +16,7 @@ fn provides_sound(plugin: &InstalledPlugin) -> bool {
         && plugin.granted.contains(&Capability::AudioSource)
 }
 
-const fn state_of(status: PluginStatus) -> PluginSoundState {
+pub(crate) const fn state_of(status: PluginStatus) -> PluginSoundState {
     match status {
         PluginStatus::Running => PluginSoundState::Running,
         PluginStatus::Starting => PluginSoundState::Starting,

@@ -44,7 +44,9 @@
 //! - [`reverb::Reverb`]: Freeverb-style reverb with room size, damping
 //!   and mix;
 //! - [`denoise::Denoise`]: spectral noise suppression over a tracked
-//!   noise floor.
+//!   noise floor;
+//! - [`plugin::PluginInsert`]: an effect made by a plugin, in another
+//!   process.
 //!
 //! [`chain::EffectChain`] runs effects in order with a bypass and a
 //! wet/dry mix per slot, and reports the latency of the whole chain; the
@@ -69,6 +71,7 @@ pub mod eq;
 pub mod fft;
 pub mod gate;
 pub mod limiter;
+pub mod plugin;
 pub mod reverb;
 pub mod smooth;
 

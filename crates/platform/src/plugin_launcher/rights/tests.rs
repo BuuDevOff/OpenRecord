@@ -210,6 +210,7 @@ fn run(token: &OwnedHandle) -> (String, u32) {
     std::fs::create_dir_all(&folder).unwrap();
     let args = ["/d", "/c", "echo started"].map(OsString::from);
     let launch = PluginLaunch {
+        in_time: false,
         program: &system.join("cmd.exe"),
         args: &args,
         working_dir: &folder,

@@ -97,6 +97,7 @@ impl From<&doc::Effect> for EffectConfig {
                 reduction_db: s.reduction_db,
                 sensitivity_db: s.sensitivity_db,
             }),
+            doc::Effect::Plugin(plugin) => Self::Plugin(*plugin),
         }
     }
 }
@@ -140,6 +141,7 @@ impl EffectConfig {
             | (Self::Delay { max_time_ms: a, .. }, Self::Delay { max_time_ms: b, .. }) => {
                 a.to_bits() == b.to_bits()
             }
+            (Self::Plugin(a), Self::Plugin(b)) => a == b,
             _ => false,
         }
     }

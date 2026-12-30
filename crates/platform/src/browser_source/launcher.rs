@@ -177,6 +177,7 @@ mod tests {
     fn launch(script: &str, memory_bytes: u64) -> PluginPipes {
         PageProcessLauncher
             .launch(&PluginLaunch {
+                in_time: false,
                 program: Path::new("/bin/sh"),
                 args: &["-c".into(), script.into()],
                 working_dir: Path::new("/"),

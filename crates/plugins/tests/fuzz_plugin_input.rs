@@ -166,8 +166,10 @@ fn host_stream() -> Vec<u8> {
             seq: 2,
             sample_rate: 48_000,
             channels: 2,
+            instance: Some(1),
             bytes: 8,
         },
+        HostMessage::EndAudio { instance: 1 },
         HostMessage::StreamStart {
             video: StreamVideo {
                 codec: "h264".into(),
@@ -278,7 +280,7 @@ fn fuzz_plugin_messages_read_by_the_host() {
 #[test]
 fn fuzz_host_messages_read_by_a_plugin() {
     let seed = host_stream();
-    assert_eq!(read_all::<HostMessage>(&seed).len(), 10);
+    assert_eq!(read_all::<HostMessage>(&seed).len(), 11);
     harness::check_with(
         "host messages",
         vec![seed],

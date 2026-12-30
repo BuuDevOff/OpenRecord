@@ -64,6 +64,7 @@ pub mod monitoring;
 pub mod network;
 pub mod node_editor;
 pub mod outputs;
+pub mod plugin_effect;
 pub mod plugin_input;
 pub mod preset;
 pub mod routes;
@@ -93,6 +94,7 @@ pub use monitoring::{
 pub use network::{NetworkSource, NetworkSourceError};
 pub use openrecord_media_core::ChannelLayout;
 pub use outputs::{separation_issues, Output, OutputMix};
+pub use plugin_effect::PluginEffect;
 pub use plugin_input::PLUGIN_SOUND;
 pub use preset::{AudioRoutingState, RoutingPreset};
 pub use routes::{

@@ -86,6 +86,7 @@ fn a_plugin_inherits_only_its_pipes() {
     std::fs::create_dir_all(&folder).unwrap();
     let mut pipes = SystemPluginLauncher
         .launch(&PluginLaunch {
+            in_time: false,
             program: &program,
             args: &args,
             working_dir: &folder,

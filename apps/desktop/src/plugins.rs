@@ -183,9 +183,12 @@ fn browsed(host: Arc<PackageHost>, address: &str) -> Arc<dyn PluginRegistryPort>
 
 /// The host's configuration on `data_dir`: on Windows, plugin processes
 /// start through the system's launcher, which confines them (ADR-0269).
+/// The threads that carry sound to an audio effect are raised as the
+/// mixer's is (ADR-0449).
 /// Builds no job and starts nothing.
 fn host_config(data_dir: std::path::PathBuf, trust: TrustStore) -> HostConfig {
-    let config = HostConfig::new(data_dir, trust);
+    let config = HostConfig::new(data_dir, trust)
+        .with_realtime(openrecord_audio_devices::default_realtime());
     #[cfg(windows)]
     let config = config.with_launcher(Arc::new(openrecord_platform::SystemPluginLauncher));
     config

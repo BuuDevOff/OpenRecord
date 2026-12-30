@@ -51,6 +51,7 @@ fn launch_with(args: &[OsString], folder: &Path, limits: ProcessLimits) -> Plugi
     let program = PathBuf::from(PROBE);
     SystemPluginLauncher
         .launch(&PluginLaunch {
+            in_time: false,
             program: &program,
             args,
             working_dir: folder,

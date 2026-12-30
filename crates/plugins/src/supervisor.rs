@@ -27,12 +27,14 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use openrecord_application::ports::audio::{NoRealtimeThreads, RealtimeThreads};
 use openrecord_application::ports::plugin_process::{LimitHit, PluginLauncher, ProcessLimits};
 use openrecord_domain::plugin::{Capability, PluginId, PluginKind, PluginManifest};
 use thiserror::Error;
 
 use crate::compatibility::{
-    check_host_api, CompatibilityError, HOST_API_VERSION, MEDIA_HOST_API, SOUND_HOST_API,
+    check_host_api, CompatibilityError, EFFECT_HOST_API, HOST_API_VERSION, MEDIA_HOST_API,
+    SOUND_HOST_API,
 };
 use crate::component::{self, ComponentLauncher};
 use crate::gate::{CapabilityGate, GateError};
@@ -113,6 +115,7 @@ pub struct Supervisor {
     session: Option<Session>,
     activity: Activity,
     media: Arc<PluginMedia>,
+    realtime: Arc<dyn RealtimeThreads>,
 }
 
 #[derive(Debug)]
@@ -158,6 +161,7 @@ impl Supervisor {
             session: None,
             activity: Activity::default(),
             media: Arc::default(),
+            realtime: Arc::new(NoRealtimeThreads),
         })
     }
 
@@ -166,6 +170,14 @@ impl Supervisor {
     #[must_use]
     pub fn with_media(mut self, media: Arc<PluginMedia>) -> Self {
         self.media = media;
+        self
+    }
+
+    /// Raise the threads that carry sound to an audio effect and back
+    /// through `realtime`: it answers in time or is not heard.
+    #[must_use]
+    pub fn with_realtime(mut self, realtime: Arc<dyn RealtimeThreads>) -> Self {
+        self.realtime = realtime;
         self
     }
 
@@ -188,6 +200,7 @@ impl Supervisor {
         Roles {
             draws: known && self.gate.permits(Capability::VideoSource),
             processes: known && self.gate.permits(Capability::AudioEffect),
+            places: self.manifest.host_api.min() >= EFFECT_HOST_API,
             receives: known && self.gate.permits(Capability::StreamOutput),
             sounds: self.manifest.host_api.min() >= SOUND_HOST_API
                 && self.gate.permits(Capability::AudioSource),
@@ -310,6 +323,7 @@ impl Supervisor {
             &self.launch,
             self.limits(),
             Arc::clone(&self.media),
+            self.roles().processes.then_some(&self.realtime),
         ) {
             Ok(process) => process,
             Err(error) => {

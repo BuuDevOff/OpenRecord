@@ -3331,6 +3331,18 @@ keys! {
     FxDelay = "mixer.effects.delay",
     FxReverb = "mixer.effects.reverb",
     FxDenoise = "mixer.effects.denoise",
+    /// Under an effect a plugin makes: it runs, and adds 20 ms.
+    FxPluginRunning = "mixer.effects.plugin_running",
+    /// Its plugin is starting.
+    FxPluginStarting = "mixer.effects.plugin_starting",
+    /// Its plugin is off.
+    FxPluginOff = "mixer.effects.plugin_off",
+    /// Its plugin stopped by a fault.
+    FxPluginStopped = "mixer.effects.plugin_stopped",
+    /// No installed plugin makes it.
+    FxPluginMissing = "mixer.effects.plugin_missing",
+    /// How many pieces of sound, `{count}`, came back too late.
+    FxPluginLate = "mixer.effects.plugin_late",
     FxFrequency = "mixer.effects.frequency",
     FxQ = "mixer.effects.q",
     FxGain = "mixer.effects.gain",

@@ -37,6 +37,8 @@
 //! ([`ChainEdit`]) are small `Copy` values applied by the mixer thread
 //! between blocks, without allocating.
 
+use openrecord_domain::audio_routing::PluginEffect;
+
 use super::biquad::BandParams;
 use super::compressor::{Compressor, CompressorParams};
 use super::delay::{Delay, DelayParams};
@@ -44,6 +46,7 @@ use super::denoise::{Denoise, DenoiseParams};
 use super::eq::{ParametricEq, MAX_BANDS};
 use super::gate::{Gate, GateParams};
 use super::limiter::{Limiter, LimiterParams};
+use super::plugin::{PluginInsert, PluginLinks};
 use super::reverb::{Reverb, ReverbParams};
 use super::smooth::Smoothed;
 use super::{sanitize, AudioBlockMut, Effect, ProcessSpec, SMOOTHING_SECONDS};
@@ -82,6 +85,8 @@ pub enum EffectConfig {
     Reverb(ReverbParams),
     /// A spectral noise suppressor.
     Denoise(DenoiseParams),
+    /// Made by a plugin.
+    Plugin(PluginEffect),
 }
 
 impl EffectConfig {
@@ -95,7 +100,7 @@ impl EffectConfig {
         Self::Eq { bands: all }
     }
 
-    fn build(&self) -> ChainEffect {
+    fn build(&self, links: &PluginLinks) -> ChainEffect {
         match *self {
             Self::Eq { bands } => {
                 let mut eq = ParametricEq::new();
@@ -116,6 +121,9 @@ impl EffectConfig {
             } => ChainEffect::Delay(Delay::new(max_time_ms, params)),
             Self::Reverb(p) => ChainEffect::Reverb(Reverb::new(p)),
             Self::Denoise(p) => ChainEffect::Denoise(Denoise::new(p)),
+            Self::Plugin(plugin) => {
+                ChainEffect::Plugin(Box::new(PluginInsert::new(plugin, links.clone())))
+            }
         }
     }
 
@@ -280,7 +288,7 @@ pub enum ChainEdit {
 }
 
 /// An effect held by a chain.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum ChainEffect {
     /// Parametric EQ (boxed: it holds every band's memories).
     Eq(Box<ParametricEq>),
@@ -296,6 +304,8 @@ pub enum ChainEffect {
     Reverb(Reverb),
     /// Noise suppression.
     Denoise(Denoise),
+    /// Made by a plugin.
+    Plugin(Box<PluginInsert>),
 }
 
 impl ChainEffect {
@@ -308,6 +318,7 @@ impl ChainEffect {
             Self::Delay(e) => e,
             Self::Reverb(e) => e,
             Self::Denoise(e) => e,
+            Self::Plugin(e) => &**e,
         }
     }
 
@@ -320,6 +331,7 @@ impl ChainEffect {
             Self::Delay(e) => e,
             Self::Reverb(e) => e,
             Self::Denoise(e) => e,
+            Self::Plugin(e) => &mut **e,
         }
     }
 
@@ -361,7 +373,7 @@ impl ChainEffect {
 }
 
 /// One effect of a chain with its bypass, mix and latency compensation.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct ChainSlot {
     effect: ChainEffect,
     bypass: bool,
@@ -378,10 +390,10 @@ pub struct ChainSlot {
 }
 
 impl ChainSlot {
-    fn new(spec: &SlotSpec) -> Self {
+    fn new(spec: &SlotSpec, links: &PluginLinks) -> Self {
         let on = if spec.bypass { 0.0 } else { 1.0 };
         Self {
-            effect: spec.effect.build(),
+            effect: spec.effect.build(links),
             bypass: spec.bypass,
             active: Smoothed::new(on),
             hold: 0,
@@ -548,7 +560,7 @@ impl ChainSlot {
 }
 
 /// An ordered chain of effects.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub struct EffectChain {
     slots: Vec<ChainSlot>,
     /// Dry scratch, `channels × max_frames`.
@@ -572,15 +584,22 @@ pub struct EffectChain {
 
 impl EffectChain {
     /// A chain built from `spec`, not prepared (it passes its input
-    /// through until [`Effect::prepare`]).
+    /// through until [`Effect::prepare`]), where no plugin runs.
     #[must_use]
     pub fn new(spec: &ChainSpec) -> Self {
+        Self::with_plugins(spec, &PluginLinks::default())
+    }
+
+    /// A chain built from `spec`, not prepared, whose plugin effects are
+    /// reached through `links`.
+    #[must_use]
+    pub fn with_plugins(spec: &ChainSpec, links: &PluginLinks) -> Self {
         Self {
             slots: spec
                 .slots
                 .iter()
                 .take(MAX_SLOTS)
-                .map(ChainSlot::new)
+                .map(|slot| ChainSlot::new(slot, links))
                 .collect(),
             dry: Vec::new(),
             work: Vec::new(),

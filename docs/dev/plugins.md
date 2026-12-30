@@ -38,7 +38,10 @@ object) and
   API 0.1.2 a plugin also **makes sound**, a component included, which is
   an input of the audio routing
   ([ADR-0342](../adr/0342-the-sound-of-a-plugin-as-an-input-of-the-routing.md)).
-  No plugin is offered as an audio effect or as a destination yet.
+  Since host API 0.1.3 one that holds `audio-effect` is offered in the
+  effects of the mixer
+  ([ADR-0449](../adr/0449-audio-effects-made-by-plugins.md)). No plugin is
+  offered as a destination yet.
 - **Installing** a package folder, updating, going back and uninstalling
   are on the Plugins page (`manage.rs` there, over
   `PluginCatalog::plan_install` and `install_planned`): a package is
@@ -69,7 +72,7 @@ The modules of `openrecord-plugins`:
 | `package` | Reads a package folder and checks every file against the manifest; `write_package` makes one |
 | `signature`, `trust` | Ed25519 signatures of manifests and of the registry index; the user's `plugin-trust.json` |
 | `registry` | The registry index, the folder mirror (`FolderRegistry`) and the same folder read file by file (`WebRegistry`) |
-| `compatibility` | Whether a plugin runs on this host: its host API range (`HOST_API_VERSION` is 0.1.2), its entry for this system, its kind |
+| `compatibility` | Whether a plugin runs on this host: its host API range (`HOST_API_VERSION` is 0.1.3), its entry for this system, its kind |
 | `gate`, `quota` | What the host grants, and the limits it checks on a running plugin |
 | `protocol` | The messages of protocol 1 and their framing |
 | `process`, `supervisor`, `lifecycle` | One plugin process: handshake, heartbeats, gated requests, faults, restarts |

@@ -35,6 +35,7 @@ use openrecord_application::ports::audio_engine::{
     AudioFileDecoder, AudioFileSource, FollowedSound,
 };
 use openrecord_application::ports::audio_meters::AudioMeterLevels;
+use openrecord_application::ports::plugin_effects::PluginEffects;
 use openrecord_media_core::MediaClock;
 use rtrb::RingBuffer;
 use tracing::{info, warn};
@@ -228,6 +229,7 @@ impl AudioEngine {
     ) -> Result<Self, AudioEngineError> {
         let parts = build(config, backend, Arc::clone(&clock), Pacing::Threaded)?;
         let inner = Arc::clone(&parts.inner);
+        inner.core().set_realtime(Arc::clone(&realtime));
 
         let mixer_stop = Arc::clone(&inner);
         let mixer_clock = clock;
@@ -346,6 +348,12 @@ impl AudioEngine {
 }
 
 impl AudioEngine {
+    /// Reach the effects plugins make through `plugins` (ADR-0449). Call
+    /// it before the first plan: only the chains built afterwards use it.
+    pub fn set_plugin_effects(&self, plugins: Arc<dyn PluginEffects>) {
+        self.inner.core().set_plugin_effects(plugins);
+    }
+
     /// Run the effect chain `spec` on node `key` (an input strip, a bus,
     /// a track, a destination mix), on its pre-fader signal, or remove it
     /// with `None` (ADR-0071). A new chain replaces the old one and

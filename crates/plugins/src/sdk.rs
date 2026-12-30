@@ -92,6 +92,10 @@ pub struct Draw {
 pub struct Block {
     seq: u64,
     length: usize,
+    /// Which place of the mixer it is for: keep what the effect remembers
+    /// of each apart, until [`Event::AudioEnd`]. 0 for a plugin built for a
+    /// host API before 0.1.3.
+    pub instance: u32,
     /// Samples per second.
     pub sample_rate: u32,
     /// Channels, interleaved in `samples`.
@@ -138,6 +142,9 @@ pub enum Event {
     Draw(Draw),
     /// The host hands over a block of sound. Needs `audio-effect`.
     Audio(Block),
+    /// The place of the mixer this numbers is gone: what the effect
+    /// remembers of it can go too.
+    AudioEnd(u32),
     /// The host asks for the plugin's own sound. Needs `audio-source`.
     MakeSound(SoundWanted),
     /// A stream starts. Needs `stream-output`.
@@ -392,11 +399,13 @@ impl<R: Read, W: Write> PluginSession<R, W> {
                 seq,
                 sample_rate,
                 channels,
+                instance,
                 ..
             } => {
                 let samples = samples_from_bytes(&payload);
                 Event::Audio(Block {
                     seq,
+                    instance: instance.unwrap_or(0),
                     length: samples.len(),
                     sample_rate,
                     channels,
@@ -417,6 +426,7 @@ impl<R: Read, W: Write> PluginSession<R, W> {
                 keyframe,
                 data: payload,
             }),
+            HostMessage::EndAudio { instance } => Event::AudioEnd(instance),
             HostMessage::StreamEnd {} => Event::StreamEnd,
             HostMessage::Hello { .. }
             | HostMessage::Ping { .. }
@@ -593,6 +603,7 @@ mod tests {
                 seq: 2,
                 sample_rate: 48_000,
                 channels: 2,
+                instance: Some(3),
                 bytes: 8,
             },
             &samples_to_bytes(&[1.0, -1.0]),
@@ -630,6 +641,7 @@ mod tests {
             panic!("a block of sound");
         };
         assert_eq!((block.sample_rate, block.channels), (48_000, 2));
+        assert_eq!(block.instance, 3);
         assert_eq!(block.samples, [1.0, -1.0]);
         block.samples = vec![0.5, -0.5];
         session.audio(block).unwrap();
@@ -725,6 +737,7 @@ mod tests {
         );
         assert_eq!(session.frame(draw(), 0, 2, &[]), Err(SdkError::WrongSize));
         let short = Block {
+            instance: 0,
             seq: 1,
             length: 2,
             sample_rate: 48_000,

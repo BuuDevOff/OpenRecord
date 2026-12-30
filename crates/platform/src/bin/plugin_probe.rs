@@ -86,6 +86,7 @@ fn run(mode: &str) -> ExitCode {
             }
             let args = ["linger".into()];
             let launched = SystemPluginLauncher.launch(&PluginLaunch {
+                in_time: false,
                 program: &program,
                 args: &args,
                 working_dir: &folder,

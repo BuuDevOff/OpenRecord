@@ -1,11 +1,14 @@
-//! The sound of the plugins, for the audio engine (ADR-0342).
+//! The sound and the effects of the plugins, for the audio engine
+//! (ADR-0342, ADR-0449).
 //!
 //! The engine is built before the plugin host is: it holds the shared
 //! [`AppPluginSounds`], where no plugin runs until [`follow`] gives it the
 //! runtime of the run. Settings > Audio lists the plugins through it too.
 
 use std::sync::{Arc, OnceLock, PoisonError, RwLock, Weak};
+use std::time::Duration;
 
+use openrecord_application::ports::plugin_effects::{EffectBlock, PluginEffects};
 use openrecord_application::ports::plugin_sounds::{
     PluginSoundBlock, PluginSoundRefusal, PluginSoundSource, PluginSounds,
 };
@@ -47,7 +50,36 @@ impl PluginSounds for AppPluginSounds {
 
     fn count_late(&self, plugin: &PluginId) {
         if let Ok(runtime) = self.runtime() {
-            runtime.count_late(plugin);
+            PluginSounds::count_late(runtime.as_ref(), plugin);
+        }
+    }
+}
+
+impl PluginEffects for AppPluginSounds {
+    fn effects(&self) -> Vec<PluginSoundSource> {
+        self.runtime()
+            .map_or_else(|_| Vec::new(), |runtime| runtime.effects())
+    }
+
+    fn process(
+        &self,
+        plugin: &PluginId,
+        place: u32,
+        block: EffectBlock<'_>,
+        patience: Duration,
+    ) -> Result<(), PluginSoundRefusal> {
+        self.runtime()?.process(plugin, place, block, patience)
+    }
+
+    fn end(&self, plugin: &PluginId, place: u32) {
+        if let Ok(runtime) = self.runtime() {
+            runtime.end(plugin, place);
+        }
+    }
+
+    fn count_late(&self, plugin: &PluginId, blocks: u64) {
+        if let Ok(runtime) = self.runtime() {
+            PluginEffects::count_late(runtime.as_ref(), plugin, blocks);
         }
     }
 }
@@ -60,6 +92,11 @@ fn app_sounds() -> &'static Arc<AppPluginSounds> {
 /// The sound of the app's plugins. Starts nothing.
 pub(crate) fn shared() -> Arc<dyn PluginSounds> {
     Arc::clone(app_sounds()) as Arc<dyn PluginSounds>
+}
+
+/// The effects of the app's plugins. Starts nothing.
+pub(crate) fn effects() -> Arc<dyn PluginEffects> {
+    Arc::clone(app_sounds()) as Arc<dyn PluginEffects>
 }
 
 /// Hear the plugins of `runtime` from now on.

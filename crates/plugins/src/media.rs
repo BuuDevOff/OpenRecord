@@ -42,8 +42,8 @@ mod sound;
 pub use self::sound::{Sound, MAX_SOUNDS};
 
 /// Blocks of sound a plugin may have to answer before the next is
-/// refused.
-const MAX_BLOCKS: usize = 8;
+/// refused: each place of the mixer waits for one at a time.
+const MAX_BLOCKS: usize = 16;
 
 /// Bytes of packets that may wait for a plugin before the next is
 /// refused: 16 MiB, more than two seconds of a 50 Mbit/s stream.
@@ -94,6 +94,9 @@ pub(crate) struct Roles {
     pub processes: bool,
     /// Receives streams: holds `stream-output`.
     pub receives: bool,
+    /// Is told which place of the mixer a block is for: built for host
+    /// API 0.1.3.
+    pub places: bool,
     /// Gives sound of its own: holds `audio-source`.
     pub sounds: bool,
 }
@@ -161,6 +164,16 @@ struct Wire {
     streaming: bool,
 }
 
+/// A block of sound the plugin has to answer.
+#[derive(Debug, Clone, Copy)]
+struct Asked {
+    seq: u64,
+    bytes: u32,
+    at: Instant,
+    /// Somebody still waits for the answer.
+    awaited: bool,
+}
+
 #[derive(Debug, Default)]
 struct State {
     wire: Option<Wire>,
@@ -172,9 +185,9 @@ struct State {
     revision: u64,
     /// The picture asked for and not drawn yet.
     drawing: Option<(u64, Instant)>,
-    /// The blocks not answered yet, oldest first, with their size.
-    blocks: VecDeque<(u64, u32, Instant)>,
-    /// The blocks answered and not taken yet.
+    /// The blocks not answered yet, oldest first.
+    blocks: VecDeque<Asked>,
+    /// The blocks answered and not taken yet; none nobody waits for.
     answered: VecDeque<(u64, Vec<f32>)>,
     /// The blocks of its own sound asked for and not given yet, oldest
     /// first, with their milliseconds.
@@ -184,6 +197,8 @@ struct State {
     /// The blocks that had not come when they were due. Kept over the
     /// plugin's processes.
     missed: u64,
+    /// The blocks it processed too late, kept as long.
+    late_blocks: u64,
 }
 
 /// One plugin's media, shared by its supervisor, its reader thread and
@@ -239,42 +254,32 @@ impl PluginMedia {
     }
 
     /// Have the plugin process `samples` in place, the channels
-    /// interleaved, waiting at most `patience` for its answer. On any
+    /// interleaved, as the next ones of `place`, waiting at most
+    /// `patience` for its answer. Several threads may ask at once. On any
     /// error the samples are left as they were: the effect is bypassed.
     pub fn process_audio(
         &self,
+        place: u32,
         sample_rate: u32,
         channels: u8,
         samples: &mut [f32],
         patience: Duration,
     ) -> Result<(), MediaError> {
         let deadline = Instant::now() + patience;
-        let seq = self.push_block(sample_rate, channels, samples)?;
+        let seq = self.push_block(place, sample_rate, channels, samples)?;
         let mut state = self.state();
         loop {
-            // Answers to blocks their callers gave up on.
-            while state
-                .answered
-                .front()
-                .is_some_and(|(answered, _)| *answered < seq)
-            {
-                state.answered.pop_front();
-            }
-            if state
-                .answered
-                .front()
-                .is_some_and(|(answered, _)| *answered == seq)
-            {
-                if let Some((_, processed)) = state.answered.pop_front() {
-                    samples.copy_from_slice(&processed);
-                }
+            let answer = state.answered.iter().position(|(of, _)| *of == seq);
+            if let Some((_, processed)) = answer.and_then(|at| state.answered.remove(at)) {
+                samples.copy_from_slice(&processed);
                 return Ok(());
             }
-            if !state.blocks.iter().any(|(sent, _, _)| *sent == seq) {
-                return Err(MediaError::NotRunning);
-            }
             let left = deadline.saturating_duration_since(Instant::now());
+            let Some(asked) = state.blocks.iter_mut().find(|asked| asked.seq == seq) else {
+                return Err(MediaError::NotRunning);
+            };
             if left.is_zero() {
+                asked.awaited = false;
                 return Err(MediaError::Behind);
             }
             state = self
@@ -285,8 +290,21 @@ impl PluginMedia {
         }
     }
 
+    /// Tell the plugin that `place` is gone.
+    pub fn end_audio(&self, place: u32) {
+        let state = self.state();
+        let wire = state.wire.as_ref();
+        if let Some(wire) = wire.filter(|wire| wire.roles.processes && wire.roles.places) {
+            let _ = send(
+                &wire.outbound,
+                HostMessage::EndAudio { instance: place }.into(),
+            );
+        }
+    }
+
     fn push_block(
         &self,
+        place: u32,
         sample_rate: u32,
         channels: u8,
         samples: &[f32],
@@ -312,6 +330,7 @@ impl PluginMedia {
                     seq,
                     sample_rate,
                     channels,
+                    instance: wire.roles.places.then_some(place),
                     bytes,
                 },
                 payload: Payload::Samples(samples_to_bytes(samples)),
@@ -319,8 +338,25 @@ impl PluginMedia {
             },
         )?;
         state.seq = seq;
-        state.blocks.push_back((seq, bytes, Instant::now()));
+        state.blocks.push_back(Asked {
+            seq,
+            bytes,
+            at: Instant::now(),
+            awaited: true,
+        });
         Ok(seq)
+    }
+
+    /// Count `blocks` that had not come back when they were due.
+    pub fn missed_blocks(&self, blocks: u64) {
+        self.state().late_blocks += blocks;
+    }
+
+    /// How many blocks had not come back when they were due, over every
+    /// process of the plugin since Open Record started.
+    #[must_use]
+    pub fn late_blocks(&self) -> u64 {
+        self.state().late_blocks
     }
 
     /// Tell the plugin that a stream of these tracks starts. One already
@@ -453,7 +489,7 @@ impl PluginMedia {
     /// Since when the oldest thing asked waits for its answer.
     pub(crate) fn waiting_since(&self) -> Option<Instant> {
         let state = self.state();
-        let block = state.blocks.front().map(|(_, _, at)| *at);
+        let block = state.blocks.front().map(|asked| asked.at);
         let drawing = state.drawing.map(|(_, at)| at);
         let sound = state.sounds.front().map(|(_, _, at)| *at);
         block.into_iter().chain(drawing).chain(sound).min()
@@ -484,7 +520,7 @@ impl PluginMedia {
                 if state
                     .blocks
                     .front()
-                    .is_some_and(|(asked, size, _)| (*asked, *size) == (seq, bytes)) =>
+                    .is_some_and(|asked| (asked.seq, asked.bytes) == (seq, bytes)) =>
             {
                 Ok(bytes)
             }
@@ -528,19 +564,12 @@ impl PluginMedia {
                 }
             }
             PluginMessage::AudioBlock { seq, .. } => {
-                if state
-                    .blocks
-                    .front()
-                    .is_none_or(|(asked, _, _)| *asked != seq)
-                {
+                let Some(asked) = state.blocks.pop_front_if(|asked| asked.seq == seq) else {
                     return;
-                }
-                state.blocks.pop_front();
-                state
-                    .answered
-                    .push_back((seq, samples_from_bytes(&payload)));
-                while state.answered.len() > MAX_BLOCKS {
-                    state.answered.pop_front();
+                };
+                if asked.awaited {
+                    let samples = samples_from_bytes(&payload);
+                    state.answered.push_back((seq, samples));
                 }
                 drop(state);
                 self.answered.notify_all();

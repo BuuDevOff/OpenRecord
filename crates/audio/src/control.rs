@@ -21,14 +21,15 @@ use std::time::Duration;
 use crossbeam_channel::{Receiver, Sender};
 use openrecord_application::ports::audio::{
     AudioDeviceBackend, AudioDeviceError, AudioDeviceEvent, AudioDeviceSubscription,
-    AudioEndpointId, AudioFlow, AudioStreamHandle, AudioStreamMetrics, EndpointSelector, StreamEnd,
-    StreamRequest,
+    AudioEndpointId, AudioFlow, AudioStreamHandle, AudioStreamMetrics, EndpointSelector,
+    RealtimeThreads, StreamEnd, StreamRequest,
 };
 use openrecord_application::ports::audio_engine::{
     AudioEngineError, AudioEngineMetrics, AudioTapStream, ChainPlan, GraphMetrics, GraphPlan,
     MixPlan, NodeKey, NodePlan, RoutingCondition, SourceKey, SourceMetrics, SourcePlan,
     SourceStatus, TapConfig, TapId, TapMetrics, ENGINE_SAMPLE_RATE,
 };
+use openrecord_application::ports::plugin_effects::PluginEffects;
 use openrecord_media_core::{ChannelLayout, MediaClock};
 use rtrb::{Consumer, Producer};
 use tracing::{debug, info, warn};
@@ -37,6 +38,7 @@ use crate::config::{
     AudioEngineConfig, BLOCK_FRAMES, EFFECT_CHAIN_SLOTS, MIX_CHANNELS, SAMPLE_RATE,
 };
 use crate::effects::chain::{ChainEdit, ChainSpec, EffectChain};
+use crate::effects::plugin::PluginLinks;
 use crate::effects::{Effect, ProcessSpec};
 use crate::graph::compile::{Compiled, Delays, GraphCompiler};
 use crate::graph::compiled::CompiledGraph;
@@ -102,6 +104,8 @@ struct ChainEntry {
 pub struct ControlCore {
     config: AudioEngineConfig,
     backend: Arc<dyn AudioDeviceBackend>,
+    /// The effects plugins make (ADR-0449).
+    plugins: PluginLinks,
     clock: Arc<dyn MediaClock>,
     start_ns: i64,
     state: ControlState,
@@ -169,6 +173,7 @@ impl ControlCore {
             free_slots: (0..AudioEngineConfig::MAX_SOURCES).rev().collect(),
             config,
             backend,
+            plugins: PluginLinks::default(),
             clock,
             start_ns,
             state: ControlState::new(),
@@ -211,6 +216,17 @@ impl ControlCore {
     /// The first graph, for the processor (once).
     pub(crate) fn take_initial_graph(&mut self) -> Option<Box<CompiledGraph>> {
         self.initial.take()
+    }
+
+    /// Reach plugin effects through `plugins`, in the chains built from now
+    /// on.
+    pub(crate) fn set_plugin_effects(&mut self, plugins: Arc<dyn PluginEffects>) {
+        self.plugins.plugins = plugins;
+    }
+
+    /// Raise the threads of plugin effects through `realtime`.
+    pub(crate) fn set_realtime(&mut self, realtime: Arc<dyn RealtimeThreads>) {
+        self.plugins.realtime = realtime;
     }
 
     /// Record the bytes the engine allocated up front, for the metrics.
@@ -372,7 +388,7 @@ impl ControlCore {
             })?,
         };
         let channels = chain_channels(graph, key);
-        let mut chain = Box::new(EffectChain::new(&spec));
+        let mut chain = Box::new(EffectChain::with_plugins(&spec, &self.plugins));
         chain.prepare(ProcessSpec {
             sample_rate: SAMPLE_RATE,
             channels,

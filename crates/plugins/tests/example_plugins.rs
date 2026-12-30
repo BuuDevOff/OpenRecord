@@ -208,7 +208,7 @@ fn the_audio_effect_example_halves_the_level() {
         |_, media, _| {
             let mut block = dry.clone();
             // The time a loaded machine may take, not the time of a block.
-            let done = media.process_audio(48_000, 2, &mut block, Duration::from_secs(1));
+            let done = media.process_audio(0, 48_000, 2, &mut block, Duration::from_secs(1));
             wet = block;
             done.is_ok()
         },

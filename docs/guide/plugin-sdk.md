@@ -20,9 +20,11 @@ Plugin shows an installed plugin that holds `video-source`. Since host
 API 0.1.2 a plugin that holds `audio-source`, a component included, is an
 input of the user's audio routing
 ([ADR-0342](../adr/0342-the-sound-of-a-plugin-as-an-input-of-the-routing.md)).
-Audio effects and destinations are not in the app yet: the mixer and Go
-Live offer no plugin for them, so one runs and is handed nothing outside
-the tests. The capabilities for scenes, outputs, chat and `video-filter`
+Since host API 0.1.3 a plugin that holds `audio-effect` is offered in the
+effects of the mixer
+([ADR-0449](../adr/0449-audio-effects-made-by-plugins.md)).
+Destinations are not in the app yet: Go Live offers no plugin for them, so
+one runs and is handed nothing outside the tests. The capabilities for scenes, outputs, chat and `video-filter`
 can be granted, and no message uses them yet.
 How the host works inside the app is in the developer guide's
 [plugins page](../dev/plugins.md).
@@ -117,7 +119,7 @@ anything after the object is refused, and the plugin is stopped.
 
 | Direction | Message | Fields |
 |---|---|---|
-| host to plugin | `hello` | `protocol` (1), `host_api` (the host's, `"0.1.2"`), `plugin_id`, `granted` (names) |
+| host to plugin | `hello` | `protocol` (1), `host_api` (the host's, `"0.1.3"`), `plugin_id`, `granted` (names) |
 | plugin to host | `welcome` | `protocol`, `plugin_id`, `plugin_version` (the manifest's) |
 | host to plugin | `ping` | `seq` |
 | plugin to host | `pong` | `seq` (within 2 seconds) |
@@ -129,8 +131,9 @@ anything after the object is refused, and the plugin is stopped.
 
 ### Pictures, sound and streams
 
-For a plugin whose manifest says `"host_api": "0.1.1"`, and `"0.1.2"` for
-`make-sound`, which one that says less is never sent. A message with a
+For a plugin whose manifest says `"host_api": "0.1.1"`, `"0.1.2"` for
+`make-sound` and `"0.1.3"` for `end-audio` and `instance`: one that says less
+is never sent them. A message with a
 `bytes` field is followed by that many raw bytes, outside the JSON and
 outside the frame's length.
 
@@ -139,11 +142,23 @@ outside the frame's length.
 | host to plugin | `draw-frame` | `seq`, `time_us` | none |
 | plugin to host | `video-frame` | `seq`, `width`, `height`, `bytes` | `width` x `height` x 4: red, green, blue, straight alpha, rows from the top; at most 3840 x 2160 pixels, either way up |
 | plugin to host | `no-frame` | `seq` | none |
-| host to plugin | `process-audio` | `seq`, `sample_rate`, `channels`, `bytes` | 32-bit little-endian floats, channels interleaved; at most 8,192 samples of 8 channels |
+| host to plugin | `process-audio` | `seq`, `sample_rate`, `channels`, `instance` (host API 0.1.3), `bytes` | 32-bit little-endian floats, channels interleaved; at most 8,192 samples of 8 channels |
 | plugin to host | `audio-block` | `seq`, `bytes` | as many as came |
+| host to plugin | `end-audio` | `instance` | none; host API 0.1.3, never answered |
 | host to plugin | `stream-start` | `video`: `codec`, `width`, `height`, `fps_num`, `fps_den`, `framing` (`annex-b`, `length-prefixed-4` or `obu`), `config` (hex); `audio`: a list of `codec`, `sample_rate`, `channels`, `config` | none |
 | host to plugin | `packet` | `audio_track` (left out for the video), `pts_us`, `dts_us`, `keyframe`, `bytes` | the packet, at most 8 MiB |
 | host to plugin | `stream-end` | none | none |
+
+**An audio effect.** Say `"host_api": "0.1.3"`: the mixer offers no plugin
+that says less. The user puts the plugin on a source, a bus or a track, in
+as many places as they like. Each block is 480 samples per channel at
+48 kHz, 10 ms, and `instance` numbers the place it is for: keep what the
+effect remembers, a filter's state or an echo, apart for each, start a
+number not seen before from silence, and forget it at `end-audio`. Answer
+in order and within the 10 ms a block lasts. The effect delays the sound by
+20 ms, and a block that comes back later is heard as it was; the card of the
+effect says how many. Settings are the plugin's own: a file in its data
+folder.
 
 **A sound of its own.** `make-sound` (`seq`, `ms`) is answered in order
 with `sound-block` (`seq`, `sample_rate`, `channels`, `bytes`) and the

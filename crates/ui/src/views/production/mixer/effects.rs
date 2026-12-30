@@ -18,7 +18,8 @@ use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
-use gpui::{App, Bounds, Entity, FocusHandle, Pixels, SharedString, Subscription};
+use gpui::{App, Bounds, Entity, FocusHandle, Pixels, SharedString, Subscription, Task};
+use openrecord_application::ports::plugin_sounds::PluginSoundSource;
 use openrecord_application::services::audio_routing::EditGesture;
 use openrecord_domain::audio_routing::limits::MAX_CHAIN_EFFECTS;
 use openrecord_domain::audio_routing::{
@@ -27,6 +28,7 @@ use openrecord_domain::audio_routing::{
     GateSettings, NodeRef, Parameter, ParameterId, Scale, Unit, EQ_BANDS,
 };
 
+use super::plugin_effects;
 use crate::locale::{say, say_with, Key};
 
 /// The title of `effect`: its kind, or Key::FxExpander for a gate in expander
@@ -43,6 +45,8 @@ pub(super) fn title(effect: &Effect) -> &'static str {
         Effect::Delay(_) => Key::FxDelay,
         Effect::Reverb(_) => Key::FxReverb,
         Effect::Denoise(_) => Key::FxDenoise,
+        // Until the plugin's name is known.
+        Effect::Plugin(plugin) => return plugin.as_str(),
     })
 }
 
@@ -175,6 +179,9 @@ pub(super) struct EffectRow {
     pub(super) effect: Effect,
     /// Its title, such as Key::FxCompressor.
     pub(super) title: SharedString,
+    /// What its plugin does or why it does nothing, for one made by a
+    /// plugin.
+    pub(super) note: Option<SharedString>,
     /// What a screen reader calls it: its title, numbered when the
     /// chain has more than one ("Compressor 2").
     pub(super) name: SharedString,
@@ -200,8 +207,13 @@ pub(super) struct EffectRow {
 
 /// The rows of `chain`, in processing order. Effects of the same kind
 /// are numbered in what a screen reader says ("Compressor 2"), so that
-/// two of them can be told apart.
-pub(super) fn rows(chain: &EffectChain) -> Vec<EffectRow> {
+/// two of them can be told apart. `plugins` are the plugins that make an
+/// effect, once read.
+pub(super) fn rows(chain: &EffectChain, plugins: Option<&[PluginSoundSource]>) -> Vec<EffectRow> {
+    let title = |effect: &Effect| {
+        plugin_effects::name(effect, plugins)
+            .unwrap_or_else(|| SharedString::new_static(title(effect)))
+    };
     chain
         .slots
         .iter()
@@ -220,12 +232,13 @@ pub(super) fn rows(chain: &EffectChain) -> Vec<EffectRow> {
             let spoken = if same > 1 {
                 format!("{base} {}", same_before + 1)
             } else {
-                base.to_owned()
+                base.to_string()
             };
             let of = |key| SharedString::from(say_with(key, &[("effect", &spoken)]));
             EffectRow {
                 effect: slot.effect,
-                title: SharedString::new_static(base),
+                title: base,
+                note: plugin_effects::words(&slot.effect, plugins),
                 name: spoken.clone().into(),
                 bypass: slot.bypass,
                 bypass_spoken: of(Key::FxBypassName),
@@ -406,9 +419,11 @@ pub(super) fn choices(effect: &Effect, spoken: &str) -> Vec<ChoiceRow> {
                 ],
             }]
         }
-        Effect::Limiter(_) | Effect::Delay(_) | Effect::Reverb(_) | Effect::Denoise(_) => {
-            Vec::new()
-        }
+        Effect::Limiter(_)
+        | Effect::Delay(_)
+        | Effect::Reverb(_)
+        | Effect::Denoise(_)
+        | Effect::Plugin(_) => Vec::new(),
     }
 }
 
@@ -724,6 +739,10 @@ pub(super) struct EffectsEditor {
     pub(super) choices: Vec<Vec<ChoiceRow>>,
     /// Whether the list of effects to add is open.
     pub(super) adding: bool,
+    /// The plugins that make an effect; `None` until read.
+    pub(super) plugins: Option<Vec<PluginSoundSource>>,
+    /// Reads them while the editor is open.
+    pub(super) watch: Option<Task<()>>,
     /// Whether the effect presets are shown.
     pub(super) presets_open: bool,
     /// The saved effect presets; `None` until read.
@@ -759,6 +778,8 @@ impl EffectsEditor {
             rows: Vec::new(),
             choices: Vec::new(),
             adding: false,
+            plugins: None,
+            watch: None,
             presets_open: false,
             presets: None,
             factory: factory_rows(),
@@ -801,13 +822,25 @@ impl EffectsEditor {
         if chain == self.chain && !self.rows.is_empty() {
             return;
         }
-        self.rows = rows(&chain);
+        self.rows = rows(&chain, self.plugins.as_deref());
         self.choices = self
             .rows
             .iter()
             .map(|row| choices(&row.effect, &row.name))
             .collect();
         self.chain = chain;
+    }
+
+    /// Know `plugins` as the ones that make an effect. Whether that
+    /// changed anything.
+    pub(super) fn set_plugins(&mut self, plugins: Vec<PluginSoundSource>) -> bool {
+        if self.plugins.as_ref() == Some(&plugins) {
+            return false;
+        }
+        self.plugins = Some(plugins);
+        self.rows.clear();
+        self.show(self.chain.clone());
+        true
     }
 
     /// List `presets`, and forget a Delete pressed on one that is gone.
@@ -831,6 +864,8 @@ impl EffectsEditor {
         let mut stops = vec![Stop::Add, Stop::Presets, Stop::Close];
         if self.adding {
             stops.extend(KINDS.iter().map(|&kind| Stop::Kind(kind)));
+            let made = plugin_effects::offered(self.plugins.as_deref()).into_iter();
+            stops.extend(made.map(|(plugin, _)| Stop::Kind(EffectKind::Plugin(plugin))));
         }
         if self.presets_open {
             if self.naming.is_some() {
@@ -1041,7 +1076,7 @@ mod tests {
         let mut chain = EffectChain::of(&[Effect::Eq(eq), compressor, expander, compressor]);
         chain.slots[1].bypass = true;
         chain.slots[3].mix = 0.5;
-        let rows = rows(&chain);
+        let rows = rows(&chain, None);
 
         let titles: Vec<String> = rows.iter().map(|row| text(&row.title)).collect();
         assert_eq!(titles, ["EQ", "Compressor", "Expander", "Compressor"]);

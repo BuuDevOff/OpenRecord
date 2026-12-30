@@ -87,7 +87,7 @@ budget in range.
   holds `audio-source` (ADR-0342), and nothing else;
 - `host_api`, read as a compatible range (`0.1.0` means from 0.1.0 up to
   0.2.0 excluded; `1.2.0` up to 2.0.0 excluded). This build offers host
-  API **0.1.2** (`HOST_API_VERSION`). Protocol 1 is part of host API 0.1.
+  API **0.1.3** (`HOST_API_VERSION`). Protocol 1 is part of host API 0.1.
 
 ## 3. Capabilities and the permission prompt
 
@@ -113,7 +113,7 @@ asked for and nothing more, even when a grant is larger
 | `video-filter` | elevated | process | `video_filter` | Process the video of a source |
 | `stream-output` (manifest format 2) | elevated | process | `stream_output` | Receive your live stream, picture and sound, and send it elsewhere |
 
-Six of the thirteen have something to carry in host API 0.1.2:
+Six of the thirteen have something to carry in host API 0.1.3:
 `notify`, `storage`, `video-source`, `audio-source`, `audio-effect` and
 `stream-output`. The other seven (`read-scenes`, `switch-scenes`,
 `read-output-state`, `control-outputs`, `read-chat`, `send-chat` and
@@ -198,7 +198,7 @@ be equal: a plugin speaking another version is stopped at the
 handshake. A message or a call added is a new host API version, and is
 sent only to a plugin whose manifest needs that version; a message that
 changes is a new protocol version (ADR-0306). A plugin built for host API
-0.1.0 runs on a host that offers 0.1.2.
+0.1.0 runs on a host that offers 0.1.3.
 
 **The plugin side.** `write_frame` and `read_frame` with the message
 types are the whole kit a Rust plugin needs; the example plugin
@@ -220,6 +220,12 @@ holds `stream-output` receives the encoded stream (`stream-start`,
 by the supervisor, the reader thread and whoever uses the plugin. The
 shared memory rings of ADR-0064 are not built: they would carry larger
 pictures faster behind the same interface.
+
+**An audio effect** *(built, ADR-0449)*. Since host API 0.1.3 a plugin that
+holds `audio-effect` stands in the effect chains of the mixer. Each place has
+a thread that hands blocks over and takes them back 20 ms later; what comes
+later is heard as it was. `process-audio` names the place, and `end-audio`
+says that it is gone.
 
 **A sound of its own** *(built, ADR-0342)*. Since host API 0.1.2 a plugin
 that holds `audio-source` is asked for its sound (`make-sound`, answered

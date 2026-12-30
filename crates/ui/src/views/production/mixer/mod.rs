@@ -28,6 +28,7 @@ mod pan;
 mod panel;
 mod patchbay;
 mod pick;
+mod plugin_effects;
 mod preset_files;
 mod routes;
 mod rows;

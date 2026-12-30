@@ -8,6 +8,7 @@ use super::*;
 const ALL: Roles = Roles {
     draws: true,
     processes: true,
+    places: true,
     receives: true,
     sounds: true,
 };
@@ -130,14 +131,17 @@ fn sound_comes_back_processed_or_stays_as_it_was() {
         })
     };
     let mut samples = [1.0, -0.5, 0.25, 0.0];
-    assert_eq!(media.process_audio(48_000, 2, &mut samples, LONG), Ok(()));
+    assert_eq!(
+        media.process_audio(0, 48_000, 2, &mut samples, LONG),
+        Ok(())
+    );
     assert_eq!(samples, [0.5, -0.25, 0.125, 0.0]);
 
     // No answer in time: bypassed. A late one is not taken for the next.
     let sent = plugin.join().unwrap();
     let before = samples;
     assert_eq!(
-        media.process_audio(48_000, 2, &mut samples, Duration::ZERO),
+        media.process_audio(0, 48_000, 2, &mut samples, Duration::ZERO),
         Err(MediaError::Behind)
     );
     assert_eq!(samples, before);
@@ -145,16 +149,68 @@ fn sound_comes_back_processed_or_stays_as_it_was() {
     assert_eq!(media.payload_of(&late), Ok(16));
     media.deliver(&late, samples_to_bytes(&[9.0; 4]));
     assert_eq!(
-        media.process_audio(48_000, 2, &mut samples, Duration::ZERO),
+        media.process_audio(0, 48_000, 2, &mut samples, Duration::ZERO),
         Err(MediaError::Behind)
     );
     assert_eq!(samples, before);
     drop(sent);
 
     assert_eq!(
-        media.process_audio(48_000, 2, &mut [0.0; 3], LONG),
+        media.process_audio(0, 48_000, 2, &mut [0.0; 3], LONG),
         Err(MediaError::Invalid),
         "half a stereo sample"
+    );
+}
+
+#[test]
+fn two_places_that_wait_at_once_each_get_their_own_sound() {
+    let (media, sent, _) = open(ALL);
+    let waiting = [3_u16, 4].map(|place| {
+        let media = Arc::clone(&media);
+        thread::spawn(move || {
+            let mut samples = [f32::from(place)];
+            let done = media.process_audio(place.into(), 48_000, 1, &mut samples, LONG);
+            (done, samples)
+        })
+    });
+    // Both asked before the first answer, given in order.
+    let asked: Vec<_> = (0..2).map(|_| sent.recv().unwrap()).collect();
+    for block in &asked {
+        let HostMessage::ProcessAudio {
+            seq,
+            bytes,
+            instance: Some(place),
+            ..
+        } = block.message
+        else {
+            panic!("{:?}", block.message);
+        };
+        let level = f32::from(u16::try_from(place).unwrap());
+        assert_eq!(samples_from_bytes(block.payload()), [level]);
+        let answer = PluginMessage::AudioBlock { seq, bytes };
+        assert_eq!(media.payload_of(&answer), Ok(bytes));
+        media.deliver(&answer, samples_to_bytes(&[level * 10.0]));
+    }
+    let done = waiting.map(|thread| thread.join().unwrap());
+    assert_eq!(done, [(Ok(()), [30.0]), (Ok(()), [40.0])]);
+    media.end_audio(3);
+    let end = sent.recv().unwrap().message;
+    assert_eq!(end, HostMessage::EndAudio { instance: 3 });
+}
+
+#[test]
+fn a_plugin_built_before_places_is_not_told_of_them() {
+    let (media, sent, _) = open(Roles {
+        places: false,
+        ..ALL
+    });
+    let refused = media.process_audio(7, 48_000, 1, &mut [0.0], Duration::ZERO);
+    assert_eq!(refused, Err(MediaError::Behind));
+    media.end_audio(7);
+    let told: Vec<_> = sent.try_iter().map(|outbound| outbound.message).collect();
+    assert!(
+        matches!(told[..], [HostMessage::ProcessAudio { instance: None, .. }]),
+        "{told:?}"
     );
 }
 
@@ -164,7 +220,7 @@ fn a_plugin_that_never_answers_is_sent_a_few_blocks_only() {
     let mut block = [0.0; 2];
     for _ in 0..MAX_BLOCKS + 3 {
         assert_eq!(
-            media.process_audio(48_000, 2, &mut block, Duration::ZERO),
+            media.process_audio(0, 48_000, 2, &mut block, Duration::ZERO),
             Err(MediaError::Behind)
         );
     }
@@ -182,7 +238,7 @@ fn who_waits_for_sound_is_told_that_the_plugin_stopped() {
         })
     };
     assert_eq!(
-        media.process_audio(48_000, 1, &mut [1.0], LONG),
+        media.process_audio(0, 48_000, 1, &mut [1.0], LONG),
         Err(MediaError::NotRunning)
     );
     stopped.join().unwrap();
@@ -239,7 +295,7 @@ fn a_plugin_takes_only_the_media_it_was_granted() {
     let untaken = Err(MediaError::NotTaken);
     assert_eq!(media.want_picture(Duration::ZERO), untaken);
     assert_eq!(
-        media.process_audio(48_000, 1, &mut [0.0], Duration::ZERO),
+        media.process_audio(0, 48_000, 1, &mut [0.0], Duration::ZERO),
         untaken
     );
     assert_eq!(media.start_stream(video(), Vec::new()), untaken);

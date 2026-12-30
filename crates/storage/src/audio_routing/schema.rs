@@ -1,6 +1,6 @@
-//! On-disk format of the audio routing, version 14 (ADR-0021, ADR-0071,
+//! On-disk format of the audio routing, version 15 (ADR-0021, ADR-0071,
 //! ADR-0074, ADR-0110, ADR-0154, ADR-0155, ADR-0173, ADR-0182,
-//! ADR-0226, ADR-0310, ADR-0323, ADR-0352).
+//! ADR-0226, ADR-0310, ADR-0323, ADR-0352, ADR-0449).
 //!
 //! The routing file holds the current document, the user's presets and
 //! their effect presets:
@@ -8,7 +8,7 @@
 //! ```json
 //! {
 //!   "format": "openrecord.audio-routing",
-//!   "version": 14,
+//!   "version": 15,
 //!   "document": {
 //!     "next_id": 10,
 //!     "inputs": [
@@ -48,7 +48,7 @@
 //! ```
 //!
 //! An exported preset is one file of its own:
-//! `{"format": "openrecord.audio-routing-preset", "version": 14, "preset":
+//! `{"format": "openrecord.audio-routing-preset", "version": 15, "preset":
 //! {"id": 1, "name": "Podcast", "document": {...}}}`.
 //!
 //! # Versions
@@ -102,7 +102,10 @@
 //! - **14** adds the tap `"pre_effects"`, before the effects of the node a
 //!   connection or an entry of a destination mix reads, and lets two nodes
 //!   be joined by one connection per tap (ADR-0352). Earlier files have
-//!   neither and read as they are; writing always produces version 14.
+//!   neither and read as they are.
+//! - **15** adds the effect `"plugin"`, made by the plugin it names
+//!   (ADR-0449). Earlier files hold none and read as they are; writing
+//!   always produces version 15.
 //!
 //! The types named `...V1` are unchanged since version 1, but for the
 //! fields their comments date.
@@ -142,7 +145,7 @@ pub(super) const PRESET_FORMAT: &str = "openrecord.audio-routing-preset";
 pub(super) const EFFECT_PRESET_FORMAT: &str = "openrecord.effect-preset";
 
 /// The version this build writes, for every format.
-pub(super) const VERSION: u64 = 14;
+pub(super) const VERSION: u64 = 15;
 
 /// The oldest version this build reads.
 const FIRST_VERSION: u64 = 1;

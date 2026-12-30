@@ -356,6 +356,7 @@ supersede an earlier one; we never edit history.
 | [0446](0446-a-blurred-background-behind-a-source.md) | A blurred background behind a source | Proposed |
 | [0447](0447-plugins-listed-from-github-releases.md) | Plugins listed on the site, their files on GitHub | Proposed |
 | [0448](0448-unvouched-plugins-and-the-or-command.md) | The site signs the list, other plugins come with a warning, and the `or` command | Proposed |
+| [0449](0449-audio-effects-made-by-plugins.md) | Audio effects made by plugins, in the chains of the mixer | Proposed |
 
 ## Writing a new ADR
 

@@ -78,6 +78,14 @@ rustix = { version = "1", default-features = false, features = ["process", "std"
 # Turns the components the tests write as text into binary ones, so that
 # building them needs no WebAssembly tool.
 wat = "1"
+# The engine an effect plugin is heard in, and what raises its threads
+# (ADR-0449).
+openrecord-audio.workspace = true
+openrecord-audio-devices.workspace = true
+
+# The launcher of the app, for the measurement of an effect's delay.
+[target.'cfg(windows)'.dev-dependencies]
+openrecord-platform.workspace = true
 
 [lints]
 workspace = true

@@ -60,6 +60,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use openrecord_application::ports::audio::{NoRealtimeThreads, RealtimeThreads};
 use openrecord_application::ports::plugin_host::{
     InstalledPlugin, PackageInspection, PackageReview, PluginHostError, PluginHostPort,
     PluginStatus, PluginTrust, SignatureState, StagedPackage,
@@ -106,6 +107,9 @@ pub struct HostConfig {
     /// What starts plugin processes: the system's, which confines them
     /// (ADR-0269), or by default the [`UnconfinedLauncher`].
     pub launcher: Arc<dyn PluginLauncher>,
+    /// What raises the threads between the mixer and an audio effect
+    /// (ADR-0449); by default nothing does.
+    pub realtime: Arc<dyn RealtimeThreads>,
 }
 
 impl HostConfig {
@@ -121,7 +125,16 @@ impl HostConfig {
             clock: unix_now,
             restart: RestartPolicy::default(),
             launcher: Arc::new(UnconfinedLauncher),
+            realtime: Arc::new(NoRealtimeThreads),
         }
+    }
+
+    /// Raise the threads between the mixer and an audio effect through
+    /// `realtime`.
+    #[must_use]
+    pub fn with_realtime(mut self, realtime: Arc<dyn RealtimeThreads>) -> Self {
+        self.realtime = realtime;
+        self
     }
 
     /// Start plugin processes through `launcher`. Starts nothing now.
@@ -560,7 +573,8 @@ impl PackageHost {
             })?
             .with_policy(self.config.restart.clone())
             .with_launcher(Arc::clone(&self.config.launcher))
-            .with_media(self.media(&entry.id));
+            .with_media(self.media(&entry.id))
+            .with_realtime(Arc::clone(&self.config.realtime));
         // A new supervisor is installed, and may always be enabled.
         let _ = supervisor.enable();
         Ok(supervisor)

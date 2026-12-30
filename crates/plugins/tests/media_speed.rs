@@ -113,7 +113,7 @@ fn how_long_media_takes_to_a_plugin_and_back() {
                 .map(|_| {
                     let start = Instant::now();
                     media
-                        .process_audio(48_000, 2, &mut block, Duration::from_secs(1))
+                        .process_audio(0, 48_000, 2, &mut block, Duration::from_secs(1))
                         .unwrap();
                     start.elapsed()
                 })

@@ -13,7 +13,7 @@
 use gpui::{
     canvas, div, prelude::*, relative, BoxShadow, ClickEvent, Context, Div, DragMoveEvent,
     FontWeight, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseUpEvent, Role,
-    Stateful, Toggled, Window,
+    SharedString, Stateful, Toggled, Window,
 };
 
 use super::draw::{keep_focus, pan_position, reachable, NoPreview, PAN_KNOB};
@@ -22,6 +22,9 @@ use super::effects::{
     NO_PRESETS,
 };
 use super::panel::MixerPanel;
+use super::plugin_effects;
+use openrecord_domain::audio_routing::EffectKind;
+
 use crate::components::{floating_room, ghost_button, menu_fill};
 use crate::locale::{say, Key};
 use crate::theme::Palette;
@@ -488,6 +491,18 @@ fn slot_card(
         .child(slot_header(
             editor, slot, row, keyboard, palette, window, cx,
         ))
+        .children(row.note.clone().map(|note| {
+            div()
+                .id(("effect-note", slot))
+                .debug_selector(move || format!("effect-note-{slot}"))
+                .role(Role::Label)
+                .aria_label(note.clone())
+                .flex_none()
+                .text_size(px(font_size::CAPTION))
+                .line_height(px(line_height::CAPTION))
+                .text_color(palette.text_muted)
+                .child(note)
+        }))
         .children(slot_choices(editor, slot, keyboard, palette, window, cx))
         .child(
             div()
@@ -896,16 +911,21 @@ pub(super) fn editor(
     let header = editor_header(editor, keyboard, palette, window, cx);
     let kinds =
         editor.adding.then(|| {
+            let own = KINDS
+                .iter()
+                .map(|&kind| (kind, SharedString::new_static(kind_title(kind))));
+            let made = plugin_effects::offered(editor.plugins.as_deref()).into_iter();
+            let made = made.map(|(plugin, name)| (EffectKind::Plugin(plugin), name));
             div().flex().flex_none().flex_wrap().gap(px(2.0)).children(
-                KINDS.iter().enumerate().map(|(number, &kind)| {
+                own.chain(made).enumerate().map(|(number, (kind, name))| {
                     let element = text_button(("effect-kind", number), false, false, palette)
                         .debug_selector(move || format!("effect-kind-{number}"))
                         .role(Role::Button)
-                        .aria_label(kind_title(kind))
+                        .aria_label(name.clone())
                         .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
                             panel.add_effect(kind, cx);
                         }))
-                        .child(kind_title(kind));
+                        .child(name);
                     stop_of(
                         keep_focus(element),
                         editor,

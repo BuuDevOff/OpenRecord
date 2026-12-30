@@ -109,8 +109,20 @@ pub enum HostMessage {
         sample_rate: u32,
         /// Channels, 1 to 8.
         channels: u8,
+        /// Which place of the mixer the block is for: a plugin used in two
+        /// places keeps what it remembers of each apart, and starts a
+        /// number it has not seen from silence. Left out for a plugin
+        /// built for a host API before 0.1.3 (ADR-0449).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        instance: Option<u32>,
         /// The bytes that follow.
         bytes: u32,
+    },
+    /// The place `instance` is gone: what is kept for it can go too. Never
+    /// answered. Needs `audio-effect` and host API 0.1.3 (ADR-0449).
+    EndAudio {
+        /// The place, as [`HostMessage::ProcessAudio`] named it.
+        instance: u32,
     },
     /// Give the next `ms` milliseconds of the plugin's sound: it answers
     /// [`PluginMessage::SoundBlock`] with the same `seq`, in order. Asked
@@ -167,6 +179,7 @@ impl HostMessage {
             | Self::Shutdown {}
             | Self::DrawFrame { .. }
             | Self::MakeSound { .. }
+            | Self::EndAudio { .. }
             | Self::StreamStart { .. }
             | Self::StreamEnd {} => Some(0),
         }

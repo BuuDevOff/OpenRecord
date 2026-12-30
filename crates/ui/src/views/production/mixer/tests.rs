@@ -14,11 +14,14 @@ use gpui::{
 use openrecord_application::in_memory::{
     InMemoryAudioRoutingRepository, NoAudioMeters, UnavailablePresetCodec,
 };
+use openrecord_application::ports::audio::AudioDeviceError;
 use openrecord_application::ports::audio_engine::{
     MeterTarget, NodeKey, SourceKey, MAX_METER_CHANNELS,
 };
+use openrecord_application::ports::audio_inputs::{AudioInputOffers, InputOffers};
 use openrecord_application::ports::audio_meters::{AudioMeterLevels, MeterLevels};
 use openrecord_application::ports::audio_routing::EffectPresetFiles;
+use openrecord_application::ports::plugin_sounds::{PluginSoundSource, PluginSoundState};
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::ApplicationError;
 use openrecord_domain::audio_routing::{
@@ -1186,6 +1189,69 @@ fn the_effects_editor_floats_over_the_preview_and_adds_an_effect() {
     assert!(rig.cx.debug_bounds("effect-editor").is_some());
     click(&mut rig, "mixer-effects-1");
     assert!(rig.cx.debug_bounds("effect-editor").is_none());
+}
+
+/// What the installed effect plugins are, as the test sets it.
+#[derive(Debug, Default)]
+struct FakeEffects(Mutex<Vec<PluginSoundSource>>);
+
+impl AudioInputOffers for FakeEffects {
+    fn offers(&self) -> Result<InputOffers, AudioDeviceError> {
+        Ok(InputOffers::default())
+    }
+
+    fn effects(&self) -> Vec<PluginSoundSource> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+#[test]
+fn an_effect_plugin_is_offered_by_name_and_says_where_it_stands() {
+    let source = |state, late| PluginSoundSource {
+        plugin: PluginId::parse("org.example.gain").unwrap(),
+        name: "Warm tape".into(),
+        state,
+        late,
+    };
+    let listed = Arc::new(FakeEffects::default());
+    *listed.0.lock().unwrap() = vec![source(PluginSoundState::Off, 0)];
+    let mut rig = open_with(default_document(), |services| UiServices {
+        audio_inputs: Arc::clone(&listed) as Arc<dyn AudioInputOffers>,
+        ..services
+    });
+    // After the seven of Open Record.
+    let master = master_with(&mut rig, "effect-kind-7");
+    let chain = chain_of(&rig, master).expect("a chain");
+    assert!(
+        matches!(chain.slots[0].effect, Effect::Plugin(made_by) if made_by.as_str() == "org.example.gain")
+    );
+    let shown = |rig: &Rig| {
+        rig.panel.read_with(&rig.cx, |panel, _| {
+            let row = &panel.effects.as_ref().expect("the editor").rows[0];
+            let note = row.note.clone().expect("what its plugin does");
+            (row.title.to_string(), note.to_string())
+        })
+    };
+    let (title, note) = shown(&rig);
+    assert_eq!(title, "Warm tape");
+    assert!(note.starts_with("The plugin is off"), "{note}");
+    assert!(rig.cx.debug_bounds("effect-note-0").is_some());
+
+    // Read again while it is shown.
+    let later = |plugins: Vec<PluginSoundSource>| {
+        *listed.0.lock().unwrap() = plugins;
+        rig.cx.executor().advance_clock(Duration::from_secs(3));
+        rig.cx.run_until_parked();
+        shown(&rig)
+    };
+    let (_, note) = later(vec![source(PluginSoundState::Running, 4)]);
+    assert!(
+        note.contains("20 ms") && note.ends_with("without the effect: 4."),
+        "{note}"
+    );
+    let (title, note) = later(Vec::new());
+    assert_eq!(title, "org.example.gain");
+    assert!(note.contains("not installed"), "{note}");
 }
 
 #[test]

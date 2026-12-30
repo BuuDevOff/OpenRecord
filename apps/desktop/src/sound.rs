@@ -388,7 +388,11 @@ impl AppAudio {
         // open after the engine: until then none runs.
         let plugins = crate::plugin_sounds::shared();
         let inputs = BackendInputOffers::new(Arc::clone(&parts.devices));
-        let inputs = Arc::new(inputs.with_plugins(Arc::clone(&plugins)));
+        let inputs = Arc::new(
+            inputs
+                .with_plugins(Arc::clone(&plugins))
+                .with_effects(crate::plugin_sounds::effects()),
+        );
         parts.devices = Arc::new(PluginSoundBackend::new(
             parts.devices,
             plugins,
@@ -1044,6 +1048,7 @@ fn start_engine(
     // Audio files other than WAV, and the sound of the scenes' videos
     // (ADR-0304). Nothing is opened before a scene plays one.
     engine.set_file_decoder(crate::scene_inputs::sound_files());
+    engine.set_plugin_effects(crate::plugin_sounds::effects());
     // Before any stream opens, so each input opens once at its size.
     if let Some(settings) = settings {
         settings.attach(&engine);

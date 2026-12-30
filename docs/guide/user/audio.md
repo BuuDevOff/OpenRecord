@@ -103,6 +103,10 @@ renamed, deleted, exported to a file and imported; some presets come
 built in. The noise suppressor is not a voice model: a sound held for
 several seconds counts as noise.
 
+Installed plugins that change the sound are listed after these. An effect
+of a plugin delays the sound by 20 ms. While its plugin is off or stopped,
+the sound goes on without the effect, and its card says why.
+
 ## Routing: Simple and Advanced
 
 Settings > Audio has a **Routing mode** switch with two modes over the

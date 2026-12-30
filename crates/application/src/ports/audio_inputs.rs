@@ -50,6 +50,12 @@ pub trait AudioInputOffers: Send + Sync {
     fn plugins(&self) -> Vec<PluginSoundSource> {
         Vec::new()
     }
+
+    /// The installed plugins that make an audio effect, and where each
+    /// stands (ADR-0449).
+    fn effects(&self) -> Vec<PluginSoundSource> {
+        Vec::new()
+    }
 }
 
 /// No inputs to offer: a build or a test without an audio backend.

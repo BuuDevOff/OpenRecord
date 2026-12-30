@@ -49,9 +49,10 @@ use ::windows::Win32::System::SystemServices::{
 use ::windows::Win32::System::Threading::{
     CreateProcessAsUserW, DeleteProcThreadAttributeList, GetExitCodeProcess,
     InitializeProcThreadAttributeList, ResumeThread, TerminateProcess, UpdateProcThreadAttribute,
-    WaitForSingleObject, CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT,
-    EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION,
-    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW,
+    WaitForSingleObject, ABOVE_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW, CREATE_SUSPENDED,
+    CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST,
+    PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+    STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW,
 };
 use ::windows::Win32::System::IO::{CreateIoCompletionPort, GetQueuedCompletionStatus, OVERLAPPED};
 use openrecord_application::ports::plugin_process::{
@@ -105,6 +106,12 @@ pub(super) fn launch_as(launch: &PluginLaunch<'_>, token: &OwnedHandle) -> io::R
     };
     // An empty environment block: two NULs.
     let environment: [u16; 2] = [0, 0];
+    // Its share of the processor is capped by the job all the same.
+    let priority = if launch.in_time {
+        ABOVE_NORMAL_PRIORITY_CLASS
+    } else {
+        PROCESS_CREATION_FLAGS::default()
+    };
     let mut info = PROCESS_INFORMATION::default();
     // SAFETY: every pointer is valid for the call: the NUL-ended program,
     // command line (mutable, as the call may write to it) and folder
@@ -126,7 +133,8 @@ pub(super) fn launch_as(launch: &PluginLaunch<'_>, token: &OwnedHandle) -> io::R
             EXTENDED_STARTUPINFO_PRESENT
                 | CREATE_SUSPENDED
                 | CREATE_NO_WINDOW
-                | CREATE_UNICODE_ENVIRONMENT,
+                | CREATE_UNICODE_ENVIRONMENT
+                | priority,
             Some(environment.as_ptr().cast::<c_void>()),
             PCWSTR(folder.as_ptr()),
             &raw const startup.StartupInfo,

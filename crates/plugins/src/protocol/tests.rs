@@ -315,6 +315,7 @@ fn the_host_never_announces_bytes_beyond_a_limit() {
         seq: 1,
         sample_rate: 48_000,
         channels,
+        instance: None,
         bytes,
     };
     assert_eq!(block(2, 8).payload_bytes(), Some(8));

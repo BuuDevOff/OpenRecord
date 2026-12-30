@@ -117,6 +117,7 @@ impl MixerPanel {
             .unwrap_or_default();
         let mut editor = EffectsEditor::new(node, &row.name, chain);
         editor.keep_stops(cx);
+        editor.watch = Some(Self::watch_plugin_effects(cx));
         self.effects = Some(editor);
         cx.notify();
     }

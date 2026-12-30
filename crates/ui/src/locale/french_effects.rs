@@ -24,6 +24,30 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::FxDelay, "Délai"),
     (Key::FxReverb, "Réverbération"),
     (Key::FxDenoise, "Suppression du bruit"),
+    (
+        Key::FxPluginRunning,
+        "Produit par une extension. Il retarde le son de 20\u{a0}ms.",
+    ),
+    (
+        Key::FxPluginStarting,
+        "L’extension démarre. D’ici là, le son reste tel quel.",
+    ),
+    (
+        Key::FxPluginOff,
+        "L’extension est désactivée\u{a0}: le son reste tel quel. Activez-la dans Paramètres > Extensions.",
+    ),
+    (
+        Key::FxPluginStopped,
+        "L’extension s’est arrêtée de façon inattendue\u{a0}: le son reste tel quel. Paramètres > Extensions indique si elle redémarre.",
+    ),
+    (
+        Key::FxPluginMissing,
+        "L’extension n’est pas installée\u{a0}: le son reste tel quel.",
+    ),
+    (
+        Key::FxPluginLate,
+        "Morceaux revenus trop tard depuis le démarrage d’Open Record, entendus sans l’effet\u{a0}: {count}.",
+    ),
     // Their settings.
     (Key::FxFrequency, "Fréquence"),
     (Key::FxQ, "Q"),

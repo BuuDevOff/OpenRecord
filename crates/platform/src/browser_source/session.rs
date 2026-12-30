@@ -436,6 +436,7 @@ impl Watch {
             output,
             child,
         } = host.launcher.launch(&PluginLaunch {
+            in_time: false,
             program: &host.program,
             args: &host.args,
             working_dir: profile.path(),

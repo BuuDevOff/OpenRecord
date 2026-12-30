@@ -13,6 +13,30 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::FxDelay, "Delay"),
     (Key::FxReverb, "Reverb"),
     (Key::FxDenoise, "Noise suppression"),
+    (
+        Key::FxPluginRunning,
+        "Made by a plugin. It delays the sound by 20 ms.",
+    ),
+    (
+        Key::FxPluginStarting,
+        "The plugin is starting. The sound is left as it is until then.",
+    ),
+    (
+        Key::FxPluginOff,
+        "The plugin is off, so the sound is left as it is. Turn it on in Settings > Plugins.",
+    ),
+    (
+        Key::FxPluginStopped,
+        "The plugin stopped unexpectedly, so the sound is left as it is. Settings > Plugins says whether it starts again.",
+    ),
+    (
+        Key::FxPluginMissing,
+        "The plugin is not installed, so the sound is left as it is.",
+    ),
+    (
+        Key::FxPluginLate,
+        "Pieces that came back too late since Open Record started, heard without the effect: {count}.",
+    ),
     // Their settings.
     (Key::FxFrequency, "Frequency"),
     (Key::FxQ, "Q"),

@@ -1,9 +1,15 @@
 //! Example audio effect plugin (`TASK.md` 12.5): a gain of -6.02 dB, a
 //! factor of one half, on every sample.
 //!
-//! Open Record hands over a block and waits for the same block back,
-//! processed (ADR-0306). An effect answers well within the time the block
-//! lasts, 10 ms for 480 samples at 48 kHz: a late answer is not heard.
+//! The user adds it to the effects of a source, a bus or a track in the
+//! mixer (ADR-0449). Open Record hands over a block and waits for the same
+//! block back, processed (ADR-0306). An effect answers well within the
+//! time the block lasts, 10 ms for 480 samples at 48 kHz: a block that
+//! comes back later than 20 ms is heard without the effect.
+//!
+//! One plugin can stand in several places of the mixer. This one remembers
+//! nothing between two blocks; one that does, a filter or an echo, keeps
+//! it apart by `block.instance` and forgets it at `Event::AudioEnd`.
 //! Manifest capabilities: `audio-effect`.
 
 use std::io;

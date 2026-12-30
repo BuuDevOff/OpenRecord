@@ -401,8 +401,11 @@ _The first item is a one-time action. The others are standing rules that apply t
 - [ ] Plugins for the beta (owner request, 2026-12-30; ADR-0447).
   - [x] 12.9a Listing file, submission from a GitHub release, automatic checks, review and public page on the site. Its files stay on GitHub (owner, 2026-12-30). Tried with made-up plugins; no real one was submitted yet.
   - [x] 12.9b The Marketplace installs from that list, signed by the site when a plugin is accepted, with one file fetched from GitHub (2026-12-30; ADR-0448). The address and public key are built in. The list the site publishes was read by the app's own code; no real plugin was accepted yet.
-  - [ ] 12.9c Audio-effect plugins in the mixer.
+  - [x] 12.9c Audio-effect plugins in the mixer (2026-12-30; ADR-0449). A real plugin process halved the sound of the real engine in two places at once, went and came back; 0 of 2,000 blocks late with every processor busy on Windows. Not heard by ear.
   - [ ] 12.9d Destination plugins in Go Live.
+  - [ ] 12.9g Video filters made by plugins, on a source of a scene (owner, 2026-12-30).
+  - [ ] 12.9h The live viewer count of each platform for plugins, and a free reference plugin that shows it, in its own public repository, with its page in the list (owner, 2026-12-30).
+  - [ ] 12.9i The page of the plugins on the site: discovery, categories and trends from real figures (owner, 2026-12-30).
   - [x] 12.9e A plugin nobody checked installs after a warning and a box to tick (owner, 2026-12-30; ADR-0448).
   - [x] 12.9f The `or` command: `or plugin add`, `delete` and `list`, put on the PATH by the Windows installer (owner, 2026-12-30; ADR-0448). Tried by hand on Windows; the installer and the PATH checked by release run 52705520500, which publishes nothing.
 

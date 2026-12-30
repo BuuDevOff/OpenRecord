@@ -50,6 +50,10 @@ pub struct PluginLaunch<'a> {
     pub working_dir: &'a Path,
     /// What it may use.
     pub limits: ProcessLimits,
+    /// Whether it answers in time or not at all: it processes sound the
+    /// user hears now. A launcher that can runs it before the programs that
+    /// can wait (ADR-0449).
+    pub in_time: bool,
 }
 
 /// A started plugin process, as its launcher sees it.

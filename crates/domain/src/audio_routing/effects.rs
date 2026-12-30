@@ -19,6 +19,7 @@ use std::ops::RangeInclusive;
 use thiserror::Error;
 
 use super::limits::MAX_CHAIN_EFFECTS;
+use super::plugin_effect::PluginEffect;
 
 /// Bands of a parametric EQ.
 pub const EQ_BANDS: usize = 8;
@@ -100,6 +101,8 @@ pub enum EffectKind {
     Reverb,
     /// Spectral noise suppression.
     Denoise,
+    /// Made by this plugin (ADR-0449).
+    Plugin(PluginEffect),
 }
 
 impl fmt::Display for EffectKind {
@@ -112,6 +115,7 @@ impl fmt::Display for EffectKind {
             Self::Delay => "delay",
             Self::Reverb => "reverb",
             Self::Denoise => "noise suppression",
+            Self::Plugin(_) => "plugin effect",
         })
     }
 }
@@ -342,6 +346,8 @@ pub enum Effect {
     Reverb(ReverbSettings),
     /// Spectral noise suppression.
     Denoise(DenoiseSettings),
+    /// Made by a plugin, which keeps its own settings.
+    Plugin(PluginEffect),
 }
 
 /// A parameter value outside its range, or not finite.
@@ -454,6 +460,7 @@ impl Effect {
             Self::Delay(_) => EffectKind::Delay,
             Self::Reverb(_) => EffectKind::Reverb,
             Self::Denoise(_) => EffectKind::Denoise,
+            Self::Plugin(plugin) => EffectKind::Plugin(*plugin),
         }
     }
 
@@ -469,6 +476,7 @@ impl Effect {
             EffectKind::Delay => Self::Delay(DelaySettings::default()),
             EffectKind::Reverb => Self::Reverb(ReverbSettings::default()),
             EffectKind::Denoise => Self::Denoise(DenoiseSettings::default()),
+            EffectKind::Plugin(plugin) => Self::Plugin(plugin),
         }
     }
 
@@ -562,6 +570,7 @@ impl Effect {
                     &ranges::DENOISE_SENSITIVITY_DB,
                 )
             }
+            Self::Plugin(_) => Ok(()),
         }
     }
 }

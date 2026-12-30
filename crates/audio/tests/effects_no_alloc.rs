@@ -10,7 +10,7 @@
 //! compressor; ceiling and release of the limiter; gate thresholds and
 //! modes) and a `reset` every 1,000 blocks. The same blocks go through a
 //! delay, a reverb, a noise suppressor and an effect chain (EQ, limiter,
-//! delay, reverb, suppressor), with their parameters changed every 10
+//! delay, reverb, suppressor and an effect a plugin makes), with their parameters changed every 10
 //! blocks (delay times, which crossfade between taps; feedback; room
 //! size; reduction) and chain edits (bypass on and off, wet/dry,
 //! parameters).
@@ -23,8 +23,11 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::backtrace::Backtrace;
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use openrecord_application::ports::plugin_effects::{EffectBlock, PluginEffects};
+use openrecord_application::ports::plugin_sounds::{PluginSoundRefusal, PluginSoundSource};
 use openrecord_audio::effects::biquad::{BandParams, FilterKind};
 use openrecord_audio::effects::chain::{
     ChainEdit, ChainSpec, EffectChain, EffectConfig, EffectParams,
@@ -35,8 +38,38 @@ use openrecord_audio::effects::denoise::{Denoise, DenoiseParams};
 use openrecord_audio::effects::eq::ParametricEq;
 use openrecord_audio::effects::gate::{Gate, GateMode, GateParams};
 use openrecord_audio::effects::limiter::{Limiter, LimiterParams};
+use openrecord_audio::effects::plugin::PluginLinks;
 use openrecord_audio::effects::reverb::{Reverb, ReverbParams};
 use openrecord_audio::effects::{AudioBlockMut, Effect, ProcessSpec};
+use openrecord_domain::audio_routing::PluginEffect;
+use openrecord_domain::plugin::PluginId;
+
+/// A plugin that halves what it is given, on the thread of the effect.
+#[derive(Debug)]
+struct Halves;
+
+impl PluginEffects for Halves {
+    fn effects(&self) -> Vec<PluginSoundSource> {
+        Vec::new()
+    }
+
+    fn process(
+        &self,
+        _: &PluginId,
+        _: u32,
+        block: EffectBlock<'_>,
+        _: Duration,
+    ) -> Result<(), PluginSoundRefusal> {
+        for sample in block.samples {
+            *sample *= 0.5;
+        }
+        Ok(())
+    }
+
+    fn end(&self, _: &PluginId, _: u32) {}
+
+    fn count_late(&self, _: &PluginId, _: u64) {}
+}
 
 struct CountingAllocator;
 
@@ -275,7 +308,12 @@ fn ten_thousand_blocks_of_effects_allocate_and_free_nothing() {
     let mut delay = Delay::new(500.0, DelayParams::default());
     let mut reverb = Reverb::new(ReverbParams::default());
     let mut denoise = Denoise::new(DenoiseParams::default());
-    let mut chain = EffectChain::new(&ChainSpec::of(&[
+    let halved = PluginEffect::new(&PluginId::parse("org.example.half").unwrap());
+    let plugins = PluginLinks {
+        plugins: Arc::new(Halves),
+        ..PluginLinks::default()
+    };
+    let chained = ChainSpec::of(&[
         EffectConfig::eq(&[BandParams::new(FilterKind::LowShelf, 120.0, 0.7, 3.0)]),
         EffectConfig::Limiter {
             lookahead_ms: 3.0,
@@ -287,7 +325,9 @@ fn ten_thousand_blocks_of_effects_allocate_and_free_nothing() {
         },
         EffectConfig::Reverb(ReverbParams::default()),
         EffectConfig::Denoise(DenoiseParams::default()),
-    ]));
+        EffectConfig::Plugin(halved),
+    ]);
+    let mut chain = EffectChain::with_plugins(&chained, &plugins);
     for effect in [
         &mut eq as &mut dyn Effect,
         &mut compressor,

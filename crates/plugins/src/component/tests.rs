@@ -541,6 +541,7 @@ impl Bare {
         };
         let pipes = launcher
             .launch(&PluginLaunch {
+                in_time: false,
                 program: &program,
                 args: &[],
                 working_dir: scratch.path(),

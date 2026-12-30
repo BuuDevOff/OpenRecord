@@ -18,6 +18,10 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   comes from GitHub (ADR-0448).
 - **Plugins nobody checked can be installed**, after a warning and a box to tick.
   They were refused until now.
+- **Plugins that change the sound.** The effects of the mixer list the installed
+  ones after Open Record's own, for a source, a bus or a track. An effect of a
+  plugin adds 20 ms, and the sound goes on without it when the plugin is off or
+  stops (ADR-0449).
 - **The `or` command.** `or plugin add` puts a plugin of GitHub, a folder or a file
   in the Marketplace, `or plugin delete` takes it out and `or plugin list` shows
   yours. The Windows installer puts the command on the PATH.

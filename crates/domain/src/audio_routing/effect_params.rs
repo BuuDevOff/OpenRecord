@@ -267,6 +267,8 @@ fn fields(effect: &mut Effect) -> Vec<(ParameterId, &mut f32)> {
             (P::Damping, &mut s.damping),
             (P::Mix, &mut s.mix),
         ],
+        // A plugin keeps its own settings.
+        Effect::Plugin(_) => Vec::new(),
         Effect::Denoise(s) => vec![
             (P::Reduction, &mut s.reduction_db),
             (P::Sensitivity, &mut s.sensitivity_db),
