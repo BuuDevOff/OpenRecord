@@ -167,6 +167,45 @@ fn a_texture_returns_to_the_pool_only_after_its_last_clone_drops() {
 }
 
 #[test]
+fn the_free_textures_go_when_asked_and_those_in_use_come_back() {
+    for device in devices() {
+        let pool = TexturePool::new(Arc::clone(&device), TexturePoolConfig::bgra8(2)).unwrap();
+        let (held, free) = (pool.acquire(8, 8).unwrap(), pool.acquire(8, 8).unwrap());
+        drop(free);
+        pool.drop_free();
+        assert_eq!((pool.stats().in_use, pool.stats().free), (1, 0));
+        drop(held);
+        assert_eq!((pool.stats().in_use, pool.stats().free), (0, 1));
+        let both = [pool.acquire(8, 8).unwrap(), pool.acquire(8, 8).unwrap()];
+        assert_eq!(pool.stats().created, 3);
+        drop(both);
+        assert_eq!(pool.stats().free, 2);
+    }
+}
+
+/// What a lent texture came with is dropped with the last clone.
+#[test]
+fn a_lent_texture_is_given_back_after_its_last_clone_drops() {
+    let lender = Arc::new(());
+    let device = D3d11Device::create(AdapterPreference::Warp).unwrap();
+    let pool = TexturePool::new(Arc::clone(&device), TexturePoolConfig::bgra8(1)).unwrap();
+    let owned = pool.acquire(8, 4).unwrap();
+    let lent = PooledTexture::lent(
+        &device,
+        owned.texture().clone(),
+        Box::new(Arc::clone(&lender)),
+    )
+    .unwrap();
+    assert_eq!(lent.size(), (8, 4));
+    let published = frame(lent.into_handle(), 8, 4);
+    let repeat = published.with_pts(Timestamp::new(1, 60));
+    drop(published);
+    assert_eq!(Arc::strong_count(&lender), 2);
+    drop(repeat);
+    assert_eq!(Arc::strong_count(&lender), 1);
+}
+
+#[test]
 fn the_pool_is_capped_and_keeps_only_its_capacity() {
     for device in devices() {
         let config = TexturePoolConfig {

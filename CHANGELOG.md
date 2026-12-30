@@ -62,6 +62,12 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - A new picture of the preview redraws the preview only. The title bar, the
   channels, the mixer's header and the transport bar are drawn again when they
   change (ADR-0438).
+- On Windows, a captured display is drawn from the picture Windows gives instead
+  of a copy of it, and the encoder's graphics device lives only while something is
+  recorded or streamed. Both take video memory back; the first recording after a
+  rest starts about 25 ms later (ADR-0439, ADR-0440). The graphics driver is also
+  asked for the memory it keeps of textures that are gone (ADR-0441). The preview of
+  a still scene sleeps until a new picture comes (ADR-0443).
 - **Recordings are in AV1 by default on a GeForce RTX 40 or later**, while neither a
   stream nor the clips run; with them, the recording shares their H.264 encoder as
   before. **Settings > Recording > Recording codec** has *Automatic* and *Same as

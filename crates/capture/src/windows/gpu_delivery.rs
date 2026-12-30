@@ -1,7 +1,9 @@
 //! Zero-copy delivery (ADR-0017): each WGC frame is copied once, on the GPU,
 //! into a pooled texture of the shared device, and travels downstream as a
-//! `VideoFrame::Gpu` without ever reaching CPU memory.
+//! `VideoFrame::Gpu` without ever reaching CPU memory. A whole display is
+//! not even copied: the frames themselves are lent (ADR-0439).
 
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use openrecord_application::ports::capture::CaptureRegion;
@@ -11,6 +13,7 @@ use openrecord_gpu::d3d11::{
 };
 use openrecord_gpu::GpuError;
 use tracing::debug;
+use windows::Graphics::Capture::Direct3D11CaptureFrame;
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 
@@ -26,6 +29,33 @@ const TIMER_DEPTH: usize = 8;
 /// two frames waiting for a tick and the one drawn (ADR-0359).
 pub(super) const TEXTURES_BEYOND_QUEUE: usize = 3;
 
+/// Frames of WGC lent at once, one fewer than the buffers of a session
+/// that lends ([`LENDING_BUFFERS`]): the picture drawn and the two waiting
+/// for a tick (ADR-0359). WGC so always has a buffer for the next one.
+const MOST_LENT: usize = 3;
+
+/// How many frames are lent in a row before the textures of the copies are
+/// given back: about a second.
+const COPIES_KEPT_FOR: u32 = 60;
+
+/// The WGC buffers of a session that lends its frames.
+pub(super) const LENDING_BUFFERS: i32 = 4;
+
+/// One WGC frame drawn from downstream, given back to WGC when the last
+/// clone of the frame drops.
+struct Lent {
+    frame: Direct3D11CaptureFrame,
+    out: Arc<AtomicUsize>,
+}
+
+impl Drop for Lent {
+    fn drop(&mut self) {
+        // An error means that WGC is gone, and its buffers with it.
+        let _ = self.frame.Close();
+        self.out.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// The GPU objects a capture session uses on the zero-copy path.
 pub(super) struct GpuDelivery {
     device: Arc<D3d11Device>,
@@ -36,6 +66,10 @@ pub(super) struct GpuDelivery {
     /// pass that draws them in 8-bit SDR instead of copying them, and the
     /// display's SDR white in cd/m² (ADR-0303).
     hdr: Option<(ScrgbEngine, f32)>,
+    /// How many WGC frames are lent, for a session that lends them.
+    lent: Option<Arc<AtomicUsize>>,
+    /// Frames lent since the last copy.
+    lent_in_a_row: AtomicU32,
 }
 
 /// What [`GpuDelivery::copy`] produced.
@@ -68,7 +102,55 @@ impl GpuDelivery {
             pool,
             timer: None,
             hdr,
+            lent: None,
+            lent_in_a_row: AtomicU32::new(0),
         })
+    }
+
+    /// The same delivery, lending the frames of WGC while it can instead of
+    /// copying them. The session must have [`LENDING_BUFFERS`].
+    pub(super) fn lending(mut self) -> Self {
+        self.lent = Some(Arc::default());
+        self
+    }
+
+    /// The WGC buffers the session needs, `usual` for one that copies.
+    pub(super) fn buffers(&self, usual: i32) -> i32 {
+        if self.lent.is_some() {
+            LENDING_BUFFERS
+        } else {
+            usual
+        }
+    }
+
+    /// `frame`, whose `surface` holds its content alone, as it is. `None`
+    /// when the session copies its frames, or when as many as may be are
+    /// lent: this one is then to be copied.
+    pub(super) fn lend(
+        &self,
+        frame: &Direct3D11CaptureFrame,
+        surface: &ID3D11Texture2D,
+    ) -> Result<Option<PooledTexture>, GpuError> {
+        let Some(out) = &self.lent else {
+            return Ok(None);
+        };
+        // Only WGC's callback adds to the count, one frame at a time.
+        if out.load(Ordering::Acquire) >= MOST_LENT {
+            self.lent_in_a_row.store(0, Ordering::Relaxed);
+            return Ok(None);
+        }
+        let before = self.lent_in_a_row.load(Ordering::Relaxed);
+        self.lent_in_a_row
+            .store(before.saturating_add(1), Ordering::Relaxed);
+        if before == COPIES_KEPT_FOR {
+            self.pool.drop_free();
+        }
+        out.fetch_add(1, Ordering::AcqRel);
+        let lent = Lent {
+            frame: frame.clone(),
+            out: Arc::clone(out),
+        };
+        PooledTexture::lent(&self.device, surface.clone(), Box::new(lent)).map(Some)
     }
 
     /// The same delivery, each copy timed with timestamp queries: a cost

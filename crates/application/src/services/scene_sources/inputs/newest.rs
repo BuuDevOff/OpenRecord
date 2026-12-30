@@ -16,11 +16,13 @@
 //! is then at most one frame late. The two of a faster source are closer,
 //! and the newest is drawn.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Select, Sender, TryRecvError};
 use tracing::warn;
+
+use openrecord_media_core::VideoFrame;
 
 use crate::ports::capture::{CapturedVideoFrame, VideoFrameReceiver};
 
@@ -34,12 +36,16 @@ struct Waiting {
     newest: Option<CapturedVideoFrame>,
     /// The one before `newest`, when it has a tick of its own.
     before: Option<CapturedVideoFrame>,
+    /// The picture already drawn, laid by until the next tick. It is drawn
+    /// again only if no other came.
+    drawn: Option<VideoFrame>,
 }
 
 impl Waiting {
     /// `frame` came. The one before it is kept when they are far enough
     /// apart.
     fn push(&mut self, frame: CapturedVideoFrame) {
+        self.drawn = None;
         let apart = self.apart;
         self.before = self
             .newest
@@ -69,6 +75,8 @@ struct Kept {
     /// Frames are taken off the queue under this lock only, so an older
     /// one never replaces a newer one.
     waiting: Mutex<Waiting>,
+    /// Told when a frame came, once its reader asked to be.
+    told: OnceLock<Sender<()>>,
 }
 
 impl Kept {
@@ -103,6 +111,7 @@ impl Newest {
                 apart: apart(tick),
                 ..Waiting::default()
             }),
+            told: OnceLock::new(),
         });
         let (stop, stopped) = crossbeam_channel::bounded(0);
         let followed = Arc::clone(&kept);
@@ -121,6 +130,27 @@ impl Newest {
         self.kept.drain().0.apart = apart(tick);
     }
 
+    /// Tell `reader` of every frame that comes from now on, by a message its
+    /// channel holds until it is read. The first reader is the one told.
+    pub(super) fn tell(&self, reader: &Sender<()>) {
+        self.kept.told.get_or_init(|| reader.clone());
+    }
+
+    /// Keep `drawn`, the picture of the tick that ends, until the next one
+    /// or until a frame comes, which gives its texture back to the capture
+    /// at once (ADR-0439).
+    pub(super) fn lay_by(&self, drawn: VideoFrame) {
+        let mut waiting = self.kept.drain().0;
+        if waiting.newest.is_none() && waiting.before.is_none() {
+            waiting.drawn = Some(drawn);
+        }
+    }
+
+    /// The picture laid by, if no frame came since.
+    pub(super) fn take_back(&self) -> Option<VideoFrame> {
+        self.kept.drain().0.drawn.take()
+    }
+
     /// The frame to draw at this tick, if one came: the newest, or the one
     /// before it when each has a tick of its own.
     pub(super) fn take(&self) -> Option<CapturedVideoFrame> {
@@ -133,7 +163,12 @@ fn follow(kept: &Kept, stopped: &Receiver<()>) {
     let stop = select.recv(stopped);
     select.recv(&kept.frames);
     while select.ready() != stop {
-        if !kept.drain().1 {
+        let goes_on = kept.drain().1;
+        if let Some(reader) = kept.told.get() {
+            // Full: a message already waits to be read.
+            let _ = reader.try_send(());
+        }
+        if !goes_on {
             return;
         }
     }

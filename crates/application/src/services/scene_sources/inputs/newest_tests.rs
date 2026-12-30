@@ -150,6 +150,44 @@ fn drawn(at: &[u32], phase: f64) -> Vec<Option<u8>> {
     shades
 }
 
+#[test]
+fn a_reader_is_told_of_the_frames_that_come_after_it_asked() {
+    let (sender, frames) = crossbeam_channel::bounded(4);
+    let newest = Newest::follow(frames, Duration::from_millis(16));
+    let (told, reads) = crossbeam_channel::bounded(1);
+    newest.tell(&told);
+    assert!(reads.try_recv().is_err(), "no frame came yet");
+    sender.send(change(1)).unwrap();
+    reads
+        .recv_timeout(Duration::from_secs(5))
+        .expect("told of the frame");
+    assert!(newest.take().is_some(), "the frame is there once told");
+}
+
+#[test]
+fn a_drawn_frame_goes_as_soon_as_a_newer_one_comes() {
+    let (sender, frames) = crossbeam_channel::bounded(4);
+    let newest = Newest::follow(frames, Duration::from_millis(16));
+    let pixels: Arc<[u8]> = Arc::from(vec![1, 0, 0, 255].into_boxed_slice());
+    let mut first = change(1);
+    if let VideoFrame::Cpu { data, .. } = &mut first.frame {
+        *data = Arc::clone(&pixels);
+    }
+    sender.send(first).unwrap();
+    let drawn = newest.take().expect("the first frame").frame;
+    newest.lay_by(drawn);
+    let again = newest.take_back().expect("no other came: drawn again");
+    newest.lay_by(again);
+    assert_eq!(Arc::strong_count(&pixels), 2, "kept until the next");
+    let (told, reads) = crossbeam_channel::bounded(1);
+    newest.tell(&told);
+    sender.send(change(2)).unwrap();
+    reads.recv_timeout(Duration::from_secs(5)).expect("it came");
+    assert_eq!(Arc::strong_count(&pixels), 1, "given back without a tick");
+    assert!(newest.take_back().is_none());
+    assert!(newest.take().is_some(), "the newer one takes its place");
+}
+
 /// 60 pictures a second as a screen composed at 100 Hz shows them.
 #[test]
 fn a_source_as_fast_as_the_ticks_has_every_picture_drawn_wherever_the_ticks_fall() {

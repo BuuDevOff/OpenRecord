@@ -291,12 +291,14 @@ impl WindowsCapturePort {
     }
 
     /// The frame sink of a new session and the WinRT device its frame pool
-    /// is created from. `sdr_white_nits` is set for an HDR desktop.
+    /// is created from. `sdr_white_nits` is set for an HDR desktop. With
+    /// `lends`, frames kept on the GPU are not copied (ADR-0439).
     fn open_sink(
         &self,
         config: &VideoCaptureConfig,
         sdr_white_nits: Option<f32>,
         timed: bool,
+        lends: bool,
     ) -> Result<(FrameSink, IDirect3DDevice), CaptureError> {
         let device = match &self.delivery {
             Delivery::Readback => None,
@@ -323,6 +325,8 @@ impl WindowsCapturePort {
                 .and_then(|delivery| {
                     if timed {
                         delivery.timed()
+                    } else if lends {
+                        Ok(delivery.lending())
                     } else {
                         Ok(delivery)
                     }
@@ -394,7 +398,15 @@ impl WindowsCapturePort {
 
         let sdr_white_nits = hdr_display::sdr_white_nits(target.monitor());
         let pixel_format = pixel_format(sdr_white_nits.is_some());
-        let (sink, winrt) = self.open_sink(config, sdr_white_nits, timed)?;
+        // A display alone fills its buffers, which are as large as it is, and
+        // an HDR one is converted.
+        let lends =
+            matches!(target, Target::Display(_)) && region.is_none() && sdr_white_nits.is_none();
+        let (sink, winrt) = self.open_sink(config, sdr_white_nits, timed, lends)?;
+        let buffers = match &sink {
+            FrameSink::Gpu(delivery) => delivery.buffers(FRAME_BUFFERS),
+            FrameSink::Readback(_) => FRAME_BUFFERS,
+        };
         let item = capture_item(target)?;
         let open = || -> windows::core::Result<_> {
             let size = item.Size()?;
@@ -405,7 +417,7 @@ impl WindowsCapturePort {
             let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
                 &winrt,
                 pixel_format,
-                FRAME_BUFFERS,
+                buffers,
                 pool_size,
             )?;
             let session = pool.CreateCaptureSession(&item)?;
@@ -435,6 +447,7 @@ impl WindowsCapturePort {
             events: event_tx,
             sink,
             pixel_format,
+            buffers,
             pool_size: Mutex::new(pool_size),
             qpc_offset_nanos,
             stats: Arc::clone(&stats),

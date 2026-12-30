@@ -104,6 +104,11 @@ impl Input {
         self.recovery = Recovery::default();
     }
 
+    /// Whether the capture is to be opened again later.
+    pub(super) fn recovers(&self) -> bool {
+        self.recovery.due_ns.is_some()
+    }
+
     /// Whether the capture is to be opened again at `now`; once per try.
     pub(super) fn recovery_due(&mut self, now: Timestamp) -> bool {
         let due = self.recovery.due_ns.is_some_and(|due| nanos(now) >= due);

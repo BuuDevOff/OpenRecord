@@ -347,6 +347,10 @@ supersede an earlier one; we never edit history.
 | [0436](0436-why-the-card-did-not-encode.md) | A report says why the graphics card did not encode | Proposed |
 | [0437](0437-the-sound-against-the-picture.md) | How far the sound is from the picture is measured | Proposed |
 | [0438](0438-a-preview-picture-redraws-the-preview-only.md) | A preview picture redraws the preview only | Proposed |
+| [0439](0439-a-display-is-drawn-from-the-frame-windows-gives.md) | A display is drawn from the frame Windows gives | Proposed |
+| [0440](0440-the-encoders-device-lives-while-an-output-runs.md) | The encoder's device lives while an output runs | Proposed |
+| [0441](0441-the-driver-gives-back-what-it-keeps-of-gone-textures.md) | The driver gives back what it keeps of textures that are gone | Proposed |
+| [0443](0443-a-preview-of-a-still-scene-sleeps.md) | A preview of a still scene sleeps | Proposed |
 
 ## Writing a new ADR
 

@@ -42,7 +42,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crossbeam_channel::{Receiver, TryRecvError};
+use crossbeam_channel::{Receiver, Sender, TryRecvError};
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::SourceId;
 use openrecord_domain::scene::SceneCollection;
@@ -424,6 +424,33 @@ impl Inputs {
         self.settle(recovered || changed);
     }
 
+    /// The frames of this tick are drawn: those of captures go back as soon
+    /// as newer ones come. Nothing reads them until the next [`poll`](Self::poll).
+    pub(crate) fn lay_by(&mut self) {
+        for input in self.entries.values_mut() {
+            input.lay_by();
+        }
+    }
+
+    /// Whether nothing the inputs draw changes with time alone: only a frame
+    /// of a display or a window can, and `reader` is told of those from now
+    /// on. What a capture says of itself is still to be polled now and then.
+    pub(crate) fn only_wait_for_frames(&self, reader: &Sender<()>) -> bool {
+        self.entries.values().all(|input| {
+            if input.held.is_some() || input.recovers() {
+                return false;
+            }
+            match &input.state {
+                State::Ready | State::Problem(_) => true,
+                State::Live(live) => {
+                    live.frames.tell(reader);
+                    true
+                }
+                _ => false,
+            }
+        })
+    }
+
     /// End a round: count what `changed`, and say what plays now.
     fn settle(&mut self, changed: bool) {
         self.generation += u64::from(changed);
@@ -479,6 +506,7 @@ impl Inputs {
             if input.captures().is_none() {
                 continue;
             }
+            input.take_back();
             match &input.state {
                 State::Live(live) if same_captures => live.frames.read_every(read_every),
                 // It is opening at that rate already.
@@ -974,9 +1002,12 @@ impl Input {
         if signal == Some(false) {
             // Nothing is left to show, and the last picture would
             // stay on air: a game that was closed.
-            while live.frames.take().is_some() {}
+            let mut shown = self.frame.take().is_some();
+            while live.frames.take().is_some() {
+                shown = true;
+            }
             self.captured = None;
-            return self.frame.take().is_some();
+            return shown;
         }
         match live.frames.take() {
             Some(captured)

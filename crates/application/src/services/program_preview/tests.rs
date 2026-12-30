@@ -602,6 +602,47 @@ fn a_display_is_captured_while_shown_and_closed_when_hidden() {
     assert_eq!(f.capture.opened(), 1);
 }
 
+/// A preview at rest leaves its ticks out, and still sees what comes.
+#[test]
+fn a_preview_at_rest_draws_the_next_frame_and_sees_its_window_close() {
+    let f = fixture();
+    let target = CaptureTarget {
+        key: "window:one".into(),
+        label: "Window one".into(),
+    };
+    f.scenes
+        .add_source(
+            f.scene,
+            SourceKind::Window {
+                target: Some(target),
+                cursor: false,
+            },
+            None,
+        )
+        .unwrap();
+    f.preview.start(192, 108);
+    wait_for("the capture", || f.capture.opened() == 1);
+    f.capture.push(1920, 1080);
+    wait_for("the window layer", || {
+        f.renderer
+            .last()
+            .is_some_and(|(scene, ..)| scene.layers.len() == 1)
+    });
+    for _ in 0..3 {
+        // Far longer than the ticks after which it rests, at 200 a second.
+        std::thread::sleep(Duration::from_millis(300));
+        let before = f.renderer.count();
+        f.capture.push(1920, 1080);
+        wait_for("the next frame", || f.renderer.count() == before + 1);
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    f.capture.close_source();
+    wait_for("the window to be said closed", || {
+        !not_drawn(&f.preview).is_empty()
+    });
+    f.preview.stop();
+}
+
 #[test]
 fn stopping_closes_the_captures_and_forgets_the_frame() {
     let f = fixture();

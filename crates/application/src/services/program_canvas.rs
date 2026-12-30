@@ -823,6 +823,7 @@ impl Runner {
                     dropped_since_last = dropped_since_last.saturating_add(1);
                 }
             }
+            game::lay_by(&mut inputs, game.as_mut());
             slot = next_slot(slot, Instant::now(), interval);
             if !wait_until(slot, stop) {
                 break;

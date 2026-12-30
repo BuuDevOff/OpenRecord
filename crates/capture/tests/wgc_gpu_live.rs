@@ -249,3 +249,57 @@ fn a_consumer_holding_every_frame_exhausts_the_pool_and_frames_are_counted_as_dr
         println!("the desktop changed too little to fill the pool; exhaustion not exercised");
     }
 }
+
+/// A display's frames are lent, not copied (ADR-0439): one held does not
+/// change under its holder, and holding many never stops the capture.
+#[test]
+#[ignore = "needs an interactive Windows desktop session with something moving; run with --ignored"]
+fn frames_held_stay_as_they_were_and_the_capture_goes_on() {
+    let device = D3d11Device::create(AdapterPreference::Default).expect("hardware device");
+    let port = WindowsCapturePort::with_gpu(Arc::new(SystemMediaClock::new()), Arc::clone(&device));
+    let sources = block_on(port.enumerate()).expect("enumerate displays");
+    let wanted = std::env::var("OPENRECORD_TEST_DISPLAY").ok();
+    let source = sources
+        .iter()
+        .find(|source| {
+            wanted
+                .as_ref()
+                .is_some_and(|name| source.id.to_string().contains(name))
+        })
+        .unwrap_or(&sources[0]);
+    let config = VideoCaptureConfig::default();
+    let mut opened = block_on(port.open(source, config)).expect("open the display");
+    opened.session.start().expect("start");
+    let pixels = |captured: &CapturedVideoFrame| {
+        let VideoFrame::Gpu { handle, .. } = &captured.frame else {
+            panic!("a frame of the graphics card");
+        };
+        let texture = PooledTexture::from_handle(handle, &device).expect("our device");
+        read_texture(&device.lock_context(), texture.texture())
+            .expect("read back")
+            .data
+    };
+    let next = || opened.frames.recv_timeout(Duration::from_secs(2));
+    let mut held = Vec::new();
+    for _ in 0..6 {
+        let frame = next().expect("a frame while others are held");
+        let before = pixels(&frame);
+        held.push((frame, before));
+    }
+    for _ in 0..30 {
+        next().expect("the capture goes on");
+    }
+    for (frame, before) in &held {
+        assert!(pixels(frame) == *before, "a held frame changed");
+    }
+    drop(held);
+    for _ in 0..30 {
+        next().expect("the capture goes on once they are given back");
+    }
+    // Frames outlive their session.
+    let last = next().expect("a last frame");
+    let before = pixels(&last);
+    opened.session.stop().expect("stop");
+    drop(opened);
+    assert!(pixels(&last) == before);
+}

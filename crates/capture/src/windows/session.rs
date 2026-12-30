@@ -297,6 +297,8 @@ pub(super) struct Shared {
     pub events: Sender<CaptureEvent>,
     pub sink: FrameSink,
     pub pixel_format: DirectXPixelFormat,
+    /// How many buffers the frame pool has.
+    pub buffers: i32,
     /// Size of the frame pool's buffers: the content's or larger.
     pub pool_size: Mutex<SizeInt32>,
     /// Media-clock nanoseconds minus QPC nanoseconds, sampled at open.
@@ -343,10 +345,13 @@ impl Shared {
             return;
         }
         let started = Instant::now();
-        let result = self.process(pool, &frame);
-        // Give the buffer back to WGC whether or not it was used: the copy
-        // is already submitted, and the surface must not be kept.
-        let _ = frame.Close();
+        let mut lent = false;
+        let result = self.process(pool, &frame, &mut lent);
+        if !lent {
+            // Give the buffer back to WGC whether or not it was used: the
+            // copy is already submitted, and the surface must not be kept.
+            let _ = frame.Close();
+        }
         match result {
             Ok(Some(captured)) => {
                 let source = self.descriptor.id.clone();
@@ -383,11 +388,13 @@ impl Shared {
     }
 
     /// The frame to enqueue, or `None` when there is none this time (the
-    /// pool was re-created, or no GPU texture was free).
+    /// pool was re-created, or no GPU texture was free). `lent` is set when
+    /// what is delivered is `frame` itself, which then closes it.
     fn process(
         &self,
         pool: &Direct3D11CaptureFramePool,
         frame: &Direct3D11CaptureFrame,
+        lent: &mut bool,
     ) -> Result<Option<VideoFrame>, FrameError> {
         let content = frame.ContentSize()?;
         let surface_size = {
@@ -397,10 +404,10 @@ impl Shared {
                 // frame arrives in the new ones.
                 match &self.sink {
                     FrameSink::Readback(gpu) => {
-                        pool.Recreate(lock(gpu).winrt(), self.pixel_format, FRAME_BUFFERS, grown)?;
+                        pool.Recreate(lock(gpu).winrt(), self.pixel_format, self.buffers, grown)?;
                     }
                     FrameSink::Gpu(delivery) => {
-                        pool.Recreate(&delivery.winrt()?, self.pixel_format, FRAME_BUFFERS, grown)?;
+                        pool.Recreate(&delivery.winrt()?, self.pixel_format, self.buffers, grown)?;
                     }
                 }
                 *size = grown;
@@ -444,25 +451,38 @@ impl Shared {
                     pts,
                 }))
             }
-            FrameSink::Gpu(delivery) => match delivery.copy(&texture, region, &self.stats)? {
-                Copied::Texture(pooled) => Ok(Some(VideoFrame::Gpu {
+            FrameSink::Gpu(delivery) => {
+                let whole = region.covers(surface_size);
+                let as_it_is = if whole {
+                    delivery.lend(frame, &texture)?
+                } else {
+                    None
+                };
+                *lent = as_it_is.is_some();
+                let pooled = match as_it_is {
+                    Some(texture) => texture,
+                    None => match delivery.copy(&texture, region, &self.stats)? {
+                        Copied::Texture(pooled) => pooled,
+                        Copied::PoolExhausted => {
+                            self.stats.pool_exhausted.fetch_add(1, Ordering::Relaxed);
+                            self.frames.record_drop();
+                            debug!(
+                                source = %self.descriptor.id,
+                                "every capture texture is held downstream; frame dropped"
+                            );
+                            return Ok(None);
+                        }
+                    },
+                };
+                Ok(Some(VideoFrame::Gpu {
                     format: PixelFormat::Bgra8,
                     width: region.width,
                     height: region.height,
                     handle: pooled.into_handle(),
                     color_space: ColorSpace::SRGB,
                     pts,
-                })),
-                Copied::PoolExhausted => {
-                    self.stats.pool_exhausted.fetch_add(1, Ordering::Relaxed);
-                    self.frames.record_drop();
-                    debug!(
-                        source = %self.descriptor.id,
-                        "every capture texture is held downstream; frame dropped"
-                    );
-                    Ok(None)
-                }
-            },
+                }))
+            }
         }
     }
 }
@@ -649,6 +669,7 @@ mod tests {
                 create_device_of(D3D_DRIVER_TYPE_WARP).unwrap(),
             ))),
             pixel_format: pixel_format(false),
+            buffers: FRAME_BUFFERS,
             pool_size: Mutex::new(SizeInt32 {
                 Width: 64,
                 Height: 48,

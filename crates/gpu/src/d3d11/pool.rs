@@ -102,6 +102,12 @@ struct PoolInner {
     state: Mutex<PoolState>,
 }
 
+impl Drop for PoolInner {
+    fn drop(&mut self) {
+        self.device.let_go();
+    }
+}
+
 #[derive(Default)]
 struct PoolState {
     width: u32,
@@ -154,6 +160,15 @@ impl TexturePool {
     #[must_use]
     pub fn config(&self) -> TexturePoolConfig {
         self.inner.config
+    }
+
+    /// Let go of the free textures; those in use come back as before.
+    pub fn drop_free(&self) {
+        let mut state = self.inner.lock();
+        state.live -= state.free.len();
+        state.free.clear();
+        drop(state);
+        self.inner.device.let_go();
     }
 
     /// A texture of `width` × `height`: a free one when available, a new one
@@ -251,6 +266,7 @@ impl TexturePool {
             format: self.inner.config.format,
             generation,
             pool: Arc::downgrade(&self.inner),
+            lender: None,
         }
     }
 }
@@ -297,6 +313,8 @@ pub struct PooledTexture {
     format: DXGI_FORMAT,
     generation: u64,
     pool: Weak<PoolInner>,
+    /// What gives a lent texture back to its owner when it drops.
+    lender: Option<Box<dyn Send + Sync>>,
 }
 
 impl fmt::Debug for PooledTexture {
@@ -329,7 +347,21 @@ impl PooledTexture {
             format: desc.Format,
             generation: 0,
             pool: Weak::new(),
+            lender: None,
         })
+    }
+
+    /// Wrap a texture of `device` that someone else owns and will not
+    /// write to while `lender` lives, such as a buffer of a capture. The
+    /// last clone of its handle drops `lender`.
+    pub fn lent(
+        device: &D3d11Device,
+        texture: ID3D11Texture2D,
+        lender: Box<dyn Send + Sync>,
+    ) -> Result<Self, GpuError> {
+        let mut lent = Self::standalone(device, texture)?;
+        lent.lender = Some(lender);
+        Ok(lent)
     }
 
     /// The texture. Read it only while holding the device's context guard,
@@ -403,6 +435,7 @@ impl Drop for PooledTexture {
         if let Some(pool) = self.pool.upgrade() {
             pool.give_back(self.texture.clone(), self.generation);
         }
+        drop(self.lender.take());
     }
 }
 

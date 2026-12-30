@@ -3,6 +3,7 @@
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::time::{Duration, Instant};
 
 use windows::core::Interface;
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
@@ -231,6 +232,7 @@ pub struct D3d11Device {
     adapter: AdapterInfo,
     feature_level: D3D_FEATURE_LEVEL,
     transfers: TransferCounters,
+    spare: Spare,
 }
 
 impl fmt::Debug for D3d11Device {
@@ -245,6 +247,51 @@ impl fmt::Debug for D3d11Device {
             )
             .field("feature_level", &format_args!("{major}_{minor}"))
             .finish_non_exhaustive()
+    }
+}
+
+/// How long after its last change what a device keeps in textures counts as
+/// settled.
+const SETTLED_AFTER: Duration = Duration::from_secs(2);
+
+/// Whether the driver keeps memory of textures that are gone.
+///
+/// A driver may keep the memory of a released texture for the next one of the
+/// same kind, however long none is asked for: NVIDIA's does (ADR-0441).
+#[derive(Debug)]
+struct Spare {
+    since: Instant,
+    /// When textures were last made or let go of, in milliseconds after
+    /// `since`; 0 when the driver was asked to give back since.
+    changed: AtomicU64,
+}
+
+impl Spare {
+    fn new() -> Self {
+        Self {
+            since: Instant::now(),
+            changed: AtomicU64::new(0),
+        }
+    }
+
+    fn now(&self) -> u64 {
+        u64::try_from(self.since.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    /// Textures were made or let go of.
+    fn change(&self) {
+        self.changed.store(self.now().max(1), Ordering::Relaxed);
+    }
+
+    /// Whether a change settled, told once.
+    fn take_settled(&self) -> bool {
+        let changed = self.changed.load(Ordering::Relaxed);
+        changed != 0
+            && u128::from(self.now().saturating_sub(changed)) >= SETTLED_AFTER.as_millis()
+            && self
+                .changed
+                .compare_exchange(changed, 0, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
     }
 }
 
@@ -328,6 +375,7 @@ impl D3d11Device {
             adapter,
             feature_level,
             transfers: TransferCounters::new(),
+            spare: Spare::new(),
         });
         tracing::info!(device = ?created, "Direct3D 11 device created");
         Ok(created)
@@ -412,7 +460,20 @@ impl D3d11Device {
     /// a thread holding one must not ask for another.
     #[must_use]
     pub fn lock_context(&self) -> ContextGuard<'_> {
-        self.context.lock(self)
+        let context = self.context.lock(self);
+        if self.spare.take_settled() {
+            // Some 2 to 4 ms, once per change (ADR-0441). Nothing is bound
+            // between two guards that the next one counts on.
+            self.trim_under(&context);
+        }
+        context
+    }
+
+    /// Textures of this device were let go of: once nothing changes for
+    /// [`SETTLED_AFTER`], the driver is asked for their memory by whoever
+    /// next takes the context.
+    pub(crate) fn let_go(&self) {
+        self.spare.change();
     }
 
     /// The context and its multithread interface, for [`ContextGuard`].
@@ -450,13 +511,14 @@ impl D3d11Device {
     /// make the driver's buffers again: call it when a pipeline ends, not
     /// between two frames.
     pub fn trim(&self) {
-        {
-            let context = self.lock_context();
-            // SAFETY: the guard gives this thread the live context alone;
-            // every pipeline binds all it needs before it draws.
-            unsafe { context.context().ClearState() };
-            context.flush();
-        }
+        self.trim_under(&self.context.lock(self));
+    }
+
+    fn trim_under(&self, context: &ContextGuard<'_>) {
+        // SAFETY: the guard gives this thread the live context alone; every
+        // pipeline binds all it needs before it draws.
+        unsafe { context.context().ClearState() };
+        context.flush();
         if let Ok(dxgi) = self.device.cast::<IDXGIDevice3>() {
             // SAFETY: `dxgi` is the DXGI view of this live device; Trim has
             // no other precondition.
@@ -536,6 +598,7 @@ impl D3d11Device {
                 .CreateTexture2D(desc, None, Some(&raw mut texture))
         }
         .map_err(|e| self.error("CreateTexture2D", &e))?;
+        self.spare.change();
         texture.ok_or_else(|| missing("CreateTexture2D texture"))
     }
 }
@@ -588,6 +651,23 @@ fn missing(what: &str) -> GpuError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_change_settles_once_and_a_later_one_puts_it_back() {
+        let mut spare = Spare::new();
+        spare.since -= Duration::from_secs(1);
+        assert!(!spare.take_settled(), "nothing was made");
+        spare.change();
+        assert!(!spare.take_settled(), "it just changed");
+        spare.since -= SETTLED_AFTER;
+        assert!(spare.take_settled());
+        assert!(!spare.take_settled(), "told once");
+        spare.change();
+        spare.since -= SETTLED_AFTER / 2;
+        spare.change();
+        spare.since -= SETTLED_AFTER / 2;
+        assert!(!spare.take_settled(), "it changed again meanwhile");
+    }
 
     #[test]
     fn a_shared_device_is_one_until_its_last_user_lets_go() {

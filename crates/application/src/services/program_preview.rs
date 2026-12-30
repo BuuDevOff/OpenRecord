@@ -170,6 +170,11 @@ struct Worker {
 /// newest frame is given instead.
 const PICTURE_WAIT: Duration = Duration::from_secs(1);
 
+/// How many ticks in a row with nothing to draw make a preview rest: few, as
+/// what ends the rest is drawn when it would have been without one, but more
+/// than a video at half the rate of the preview has between two pictures.
+const REST_AFTER: u32 = 3;
+
 /// How often a running preview draws, and when next.
 struct Pace {
     /// The rates of the canvas, as last read.
@@ -838,6 +843,8 @@ impl Inner {
 
     /// Wait for the next tick, or for a change of the scenes. The rates are
     /// read again meanwhile, also between two ticks of a slow canvas.
+    /// With `arrivals`, for a preview at rest, the ticks until a frame comes
+    /// are left out, but for one every [`rate::READ_EVERY`].
     /// `false` once told to stop.
     fn wait(
         &self,
@@ -845,10 +852,20 @@ impl Inner {
         inputs: &mut Inputs,
         stop: &crossbeam_channel::Receiver<()>,
         woken: &crossbeam_channel::Receiver<()>,
+        arrivals: Option<&crossbeam_channel::Receiver<()>>,
     ) -> bool {
+        let none = crossbeam_channel::never();
+        let resting = arrivals.is_some();
+        let mut arrivals = arrivals.unwrap_or(&none);
         let mut now = Instant::now();
         if pace.tick <= now {
             pace.tick = next_tick(now, pace.interval);
+        }
+        // A message already there is of a frame that came since the last tick.
+        if resting && arrivals.try_recv().is_err() {
+            pace.tick = pace
+                .tick
+                .max(next_tick(now + rate::READ_EVERY, pace.interval));
         }
         while now < pace.tick {
             let until = pace.tick.min(pace.read + rate::READ_EVERY);
@@ -860,6 +877,12 @@ impl Inner {
             let edited = crossbeam_channel::select! {
                 recv(stop) -> _ => return false,
                 recv(woken) -> _ => true,
+                recv(arrivals) -> _ => {
+                    // Drawn at the tick it would have been drawn at.
+                    arrivals = &none;
+                    pace.tick = next_tick(Instant::now(), pace.interval);
+                    false
+                }
                 default(left.saturating_sub(LATE_WAKE)) => false,
             };
             now = Instant::now();
@@ -890,6 +913,9 @@ impl Inner {
         let mut reconnects = self.reconnects.as_ref().map(SourceReconnects::cursor);
         let (wake, woken) = crossbeam_channel::bounded(1);
         let waker = Waker::from(Arc::new(ChannelWaker(wake)));
+        let (arrived, arrivals) = crossbeam_channel::bounded(1);
+        // Ticks in a row with nothing to draw.
+        let mut idle = 0_u32;
         let mut context = Context::from_waker(&waker);
         // Masks are loaded only for a preview that filters.
         let mut masks = Masks::new(
@@ -946,7 +972,9 @@ impl Inner {
                 moving: shot.moving,
                 studio,
             };
+            idle = idle.saturating_add(1);
             if shot.moving || !asked.is_empty() || drawn != Some(wanted) {
+                idle = 0;
                 // Anything but new pictures of the sources, which alone
                 // may wait for a renderer under load.
                 let at_once = !asked.is_empty()
@@ -974,7 +1002,10 @@ impl Inner {
                 }
             }
             self.hand_pictures(pictures);
-            if !self.wait(&mut pace, &mut inputs, stop, &woken) {
+            let resting = idle >= REST_AFTER && inputs.only_wait_for_frames(&arrived);
+            let arrivals = resting.then_some(&arrivals);
+            inputs.lay_by();
+            if !self.wait(&mut pace, &mut inputs, stop, &woken, arrivals) {
                 break;
             }
         }

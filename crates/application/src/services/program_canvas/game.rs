@@ -88,6 +88,14 @@ impl GameView {
     }
 }
 
+/// The frame laid out last is composed: what it was drawn from may go back.
+pub(super) fn lay_by(inputs: &mut Inputs, game: Option<&mut GameView>) {
+    inputs.lay_by();
+    if let Some(game) = game {
+        game.inputs.lay_by();
+    }
+}
+
 /// `picture` as large as `canvas` holds it whole, centred.
 #[allow(clippy::cast_precision_loss)]
 fn fitted(picture: Size, canvas: Size) -> Option<Rect> {

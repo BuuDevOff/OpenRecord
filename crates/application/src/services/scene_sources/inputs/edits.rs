@@ -160,7 +160,11 @@ impl Input {
     /// until the first new one, however long that takes.
     pub(super) fn open_at_new_rate(&mut self, ports: &InputPorts, opening: &Opening<'_>) {
         let limit = i128::try_from(HOLD_LIMIT.as_nanos()).unwrap_or(0);
-        let held = self.frame.take().map(|frame| Held {
+        let newer = match &self.state {
+            State::Live(live) => live.frames.take().map(|captured| captured.frame),
+            _ => None,
+        };
+        let held = self.frame.take().or(newer).map(|frame| Held {
             frame,
             rule: self.held.take().unwrap_or(HeldRule {
                 until_ns: None,
@@ -208,9 +212,27 @@ impl Input {
         held
     }
 
+    /// Leave the frame of a capture with the capture until the next poll. One
+    /// held for an edit stays.
+    pub(super) fn lay_by(&mut self) {
+        if let (State::Live(live), None) = (&self.state, &self.held) {
+            if let Some(frame) = self.frame.take() {
+                live.frames.lay_by(frame);
+            }
+        }
+    }
+
+    /// Take the frame laid by back, if no newer one took its place.
+    pub(super) fn take_back(&mut self) {
+        if let (State::Live(live), None) = (&self.state, &self.frame) {
+            self.frame = live.frames.take_back();
+        }
+    }
+
     /// Take what arrived by `now`, captured frames on the GPU included
     /// with `gpu_frames`; `true` when something changed.
     pub(super) fn poll(&mut self, now: Timestamp, gpu_frames: bool) -> bool {
+        self.take_back();
         let Some(rule) = self.held.take() else {
             return self.take(now, gpu_frames);
         };
