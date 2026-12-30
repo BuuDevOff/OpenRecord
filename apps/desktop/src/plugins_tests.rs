@@ -169,6 +169,16 @@ fn plugin_processes_start_through_the_system_launcher() {
 }
 
 #[test]
+fn scripts_run_in_the_command_beside_the_app() {
+    let config = host_config(std::env::temp_dir(), TrustStore::default());
+    let program = config.script_host.unwrap();
+    let app = std::env::current_exe().unwrap();
+    assert_eq!(program.parent(), app.parent());
+    let name = if cfg!(windows) { "or.exe" } else { "or" };
+    assert_eq!(program.file_name().unwrap(), name);
+}
+
+#[test]
 #[ignore = "needs the network"]
 fn the_list_of_the_site_is_read_and_its_signature_is_good() {
     let config = config_dir("site");

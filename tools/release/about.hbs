@@ -95,6 +95,103 @@ https://datatracker.ietf.org/ipr/1526/</pre>
   </section>
 
   <section>
+    <h3 id="script-crates">MIT License, for the crates of the <code>or</code> command alone</h3>
+    <p>
+      Linked into the <code>or</code> program, which runs script plugins, and
+      not into Open Record's: rquickjs, rquickjs-core and rquickjs-sys 0.15.0,
+      mlua 0.12.3, mlua-sys 0.14.0, bstr 1.14.0, maybe-dangling 0.1.2 and
+      relative-path 2.1.0.
+    </p>
+    <pre>rquickjs: Copyright (c) 2020 Mees Delzenne
+rquickjs: Copyright (c) 2025 Rquickjs Contributors
+mlua: Copyright (c) 2019-2021 A. Orlenko
+mlua: Copyright (c) 2017 rlua
+bstr: Copyright (c) 2018-2019 Andrew Gallant
+maybe-dangling: Copyright (c) 2023 Daniel Henry-Mantilla
+relative-path: Copyright (c) 2014 The Rust Project Developers
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.</pre>
+  </section>
+
+  <section>
+    <h3 id="quickjs">QuickJS-NG</h3>
+    <p>
+      The JavaScript engine of script plugins, built from the C sources in
+      the crate <code>rquickjs-sys</code> 0.15.0 (its
+      <code>quickjs/LICENSE</code> file).
+    </p>
+    <pre>The MIT License (MIT)
+
+Copyright (c) 2017-2026 Fabrice Bellard
+Copyright (c) 2017-2024 Charlie Gordon
+Copyright (c) 2023-2026 Ben Noordhuis
+Copyright (c) 2023-2026 Saúl Ibarra Corretgé
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.</pre>
+  </section>
+
+  <section>
+    <h3 id="lua">Lua 5.4</h3>
+    <p>
+      The Lua engine of script plugins, built from the C sources in the crate
+      <code>lua-src</code> 551.1.1 (the end of its
+      <code>lua-5.4.9/lua.h</code> file).
+    </p>
+    <pre>Copyright (C) 1994-2026 Lua.org, PUC-Rio.
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.</pre>
+  </section>
+
+  <section>
     <h3 id="aomedia-patent-license">Alliance for Open Media Patent License 1.0</h3>
     <p>
       The license to the patents of AV1 that comes with rav1e 0.8.1 (its

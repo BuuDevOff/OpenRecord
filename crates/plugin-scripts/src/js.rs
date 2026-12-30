@@ -3,6 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use openrecord_plugins::manifest::ScriptLanguage;
 use rquickjs::function::{Args, Func};
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::module::Declared;
@@ -51,12 +52,13 @@ struct Rejected {
 
 /// One script.
 pub(crate) struct Js {
-    context: Context,
     host: Rc<dyn Host>,
     /// What it exports, and `host` as it sees it.
     plugin: Persistent<Object<'static>>,
     offered: Persistent<Object<'static>>,
     rejected: Rc<Rejected>,
+    /// Last: the engine aborts when a value outlives it.
+    context: Context,
 }
 
 struct Resolve(Rc<Files>);
@@ -116,8 +118,8 @@ fn not_started(error: &rquickjs::Error) -> Fault {
 }
 
 /// Parse the script and what it imports, and run nothing.
-pub(crate) fn check(files: Rc<Files>, entry: &str) -> Result<(), Fault> {
-    let (_runtime, context) = engine(&files, usize::MAX).map_err(|error| not_started(&error))?;
+pub(crate) fn check(files: &Rc<Files>, entry: &str) -> Result<(), Fault> {
+    let (_runtime, context) = engine(files, usize::MAX).map_err(|error| not_started(&error))?;
     let source = files.text(entry).map_err(|why| Fault::new(&why))?;
     context.with(|ctx| {
         Module::declare(ctx.clone(), entry, source)
@@ -168,13 +170,24 @@ impl Js {
                 Persistent::save(&ctx, offered),
             ))
         })?;
-        Ok(Self {
-            context,
+        let script = Self {
             host,
             plugin,
             offered,
             rejected,
-        })
+            context,
+        };
+        script.finish_loading()?;
+        Ok(script)
+    }
+
+    /// Run what the top level left to do.
+    fn finish_loading(&self) -> Result<(), Fault> {
+        self.context.with(|ctx| {
+            let drained = self.host.clock().time(|| drain(&ctx).catch(&ctx));
+            drained.map_err(|error| self.said(&error))
+        })?;
+        self.check_rejected()
     }
 
     /// Call `function` of `plugin`, wait for its promise if it gives one,
@@ -237,12 +250,15 @@ fn wait_for<'js>(ctx: &Ctx<'js>, promise: &Promise<'js>) -> rquickjs::Result<Val
 impl Engine for Js {
     fn takes(&self, event: &Event) -> bool {
         self.context.with(|ctx| {
-            let plugin = self.plugin.clone().restore(&ctx);
-            plugin.is_ok_and(|plugin| {
-                plugin
-                    .get::<_, Value<'_>>(event.names().0)
-                    .is_ok_and(|function| !function.is_undefined() && !function.is_null())
-            })
+            let read = || {
+                let plugin = self.plugin.clone().restore(&ctx)?;
+                let function: Value<'_> = plugin.get(event.names().0)?;
+                rquickjs::Result::Ok(!function.is_undefined() && !function.is_null())
+            };
+            // A getter is code of the script too. If it fails it does so
+            // again when the function is called, and that is told.
+            let taken = self.host.clock().time(|| read().catch(&ctx));
+            taken.unwrap_or(true)
         })
     }
 
@@ -299,24 +315,12 @@ impl Engine for Js {
 }
 
 impl Js {
-    /// The fault of `error`: that of the clock when it is over.
+    /// The fault of `error`, which is told alone.
     fn said(&self, error: &CaughtError<'_>) -> Fault {
         self.rejected.last.take();
         self.rejected.count.set(0);
-        if !self.host.clock().is_over() && !interrupted(error) {
-            return fault(error);
-        }
-        let place = match error {
-            CaughtError::Exception(exception) => place(exception),
-            _ => None,
-        };
-        Fault::at(place.as_deref(), TOO_LONG)
+        fault(error)
     }
-}
-
-fn interrupted(error: &CaughtError<'_>) -> bool {
-    matches!(error, CaughtError::Exception(exception)
-        if exception.message().is_some_and(|message| message == "interrupted"))
 }
 
 /// What a script made, still in its memory.
@@ -599,6 +603,12 @@ fn fault(error: &CaughtError<'_>) -> Fault {
             let name: Option<String> = exception.get("name").ok();
             let message = exception.message().filter(|text| !text.is_empty());
             let message = match (name.filter(|name| name != "Error"), message) {
+                // What the engine says once the clock is over.
+                (Some(name), Some(message))
+                    if name == "InternalError" && message == "interrupted" =>
+                {
+                    TOO_LONG.to_owned()
+                }
                 (Some(name), Some(message)) => format!("{name}: {message}"),
                 (Some(only), None) | (None, Some(only)) => only,
                 (None, None) => "an error without a message".to_owned(),
@@ -630,7 +640,7 @@ fn place(exception: &Exception<'_>) -> Option<String> {
         let inside = line.rsplit_once('(').map_or(line, |(_, inside)| inside);
         let (file_and_line, _column) = inside.trim_end_matches(')').rsplit_once(':')?;
         let (file, number) = file_and_line.rsplit_once(':')?;
-        let known = number.parse::<u32>().is_ok() && file.ends_with(".js");
+        let known = number.parse::<u32>().is_ok() && ScriptLanguage::of(file).is_some();
         known.then(|| format!("{file}:{number}"))
     })
 }

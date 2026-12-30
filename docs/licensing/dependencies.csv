@@ -18,7 +18,7 @@ aho-corasick,1.1.5,Unlicense OR MIT,linked,linked,linked,linked,linked,linked,li
 aligned,0.4.3,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,rav1e,yes
 aligned-vec,0.6.4,MIT,linked,linked,linked,linked,linked,linked,linked,rav1e,yes
 alloca,0.4.0,MIT,not-built,not-built,not-built,not-built,not-built,not-built,not-built,criterion,no
-allocator-api2,0.2.22,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui_platform wasmtime wgpu,yes
+allocator-api2,0.2.22,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform oxideav-aac oxideav-core rquickjs serde_json srt-protocol wasmtime wgpu,yes
 anes,0.1.6,MIT OR Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,criterion,no
 anstyle,1.0.14,MIT OR Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,clap_builder,no
 anyhow,1.0.105,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform rav1e wasmtime,yes
@@ -61,7 +61,7 @@ audio-codec-algorithms,0.8.1,0BSD OR Apache-2.0,linked,linked,linked,linked,link
 audioadapter,5.0.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,rubato,yes
 audioadapter-buffers,5.2.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,rubato,yes
 audioadapter-sample,5.2.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,rubato,yes
-autocfg,1.5.1,Apache-2.0 OR MIT,build,build,build,build,build,build,build,async-io glycin-ng-rav1d gpui gpui_platform image pulseaudio rav1e rubato srt-protocol wgpu zbus-secret-service-keyring-store,yes
+autocfg,1.5.1,Apache-2.0 OR MIT,build,build,build,build,build,build,build,async-io glycin-ng-rav1d gpui gpui_platform image mlua pulseaudio rav1e rubato srt-protocol wgpu zbus-secret-service-keyring-store,yes
 av-data,0.4.4,MIT,linked,dev,dev,linked,linked,linked,linked,glycin-ng-rav1d,yes
 av-scenechange,0.14.1,MIT,linked,linked,linked,linked,linked,linked,linked,rav1e,yes
 av1-grain,0.2.5,BSD-2-Clause,linked,linked,linked,linked,linked,linked,linked,rav1e,yes
@@ -86,6 +86,7 @@ block2,0.6.2,MIT,linked,-,-,-,-,linked,linked,block2 dispatch2 gpui gpui_platfor
 blocking,1.7.0,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
 borsh,1.8.1,MIT OR Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,bit-vec,no
 borsh-derive,1.8.1,Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,borsh,no
+bstr,1.14.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,mlua,yes
 built,0.8.1,MIT,build,build,build,build,build,build,build,rav1e,yes
 bumpalo,3.20.4,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,wasmtime,yes
 byte-slice-cast,1.2.3,MIT,linked,dev,dev,linked,linked,linked,linked,glycin-ng-rav1d,yes
@@ -100,9 +101,9 @@ calloop-wayland-source,0.4.2,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
 cast,0.3.0,MIT OR Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,criterion criterion-plot,no
 cbc,0.2.1,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
 cbindgen,0.28.0,MPL-2.0,build-native-host,-,-,-,-,build-native-host,build-native-host,gpui_platform_apple,yes
-cc,1.14.0,MIT OR Apache-2.0,build,build,build,build,build,build,build,glycin-ng-rav1d gpui gpui_platform opus2 rav1e ring rustls rustls-platform-verifier str0m ureq wasmtime,yes
+cc,1.14.0,MIT OR Apache-2.0,build,build,build,build,build,build,build,glycin-ng-rav1d gpui gpui_platform mlua opus2 rav1e ring rquickjs rustls rustls-platform-verifier str0m ureq wasmtime,yes
 ccm,0.6.1,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,str0m,yes
-cfg-if,1.0.5,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,ashpd async-io crc32fast glycin-ng-rav1d gpui gpui_platform image libloading png rav1e resvg ring rustls rustls-platform-verifier srt-protocol str0m tracing-subscriber ureq wasmtime wgpu zbus zbus-secret-service-keyring-store,yes
+cfg-if,1.0.5,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,ashpd async-io crc32fast glycin-ng-rav1d gpui gpui_platform image libloading mlua png rav1e resvg ring rustls rustls-platform-verifier srt-protocol str0m tracing-subscriber ureq wasmtime wgpu zbus zbus-secret-service-keyring-store,yes
 cfg_aliases,0.2.2,MIT,build,not-built,not-built,build,build,build,build,gpui_platform wgpu,yes
 chacha20,0.10.2,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,str0m,yes
 ciborium,0.2.2,Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,criterion,no
@@ -189,7 +190,7 @@ document-features,0.2.12,MIT OR Apache-2.0,proc-macro,-,-,proc-macro,proc-macro,
 downcast-rs,1.2.1,MIT/Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
 dunce,1.0.5,CC0-1.0 OR MIT-0 OR Apache-2.0,linked,linked,linked,build,build,build,build,gpui_platform str0m,yes
 dyn-clone,1.0.20,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
-either,1.19.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image rav1e wasmtime,yes
+either,1.19.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image mlua rav1e wasmtime,yes
 embed-resource,3.0.12,MIT,build,build,build,not-built,not-built,not-built,not-built,gpui gpui_platform,yes
 embedded-io,0.4.0,MIT OR Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,postcard,no
 embedded-io,0.6.1,MIT OR Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,postcard,no
@@ -201,7 +202,7 @@ enumflags2_derive,0.7.12,MIT OR Apache-2.0,proc-macro,-,-,proc-macro,proc-macro,
 enumn,0.1.14,MIT OR Apache-2.0,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,gpui gpui_platform,yes
 equator,0.4.2,MIT,linked,linked,linked,linked,linked,linked,linked,rav1e,yes
 equator-macro,0.4.2,MIT,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,rav1e,yes
-equivalent,1.0.3,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform oxideav-aac oxideav-core serde_json srt-protocol wasmtime wgpu,yes
+equivalent,1.0.3,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform oxideav-aac oxideav-core rquickjs serde_json srt-protocol wasmtime wgpu,yes
 errno,0.3.15,MIT OR Apache-2.0,linked,-,-,linked,linked,linked,linked,fs4 gpui_platform rustix wasmtime zbus-secret-service-keyring-store,yes
 etagere,0.2.15,MIT/Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
 euclid,0.22.14,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
@@ -212,7 +213,7 @@ fastrand,2.5.0,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linke
 fax,0.2.7,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
 fdeflate,0.3.7,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image png resvg,yes
 filedescriptor,0.8.3,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
-find-msvc-tools,0.1.18,MIT OR Apache-2.0,build,build,build,build,build,build,build,glycin-ng-rav1d gpui gpui_platform opus2 rav1e ring rustls rustls-platform-verifier str0m ureq wasmtime,yes
+find-msvc-tools,0.1.18,MIT OR Apache-2.0,build,build,build,build,build,build,build,glycin-ng-rav1d gpui gpui_platform mlua opus2 rav1e ring rquickjs rustls rustls-platform-verifier str0m ureq wasmtime,yes
 fixedbitset,0.5.9,MIT OR Apache-2.0,dev,dev,dev,dev,dev,dev,dev,gpui,yes
 flagset,0.4.7,Apache-2.0,linked,linked,linked,linked,linked,linked,linked,str0m,yes
 flate2,1.1.11,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image png resvg,yes
@@ -220,7 +221,7 @@ float-cmp,0.9.0,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_p
 float-ord,0.3.2,MIT / Apache-2.0,linked,-,-,linked,linked,linked,linked,gpui_platform,yes
 flume,0.12.0,Apache-2.0/MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
 fnv,1.0.7,Apache-2.0 / MIT,linked,linked,linked,linked,linked,linked,linked,wasmtime,yes
-foldhash,0.2.0,Zlib,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform oxideav-aac oxideav-core serde_json srt-protocol wasmtime wgpu,yes
+foldhash,0.2.0,Zlib,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform oxideav-aac oxideav-core rquickjs serde_json srt-protocol wasmtime wgpu,yes
 font-types,0.11.3,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
 font-types,0.12.7,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform resvg,yes
 fontconfig-parser,0.5.9,MIT,linked,-,-,linked,linked,-,-,gpui gpui_platform resvg,yes
@@ -278,7 +279,7 @@ harfrust,0.5.2,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
 hash32,0.3.1,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
 hashbrown,0.14.5,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
 hashbrown,0.16.1,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui_platform wasmtime wgpu,yes
-hashbrown,0.17.2,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform oxideav-aac oxideav-core serde_json srt-protocol wasmtime wgpu,yes
+hashbrown,0.17.2,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform oxideav-aac oxideav-core rquickjs serde_json srt-protocol wasmtime wgpu,yes
 heapless,0.9.4,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
 heck,0.4.1,MIT OR Apache-2.0,build-native-host,-,-,-,-,build-native-host,build-native-host,cbindgen,yes
 heck,0.5.0,MIT OR Apache-2.0,build,build,build,build,build,build,build,glycin-ng-rav1d gpui gpui_platform wasmtime,yes
@@ -323,7 +324,7 @@ jiff-core,0.1.8,Unlicense OR MIT,linked,linked,linked,linked,linked,linked,linke
 jiff-static,0.2.46,Unlicense OR MIT,not-built,not-built,not-built,not-built,not-built,not-built,not-built,jiff,no
 jiff-tzdb,0.1.10,Unlicense OR MIT,linked,linked,linked,-,-,-,-,gpui gpui_platform,yes
 jiff-tzdb-platform,0.1.3,Unlicense OR MIT,linked,linked,linked,-,-,-,-,gpui gpui_platform,yes
-jobserver,0.1.35,MIT OR Apache-2.0,build,build,build,build,build,build,build,glycin-ng-rav1d gpui gpui_platform opus2 rav1e ring rustls rustls-platform-verifier str0m ureq wasmtime,yes
+jobserver,0.1.35,MIT OR Apache-2.0,build,build,build,build,build,build,build,glycin-ng-rav1d gpui gpui_platform mlua opus2 rav1e ring rquickjs rustls rustls-platform-verifier str0m ureq wasmtime,yes
 keyed_priority_queue,0.4.2,MIT,linked,linked,linked,linked,linked,linked,linked,srt-protocol,yes
 keyring-core,1.1.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,apple-native-keyring-store keyring-core windows-native-keyring-store zbus-secret-service-keyring-store,yes
 khronos-egl,6.0.0,MIT/Apache-2.0,linked,-,-,linked,linked,not-built,not-built,gpui_platform wgpu,yes
@@ -331,9 +332,9 @@ kurbo,0.13.1,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,
 lazy_static,1.5.1,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui_platform tracing-subscriber,yes
 leb128fmt,0.1.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,wasmtime,yes
 lebe,0.5.3,BSD-3-Clause,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
-libc,0.2.191,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,apple-native-keyring-store ashpd dirs fs4 glycin-ng-rav1d gpui gpui_platform libc objc2-app-kit objc2-core-graphics objc2-screen-capture-kit objc2-web-kit pulseaudio rav1e resvg ring rustix rustls rustls-platform-verifier srt-protocol str0m ureq wasmtime wgpu x11rb zbus zbus-secret-service-keyring-store,yes
+libc,0.2.191,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,apple-native-keyring-store ashpd dirs fs4 glycin-ng-rav1d gpui gpui_platform libc mlua objc2-app-kit objc2-core-graphics objc2-screen-capture-kit objc2-web-kit pulseaudio rav1e resvg ring rustix rustls rustls-platform-verifier srt-protocol str0m ureq wasmtime wgpu x11rb zbus zbus-secret-service-keyring-store,yes
 libloading,0.8.9,ISC,linked,-,-,linked,linked,linked,linked,gpui_platform libloading wgpu,yes
-libm,0.2.16,MIT,linked,linked,linked,linked,linked,linked,linked,glycin-ng-rav1d gpui gpui_platform image pulseaudio rav1e rubato srt-protocol wasmtime wgpu zbus-secret-service-keyring-store,yes
+libm,0.2.16,MIT,linked,linked,linked,linked,linked,linked,linked,glycin-ng-rav1d gpui gpui_platform image mlua pulseaudio rav1e rubato srt-protocol wasmtime wgpu zbus-secret-service-keyring-store,yes
 libopus_sys,0.3.3,MIT,linked,linked,linked,linked,linked,linked,linked,opus2,yes
 linebender_resource_handle,0.1.1,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
 link-section,0.19.4,Apache-2.0 OR MIT,linked,-,-,-,-,linked,linked,gpui_platform,yes
@@ -341,18 +342,21 @@ linktime-proc-macro,0.2.3,Apache-2.0 OR MIT,proc-macro,-,-,-,-,proc-macro,proc-m
 linux-raw-sys,0.12.1,Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,async-io fs4 gpui_platform rustix wasmtime x11rb zbus-secret-service-keyring-store,yes
 litemap,0.8.3,Unicode-3.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform srt-protocol,yes
 litrs,1.1.0,MIT OR Apache-2.0,build,-,-,build,build,build,build,gpui_platform wgpu,yes
-lock_api,0.4.14,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,glycin-ng-rav1d gpui gpui_platform wgpu,yes
+lock_api,0.4.14,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,glycin-ng-rav1d gpui gpui_platform mlua wgpu,yes
 log,0.4.35,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,apple-native-keyring-store ashpd gpui gpui_platform keyring-core pulseaudio rav1e resvg rustls rustls-platform-verifier srt-protocol str0m tracing tracing-subscriber ureq wasmtime wgpu windows-native-keyring-store zbus zbus-secret-service-keyring-store,yes
 loop9,0.1.5,MIT,not-built,not-built,not-built,not-built,not-built,not-built,not-built,ravif,no
+lua-src,551.1.1,MIT,build,build,build,build,build,build,build,mlua,yes
+luajit-src,210.7.5+63c8f1a,MIT,build,build,build,build,build,build,build,mlua,yes
 lyon_geom,1.0.20,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
 lyon_path,1.0.19,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
 mach2,0.6.0,BSD-2-Clause OR MIT OR Apache-2.0,linked,-,-,-,-,linked,linked,gpui_platform mach2 wasmtime,yes
 macro_rules_attribute,0.2.3,Apache-2.0 OR MIT OR Zlib,linked,-,-,linked,linked,linked,linked,gpui_platform wgpu,yes
 macro_rules_attribute-proc_macro,0.2.3,Apache-2.0 OR MIT OR Zlib,proc-macro,-,-,proc-macro,proc-macro,proc-macro,proc-macro,gpui_platform wgpu,yes
 matchers,0.2.0,MIT,linked,linked,linked,linked,linked,linked,linked,tracing-subscriber,yes
+maybe-dangling,0.1.2,Zlib OR MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,mlua,yes
 maybe-rayon,0.1.1,MIT,linked,linked,linked,linked,linked,linked,linked,rav1e,yes
 md-5,0.11.0,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
-memchr,2.8.4,Unlicense OR MIT,linked,linked,linked,linked,linked,linked,linked,ashpd futures gpui gpui_platform oxideav-aac oxideav-core pulseaudio rav1e resvg serde_json srt-protocol str0m tracing-subscriber wasmtime zbus-secret-service-keyring-store,yes
+memchr,2.8.4,Unlicense OR MIT,linked,linked,linked,linked,linked,linked,linked,ashpd futures gpui gpui_platform mlua oxideav-aac oxideav-core pulseaudio rav1e resvg serde_json srt-protocol str0m tracing-subscriber wasmtime zbus-secret-service-keyring-store,yes
 memfd,0.6.6,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,wasmtime,yes
 memmap2,0.9.12,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform resvg,yes
 memoffset,0.9.1,MIT,not-built,-,-,not-built,not-built,-,-,perf-event-open-sys2,yes
@@ -360,6 +364,8 @@ minimal-lexical,0.2.1,MIT/Apache-2.0,not-built,not-built,not-built,not-built,not
 miniz_oxide,0.8.9,MIT OR Zlib OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image png resvg,yes
 miniz_oxide,0.9.1,MIT OR Zlib OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image png resvg,yes
 mio,1.2.6,MIT,linked,-,-,linked,linked,-,-,pulseaudio,yes
+mlua,0.12.3,MIT,linked,linked,linked,linked,linked,linked,linked,mlua,yes
+mlua-sys,0.14.0,MIT,linked,linked,linked,linked,linked,linked,linked,mlua,yes
 moxcms,0.8.2,BSD-3-Clause OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
 multiversion,0.8.1,MIT OR Apache-2.0,linked,linked,-,linked,-,linked,-,gpui gpui_platform image,yes
 multiversion-macros,0.8.1,MIT OR Apache-2.0,proc-macro,proc-macro,-,proc-macro,-,proc-macro,-,gpui gpui_platform image,yes
@@ -386,7 +392,7 @@ num-derive,0.4.2,MIT OR Apache-2.0,proc-macro,proc-macro,proc-macro,proc-macro,p
 num-integer,0.1.47,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,glycin-ng-rav1d gpui_platform rav1e rubato zbus-secret-service-keyring-store,yes
 num-iter,0.1.46,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
 num-rational,0.4.2,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,glycin-ng-rav1d gpui_platform rav1e zbus-secret-service-keyring-store,yes
-num-traits,0.2.19,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,glycin-ng-rav1d gpui gpui_platform image pulseaudio rav1e rubato srt-protocol wgpu zbus-secret-service-keyring-store,yes
+num-traits,0.2.19,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,glycin-ng-rav1d gpui gpui_platform image mlua pulseaudio rav1e rubato srt-protocol wgpu zbus-secret-service-keyring-store,yes
 num_cpus,1.17.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
 objc-sys,0.3.5,MIT,linked,-,-,-,-,linked,linked,gpui_platform,yes
 objc2,0.5.3,MIT,linked,-,-,-,-,linked,linked,gpui_platform,yes
@@ -436,8 +442,8 @@ oxideav-aac,0.2.0,MIT,linked,dev,dev,linked,linked,linked,linked,oxideav-aac,yes
 oxideav-core,0.1.45,MIT,linked,dev,dev,linked,linked,linked,linked,oxideav-aac oxideav-core,yes
 page_size,0.6.0,MIT/Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,criterion,no
 parking,2.2.1,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,async-io gpui gpui_platform zbus-secret-service-keyring-store,yes
-parking_lot,0.12.5,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,glycin-ng-rav1d gpui gpui_platform wgpu,yes
-parking_lot_core,0.9.12,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,glycin-ng-rav1d gpui gpui_platform wgpu,yes
+parking_lot,0.12.5,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,glycin-ng-rav1d gpui gpui_platform mlua wgpu,yes
+parking_lot_core,0.9.12,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,glycin-ng-rav1d gpui gpui_platform mlua wgpu,yes
 paste,1.0.15,MIT OR Apache-2.0,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,glycin-ng-rav1d rav1e,yes
 pastey,0.1.1,MIT OR Apache-2.0,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,rav1e,yes
 pastey,0.2.3,MIT OR Apache-2.0,proc-macro,-,-,proc-macro,proc-macro,proc-macro,proc-macro,gpui_platform wgpu,yes
@@ -460,7 +466,7 @@ pin-project-internal,1.2.0,Apache-2.0 OR MIT,proc-macro,proc-macro,proc-macro,pr
 pin-project-lite,0.2.19,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,ashpd async-io futures gpui gpui_platform pulseaudio str0m tracing tracing-subscriber zbus zbus-secret-service-keyring-store,yes
 piper,0.2.5,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
 pkcs8,0.11.0,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,str0m,yes
-pkg-config,0.3.34,MIT OR Apache-2.0,build,build,build,build,build,build,build,gpui_platform opus2 wgpu,yes
+pkg-config,0.3.34,MIT OR Apache-2.0,build,build,build,build,build,build,build,gpui_platform mlua opus2 wgpu,yes
 plotters,0.3.7,MIT,not-built,not-built,not-built,not-built,not-built,not-built,not-built,criterion,no
 plotters-backend,0.3.7,MIT,not-built,not-built,not-built,not-built,not-built,not-built,not-built,plotters plotters-svg,no
 plotters-svg,0.3.7,MIT,not-built,not-built,not-built,not-built,not-built,not-built,not-built,plotters,no
@@ -477,7 +483,7 @@ powerfmt,0.2.1,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linke
 ppv-lite86,0.2.21,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform srt-protocol str0m,yes
 presser,0.3.1,MIT OR Apache-2.0,linked,-,-,linked,linked,not-built,not-built,gpui_platform wgpu,yes
 proc-macro-crate,3.5.0,MIT OR Apache-2.0,build,not-built,not-built,build,build,not-built,not-built,gpui_platform zbus-secret-service-keyring-store,yes
-proc-macro2,1.0.107,MIT OR Apache-2.0,linked,build,build,linked,linked,build,build,ashpd async-trait futures glycin-ng-rav1d gpui gpui_platform image nanomp3 oxideav-aac oxideav-core rav1e resvg rubato serde srt-protocol str0m thiserror tracing tracing-subscriber wasmtime wgpu windows windows-core zbus zbus-secret-service-keyring-store,yes
+proc-macro2,1.0.107,MIT OR Apache-2.0,linked,build,build,linked,linked,build,build,ashpd async-trait futures glycin-ng-rav1d gpui gpui_platform image mlua nanomp3 oxideav-aac oxideav-core rav1e resvg rubato serde srt-protocol str0m thiserror tracing tracing-subscriber wasmtime wgpu windows windows-core zbus zbus-secret-service-keyring-store,yes
 profiling,1.0.18,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform rav1e wgpu,yes
 profiling-procmacros,1.0.18,MIT OR Apache-2.0,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,gpui gpui_platform rav1e wgpu,yes
 proptest,1.12.0,MIT OR Apache-2.0,dev,dev,dev,dev,dev,dev,dev,gpui,yes
@@ -490,7 +496,7 @@ qoi,0.4.1,MIT/Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui g
 quick-error,1.2.3,MIT/Apache-2.0,dev,dev,dev,dev,dev,dev,dev,gpui,yes
 quick-error,2.0.1,MIT/Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image resvg,yes
 quick-xml,0.41.0,MIT,build,-,-,build,build,-,-,gpui_platform,yes
-quote,1.0.47,MIT OR Apache-2.0,linked,build,build,linked,linked,build,build,ashpd async-trait futures glycin-ng-rav1d gpui gpui_platform image nanomp3 oxideav-aac oxideav-core rav1e resvg rubato serde srt-protocol str0m thiserror tracing tracing-subscriber wasmtime wgpu windows windows-core zbus zbus-secret-service-keyring-store,yes
+quote,1.0.47,MIT OR Apache-2.0,linked,build,build,linked,linked,build,build,ashpd async-trait futures glycin-ng-rav1d gpui gpui_platform image mlua nanomp3 oxideav-aac oxideav-core rav1e resvg rubato serde srt-protocol str0m thiserror tracing tracing-subscriber wasmtime wgpu windows windows-core zbus zbus-secret-service-keyring-store,yes
 rand,0.10.5,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,str0m,yes
 rand,0.8.8,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,srt-protocol,yes
 rand,0.9.5,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform str0m,yes
@@ -517,16 +523,20 @@ regalloc2,0.15.4,Apache-2.0 WITH LLVM-exception,linked,linked,linked,linked,link
 regex,1.13.2,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform srt-protocol,yes
 regex-automata,0.4.19,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform srt-protocol tracing-subscriber,yes
 regex-syntax,0.8.12,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform srt-protocol tracing-subscriber,yes
+relative-path,2.1.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,rquickjs,yes
 renderdoc-sys,1.1.0,MIT OR Apache-2.0,linked,-,-,linked,linked,not-built,not-built,gpui_platform wgpu,yes
 resvg,0.49.0,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform resvg,yes
 rgb,0.8.53,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform resvg,yes
 ring,0.17.14,Apache-2.0 AND ISC,linked,linked,linked,linked,linked,linked,linked,ring rustls rustls-platform-verifier ureq,yes
 roxmltree,0.21.3,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform resvg,yes
+rquickjs,0.15.0,MIT,linked,linked,linked,linked,linked,linked,linked,rquickjs,yes
+rquickjs-core,0.15.0,MIT,linked,linked,linked,linked,linked,linked,linked,rquickjs,yes
+rquickjs-sys,0.15.0,MIT,linked,linked,linked,linked,linked,linked,linked,rquickjs,yes
 rtrb,0.4.1,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,rtrb,yes
 rubato,5.1.1,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,rubato,yes
 rustc-demangle,0.1.28,MIT/Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
 rustc-hash,1.1.0,Apache-2.0/MIT,linked,-,-,linked,linked,linked,linked,gpui_platform wgpu,yes
-rustc-hash,2.1.4,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform str0m wasmtime,yes
+rustc-hash,2.1.4,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform mlua str0m wasmtime,yes
 rustc_version,0.4.1,MIT OR Apache-2.0,build,build,build,build,build,build,build,gpui gpui_platform srt-protocol,yes
 rusticata-macros,4.1.0,MIT/Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,asn1-rs der-parser x509-parser,no
 rustix,1.1.6,Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT,linked,-,-,linked,linked,linked,linked,async-io fs4 gpui_platform rustix wasmtime x11rb zbus-secret-service-keyring-store,yes
@@ -542,7 +552,7 @@ same-file,1.0.6,Unlicense/MIT,linked,not-built,not-built,linked,linked,linked,li
 schemars,1.2.3,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
 schemars_derive,1.2.3,MIT,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,gpui gpui_platform,yes
 scoped-tls,1.0.1,MIT/Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
-scopeguard,1.2.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,glycin-ng-rav1d gpui gpui_platform wasmtime wgpu,yes
+scopeguard,1.2.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,glycin-ng-rav1d gpui gpui_platform mlua wasmtime wgpu,yes
 sctp-proto,0.10.9,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,str0m,yes
 seahash,4.1.0,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
 sec1,0.8.1,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,str0m,yes
@@ -551,10 +561,10 @@ security-framework,3.7.0,MIT OR Apache-2.0,linked,-,-,-,-,linked,linked,apple-na
 security-framework-sys,2.17.0,MIT OR Apache-2.0,linked,-,-,-,-,linked,linked,apple-native-keyring-store rustls-platform-verifier ureq,yes
 self_cell,1.3.0,Apache-2.0 OR GPL-2.0-only,linked,-,-,linked,linked,-,-,gpui_platform,yes
 semver,1.0.28,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui_platform wasmtime,yes
-serde,1.0.230,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,ashpd glycin-ng-rav1d gpui gpui_platform image resvg serde srt-protocol str0m tracing-subscriber wasmtime wgpu zbus zbus-secret-service-keyring-store,yes
+serde,1.0.230,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,ashpd glycin-ng-rav1d gpui gpui_platform image mlua resvg serde srt-protocol str0m tracing-subscriber wasmtime wgpu zbus zbus-secret-service-keyring-store,yes
 serde_bytes,0.11.19,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
-serde_core,1.0.230,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,apple-native-keyring-store ashpd glycin-ng-rav1d gpui gpui_platform image keyring-core oxideav-aac oxideav-core pulseaudio rav1e resvg rustls rustls-platform-verifier serde serde_json srt-protocol str0m tracing tracing-subscriber ureq wasmtime wgpu windows-native-keyring-store zbus zbus-secret-service-keyring-store,yes
-serde_derive,1.0.230,MIT OR Apache-2.0,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,ashpd glycin-ng-rav1d gpui gpui_platform image resvg serde srt-protocol str0m tracing-subscriber wasmtime wgpu zbus zbus-secret-service-keyring-store,yes
+serde_core,1.0.230,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,apple-native-keyring-store ashpd glycin-ng-rav1d gpui gpui_platform image keyring-core mlua oxideav-aac oxideav-core pulseaudio rav1e resvg rquickjs rustls rustls-platform-verifier serde serde_json srt-protocol str0m tracing tracing-subscriber ureq wasmtime wgpu windows-native-keyring-store zbus zbus-secret-service-keyring-store,yes
+serde_derive,1.0.230,MIT OR Apache-2.0,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,ashpd glycin-ng-rav1d gpui gpui_platform image mlua resvg serde srt-protocol str0m tracing-subscriber wasmtime wgpu zbus zbus-secret-service-keyring-store,yes
 serde_derive_internals,0.30.0,MIT OR Apache-2.0,build,build,build,build,build,build,build,gpui gpui_platform,yes
 serde_json,1.0.157,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform oxideav-aac oxideav-core serde_json,yes
 serde_repr,0.1.21,MIT OR Apache-2.0,proc-macro,-,-,proc-macro,proc-macro,-,-,ashpd gpui_platform zbus zbus-secret-service-keyring-store,yes
@@ -566,7 +576,7 @@ sha1_smol,1.0.1,BSD-3-Clause,linked,linked,linked,linked,linked,not-built,not-bu
 sha2,0.10.9,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,wasmtime,yes
 sha2,0.11.3,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
 sharded-slab,0.1.7,MIT,linked,linked,linked,linked,linked,linked,linked,tracing-subscriber,yes
-shlex,2.0.1,MIT OR Apache-2.0,build,build,build,build,build,build,build,glycin-ng-rav1d gpui gpui_platform opus2 rav1e ring rustls rustls-platform-verifier str0m ureq wasmtime,yes
+shlex,2.0.1,MIT OR Apache-2.0,build,build,build,build,build,build,build,glycin-ng-rav1d gpui gpui_platform mlua opus2 rav1e ring rquickjs rustls rustls-platform-verifier str0m ureq wasmtime,yes
 signal-hook-registry,1.4.9,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
 signature,3.0.0,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,str0m,yes
 simd-adler32,0.3.10,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image png resvg,yes
@@ -578,7 +588,7 @@ skrifa,0.40.0,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
 skrifa,0.44.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform resvg,yes
 slab,0.4.12,MIT,linked,linked,linked,linked,linked,linked,linked,ashpd async-io futures gpui gpui_platform pulseaudio str0m zbus-secret-service-keyring-store,yes
 slotmap,1.1.1,Zlib,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform resvg,yes
-smallvec,1.16.6,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,glycin-ng-rav1d gpui gpui_platform image resvg srt-protocol tracing-subscriber wasmtime wgpu,yes
+smallvec,1.16.6,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,glycin-ng-rav1d gpui gpui_platform image mlua resvg srt-protocol tracing-subscriber wasmtime wgpu,yes
 smol,2.0.2,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
 smol_str,0.3.7,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
 socket2,0.6.7,MIT OR Apache-2.0,dev,dev,dev,dev,dev,dev,dev,socket2,no
@@ -603,7 +613,7 @@ svg_fmt,0.4.5,MIT/Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gp
 svgtypes,0.16.2,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform resvg,yes
 swash,0.2.10,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
 syn,2.0.119,MIT OR Apache-2.0,build,build,build,build,build,build,build,glycin-ng-rav1d gpui gpui_platform image pulseaudio rav1e rubato rustls rustls-platform-verifier srt-protocol str0m thiserror ureq wasmtime wgpu windows windows-core zbus-secret-service-keyring-store,yes
-syn,3.0.10,MIT OR Apache-2.0,linked,build,build,linked,linked,build,build,ashpd async-trait futures glycin-ng-rav1d gpui gpui_platform image nanomp3 oxideav-aac oxideav-core rav1e resvg serde srt-protocol str0m tracing tracing-subscriber wasmtime wgpu zbus zbus-secret-service-keyring-store,yes
+syn,3.0.10,MIT OR Apache-2.0,linked,build,build,linked,linked,build,build,ashpd async-trait futures glycin-ng-rav1d gpui gpui_platform image mlua nanomp3 oxideav-aac oxideav-core rav1e resvg serde srt-protocol str0m tracing tracing-subscriber wasmtime wgpu zbus zbus-secret-service-keyring-store,yes
 synstructure,0.13.2,MIT,not-built,not-built,not-built,not-built,not-built,not-built,not-built,asn1-rs-derive,no
 synstructure,0.14.0,MIT,build,build,build,build,build,build,build,gpui gpui_platform srt-protocol,yes
 sys-locale,0.3.2,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
@@ -649,7 +659,7 @@ ttf-parser,0.25.1,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,li
 typenum,1.20.1,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui_platform srt-protocol str0m wasmtime zbus-secret-service-keyring-store,yes
 unarray,0.1.4,MIT OR Apache-2.0,dev,dev,dev,dev,dev,dev,dev,gpui,yes
 unicode-bidi,0.3.18,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform resvg,yes
-unicode-ident,1.0.27,(MIT OR Apache-2.0) AND Unicode-3.0,linked,build,build,linked,linked,linked,linked,ashpd async-trait futures gpui gpui_platform image rav1e resvg rubato serde srt-protocol str0m thiserror tracing tracing-subscriber wasmtime wgpu windows windows-core zbus zbus-secret-service-keyring-store,yes
+unicode-ident,1.0.27,(MIT OR Apache-2.0) AND Unicode-3.0,linked,build,build,linked,linked,linked,linked,ashpd async-trait futures gpui gpui_platform image mlua rav1e resvg rubato serde srt-protocol str0m thiserror tracing tracing-subscriber wasmtime wgpu windows windows-core zbus zbus-secret-service-keyring-store,yes
 unicode-linebreak,0.1.5,Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
 unicode-script,0.5.9,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform resvg,yes
 unicode-segmentation,1.14.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform unicode-segmentation,yes
@@ -714,7 +724,7 @@ wgpu-hal,31.0.1,MIT OR Apache-2.0,linked,-,-,linked,linked,linked,linked,gpui_pl
 wgpu-naga-bridge,31.0.1,MIT OR Apache-2.0,linked,-,-,linked,linked,linked,linked,gpui_platform wgpu,yes
 wgpu-sync,31.0.1,MIT OR Apache-2.0,linked,-,-,linked,linked,linked,linked,gpui_platform wgpu,yes
 wgpu-types,31.0.1,MIT OR Apache-2.0,linked,-,-,linked,linked,linked,linked,gpui_platform wgpu,yes
-which,8.0.7,MIT,linked,linked,linked,-,-,-,-,gpui gpui_platform,yes
+which,8.0.7,MIT,linked,linked,linked,build,build,build,build,gpui gpui_platform mlua,yes
 wide,1.8.0,Zlib OR Apache-2.0 OR MIT,linked,dev,dev,linked,linked,linked,linked,nanomp3,yes
 winapi,0.3.9,MIT/Apache-2.0,not-built,not-built,not-built,-,-,-,-,ntapi page_size,yes
 winapi-util,0.1.11,Unlicense OR MIT,linked,linked,linked,-,-,-,-,wasmtime,yes
@@ -742,7 +752,7 @@ windows-interface,0.57.0,MIT OR Apache-2.0,not-built,not-built,not-built,-,-,-,-
 windows-interface,0.59.3,MIT OR Apache-2.0,proc-macro,proc-macro,proc-macro,-,-,-,-,gpui gpui_platform,yes
 windows-link,0.1.3,MIT OR Apache-2.0,not-built,not-built,not-built,-,-,-,-,windows windows-core windows-future windows-numerics windows-result windows-strings windows-threading,no
 windows-link,0.101.0,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,dirs fs4 windows windows-core,yes
-windows-link,0.2.1,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,gpui gpui_platform tracing-subscriber wasmtime windows-native-keyring-store,yes
+windows-link,0.2.1,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,gpui gpui_platform mlua rustls-platform-verifier tracing-subscriber ureq wasmtime windows-native-keyring-store,yes
 windows-native-keyring-store,1.1.0,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,windows-native-keyring-store,yes
 windows-numerics,0.101.0,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,windows,yes
 windows-numerics,0.2.0,MIT OR Apache-2.0,not-built,not-built,not-built,-,-,-,-,windows,no
@@ -757,15 +767,15 @@ windows-strings,0.101.0,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,windows w
 windows-strings,0.4.2,MIT OR Apache-2.0,not-built,not-built,not-built,-,-,-,-,windows-core,no
 windows-strings,0.5.1,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,gpui gpui_platform,yes
 windows-sys,0.101.0,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,dirs fs4,yes
-windows-sys,0.52.0,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,ring rustls rustls-platform-verifier ureq wasmtime,yes
-windows-sys,0.61.2,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,tracing-subscriber wasmtime windows-native-keyring-store,yes
-windows-targets,0.52.6,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,ring rustls rustls-platform-verifier ureq wasmtime,yes
+windows-sys,0.52.0,MIT OR Apache-2.0,linked,-,linked,-,-,-,-,ring rustls rustls-platform-verifier ureq,yes
+windows-sys,0.61.2,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,rustls-platform-verifier tracing-subscriber ureq wasmtime windows-native-keyring-store,yes
+windows-targets,0.52.6,MIT OR Apache-2.0,linked,not-built,linked,-,-,-,-,ring rustls rustls-platform-verifier ureq,yes
 windows-threading,0.1.0,MIT OR Apache-2.0,not-built,not-built,not-built,-,-,-,-,windows-future,no
 windows-threading,0.101.0,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,windows,yes
 windows-threading,0.2.1,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,gpui gpui_platform,yes
 windows-time,0.101.0,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,windows,yes
-windows_aarch64_msvc,0.52.6,MIT OR Apache-2.0,linked,-,linked,-,-,-,-,ring rustls rustls-platform-verifier ureq wasmtime,yes
-windows_x86_64_msvc,0.52.6,MIT OR Apache-2.0,linked,linked,-,-,-,-,-,rustls-platform-verifier ureq wasmtime,yes
+windows_aarch64_msvc,0.52.6,MIT OR Apache-2.0,linked,-,linked,-,-,-,-,ring rustls rustls-platform-verifier ureq,yes
+windows_x86_64_msvc,0.52.6,MIT OR Apache-2.0,not-built,not-built,-,-,-,-,-,windows-targets,yes
 winnow,0.7.15,MIT,build-native-host,-,-,-,-,build-native-host,build-native-host,toml_edit,yes
 winnow,1.0.5,MIT,linked,build,build,linked,linked,not-built,not-built,ashpd gpui gpui_platform zbus zbus-secret-service-keyring-store,yes
 winreg,0.56.0,MIT,build,build,build,-,-,-,-,gpui gpui_platform,yes

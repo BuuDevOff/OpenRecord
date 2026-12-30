@@ -127,7 +127,7 @@ pub(crate) fn check(folder: &Path, entry: &str) -> Result<(), String> {
     let (_, files) = Files::open(folder)?;
     let files = Rc::new(files);
     match ScriptLanguage::of(entry) {
-        Some(ScriptLanguage::JavaScript) => js::check(files, entry),
+        Some(ScriptLanguage::JavaScript) => js::check(&files, entry),
         Some(ScriptLanguage::Lua) => lua::check(&files, entry),
         None => Err(Fault::new("the entry is neither a .js nor a .lua file")),
     }

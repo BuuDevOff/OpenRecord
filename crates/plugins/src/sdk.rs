@@ -692,6 +692,25 @@ mod tests {
     }
 
     #[test]
+    fn a_plugin_may_finish_something_before_its_goodbye() {
+        let input = frames(&[hello(PROTOCOL_VERSION), HostMessage::Shutdown {}]);
+        let mut output = Vec::new();
+        let mut session = PluginSession::connect(input, &mut output, "a.b", "1.0.0").unwrap();
+        session.say_goodbye_myself();
+        assert_eq!(session.next_event(), Ok(Event::Shutdown));
+        session.log("finishing").unwrap();
+        session.goodbye().unwrap();
+        session.fail("main.lua:3: no luck").unwrap();
+        let log = PluginMessage::Log {
+            text: "finishing".into(),
+        };
+        let failed = PluginMessage::Failed {
+            reason: "main.lua:3: no luck".into(),
+        };
+        assert_eq!(sent(&output)[1..], [log, PluginMessage::Goodbye {}, failed]);
+    }
+
+    #[test]
     fn a_host_out_of_turn_ends_the_session() {
         let mut output = Vec::new();
         assert_eq!(

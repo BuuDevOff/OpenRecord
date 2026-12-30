@@ -89,6 +89,11 @@ fn main() -> ExitCode {
     }
     match mode.as_str() {
         "crash" => ExitCode::from(3),
+        "fail" => {
+            let reason = "main.js:12: no luck".to_owned();
+            let _ = write_frame(&mut output, &PluginMessage::Failed { reason });
+            drain(&mut input)
+        }
         "hang" => drain(&mut input),
         "garbage" => {
             let body = b"not json";

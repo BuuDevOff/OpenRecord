@@ -1,6 +1,8 @@
 //! A script packaged, signed, installed and run as a user's would be: by
 //! the plugin host, in the `or` program, under the system's launcher.
 
+#![allow(dead_code, reason = "each file of tests uses a part of it")]
+
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};

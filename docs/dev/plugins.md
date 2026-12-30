@@ -26,7 +26,10 @@ object) and
   standard input and output, or a **WebAssembly component** that runs
   inside Open Record in a sandbox
   ([ADR-0311](../adr/0311-component-plugins-in-a-wasmtime-sandbox.md)).
-  There is no shared library loading.
+  There is no shared library loading. Or it is **a JavaScript or Lua script**,
+  run by `or script-host` in a process of its own, by
+  `crates/plugin-scripts`
+  ([ADR-0454](../adr/0454-script-plugins-in-javascript-and-lua.md)).
 - The shipped app **opens the plugin host**, lists installed plugins in
   Settings > Plugins, turns them on and off after a permission prompt,
   and starts those the user turned on at the next launch.

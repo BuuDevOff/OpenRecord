@@ -211,6 +211,26 @@ mod tests {
     }
 
     #[test]
+    fn a_plugin_that_said_why_it_stopped_is_quoted() {
+        let why = "main.js:12: x is not defined";
+        let kinds = [
+            PluginEventKind::Stopped {
+                faults: 1,
+                reason: Some(why.into()),
+            },
+            PluginEventKind::TurnedOff {
+                reason: Some(why.into()),
+            },
+        ];
+        for language in Language::ALL {
+            for kind in &kinds {
+                let body = notification(&event(kind.clone()), language).body.unwrap();
+                assert!(body.contains(why), "{body}");
+            }
+        }
+    }
+
+    #[test]
     fn every_refusal_has_its_reason() {
         let every = [
             PluginHostError::Unsigned,
@@ -224,6 +244,7 @@ mod tests {
             PluginHostError::NotGranted,
             PluginHostError::NotInstalled,
             PluginHostError::Storage,
+            PluginHostError::NoScriptHost,
         ];
         for language in Language::ALL {
             let said: Vec<&str> = every.iter().map(|e| why_text(*e, language)).collect();

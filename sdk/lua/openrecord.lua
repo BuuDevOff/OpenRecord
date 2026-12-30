@@ -1,0 +1,151 @@
+---@meta openrecord
+
+-- What Open Record offers to a plugin that is a Lua file, for editors with
+-- the Lua language server (LuaLS). Host API 0.1.3. Put this file in your
+-- project; it is not needed in the package, and never run.
+--
+-- A script has Lua 5.4 with `string`, `table`, `math`, `utf8`, `coroutine` and
+-- `os.time`, `os.clock`, `os.date` and `os.difftime`. `require("lib.colors")`
+-- reads `lib/colors.lua` of the package. `print` writes to the plugin's log.
+
+---A plugin: the table its entry returns. Every function is optional, and
+---called one at a time. One call lasts at most 1 second.
+---@class openrecord.Plugin
+---@field settings? openrecord.Setting[] What the user can set on each source that shows the plugin. Needs `video-source`.
+---@field start? fun(host: openrecord.Host) Called once, first.
+---@field tick? fun(host: openrecord.Host) Called about once a second.
+---@field draw? fun(host: openrecord.Host, ask: openrecord.DrawAsk): (string|openrecord.Picture|nil) Draw a picture. A string is a text of at most 1,024 characters, drawn by Open Record, the same in every source; nil is no change. While a text is shown, called about once a second. Needs `video-source`.
+---@field picture_end? fun(host: openrecord.Host, picture: integer) No source shows this picture any more.
+---@field audio? fun(host: openrecord.Host, block: openrecord.AudioBlock) Change the samples of `block` in place. Needs `audio-effect`.
+---@field audio_end? fun(host: openrecord.Host, instance: integer) This place of the mixer is gone: forget what you kept of it.
+---@field sound? fun(host: openrecord.Host, ask: openrecord.SoundAsk): openrecord.Sound? Make the next sound; nil is silence. Needs `audio-source`.
+---@field filter? fun(host: openrecord.Host, picture: openrecord.FilterPicture) Change the pixels of `picture` in place. Needs `video-filter`.
+---@field filter_end? fun(host: openrecord.Host, instance: integer) This source is not filtered any more: forget what you kept of it.
+---@field viewers? fun(host: openrecord.Host, platforms: openrecord.Audience[]) How many people watch, when it changed. Needs `read-viewers`.
+---@field stream_start? fun(host: openrecord.Host, stream: openrecord.Stream) A stream starts. Needs `stream-output`.
+---@field packet? fun(host: openrecord.Host, packet: openrecord.Packet) One encoded packet of the stream.
+---@field stream_end? fun(host: openrecord.Host) The stream ended.
+---@field stop? fun(host: openrecord.Host) The last call. `notify` and `store` raise an error here: Open Record no longer answers.
+
+---What a script may ask of Open Record. Called with a dot: `host.notify("Hi")`.
+---@class openrecord.Host
+---@field plugin_id string The plugin's identifier.
+---@field version string The plugin's version.
+---@field notify fun(text: string): boolean Show a notification of at most 256 characters, on one line. False when it is refused; the log says why. Needs `notify`.
+---@field store fun(key: string, value: string): boolean Keep a text under a key of `a-z`, `0-9`, `-`, `_` and `.`, for the next runs too. False when it is refused. Needs `storage`.
+---@field load fun(key: string): string? What was stored under `key`.
+---@field log fun(...: any) Write a log line, as `print` does.
+---@field holds fun(capability: openrecord.Capability): boolean Whether the plugin holds a permission.
+---@field read_text fun(path: string): string A text file of the plugin's own package. An error when it is not there.
+---@field read_bytes fun(path: string): string A file of the plugin's own package. An error when it is not there.
+---@field pixels fun(width: integer, height: integer): openrecord.Pixels New pixels, all 0, for `width` x `height`. Keep them to draw again rather than make new ones each time.
+---@field samples fun(count: integer): openrecord.Samples New samples, all 0: count those of every channel.
+---@field recolor fun(picture: {rgba: openrecord.Pixels}, tables: openrecord.ColorTables) Replace each value of a picture by the one its channel's table gives, much faster than a loop.
+---@field color_matrix fun(picture: {rgba: openrecord.Pixels}, matrix: number[]) Mix the colors of a picture, much faster than a loop. 12 numbers: for each of red, green and blue, how much of red, green and blue it takes, and what is added, from 0 to 255.
+
+---Each table has 256 numbers, the first for the value 0. A channel without one stays.
+---@class openrecord.ColorTables
+---@field red? number[]
+---@field green? number[]
+---@field blue? number[]
+---@field alpha? number[]
+
+---A permission, as in `plugin.json`.
+---@alias openrecord.Capability "notify"|"storage"|"video-source"|"audio-source"|"audio-effect"|"video-filter"|"stream-output"|"read-viewers"
+
+---A text, in English, or one for each language, English at least: `{ en = "Side", fr = "Côté" }`.
+---@alias openrecord.Label string|table<string, string>
+
+---Something the user can set. Its value reaches `draw` as a text.
+---@class openrecord.Setting
+---@field type "choice"|"toggle"|"picture"
+---@field key string
+---@field label openrecord.Label
+---@field options? {value: string, label: openrecord.Label}[] For a choice.
+---@field default? string|boolean The value of an option for a choice, a boolean for a toggle.
+
+---Bytes of a picture, from place 1: 4 a pixel, red, green, blue and straight
+---alpha, row after row from the top. A value set is rounded and held to 0 to 255.
+---@class openrecord.Pixels
+---@field [integer] number
+---@field fill fun(self: openrecord.Pixels, bytes: string, from?: integer, to?: integer) Repeat `bytes` from one place to another, both counted.
+---@field read fun(self: openrecord.Pixels, from?: integer, to?: integer): string The bytes from one place to another, both counted.
+---@field write fun(self: openrecord.Pixels, at: integer, bytes: string) Put `bytes` from the place `at` on.
+---@operator len: integer
+
+---Samples of sound, from place 1, the channels interleaved: from -1 to 1 at full scale.
+---@class openrecord.Samples
+---@field [integer] number
+---@field gain fun(self: openrecord.Samples, factor: number) Multiply every sample.
+---@operator len: integer
+
+---The picture to draw.
+---@class openrecord.DrawAsk
+---@field picture integer Which picture: each set of settings has its own number. 0 has none.
+---@field time_us integer The time the picture is for, in microseconds. It only goes forward.
+---@field settings table<string, string> What the user set, by key: `"true"` or `"false"` for a toggle.
+
+---A picture of at most 3,840 by 2,160 pixels.
+---@class openrecord.Picture
+---@field width integer
+---@field height integer
+---@field rgba openrecord.Pixels|string From `host.pixels`, or a string of as many bytes.
+
+---A block of sound. Its samples are only there until `audio` returns.
+---@class openrecord.AudioBlock
+---@field instance integer The place of the mixer: keep what you remember of each apart.
+---@field sample_rate integer Samples per second.
+---@field channels integer Channels, interleaved in `samples`.
+---@field samples openrecord.Samples Change them in place.
+
+---The sound to make.
+---@class openrecord.SoundAsk
+---@field ms integer Milliseconds of it.
+
+---Exactly the milliseconds asked for.
+---@class openrecord.Sound
+---@field sample_rate integer 48,000, or another rate from 8,000 to 192,000.
+---@field channels integer 1 to 8, interleaved in `samples`.
+---@field samples openrecord.Samples|number[]
+
+---A picture to filter. Its pixels are only there until `filter` returns.
+---@class openrecord.FilterPicture
+---@field instance integer The source: keep what you remember of each apart.
+---@field time_us integer When it was taken, in microseconds. It only goes forward.
+---@field width integer
+---@field height integer
+---@field rgba openrecord.Pixels Change them in place, or put as many in their place.
+
+---The viewers of one platform.
+---@class openrecord.Audience
+---@field platform string `twitch`, `youtube`, `kick` and so on.
+---@field state "live"|"offline"|"unknown"
+---@field viewers? integer Only when it is `live`.
+
+---The tracks of a stream.
+---@class openrecord.Stream
+---@field video openrecord.VideoTrack
+---@field audio openrecord.AudioTrack[]
+
+---@class openrecord.VideoTrack
+---@field codec string `h264`, `hevc` or `av1`.
+---@field width integer
+---@field height integer
+---@field fps_num integer Pictures a second: `fps_num / fps_den`.
+---@field fps_den integer
+---@field framing string `annex-b`, `length-prefixed-4` or `obu`.
+---@field config string The codec's configuration record, in hexadecimal.
+
+---@class openrecord.AudioTrack
+---@field codec string
+---@field sample_rate integer
+---@field channels integer
+---@field config string The codec's configuration, in hexadecimal.
+
+---One encoded packet. Its data is only there until `packet` returns.
+---@class openrecord.Packet
+---@field audio_track? integer The audio track it belongs to; nil for the video.
+---@field pts_us integer When it is shown, in microseconds of the stream.
+---@field dts_us integer When it is decoded.
+---@field keyframe boolean
+---@field data openrecord.Pixels Its bytes: `data:read()` gives them as a string.
