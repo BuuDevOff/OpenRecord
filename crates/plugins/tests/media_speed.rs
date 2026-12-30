@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use openrecord_domain::plugin::{
     Capability, PluginId, PluginKind, PluginLimits, PluginManifest, PluginVersion, VersionRange,
 };
-use openrecord_plugins::compatibility::MEDIA_HOST_API;
+use openrecord_plugins::compatibility::HOST_API_VERSION;
 use openrecord_plugins::process::Launch;
 use openrecord_plugins::protocol::{Call, Outcome};
 use openrecord_plugins::supervisor::{CallHandler, Supervisor};
@@ -45,7 +45,7 @@ fn with_plugin(
         publisher: "Open Record".into(),
         license: "MIT".into(),
         kind: PluginKind::MediaProcess,
-        host_api: VersionRange::compatible_with(MEDIA_HOST_API),
+        host_api: VersionRange::compatible_with(HOST_API_VERSION),
         capabilities: vec![capability],
         limits: PluginLimits::DEFAULT,
     };

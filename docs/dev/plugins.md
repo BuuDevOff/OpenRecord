@@ -93,7 +93,7 @@ mark or anything after the object is refused, and the plugin is stopped.
 
 | Direction | Message | Fields |
 | --- | --- | --- |
-| host to plugin | `hello` | `protocol` (1), `host_api` (`"0.1.2"`), `plugin_id`, `granted` (capability names) |
+| host to plugin | `hello` | `protocol` (1), `host_api` (`"0.1.3"`), `plugin_id`, `granted` (capability names) |
 | plugin to host | `welcome` | `protocol`, `plugin_id`, `plugin_version` (the manifest's) |
 | host to plugin | `ping` | `seq` |
 | plugin to host | `pong` | `seq` |

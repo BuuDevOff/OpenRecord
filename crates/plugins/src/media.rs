@@ -50,7 +50,7 @@ pub use self::sound::{Sound, MAX_SOUNDS};
 
 /// Blocks of sound a plugin may have to answer before the next is
 /// refused: each place of the mixer waits for one at a time.
-const MAX_BLOCKS: usize = 16;
+const MAX_BLOCKS: usize = 64;
 
 /// Bytes of packets that may wait for a plugin before the next is
 /// refused: 16 MiB, more than two seconds of a 50 Mbit/s stream.

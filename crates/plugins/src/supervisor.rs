@@ -203,7 +203,9 @@ impl Supervisor {
             sets: self.manifest.host_api.min() >= SETTINGS_HOST_API,
             counts: self.manifest.host_api.min() >= SETTINGS_HOST_API
                 && self.gate.permits(Capability::ReadViewers),
-            processes: known && self.gate.permits(Capability::AudioEffect),
+            // An earlier one cannot tell two places of the mixer apart.
+            processes: self.manifest.host_api.min() >= EFFECT_HOST_API
+                && self.gate.permits(Capability::AudioEffect),
             places: self.manifest.host_api.min() >= EFFECT_HOST_API,
             receives: known && self.gate.permits(Capability::StreamOutput),
             sounds: self.manifest.host_api.min() >= SOUND_HOST_API

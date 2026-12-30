@@ -20,7 +20,7 @@ const LONG: Duration = Duration::from_secs(30);
 
 fn open(roles: Roles) -> (Arc<PluginMedia>, Receiver<Outbound>, u64) {
     let media = Arc::new(PluginMedia::default());
-    let (sender, receiver) = sync_channel(64);
+    let (sender, receiver) = sync_channel(256);
     let run = media.open(sender, roles);
     (media, receiver, run)
 }
@@ -212,7 +212,7 @@ fn each_set_of_settings_has_a_picture_of_its_own() {
 
     // Another process is told again what is shown.
     media.close(run);
-    let (sender, again) = sync_channel(64);
+    let (sender, again) = sync_channel(256);
     media.open(sender, ALL);
     let told: Vec<HostMessage> = again.try_iter().map(|out| out.message).collect();
     assert_eq!(told, [settings(one, "twitch"), settings(other, "kick")]);
