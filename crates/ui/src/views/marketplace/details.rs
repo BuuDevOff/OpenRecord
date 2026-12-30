@@ -54,9 +54,9 @@ fn lines(text: &str) -> impl Iterator<Item = (bool, &str)> {
 
 impl RegistryBrowser {
     /// The plugin whose page is open, while the list still holds it.
-    pub(super) fn opened<'a>(&self, shelf: &'a RegistryShelf) -> Option<&'a RegistryListing> {
+    pub(super) fn opened<'a>(&self, list: &'a RegistryShelf) -> Option<&'a RegistryListing> {
         let opened = self.opened.as_ref()?;
-        shelf.listings.iter().find(|listing| listing.id == *opened)
+        list.listings.iter().find(|listing| listing.id == *opened)
     }
 
     /// The pictures of the page of `listing`.

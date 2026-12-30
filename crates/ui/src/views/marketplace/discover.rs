@@ -45,32 +45,32 @@ impl RegistryBrowser {
     }
 
     /// What the search and the category find; `None` with neither.
-    pub(super) fn found(&self, shelf: &RegistryShelf, cx: &gpui::App) -> Option<Vec<usize>> {
+    pub(super) fn found(&self, list: &RegistryShelf, cx: &gpui::App) -> Option<Vec<usize>> {
         let query = self.field.read(cx).text();
         let searching = !query.trim().is_empty() || self.category.is_some();
-        searching.then(|| browse(&shelf.listings, query, self.category))
+        searching.then(|| browse(&list.listings, query, self.category))
     }
 
     /// The pictures the discovery page draws, the first ones first.
-    pub(super) fn wanted(&self, shelf: &RegistryShelf, cx: &gpui::App) -> Vec<Wanted> {
+    pub(super) fn wanted(&self, list: &RegistryShelf, cx: &gpui::App) -> Vec<Wanted> {
         let mut wanted = Vec::new();
         let mut cards = Vec::new();
-        if let Some(found) = self.found(shelf, cx) {
+        if let Some(found) = self.found(list, cx) {
             cards = found;
         } else {
-            if let Some((at, _)) = billed(&shelf.listings, self.showcase.as_deref()) {
-                if let Some(entry) = self.entry(&shelf.listings[at]) {
+            if let Some((at, _)) = billed(&list.listings, self.showcase.as_deref()) {
+                if let Some(entry) = self.entry(&list.listings[at]) {
                     let wide = entry.banner.as_ref().or_else(|| entry.images.first());
                     wanted.extend(wide.map(|picture| (picture.clone(), Cut::Wide)));
                     wanted.extend(entry.logo.clone().map(|logo| (logo, Cut::Logo)));
                 }
             }
-            for row in shelves(&shelf.listings, self.showcase.as_deref()) {
+            for row in shelves(&list.listings, self.showcase.as_deref()) {
                 cards.extend(row.plugins);
             }
         }
         for at in cards.into_iter().take(MOST_SHOWN) {
-            if let Some(entry) = self.entry(&shelf.listings[at]) {
+            if let Some(entry) = self.entry(&list.listings[at]) {
                 match entry.images.first().or(entry.banner.as_ref()) {
                     Some(cover) => wanted.push((cover.clone(), Cut::Card)),
                     None => wanted.extend(entry.logo.clone().map(|logo| (logo, Cut::Logo))),
@@ -113,8 +113,8 @@ impl RegistryBrowser {
     }
 
     /// The card of the plugin at `at`, in the row `row`.
-    fn card(&self, shelf: &RegistryShelf, at: usize, row: &str, look: &Look<'_>) -> AnyElement {
-        let listing = &shelf.listings[at];
+    fn card(&self, list: &RegistryShelf, at: usize, row: &str, look: &Look<'_>) -> AnyElement {
+        let listing = &list.listings[at];
         let entry = self.entry(listing);
         let cover = entry.and_then(|entry| {
             let picture = entry.images.first().or(entry.banner.as_ref())?;
@@ -145,7 +145,7 @@ impl RegistryBrowser {
             logo: emblem,
             badge: None,
             foot: downloads.map(|said| (IconName::Download, said)),
-            control: Some(self.control(get, listing, shelf.expired, look)),
+            control: Some(self.control(get, listing, list.expired, look)),
         };
         let plugin = listing.id.clone();
         let focus = self.focuses.of(id, look.cx);
@@ -156,8 +156,8 @@ impl RegistryBrowser {
     }
 
     /// The plugin across the top of the page.
-    fn bill(&self, shelf: &RegistryShelf, at: usize, why: Option<Reason>, look: &Look<'_>) -> Div {
-        let listing = &shelf.listings[at];
+    fn bill(&self, list: &RegistryShelf, at: usize, why: Option<Reason>, look: &Look<'_>) -> Div {
+        let listing = &list.listings[at];
         let entry = self.entry(listing);
         let wide = entry.and_then(|entry| {
             let picture = entry.banner.as_ref().or_else(|| entry.images.first())?;
@@ -184,7 +184,7 @@ impl RegistryBrowser {
         let get = self.control(
             "marketplace-bill-get".to_owned(),
             listing,
-            shelf.expired,
+            list.expired,
             look,
         );
         let background = wide.map_or_else(
@@ -228,9 +228,9 @@ impl RegistryBrowser {
     }
 
     /// The page, under its head.
-    pub(super) fn discover(&self, shelf: &RegistryShelf, look: &Look<'_>) -> Vec<AnyElement> {
+    pub(super) fn discover(&self, list: &RegistryShelf, look: &Look<'_>) -> Vec<AnyElement> {
         let mut page = Vec::new();
-        if let Some(found) = self.found(shelf, look.cx) {
+        if let Some(found) = self.found(list, look.cx) {
             if found.is_empty() {
                 let said = look.say(Key::MarketplaceNothingFound);
                 page.push(Look::line(said, look.palette.text_muted).into_any_element());
@@ -240,20 +240,20 @@ impl RegistryBrowser {
                 look.heading(look.say(Key::MarketplaceResults))
                     .into_any_element(),
             );
-            self.grid(shelf, &found, look, &mut page);
+            self.grid(list, &found, look, &mut page);
             return page;
         }
-        let Some((at, why)) = billed(&shelf.listings, self.showcase.as_deref()) else {
+        let Some((at, why)) = billed(&list.listings, self.showcase.as_deref()) else {
             let said = look.say(Key::MarketplaceEmpty);
             page.push(Look::line(said, look.palette.text_muted).into_any_element());
             return page;
         };
-        page.push(self.bill(shelf, at, why, look).into_any_element());
-        for row in shelves(&shelf.listings, self.showcase.as_deref()) {
+        page.push(self.bill(list, at, why, look).into_any_element());
+        for row in shelves(&list.listings, self.showcase.as_deref()) {
             let name = title(row.reason, look);
             if row.reason == Reason::All {
                 page.push(look.heading(name).into_any_element());
-                self.grid(shelf, &row.plugins, look, &mut page);
+                self.grid(list, &row.plugins, look, &mut page);
                 continue;
             }
             let key = SharedString::from(format!("marketplace-strip-{:?}", row.reason));
@@ -261,7 +261,7 @@ impl RegistryBrowser {
             let cards = row
                 .plugins
                 .iter()
-                .map(|at| self.card(shelf, *at, &slot, look))
+                .map(|at| self.card(list, *at, &slot, look))
                 .collect();
             let strip = self.strip(&key);
             page.push(strip.draw(&key, name, cards, &self.focuses, look));
@@ -272,7 +272,7 @@ impl RegistryBrowser {
     /// The plugins `found`, at most [`MOST_SHOWN`], as cards.
     fn grid(
         &self,
-        shelf: &RegistryShelf,
+        list: &RegistryShelf,
         found: &[usize],
         look: &Look<'_>,
         page: &mut Vec<AnyElement>,
@@ -280,7 +280,7 @@ impl RegistryBrowser {
         let cards = found
             .iter()
             .take(MOST_SHOWN)
-            .map(|at| self.card(shelf, *at, "", look))
+            .map(|at| self.card(list, *at, "", look))
             .collect();
         let name = look.say(Key::MarketplaceBrowseTitle);
         page.push(Look::grid("marketplace-list", name, cards));

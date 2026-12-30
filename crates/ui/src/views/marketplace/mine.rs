@@ -89,12 +89,12 @@ impl RegistryBrowser {
     fn installed_card(
         &self,
         plugin: &InstalledPlugin,
-        shelf: Option<&RegistryShelf>,
+        list: Option<&RegistryShelf>,
         look: &Look<'_>,
     ) -> AnyElement {
         let manifest = &plugin.manifest;
-        let listing = shelf.and_then(|shelf| {
-            let mut listings = shelf.listings.iter();
+        let listing = list.and_then(|list| {
+            let mut listings = list.listings.iter();
             listings.find(|listing| listing.id == manifest.id)
         });
         let entry = self
@@ -115,9 +115,9 @@ impl RegistryBrowser {
         ];
         let about: Vec<&str> = about.into_iter().filter(|part| !part.is_empty()).collect();
         let update = listing.filter(|listing| listing.version > manifest.version);
-        let control = update.zip(shelf).map(|(listing, shelf)| {
+        let control = update.zip(list).map(|(listing, list)| {
             let id = format!("marketplace-mine-get-{}", listing.id);
-            self.control(id, listing, shelf.expired, look)
+            self.control(id, listing, list.expired, look)
         });
         let id = SharedString::from(format!("marketplace-mine-{}", manifest.id));
         let glyph = if matches!(
@@ -213,7 +213,7 @@ impl RegistryBrowser {
     /// The page, under its head.
     pub(super) fn mine(&self, look: &Look<'_>) -> Vec<AnyElement> {
         let palette = look.palette;
-        let shelf = self.shelf.as_deref();
+        let list = self.shelf.as_deref();
         let mut page = Vec::new();
         if self.installed.is_empty() {
             let discover = look.button(
@@ -243,7 +243,7 @@ impl RegistryBrowser {
             let cards = self
                 .installed
                 .iter()
-                .map(|plugin| self.installed_card(plugin, shelf, look))
+                .map(|plugin| self.installed_card(plugin, list, look))
                 .collect();
             let name = look.say(Key::MarketplaceMine);
             page.push(Look::grid("marketplace-mine", name, cards));

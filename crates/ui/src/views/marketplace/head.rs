@@ -149,12 +149,12 @@ impl RegistryBrowser {
 
     /// The pictures the page shown draws.
     fn wanted_now(&self, cx: &gpui::App) -> Vec<Wanted> {
-        let Some(shelf) = &self.shelf else {
+        let Some(list) = &self.shelf else {
             return self.wanted_by_mine();
         };
-        match (self.opened(shelf), self.page) {
+        match (self.opened(list), self.page) {
             (Some(listing), _) => self.wanted_by_page(listing),
-            (None, Page::Discover) => self.wanted(shelf, cx),
+            (None, Page::Discover) => self.wanted(list, cx),
             (None, Page::Mine) => self.wanted_by_mine(),
         }
     }
@@ -192,16 +192,16 @@ impl MarketplaceView {
             page.extend(browse.mine(&look));
             return Some(page);
         }
-        let Some(shelf) = browse.shelf.clone() else {
+        let Some(list) = browse.shelf.clone() else {
             page.push(browse.start(&look).into_any_element());
             return Some(page);
         };
-        if shelf.expired {
+        if list.expired {
             let said = look.say(Key::MarketplaceExpired);
             page.push(Look::line(said, palette.text_muted).into_any_element());
         }
-        if let Some(listing) = browse.opened(&shelf) {
-            page.push(browse.page_of(listing, shelf.expired, &look));
+        if let Some(listing) = browse.opened(&list) {
+            page.push(browse.page_of(listing, list.expired, &look));
             return Some(page);
         }
         page.push(
@@ -210,7 +210,7 @@ impl MarketplaceView {
                 .child(Self::category_bar(browse, language, palette, window, cx))
                 .into_any_element(),
         );
-        page.extend(browse.discover(&shelf, &look));
+        page.extend(browse.discover(&list, &look));
         Some(page)
     }
 }

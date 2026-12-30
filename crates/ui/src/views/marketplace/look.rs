@@ -90,14 +90,14 @@ impl Look<'_> {
             .font_weight(FontWeight::MEDIUM)
             .text_color(with_alpha(WHITE, 1.0))
             .child(label);
-        self.ringed(control, id.into(), focus)
+        self.ringed(control, id, focus)
     }
 
-    /// `control` on the way of the Tab key.
+    /// `control`, drawn as `id`, on the way of the Tab key.
     fn ringed(
         &self,
         control: Stateful<Div>,
-        id: SharedString,
+        id: impl Into<SharedString>,
         focus: &FocusHandle,
     ) -> Stateful<Div> {
         let ringed = self.window.last_input_was_keyboard() && focus.is_focused(self.window);
@@ -106,10 +106,11 @@ impl Look<'_> {
                 .relative()
                 .child(focus_ring(radius::MD, super::BUTTON_BORDER, self.palette))
         });
+        let id: SharedString = id.into();
         #[cfg(test)]
         let control = control.debug_selector(move || id.to_string());
         #[cfg(not(test))]
-        let _ = id;
+        drop(id);
         control
     }
 

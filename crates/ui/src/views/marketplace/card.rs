@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use gpui::{
     canvas, div, img, linear_color_stop, linear_gradient, prelude::*, AnimationExt, AnyElement,
-    Bounds, BoxShadow, Corners, Div, FocusHandle, FontWeight, Hsla, ImageSource, ObjectFit, Pixels,
-    RenderImage, Role, SharedString, SpringAnimation, Stateful,
+    Bounds, BoxShadow, Context, Corners, Div, FocusHandle, FontWeight, Hsla, ImageSource,
+    ObjectFit, Pixels, RenderImage, Role, SharedString, SpringAnimation, Stateful,
 };
 use openrecord_application::ports::plugin_registry::PluginCategory;
 
@@ -26,6 +26,9 @@ pub(super) const WIDTH: f32 = 272.0;
 const PICTURE: f32 = 153.0;
 /// How much closer the picture comes under the pointer.
 const CLOSER: f32 = 0.07;
+
+/// What a press on a card does.
+pub(super) type Opens = Arc<dyn Fn(&mut MarketplaceView, &mut Context<'_, MarketplaceView>)>;
 
 /// What a card says and does.
 pub(super) struct Face {
@@ -176,8 +179,8 @@ fn picture(face: &mut Face, near: bool) -> Div {
         .child(div().absolute().size_full().with_spring(
             "picture",
             SpringAnimation::new(motion::GLIDE).to(if near { 1.0_f32 } else { 0.0 }),
-            move |within, at: f32| match cover {
-                Some(image) => {
+            move |within, at: f32| {
+                if let Some(image) = cover {
                     let round = px(radius::LG - 1.0);
                     let corners = Corners {
                         top_left: round,
@@ -185,8 +188,7 @@ fn picture(face: &mut Face, near: bool) -> Div {
                         ..Corners::default()
                     };
                     within.child(painted(image, CLOSER * at, corners))
-                }
-                None => {
+                } else {
                     let mark = 132.0 * (1.0 + 2.0 * CLOSER * at);
                     within.child(drawn_cover(&title, category, mark).rounded_b(px(0.0)))
                 }
@@ -282,7 +284,7 @@ fn words(face: &mut Face, palette: &Palette) -> Div {
 pub(super) fn card(
     mut face: Face,
     focus: &FocusHandle,
-    opens: Option<Arc<dyn Fn(&mut MarketplaceView, &mut gpui::Context<'_, MarketplaceView>)>>,
+    opens: Option<Opens>,
     look: &Look<'_>,
 ) -> Stateful<Div> {
     let (palette, cx) = (look.palette, look.cx);

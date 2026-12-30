@@ -23,8 +23,8 @@ mod strip;
 use std::path::PathBuf;
 
 use gpui::{
-    div, prelude::*, Context, Div, EventEmitter, FocusHandle, FontWeight, KeyDownEvent, Pixels,
-    Point, ScrollHandle, Window,
+    div, prelude::*, App, Context, Div, EventEmitter, FocusHandle, FontWeight, KeyDownEvent,
+    Pixels, Point, ScrollHandle, Window,
 };
 
 pub(super) use self::browse::why;
@@ -196,24 +196,7 @@ impl Render for MarketplaceView {
             .is_none_or(|browse| browse.page == browse::Page::Mine && browse.opened.is_none());
         div()
             .id("marketplace")
-            // Tab goes from control to control, as in Settings.
-            .on_key_down(|event: &KeyDownEvent, window, cx| {
-                let keystroke = &event.keystroke;
-                let modifiers = keystroke.modifiers;
-                if keystroke.key != "tab"
-                    || modifiers.control
-                    || modifiers.alt
-                    || modifiers.platform
-                {
-                    return;
-                }
-                cx.stop_propagation();
-                if modifiers.shift {
-                    window.focus_prev(cx);
-                } else {
-                    window.focus_next(cx);
-                }
-            })
+            .on_key_down(from_control_to_control)
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
@@ -240,6 +223,21 @@ impl Render for MarketplaceView {
                 )
                 .child(chips(language, &palette))
             })
+    }
+}
+
+/// Tab goes from control to control, as in Settings.
+fn from_control_to_control(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+    let keystroke = &event.keystroke;
+    let modifiers = keystroke.modifiers;
+    if keystroke.key != "tab" || modifiers.control || modifiers.alt || modifiers.platform {
+        return;
+    }
+    cx.stop_propagation();
+    if modifiers.shift {
+        window.focus_prev(cx);
+    } else {
+        window.focus_next(cx);
     }
 }
 
