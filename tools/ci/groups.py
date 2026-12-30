@@ -26,6 +26,7 @@ GROUPS: dict[str, list[str]] = {
     "interface": [
         "openrecord-cli",
         "openrecord-desktop",
+        "openrecord-plugin-scripts",
         "openrecord-plugins",
         "openrecord-setup",
         "openrecord-ui",
