@@ -125,6 +125,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   of another size than 1920 × 1080 or 1080 × 1920.
 - A chat widget with a place of its own on the Mobile canvas is drawn at the size
   of that place in the previews of that canvas, as in recordings and streams.
+- An RTMP or RTMPS server address without a path, such as `rtmp://host`, is
+  refused when it is saved. It was accepted, and failed when going live.
 
 ## [0.9.0-alpha.4] - 2026-12-28
 

@@ -102,6 +102,7 @@ fn a_relay_is_an_rtmp_or_rtmps_server() {
         ("rtmp://user:pass@relay.example/live", UrlProblem::UserInfo),
         ("rtmp:///live", UrlProblem::MissingHost),
         ("rtmp://relay.example:0/live", UrlProblem::InvalidPort),
+        ("rtmp://relay.example", UrlProblem::MissingPath),
         ("rtmp://relay.example/live#key", UrlProblem::Fragment),
         ("rtmp://relay.example/live key", UrlProblem::Whitespace),
     ] {

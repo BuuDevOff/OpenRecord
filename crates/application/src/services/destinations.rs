@@ -219,6 +219,8 @@ pub enum UrlProblem {
     InvalidHost,
     /// The port is not a number from 1 to 65535.
     InvalidPort,
+    /// An RTMP or RTMPS URL has no path, which names the application.
+    MissingPath,
     /// The URL carries a user name or password (`user:password@host`).
     UserInfo,
     /// The URL has a `#` fragment.
@@ -246,6 +248,7 @@ impl fmt::Display for UrlProblem {
             Self::MissingHost => f.write_str("the URL has no host"),
             Self::InvalidHost => f.write_str("the URL host is not a valid name or address"),
             Self::InvalidPort => f.write_str("the URL port is not a number from 1 to 65535"),
+            Self::MissingPath => f.write_str("the URL has no path after the host, such as /live"),
             Self::UserInfo => f.write_str(
                 "the URL contains a user name or password; put credentials in the stream key field",
             ),
@@ -553,8 +556,9 @@ pub fn validate_srt_passphrase(passphrase: Secret) -> Result<Secret, PassphraseP
 /// whitespace or control characters, and start with the protocol's scheme
 /// ([`Protocol::scheme`]); WHIP also accepts `http` to this computer
 /// (`localhost`, `127.0.0.0/8`, `[::1]`). It needs a host, an optional port
-/// from 1 to 65535, no `user:password@` part and no `#` fragment. An SRT
-/// URL must not carry `passphrase` or `streamid`: those are secrets and
+/// from 1 to 65535, no `user:password@` part and no `#` fragment. An RTMP
+/// or RTMPS URL needs a path, which names the application (ADR-0023). An
+/// SRT URL must not carry `passphrase` or `streamid`: those are secrets and
 /// belong in the credential store.
 pub fn validate_ingest_url(url: &str, protocol: Protocol) -> Result<(), UrlProblem> {
     if url.len() > MAX_INGEST_URL_BYTES {
@@ -604,6 +608,12 @@ pub fn validate_ingest_url(url: &str, protocol: Protocol) -> Result<(), UrlProbl
         }
     }
 
+    if matches!(protocol, Protocol::Rtmp | Protocol::Rtmps) {
+        let path = path_and_query.split('?').next().unwrap_or_default();
+        if path.trim_matches('/').is_empty() {
+            return Err(UrlProblem::MissingPath);
+        }
+    }
     if protocol == Protocol::Srt {
         if let Some((_, query)) = path_and_query.split_once('?') {
             let carries_secret = query.split('&').any(|pair| {
@@ -1508,6 +1518,10 @@ mod tests {
             ("rtmp://xq7node:65536/app", Protocol::Rtmp, U::InvalidPort),
             ("rtmp://xq7node:/app", Protocol::Rtmp, U::InvalidPort),
             ("rtmp://xq7node:+80/app", Protocol::Rtmp, U::InvalidPort),
+            ("rtmp://xq7node", Protocol::Rtmp, U::MissingPath),
+            ("rtmp://xq7node/", Protocol::Rtmp, U::MissingPath),
+            ("rtmp://xq7node//", Protocol::Rtmp, U::MissingPath),
+            ("rtmps://xq7node?x=1", Protocol::Rtmps, U::MissingPath),
             ("rtmp://user:hunter2@host/app", Protocol::Rtmp, U::UserInfo),
             ("rtmp://xq7node/app#frag", Protocol::Rtmp, U::Fragment),
             (
@@ -1553,6 +1567,7 @@ mod tests {
             ("http://localhost:8080/whip", Protocol::Whip),
             ("http://127.0.0.1:8080/whip?room=1", Protocol::Whip),
             ("rtmp://host/app/user@example", Protocol::Rtmp),
+            ("rtmp://host//app/", Protocol::Rtmp),
         ] {
             assert_eq!(validate_ingest_url(url, protocol), Ok(()), "{url}");
         }
@@ -2385,7 +2400,7 @@ mod tests {
                 "srt://relay.example.com:9000?latency=pasted_key_123",
                 "srt://relay.example.com:9000/<redacted>",
             ),
-            ("rtmp://relay.example.com", "rtmp://relay.example.com"),
+            ("srt://relay.example.com", "srt://relay.example.com"),
         ] {
             let protocol = if url.starts_with("srt") {
                 Protocol::Srt

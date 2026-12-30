@@ -82,9 +82,9 @@ read and pair one destination's URL with another's key.
   - a URL must be ASCII, at most 2048 bytes, without whitespace or control
     characters, use the protocol's scheme (WHIP: `https`, or `http` only
     to `localhost`, `127.0.0.0/8` or `[::1]` for local receivers), have a
-    host and an optional port from 1 to 65535, and carry no
-    `user:password@`, no `#` fragment and, for SRT, no `passphrase` or
-    `streamid` parameter;
+    host and an optional port from 1 to 65535, for RTMP and RTMPS a path
+    (the application, ADR-0023), and carry no `user:password@`, no `#`
+    fragment and, for SRT, no `passphrase` or `streamid` parameter;
   - a stream key is trimmed and must be 1 to 1024 bytes without whitespace
     or control characters (1024 UTF-8 bytes fit the 2560-byte limit of
     Windows Credential Manager as UTF-16).

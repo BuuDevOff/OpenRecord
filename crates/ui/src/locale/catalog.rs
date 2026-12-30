@@ -281,6 +281,7 @@ keys! {
     DestHostMissing = "settings.destinations.host_missing",
     DestHost = "settings.destinations.host",
     DestSrtPort = "settings.destinations.srt_port",
+    DestPathMissing = "settings.destinations.path_missing",
     DestPassphraseEmpty = "settings.destinations.passphrase_empty",
     DestPassphraseLength = "settings.destinations.passphrase_length",
     DestKeyMissing = "settings.destinations.key_missing",

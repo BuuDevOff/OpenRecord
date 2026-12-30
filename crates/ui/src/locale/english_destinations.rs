@@ -239,6 +239,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (Key::DestSrtPort, "SRT needs a port, like {example}."),
     (
+        Key::DestPathMissing,
+        "Add the path after the server name, like {example}.",
+    ),
+    (
         Key::DestPassphraseEmpty,
         "Enter a passphrase, or leave the field empty.",
     ),
