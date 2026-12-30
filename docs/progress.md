@@ -70,8 +70,8 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
   real release downloaded from GitHub; and in the app's window, a made-up plugin
   added with `or`, then installed from the Marketplace after the warning.
 - **Not checked:** a real plugin accepted on the site, as there is none; the
-  PATH, which a run of the release workflow is
-  to check.
+  PATH on a person's computer: release run 52705520500, by hand, checked it on a
+  machine of GitHub's, uninstallation included.
 
 ### 2026-12-29 — Sound against picture, and why Intel's encoder is passed over (ADR-0436, ADR-0437)
 

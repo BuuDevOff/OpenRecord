@@ -170,8 +170,9 @@ const REPLAY_BYTES: u64 = ReplaySettings::MIN_BYTES;
 
 /// Live heap allowed above the warm readings, which are taken with nothing
 /// on its way: five sound packets of 24 KB each, as how many play after the
-/// newest video packet depends on where their edges fall.
-const HEAP_SLACK: u64 = 128 * 1024;
+/// newest video packet depends on where their edges fall; and one segment
+/// of the replay's memory, 128 KB, which a reading may find in use or not.
+const HEAP_SLACK: u64 = 2 * 128 * 1024;
 /// What the recording's own list keeps of each part it closed.
 const BYTES_PER_PART: u64 = 512;
 /// Private memory allowed above the warm readings: what the system's

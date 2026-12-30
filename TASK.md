@@ -404,7 +404,7 @@ _The first item is a one-time action. The others are standing rules that apply t
   - [ ] 12.9c Audio-effect plugins in the mixer.
   - [ ] 12.9d Destination plugins in Go Live.
   - [x] 12.9e A plugin nobody checked installs after a warning and a box to tick (owner, 2026-12-30; ADR-0448).
-  - [ ] 12.9f The `or` command: `or plugin add`, `delete` and `list`, put on the PATH by the Windows installer (owner, 2026-12-30; ADR-0448). Written, and tried by hand on Windows. Left: a run of the release workflow, which checks the PATH.
+  - [x] 12.9f The `or` command: `or plugin add`, `delete` and `list`, put on the PATH by the Windows installer (owner, 2026-12-30; ADR-0448). Tried by hand on Windows; the installer and the PATH checked by release run 52705520500, which publishes nothing.
 
 ## 13. Performance, reliability and security
 - [x] Instrument process CPU, RAM, GPU engine utilization, VRAM, encode/render latency, frame drops, audio underruns and network throughput. Done (2026-12-22): every sub-item is done on Windows (13.1a to 13.1c ticked before, 13.1e below). Linux and macOS figures are under After V1.
