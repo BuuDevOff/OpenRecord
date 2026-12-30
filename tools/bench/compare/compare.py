@@ -12,9 +12,15 @@ An alpha or a beta of Open Record opens only when its statistics are allowed
 has no "-alpha" part, made for this and not published.
 
   python compare.py --work DIR --openrecord openrecord.exe --obs OBSDIR
-      --clip CLIP --display DISPLAY3 --slots=X,Y/X,Y solo start both uhd
+      --clip CLIP --display DISPLAY3 --slots=X,Y/X,Y
+      still video minimised solo qhd uhd both start
   python compare.py --work DIR table
   python compare.py --work DIR verify
+
+still, video and minimised measure both at rest: nothing moving on the display,
+the clip playing, and the window minimised while it plays. solo, qhd and uhd
+record at 1080p, 1440p and 2160p, both records with both at once, and start
+times the launch. The default is 10 runs of each.
 
 OBSDIR is a copy of OBS Studio made for this: its config folder is
 rewritten. --slots are the corners, in pixels, of the places the windows
@@ -29,7 +35,7 @@ import numpy as np, psutil
 _p=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter)
 _p.add_argument('--work',required=True); _p.add_argument('--openrecord'); _p.add_argument('--obs'); _p.add_argument('--clip')
 _p.add_argument('--display',default='DISPLAY1'); _p.add_argument('--slots',default='0,0/0,900')
-_p.add_argument('--runs',type=int,default=4); _p.add_argument('steps',nargs='+',choices=['solo','start','both','uhd','table','verify'])
+_p.add_argument('--runs',type=int,default=10); _p.add_argument('steps',nargs='+',choices=['still','video','minimised','solo','qhd','uhd','both','start','table','verify'])
 ARGS=_p.parse_args()
 HERE=os.path.dirname(os.path.abspath(__file__)).replace('\\','/')
 S=os.path.abspath(ARGS.work).replace('\\','/'); os.makedirs(S,exist_ok=True)
@@ -115,6 +121,21 @@ def cycles(pid):
     h=K.OpenProcess(0x1000,False,pid); n=C.c_ulonglong()
     if not h: return None
     ok=K.QueryProcessCycleTime(h,C.byref(n)); K.CloseHandle(h); return n.value if ok else None
+def threads(p):
+    """Processor cycles of each thread of a process."""
+    K.OpenThread.restype=W.HANDLE; K.QueryThreadCycleTime.argtypes=[W.HANDLE,C.POINTER(C.c_ulonglong)]; K.CloseHandle.argtypes=[W.HANDLE]; out={}
+    try: ids=[t.id for t in p.threads()]
+    except psutil.Error: return out
+    for i in ids:
+        h=K.OpenThread(0x0800,False,i); n=C.c_ulonglong()
+        if h:
+            if K.QueryThreadCycleTime(h,C.byref(n)): out[i]=n.value
+            K.CloseHandle(h)
+    return out
+def switches(p):
+    """How many times the threads of a process were given a processor."""
+    try: return sum(x.num_ctx_switches().voluntary for x in tree(p))
+    except psutil.Error: return 0
 def sample(procs,seconds):
     """procs: {key: psutil.Process}. Means over `seconds`, one sample a second."""
     q=Pdh(); dwm=[p.pid for p in psutil.process_iter(['name']) if p.info['name']=='dwm.exe']
@@ -127,6 +148,7 @@ def sample(procs,seconds):
             if c is not None: d[p.pid]=c/hz
         return d
     for k,p in procs.items(): last[k]=cpu(tree(p))
+    before={k:(threads(p),switches(p)) for k,p in procs.items()}
     for i in range(seconds):
         time.sleep(max(0,t0+i+1-now())); r=q.read(); t=now(); dt=t-t_last; t_last=t
         for k,p in procs.items():
@@ -139,6 +161,10 @@ def sample(procs,seconds):
         sysr.append(dict(cpu=psutil.cpu_percent(),dwm_cpu=sum(v for _,v in r['cpu']),dwm_3d=gpu(r,set(dwm))['gpu_3d']))
     mean=lambda rs:{f:round(float(np.mean([x[f] for x in rs])),2) for f in rs[0]}
     out={k:dict(mean(v),ws_max=round(max(x['ws'] for x in v),1),private_max=round(max(x['private'] for x in v),1)) for k,v in rows.items()}
+    span=now()-t0
+    for k,p in procs.items():
+        was,woken=before[k]; most=max((v-was.get(i,v) for i,v in threads(p).items()),default=0)
+        out[k].update(busiest=round(100*most/hz/span,2),switches=round((switches(p)-woken)/span,1),vram_min=round(min(x['vram'] for x in rows[k]),1),vram_max=round(max(x['vram'] for x in rows[k]),1))
     out['system']=mean(sysr); return out
 # --- launch
 def launch(a):
@@ -167,6 +193,8 @@ def start(apps):
     while now()-t<10 and any('data_ms' not in r[a] for a in apps):
         for a in apps:
             if 'data_ms' in r[a]: continue
+            if 'file' not in r[a] and 'again' not in r[a] and now()-t>4:
+                r[a]['again']=chord(APPS[a]['vk'])  # the press was missed: its times do not count
             n=files(a)-before[a]
             if n:
                 f=n.pop(); r[a].setdefault('created_ms',round(1000*(now()-t))); r[a]['file']=f
@@ -175,15 +203,21 @@ def start(apps):
                     if size>20000: r[a]['data_ms']=round(1000*(now()-t))
                 except OSError: pass
         time.sleep(.003)
-    for a in apps: r[a]['t']=t
+    for a in apps:
+        r[a]['t']=r[a].pop('again',t)
+        if r[a]['t']!=t: r[a]['missed']=1; r[a].pop('created_ms',None); r[a].pop('data_ms',None)
+    if any('file' not in r[a] for a in apps): raise RuntimeError('no recording started: '+', '.join(a for a in apps if 'file' not in r[a]))
     return r
 def stop(apps,r):
-    t=chord(*[APPS[a]['vk'] for a in apps]); left=set(apps)
+    t=chord(*[APPS[a]['vk'] for a in apps]); left=set(apps); at={a:t for a in apps}
     while left and now()-t<20:
         for a in list(left):
-            if free(r[a]['file']): r[a]['stop_ms']=round(1000*(now()-t)); left.discard(a)
+            if free(r[a]['file']):
+                left.discard(a)
+                if at[a]==t: r[a]['stop_ms']=round(1000*(now()-t))
+            elif at[a]==t and now()-t>8: at[a]=chord(APPS[a]['vk']); r[a]['missed']=1
         time.sleep(.003)
-    for a in apps: r[a]['wall_s']=round(t-r[a].pop('t'),3)
+    for a in apps: r[a]['wall_s']=round(at[a]-r[a].pop('t'),3)
 def check(f):
     j=json.loads(subprocess.run(['ffprobe','-v','error','-count_packets','-show_streams','-show_format','-of','json',f],capture_output=True,text=True).stdout)
     v=[s for s in j['streams'] if s['codec_type']=='video'][0]
@@ -257,6 +291,18 @@ def take(apps,tag,n,idle,rec,short):
         for f in out[a]['files']: f.update(check(f['file'])); f['lost_ms']=round(1000*(f['wall_s']-f['seconds']))
         put(tag=tag,app=a,run=n,log=APPS[a]['log'],**out[a])
     time.sleep(3)
+def rest(a,tag,n):
+    """One application open, nothing recorded."""
+    out=dict(launch=launch(a))
+    if tag=='minimised': U.ShowWindow(APPS[a]['h'],6)
+    else: top(a)
+    time.sleep(12); m=sample({a:APPS[a]['p']},30); out.update(idle=m[a],idle_sys=m['system'],close_ms=close(a))
+    put(tag=tag,app=a,run=n,log=APPS[a]['log'],**out); time.sleep(3)
+def clean():
+    """After a run that failed: nothing left open, nothing counted."""
+    for x in APPS.values():
+        if 'q' in x and x['q'].poll() is None: x['q'].kill(); x['q'].wait(10)
+    time.sleep(3)
 def verify():
     """Decode the long recordings and count the pictures equal to the one before."""
     def one(r):
@@ -278,30 +324,45 @@ def table():
         for k in('window_ms','answers_ms'): line(k,lambda r:[r['launch'].get(k)])
         line('close_ms',lambda r:[r['close_ms']])
         for p in('idle','rec','after'):
-            for k in('cpu','ws','private','vram','gpu_3d','gpu_encode'): line(p+' '+k,lambda r:[r[p][k]] if p in r else [])
-        for k in('created_ms','stop_ms','lost_ms','mbps'): line(k,lambda r:[f[k] for f in r.get('files',[])])
+            for k in('cpu','busiest','switches','ws','private','vram','gpu_shared','gpu_3d','gpu_encode'): line(p+' '+k,lambda r:[r[p].get(k)] if p in r else [])
+        for k in('created_ms','stop_ms','lost_ms','mbps'): line(k,lambda r:[f.get(k) for f in r.get('files',[])])
 def shown():
     """A recording without the clip on the display says nothing."""
     _,x,y=display(); on=[r for _,r in windows(player.pid) if r[0]<=x+90<r[2] and r[1]<=y+90<r[3]]
     if not on: sys.exit('the clip is not on the display any more: run this again')
 def campaign(what):
     order=lambda n:('or','obs') if n%2 else ('obs','or')
-    setup(*((3840,2160,40000) if what=='uhd' else (1920,1080,12000)))
+    size={'uhd':(3840,2160,40000),'qhd':(2560,1440,20000)}.get(what,(1920,1080,12000)); setup(*size)
+    def one(a,n):
+        if what in('still','video','minimised'): rest(a,what,n)
+        elif what=='start': r=launch(a); time.sleep(1); put(tag='start',app=a,run=n,launch=r,close_ms=close(a)); time.sleep(2)
+        elif what=='solo': take([a],'1080p',n,0,40,2)
+        elif what=='qhd': take([a],'1440p',n,0,30,0)
+        elif what=='uhd': take([a],'2160p',n,0,30,0)
+        else: take(['or','obs'],'both',n,20,35,2)
+    # run 0 of the starts fills the caches and is left out of the table
     for n in range(0 if what=='start' else 1,ARGS.runs+1):
-        if what=='solo': [(take([a],'1080p',n,25,40,2),shown()) for a in order(n)]
-        if what=='uhd': [(take([a],'2160p',n,0,30,0),shown()) for a in order(n)]
-        if what=='both': take(['or','obs'],'both',n,20,35,2)
-        if what=='start':  # run 0 fills the caches and is left out of the table
-            for a in order(n): r=launch(a); time.sleep(1); put(tag='start',app=a,run=n,launch=r,close_ms=close(a)); time.sleep(2)
+        for a in (('or',) if what=='both' else order(n)):
+            for left in(1,0):
+                try: one(a,n); break
+                except (RuntimeError,KeyError,psutil.Error) as e:
+                    print(f'{what} {a} run {n} failed: {e}',flush=True); clean()
+                    if not left: put(tag='failed',app=a,run=0,what=what,why=str(e),launch={},close_ms=None)
+            if what not in('still','start'): shown()
+def play():
+    """Start the clip, over everything on its display."""
+    _,x,y=display()
+    p=subprocess.Popen(['ffplay','-hide_banner','-loglevel','error','-an','-fs','-noborder','-alwaysontop','-left',str(x+90),'-top',str(y+90),'-loop','0',ARGS.clip],env={**os.environ,'SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS':'0'}); time.sleep(4); return p
 if __name__=='__main__':
     runs=[x for x in ARGS.steps if x not in('table','verify')]; player=None
     if runs:
         if not(ARGS.openrecord and ARGS.obs and ARGS.clip): sys.exit('give --openrecord, --obs and --clip')
         if any(p.info['name'] in('openrecord.exe','obs64.exe') for p in psutil.process_iter(['name'])): sys.exit('close Open Record and OBS first')
-        _,x,y=display()
-        player=subprocess.Popen(['ffplay','-hide_banner','-loglevel','error','-an','-fs','-noborder','-alwaysontop','-left',str(x+90),'-top',str(y+90),'-loop','0',ARGS.clip],env={**os.environ,'SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS':'0'}); time.sleep(4); shown()
     try:
-        for x in runs: campaign(x)
+        for x in runs:
+            if x=='still' and player: player.kill(); player=None; time.sleep(3)
+            if x!='still' and not player: player=play(); shown()
+            campaign(x)
     finally:
         if player: player.kill()
     if 'table' in ARGS.steps: table()
