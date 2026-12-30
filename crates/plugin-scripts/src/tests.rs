@@ -7,6 +7,7 @@ use crate::files::beside;
 use crate::Asked;
 
 mod offered;
+mod outside;
 
 #[test]
 fn the_command_line_is_read_whole_or_not_at_all() {

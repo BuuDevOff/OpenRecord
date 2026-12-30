@@ -12,7 +12,7 @@
   `sdk/js/openrecord.d.ts`, `sdk/lua/openrecord.lua`.
 - **Tests:** `apps/cli/tests/{run_scripts,script_failures}.rs`, through the
   package host and the system's launcher; `crates/plugin-scripts/src/tests.rs`
-  and `tests/offered.rs`; `crates/plugins/src/host/tests/script.rs`.
+  and `tests/{offered,outside}.rs`; `crates/plugins/src/host/tests/script.rs`.
 - **Supersedes / superseded by:** adds a third kind to ADR-0064.
 
 ## Context
@@ -50,6 +50,12 @@ small plugin know JavaScript or Lua and have no compiler.
    then, and a script that still does not return, because it catches the error
    or is inside one long search, is ended with its process by another thread.
    The time spent waiting for Open Record does not count.
+   What is made of a script's texts outside the engine is bounded too: 64 KiB
+   for a log line, a message, a path and all the settings together. Memory lent
+   to a script cannot be moved to a buffer of its own: `ArrayBuffer` keeps only
+   the methods on a list, so that a later engine adds none unseen. Reading an
+   error counts as a call, as it may have getters, and an engine whose script
+   failed to load is not taken down, which would run what it left behind.
 6. **An error is told with its file and line.** `failed`, a new last message of
    protocol 1 in host API 0.1.3, carries one line of 256 characters at most:
    `main.js:12: ReferenceError: x is not defined`. The notification of a plugin

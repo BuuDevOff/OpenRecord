@@ -94,6 +94,44 @@ fn a_loop_that_catches_everything_is_ended_too() {
         "return setmetatable({}, { __index = function() while true do end end })\n",
     );
     assert!(said.ends_with("a call took longer than 1 second"), "{said}");
+    // Code that runs as an error is read.
+    let endless = "const e = new Error('no luck'); Object.defineProperty(e, 'name', { get() { while (true) {} } });";
+    for (name, source) in [
+        (
+            "js-error-start",
+            format!("export default {{ start() {{ {endless} throw e; }} }};\n"),
+        ),
+        (
+            "js-error-load",
+            format!("{endless} Promise.reject(e);\nexport default {{}};\n"),
+        ),
+        (
+            "js-error-job",
+            format!(
+                "{endless} Promise.resolve().then(() => {{ throw e; }});\nexport default {{}};\n"
+            ),
+        ),
+        (
+            "js-error-settings",
+            format!("{endless}\nexport default {{ get settings() {{ throw e; }} }};\n"),
+        ),
+    ] {
+        let said = failure(name, &source);
+        assert!(said.ends_with("no luck"), "{name}: {said}");
+    }
+    // Code that runs as the memory of a script that failed goes.
+    for (name, end) in [
+        ("lua-gc", "error('no luck')"),
+        ("lua-gc-nothing", "return 1"),
+    ] {
+        let source =
+            format!("setmetatable({{}}, {{ __gc = function() while true do end end }})\n{end}\n");
+        let said = failure(name, &source);
+        assert!(
+            said.contains("no luck") || said.contains("has no plugin"),
+            "{name}: {said}"
+        );
+    }
     // Promises that make promises.
     let said = failure(
         "js-promises",
@@ -239,7 +277,17 @@ const doors = {
   bjson: () => bjson, scriptArgs: () => scriptArgs, print: () => print,
   navigator: () => navigator, WebAssembly: () => WebAssembly,
   transfer: () => new ArrayBuffer(1).transfer(),
+  transferToFixedLength: () => new ArrayBuffer(1).transferToFixedLength(),
+  transferToImmutable: () => new ArrayBuffer(1).transferToImmutable(),
 };
+// What an engine may do with memory it is lent, known to be harmless.
+const known = ["constructor", "byteLength", "maxByteLength", "resizable", "resize", "detached", "immutable", "slice", Symbol.toStringTag];
+for (const key of Reflect.ownKeys(ArrayBuffer.prototype)) {
+  if (!known.includes(key)) doors[`ArrayBuffer ${String(key)}`] = () => {};
+}
+for (const key of Reflect.ownKeys(ArrayBuffer)) {
+  if (!["length", "name", "prototype", "isView", Symbol.species].includes(key)) doors[`ArrayBuffer.${String(key)}`] = () => {};
+}
 const open = Object.keys(doors).filter((name) => { try { doors[name](); return true; } catch { return false; } });
 const names = [];
 for (const name of ["std", "os", "qjs:std", "qjs:os", "bjson", "node:fs", "fs", "https://example.org/a.js", "/etc/passwd", "C:/Windows/win.ini", "../main.js", "./../../x.js", "./openrecord-plugin.json"]) {
