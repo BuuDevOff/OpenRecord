@@ -159,6 +159,27 @@ jobs:
         if: runner.os == 'Linux'
         run: bash tools/ci/linux-deps.sh ffmpeg mesa-vulkan-drivers
 
+      # The Go kit for plugins (sdk/go) and its templates. The tests of
+      # `openrecord-plugins` build and run these, and skip themselves on a
+      # computer without Go: a skip here is a failure.
+      - name: Install Go
+        if: matrix.group == 'interface'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.27.4
+          # The kit has no dependency to keep.
+          cache: false
+
+      - name: Hold the Go tests to run
+        if: matrix.group == 'interface'
+        shell: bash
+        run: echo "OPENRECORD_REQUIRE_GO=1" >> "$GITHUB_ENV"
+
+      - name: gofmt, go vet and go test
+        if: matrix.group == 'interface'
+        shell: bash
+        run: bash tools/ci/go.sh
+
       # The Vulkan and Metal tests skip themselves on a computer without a
       # driver. Both hosted runners have one, so a skip there is a failure
       # (ADR-0393): Mesa's software one on Linux, Apple's own on macOS.
