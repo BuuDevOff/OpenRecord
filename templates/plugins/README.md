@@ -33,6 +33,9 @@ case one lands there. Keep a copy, since whoever trusts your key has to trust
 another if you lose it. `or plugin key` prints the public key, which your users
 can add to their `plugin-trust.json`.
 
+[`go`](go) holds a widget, an audio effect and a video filter written in Go;
+each has its own README.
+
 The whole guide is [`docs/guide/plugin-sdk.md`](../../docs/guide/plugin-sdk.md).
 Choose a licence of your own for what you write: `plugin.json` says
 `MIT`, which is only this example's answer.

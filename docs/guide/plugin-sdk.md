@@ -37,12 +37,13 @@ How the host works inside the app is in the developer guide's
 
 1. [Start with the `or` command](#start-with-the-or-command)
 2. [A plugin in Rust](#a-plugin-in-rust)
-3. [Protocol 1 for other languages](#protocol-1-for-other-languages)
-4. [The package](#the-package)
-5. [Signing and trust](#signing-and-trust)
-6. [The registry](#the-registry)
-7. [List your plugin on the site](#list-your-plugin-on-the-site)
-8. [Install, update, roll back, uninstall](#install-update-roll-back-uninstall)
+3. [A plugin in Go](#a-plugin-in-go)
+4. [Protocol 1 for other languages](#protocol-1-for-other-languages)
+5. [The package](#the-package)
+6. [Signing and trust](#signing-and-trust)
+7. [The registry](#the-registry)
+8. [List your plugin on the site](#list-your-plugin-on-the-site)
+9. [Install, update, roll back, uninstall](#install-update-roll-back-uninstall)
 
 ## Start with the `or` command
 
@@ -197,6 +198,38 @@ manifest's limit
 folder all the same. Nothing in
 Open Record says so when it happens: check the errors your own calls
 return.
+
+## A plugin in Go
+
+The package [`sdk/go`](../../sdk/go/README.md) is the kit, with the standard
+library only. A plugin is a struct of handlers given to `openrecord.Run`:
+
+```go
+err := openrecord.Run(openrecord.Plugin{
+	ID:      "org.example.hello",
+	Version: "1.0.0",
+	Tick: func(host *openrecord.Host) error {
+		return host.ShowText(time.Now().Format("15:04"))
+	},
+})
+```
+
+The handlers are `Start`, `Tick`, `Draw`, `Audio`, `Sound`, `Filter`,
+`Viewers`, `StreamStart`, `Packet`, `StreamEnd` and `Stop`, and `PictureEnd`,
+`AudioEnd` and `FilterEnd` for what is over. The kit answers the heartbeats,
+even while a handler works, and keeps standard output for the protocol.
+
+[`templates/plugins/go`](../../templates/plugins/go) holds a widget, an audio
+effect and a video filter, with the command that builds them for the four
+systems from any of them. The result is a program like any other: package and
+sign it as [below](#the-package).
+
+`crates/plugins/tests/go_plugins.rs` builds these templates, has the package
+host run them and checks what comes back. It needs Go 1.24 or later:
+
+```sh
+cargo test -p openrecord-plugins --test go_plugins
+```
 
 ## Protocol 1 for other languages
 
