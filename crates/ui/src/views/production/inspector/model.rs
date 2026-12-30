@@ -14,6 +14,7 @@ use openrecord_domain::scene::{
     SourceFilter,
 };
 
+use super::plugin_filters::{self, FilterPlugin};
 use crate::locale::{current, fill, text, Key};
 
 /// The filters the inspector adds, in the order its Add buttons show
@@ -29,12 +30,13 @@ impl FilterKind {
     /// Every kind, in the order of the Add buttons.
     pub(super) const ALL: [Self; 3] = [Self::ColorCorrection, Self::ChromaKey, Self::ImageMask];
 
-    /// The kind of `filter`.
-    pub(super) const fn of(filter: &SourceFilter) -> Self {
+    /// The kind of `filter`; `None` for one a plugin makes.
+    pub(super) const fn of(filter: &SourceFilter) -> Option<Self> {
         match filter {
-            SourceFilter::ColorCorrection(_) => Self::ColorCorrection,
-            SourceFilter::ChromaKey(_) => Self::ChromaKey,
-            SourceFilter::ImageMask(_) => Self::ImageMask,
+            SourceFilter::ColorCorrection(_) => Some(Self::ColorCorrection),
+            SourceFilter::ChromaKey(_) => Some(Self::ChromaKey),
+            SourceFilter::ImageMask(_) => Some(Self::ImageMask),
+            SourceFilter::Plugin(_) => None,
         }
     }
 
@@ -416,7 +418,10 @@ pub(super) struct MaskRow {
 /// One filter of the chain, as shown.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct FilterRow {
-    pub(super) kind: FilterKind,
+    /// What it is called: its kind, or the name of its plugin.
+    pub(super) title: SharedString,
+    /// What is said of the plugin that makes it, if one does.
+    pub(super) plugin: Option<SharedString>,
     pub(super) enabled: bool,
     pub(super) knobs: Vec<KnobRow>,
     /// The key colour of a chroma key.
@@ -450,8 +455,13 @@ fn file_name(path: &str) -> SharedString {
 }
 
 /// What the inspector shows of `item`, placed in `collection`, in the
-/// language of the moment.
-pub(super) fn shown(collection: &SceneCollection, item: &SceneItem) -> Shown {
+/// language of the moment, with the `plugins` that filter pictures once they
+/// are read.
+pub(super) fn shown(
+    collection: &SceneCollection,
+    item: &SceneItem,
+    plugins: Option<&[FilterPlugin]>,
+) -> Shown {
     use openrecord_domain::scene::ItemContent;
 
     let language = current();
@@ -477,9 +487,18 @@ pub(super) fn shown(collection: &SceneCollection, item: &SceneItem) -> Shown {
         .iter()
         .enumerate()
         .map(|(index, filter)| {
+            let made_by = match filter {
+                SourceFilter::Plugin(plugin) => Some(plugin),
+                _ => None,
+            };
             let kind = FilterKind::of(filter);
+            let title = made_by.map_or_else(
+                || SharedString::new_static(kind.map_or("", FilterKind::title)),
+                |plugin| plugin_filters::name(plugin, plugins),
+            );
             let enabled = !item.disabled_filters.contains(index);
-            let knobs = Knob::of(kind)
+            let knobs = kind
+                .map_or(&[][..], Knob::of)
                 .iter()
                 .filter_map(|&knob| {
                     let value = knob.get(filter)?;
@@ -491,10 +510,7 @@ pub(super) fn shown(collection: &SceneCollection, item: &SceneItem) -> Shown {
                         spoken: fill(
                             Key::InspectorKnobName,
                             language,
-                            &[
-                                ("filter", kind.title()),
-                                ("knob", &knob.label().to_lowercase()),
-                            ],
+                            &[("filter", &title), ("knob", &knob.label().to_lowercase())],
                         )
                         .into(),
                     })
@@ -510,10 +526,10 @@ pub(super) fn shown(collection: &SceneCollection, item: &SceneItem) -> Shown {
                         invert: mask.invert,
                     }),
                 ),
-                SourceFilter::ColorCorrection(_) => (None, None),
+                SourceFilter::ColorCorrection(_) | SourceFilter::Plugin(_) => (None, None),
             };
             FilterRow {
-                kind,
+                plugin: made_by.and_then(|plugin| plugin_filters::words(plugin, plugins)),
                 enabled,
                 knobs,
                 key,
@@ -526,12 +542,13 @@ pub(super) fn shown(collection: &SceneCollection, item: &SceneItem) -> Shown {
                     },
                     language,
                     &[
-                        ("filter", kind.title()),
+                        ("filter", &title),
                         ("place", &(index + 1).to_string()),
                         ("count", &count.to_string()),
                     ],
                 )
                 .into(),
+                title,
             }
         })
         .collect();
@@ -689,7 +706,7 @@ mod tests {
             });
         };
         speak(crate::locale::Language::French);
-        let french = shown(&collection, &item);
+        let french = shown(&collection, &item, None);
         let labels = (
             FilterKind::ChromaKey.add_label(),
             blend_label(BlendMode::Multiply),
@@ -712,7 +729,7 @@ mod tests {
                 "Réduction du débordement"
             )
         );
-        let shown = shown(&collection, &item);
+        let shown = shown(&collection, &item, None);
         assert_eq!(shown.name.as_ref(), "Camera");
         assert!(shown.source);
         assert_eq!(shown.blend, BlendMode::Screen);

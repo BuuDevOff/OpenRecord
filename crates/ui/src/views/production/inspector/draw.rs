@@ -62,7 +62,7 @@ fn slider_position(x: f32, left: f32, width: f32) -> f32 {
     ((x - left - KNOB / 2.0) / span).clamp(0.0, 1.0)
 }
 
-fn caption(text: impl Into<SharedString>, color: gpui::Hsla) -> Div {
+pub(super) fn caption(text: impl Into<SharedString>, color: gpui::Hsla) -> Div {
     div()
         .flex_none()
         .text_size(px(font_size::CAPTION))
@@ -72,7 +72,7 @@ fn caption(text: impl Into<SharedString>, color: gpui::Hsla) -> Div {
 }
 
 /// A text button of the panel.
-fn text_button(
+pub(super) fn text_button(
     id: impl Into<gpui::ElementId>,
     selected: bool,
     disabled: bool,
@@ -183,7 +183,7 @@ fn focus_later(
 }
 
 /// A press on a control keeps the pointer's events to it.
-fn keep_press(element: Stateful<Div>) -> Stateful<Div> {
+pub(super) fn keep_press(element: Stateful<Div>) -> Stateful<Div> {
     element.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
@@ -403,9 +403,9 @@ impl SourceInspector {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Div {
-        let title = row.kind.title();
+        let title = row.title.clone();
         let number = (slot + 1).to_string();
-        let named = |key| say_with(key, &[("filter", title), ("number", &number)]);
+        let named = |key| say_with(key, &[("filter", &title), ("number", &number)]);
         let switch = toggle(("inspector-switch", slot), row.enabled, palette)
             .debug_selector(move || format!("inspector-switch-{slot}"))
             .role(Role::Switch)
@@ -441,7 +441,7 @@ impl SourceInspector {
                     } else {
                         palette.text_muted
                     })
-                    .child(title),
+                    .child(title.clone()),
             );
         let buttons: [(&str, &str, Stop, bool); 3] = [
             ("up", say(Key::InspectUp), Stop::Up(slot), slot == 0),
@@ -842,6 +842,18 @@ impl SourceInspector {
         if let Some(key) = row.key {
             card = card.child(self.swatches(slot, key, order, palette, window, cx));
         }
+        if let Some(words) = row.plugin.clone() {
+            card = card.child(
+                div()
+                    .id(("inspector-plugin", slot))
+                    .debug_selector(move || format!("inspector-plugin-{slot}"))
+                    .role(Role::Status)
+                    .text_size(px(font_size::CAPTION))
+                    .line_height(px(line_height::CAPTION))
+                    .text_color(palette.text_muted)
+                    .child(words),
+            );
+        }
         for knob in &row.knobs {
             card = card.child(self.slider(slot, knob, !row.enabled, order, palette, window, cx));
         }
@@ -915,9 +927,11 @@ impl Render for SourceInspector {
                 .child(self.blend_row(shown.blend, &mut order, &palette, window, cx))
                 .child(caption(say(Key::InspectFilters), palette.text_muted))
                 .child(self.add_row(full, &mut order, &palette, window, cx));
+            let plugins = self.add_plugins(full, &mut order, &palette, window, cx);
             // Heading, status, blend mode, caption and Add buttons come
             // first.
-            self.first_card = 4 + status_rows;
+            self.first_card = 4 + status_rows + usize::from(plugins.is_some());
+            panel = panel.children(plugins);
             if shown.filters.is_empty() {
                 panel = panel.child(caption(say(Key::InspectNoFilter), palette.text_muted));
             }

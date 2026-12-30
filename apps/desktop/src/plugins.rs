@@ -120,6 +120,7 @@ pub fn with_plugins(
     .with_events(events);
     services.plugins = Some(Arc::new(catalog));
     services.plugin_pictures = Some(crate::plugin_pictures::shared());
+    services.source_filters = Arc::new(crate::plugin_filters::shared());
     if safe_mode {
         info!("safe mode: no plugin is started");
     } else {
@@ -222,6 +223,7 @@ fn show_and_hear(running: &RunningPlugins) {
         crate::plugin_pictures::follow(runtime);
         crate::plugin_sounds::follow(runtime);
         crate::plugin_destinations::follow(runtime);
+        crate::plugin_filters::follow(runtime);
     }
 }
 

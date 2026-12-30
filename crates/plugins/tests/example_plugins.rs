@@ -4,7 +4,7 @@
 //! reviewed, installed and enabled by the package host, and run under its
 //! supervisor while the test uses it as Open Record does (ADR-0306): it
 //! asks the source for pictures, reads the widget's text, has the effect
-//! process sound and hands the destination a stream.
+//! process sound, the filter a picture, and hands the destination a stream.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -217,6 +217,35 @@ fn the_audio_effect_example_halves_the_level() {
     for (wet, dry) in wet.iter().zip(&dry) {
         assert!((wet - dry * 0.5).abs() < f32::EPSILON, "{wet} of {dry}");
     }
+}
+
+#[test]
+fn the_video_filter_example_gives_the_picture_back_in_gray() {
+    // Red, green, blue and a half transparent white.
+    let colours = [
+        [255, 0, 0, 255],
+        [0, 255, 0, 255],
+        [0, 0, 255, 255],
+        [255, 255, 255, 128],
+    ];
+    let mut gray = Vec::new();
+    run_example(
+        "video-filter",
+        env!("CARGO_BIN_EXE_openrecord-plugin-example-video-filter"),
+        |_, media, _| {
+            let (picture, patience) = (colours.concat(), Duration::from_secs(1));
+            let filtered = media.filter_picture(0, (2, 2), picture, Duration::ZERO, patience);
+            gray = filtered.unwrap_or_default();
+            !gray.is_empty()
+        },
+    );
+    let wanted = [
+        [53, 53, 53, 255],
+        [182, 182, 182, 255],
+        [18, 18, 18, 255],
+        [255, 255, 255, 128],
+    ];
+    assert_eq!(gray, wanted.concat());
 }
 
 #[test]

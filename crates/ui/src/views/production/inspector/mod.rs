@@ -5,8 +5,10 @@
 //! the order they apply: each with a switch, buttons that move it up or
 //! down and take it out, and its parameters as sliders over the ranges
 //! the scene model accepts; a chroma key adds colour swatches, an image
-//! mask its image, channel and invert switch. Buttons add a color
-//! correction, a chroma key or an image mask at the end of the chain.
+//! mask its image, channel and invert switch, and one a plugin makes what
+//! its plugin is doing ([`plugin_filters`], ADR-0451). Buttons add a color
+//! correction, a chroma key, an image mask or the filter of an installed
+//! plugin at the end of the chain.
 //!
 //! Every edit goes through the [`SceneService`] of [`UiServices`], so it
 //! lands in the scene's undo history: one step per press, and one per
@@ -23,6 +25,9 @@
 
 mod draw;
 mod model;
+mod plugin_filters;
+#[cfg(test)]
+mod plugin_filters_tests;
 mod status;
 #[cfg(test)]
 mod status_tests;
@@ -161,6 +166,8 @@ enum Stop {
     Close,
     Blend(BlendMode),
     Add(FilterKind),
+    /// Add the filter of an installed plugin, by its place in the list.
+    AddPlugin(usize),
     Switch(usize),
     Up(usize),
     Down(usize),
@@ -179,7 +186,9 @@ impl Stop {
     /// The filter the stop belongs to, if any.
     const fn slot(self) -> Option<usize> {
         match self {
-            Self::Close | Self::Blend(_) | Self::Add(_) | Self::Reconnect => None,
+            Self::Close | Self::Blend(_) | Self::Add(_) | Self::AddPlugin(_) | Self::Reconnect => {
+                None
+            }
             Self::Switch(slot)
             | Self::Up(slot)
             | Self::Down(slot)
@@ -245,6 +254,10 @@ pub struct SourceInspector {
     moving_focus: Option<Stop>,
     /// What the inspected source is doing, as last read (ADR-0197).
     status: Option<status::Inspected>,
+    /// The installed plugins that filter pictures, once read.
+    plugins: Option<Vec<plugin_filters::FilterPlugin>>,
+    /// Reads them while the inspector is open.
+    reading: Task<()>,
     _watch: Task<()>,
     /// Reads the status again about once a second.
     _status: Task<()>,
@@ -304,6 +317,8 @@ impl SourceInspector {
             focused: None,
             moving_focus: None,
             status: None,
+            plugins: None,
+            reading: Task::ready(()),
             _watch: watch,
             _status: crate::views::production::scenes::source_status::poll(
                 cx,
@@ -333,6 +348,7 @@ impl SourceInspector {
         self.opened = self.service.opened();
         self.notice = None;
         self.sync(cx);
+        self.reading = self.watch_plugins(cx);
         self.refresh_status(cx);
         let Some(shown) = &self.shown else {
             return;
@@ -356,6 +372,7 @@ impl SourceInspector {
             self.tracks.clear();
             self.notice = None;
             self.status = None;
+            drop(std::mem::replace(&mut self.reading, Task::ready(())));
             cx.emit(InspectorEvent::Closed);
             cx.notify();
         }
@@ -378,7 +395,7 @@ impl SourceInspector {
             self.close(cx);
             return;
         };
-        let shown = model::shown(&snapshot, found);
+        let shown = model::shown(&snapshot, found, self.plugins.as_deref());
         let count = shown.filters.len();
         self.stops
             .retain(|stop, _| stop.slot().is_none_or(|slot| slot < count));
@@ -462,10 +479,15 @@ impl SourceInspector {
     }
 
     fn add_filter(&mut self, kind: FilterKind, cx: &mut Context<'_, Self>) {
+        self.add(kind.new_filter(), cx);
+    }
+
+    /// Add `filter` at the end of the chain; the focus goes to its switch.
+    fn add(&mut self, filter: SourceFilter, cx: &mut Context<'_, Self>) {
         let Some((scene, item)) = self.target else {
             return;
         };
-        match self.service.add_item_filter(scene, item, kind.new_filter()) {
+        match self.service.add_item_filter(scene, item, filter) {
             Ok(index) => {
                 self.pending_focus = Some(Stop::Switch(index));
                 self.report(Ok(()), cx);

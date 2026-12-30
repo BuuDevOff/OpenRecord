@@ -171,7 +171,7 @@ fn steady(mode: &str, input: &mut impl Read, output: &mut impl Write) -> ExitCod
     loop {
         let answer = match read_frame::<_, HostMessage>(input) {
             Ok(Some(HostMessage::Ping { seq })) => PluginMessage::Pong { seq },
-            Ok(Some(HostMessage::Reply { .. })) => continue,
+            Ok(Some(HostMessage::Reply { .. } | HostMessage::EndFilter { .. })) => continue,
             Ok(Some(HostMessage::DrawFrame { seq, .. })) => {
                 let drawn = match mode {
                     "undrawn" => continue,
@@ -202,7 +202,6 @@ fn steady(mode: &str, input: &mut impl Read, output: &mut impl Write) -> ExitCod
                 }
                 continue;
             }
-            Ok(Some(HostMessage::EndFilter { .. })) => continue,
             Ok(Some(HostMessage::MakeSound { seq, ms })) => {
                 if sound(output, seq, ms) {
                     continue;

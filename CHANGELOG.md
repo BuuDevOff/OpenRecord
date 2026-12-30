@@ -46,6 +46,10 @@ them back.
 - **Plugins as destinations.** An installed plugin can receive your live stream,
   as a channel without a stream key (ADR-0452). Checked by tests, not on a real
   stream.
+- **Plugins that change the picture of a source** whose picture arrives in memory,
+  such as a camera or an image. Displays and windows, which stay on the graphics
+  card, are not filtered yet, and the inspector says so (ADR-0451). Checked by
+  tests, not on screen.
 - **Settings for each source of a plugin**, in the menu of the source, when the
   plugin offers some. One plugin can show different things in different places
   (ADR-0450).

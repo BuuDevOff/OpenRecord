@@ -22,6 +22,7 @@ use openrecord_application::ports::plugin_pictures::PluginPictures;
 use openrecord_application::ports::program::{ImageFolderReader, VideoFileReader};
 use openrecord_application::ports::text::TextRasterizer;
 use openrecord_application::services::browser_pages::BrowserPages;
+use openrecord_application::services::filtered_sources::FilteredSources;
 use openrecord_application::services::program_canvas::ProgramCanvas;
 use openrecord_application::services::program_preview::ProgramPreviewService;
 use openrecord_application::services::source_status::SourceReconnects;
@@ -60,6 +61,8 @@ pub(crate) struct SceneInputs {
     pub(crate) network: Option<Arc<dyn NetworkVideoReader>>,
     /// What the plugins show (ADR-0306), once the plugin host is open.
     pub(crate) plugins: Arc<dyn PluginPictures>,
+    /// The sources filtered by plugins (ADR-0451).
+    pub(crate) filtered: FilteredSources,
 }
 
 impl SceneInputs {
@@ -84,6 +87,7 @@ impl SceneInputs {
             widgets,
             network: network_videos(),
             plugins: crate::plugin_pictures::shared(),
+            filtered: crate::plugin_filters::shared(),
         }
     }
 
@@ -100,12 +104,14 @@ impl SceneInputs {
             widgets,
             network,
             plugins,
+            filtered,
         } = self;
         let view = view
             .text(text)
             .folders(folders)
             .pages(pages)
-            .plugins(plugins);
+            .plugins(plugins)
+            .filtered(filtered);
         let view = given(view, videos, V::videos);
         let view = given(view, network, V::network);
         let view = given(view, regions, V::regions);
@@ -136,6 +142,7 @@ pub(crate) trait SceneView: Sized {
     fn widgets(self, widgets: Widgets) -> Self;
     fn network(self, network: Arc<dyn NetworkVideoReader>) -> Self;
     fn plugins(self, plugins: Arc<dyn PluginPictures>) -> Self;
+    fn filtered(self, filtered: FilteredSources) -> Self;
 }
 
 /// The preview and the program canvas name their builders alike, and
@@ -181,6 +188,10 @@ macro_rules! scene_view {
 
             fn plugins(self, plugins: Arc<dyn PluginPictures>) -> Self {
                 self.with_plugins(plugins)
+            }
+
+            fn filtered(self, filtered: FilteredSources) -> Self {
+                self.with_filtered_sources(filtered)
             }
         }
     };

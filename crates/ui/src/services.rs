@@ -36,6 +36,7 @@ use openrecord_application::ports::graphics_cards::GraphicsCards;
 use openrecord_application::ports::instant_delay::InstantDelayControl;
 use openrecord_application::ports::live::GoLive;
 use openrecord_application::ports::notifications::SystemNotifier;
+use openrecord_application::ports::plugin_filters::{NoSourceFilters, SourceFilterOffers};
 use openrecord_application::ports::plugin_pictures::PluginPictures;
 use openrecord_application::ports::plugin_registry::{AddedPluginsPort, PluginRegistryPort};
 use openrecord_application::ports::preferences::PreferencesStore;
@@ -502,6 +503,9 @@ pub struct UiServices {
     /// What the plugins that run show, and let the user set on each source
     /// (ADR-0450); `None` without plugins.
     pub plugin_pictures: Option<Arc<dyn PluginPictures>>,
+    /// The filters plugins offer for the sources, and how they go
+    /// (ADR-0451).
+    pub source_filters: Arc<dyn SourceFilterOffers>,
     /// The replay save, the screenshot and the recordings library
     /// (`TASK.md` 8.7), each optional: [`MediaServices::none`] keeps their
     /// controls disabled with the reason.
@@ -666,6 +670,7 @@ impl UiServices {
             playback_devices: Arc::new(NoPlaybackDevices),
             audio_inputs: Arc::new(NoAudioInputOffers),
             plugin_pictures: None,
+            source_filters: NoSourceFilters::shared(),
             media: MediaServices::none(),
             notifications: None,
             instant_delay: None,

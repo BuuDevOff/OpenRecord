@@ -53,6 +53,9 @@ const LEAD_LOST: Duration = Duration::from_millis(500);
 /// scene shown again at once finds it.
 const KEPT_FOR: Duration = Duration::from_secs(10);
 
+/// How long what reads the graphics card is kept without a picture to read.
+const READER_KEPT_FOR: Duration = Duration::from_secs(2);
+
 /// How long the thread waits for one plugin. A plugin that is stuck is
 /// stopped by its host before.
 const PATIENCE: Duration = Duration::from_millis(2500);
@@ -434,7 +437,7 @@ impl Worker {
 
     /// The next picture to filter, with the processes there were; `None`
     /// once nobody asked for a while.
-    fn next(&self) -> Option<(VideoFrame, Vec<Option<u64>>, u64)> {
+    fn next(&mut self) -> Option<(VideoFrame, Vec<Option<u64>>, u64)> {
         let mut state = lock(&self.slot.state);
         loop {
             if let Job::Given(frame) = &state.job {
@@ -453,8 +456,18 @@ impl Worker {
                 state = lock(&self.slot.state);
                 continue;
             }
-            let waited = self.slot.work.wait_timeout(state, left);
-            state = waited.unwrap_or_else(PoisonError::into_inner).0;
+            let wait = if self.reader.is_some() {
+                left.min(READER_KEPT_FOR)
+            } else {
+                left
+            };
+            let waited = self.slot.work.wait_timeout(state, wait);
+            let (after, timeout) = waited.unwrap_or_else(PoisonError::into_inner);
+            state = after;
+            if timeout.timed_out() && matches!(state.job, Job::None) {
+                // It holds a device and memory: made again when needed.
+                self.reader = None;
+            }
         }
     }
 
@@ -479,7 +492,10 @@ impl Worker {
         let frame = match frame {
             VideoFrame::Cpu { .. } => frame,
             VideoFrame::Gpu { .. } => {
-                let Some(read) = self.read(&frame) else {
+                let read = self.read(&frame);
+                // The texture goes back to its pool before the plugins work.
+                drop(frame);
+                let Some(read) = read else {
                     return Outcome::Unreadable;
                 };
                 read

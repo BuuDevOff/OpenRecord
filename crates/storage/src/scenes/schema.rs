@@ -146,6 +146,7 @@ use openrecord_domain::canvas::{FrameRate, Size};
 use openrecord_domain::chat::LinkFilter;
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::platform::PlatformId;
+use openrecord_domain::plugin::settings::SettingValues;
 use openrecord_domain::plugin::PluginId;
 use openrecord_domain::scene::{
     Alignment, BlendMode, Bounds, BoundsFit, ChromaKey, ColorCorrection, Crop, DisabledFilters,
@@ -650,7 +651,7 @@ enum KindV1 {
     Plugin {
         plugin: Option<TargetV1>,
         /// Since version 20.
-        settings: std::collections::BTreeMap<String, String>,
+        settings: SettingValues,
     },
     /// Since version 16.
     Browser(BrowserV16),
@@ -1760,6 +1761,11 @@ impl SourceV1 {
         source.region = self.region.map(SourceRegion::from);
         Ok(source)
     }
+}
+
+fn plugin_kind(plugin: Option<TargetV1>, settings: SettingValues) -> SourceKind {
+    let plugin = plugin.map(TargetV1::into_target);
+    SourceKind::Plugin { plugin, settings }
 }
 
 impl TargetV1 {

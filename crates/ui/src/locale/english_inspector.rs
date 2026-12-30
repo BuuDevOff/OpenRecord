@@ -34,4 +34,39 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::InspectorFilterNameOff,
         "{filter} {place} of {count}, off",
     ),
+    // Filters made by plugins (ADR-0451).
+    (Key::InspectPluginFilters, "Filters made by plugins"),
+    (Key::InspectPluginAdd, "Add {name}"),
+    (
+        Key::InspectPluginRunning,
+        "Made by a plugin. It applies before Open Record's own filters.",
+    ),
+    (
+        Key::InspectPluginStarting,
+        "The plugin is starting. The source is shown without this filter until then.",
+    ),
+    (
+        Key::InspectPluginOff,
+        "The plugin is off, so the source is shown without this filter. Turn it on in Settings > Plugins.",
+    ),
+    (
+        Key::InspectPluginStopped,
+        "The plugin stopped unexpectedly, so the source is shown without this filter. Settings > Plugins says whether it starts again.",
+    ),
+    (
+        Key::InspectPluginMissing,
+        "The plugin is not installed, so the source is shown without this filter.",
+    ),
+    (
+        Key::InspectPluginLate,
+        "The plugin takes too long, so the source is shown without this filter until it answers.",
+    ),
+    (
+        Key::InspectPluginUnreadable,
+        "The picture of this source stays on the graphics card, where plugins cannot filter it, so it is shown without this filter.",
+    ),
+    (
+        Key::InspectPluginLateCount,
+        "Times a source was shown without it since Open Record started, because the plugin took too long: {count}.",
+    ),
 ];

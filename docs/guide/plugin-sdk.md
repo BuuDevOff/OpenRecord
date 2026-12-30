@@ -22,12 +22,14 @@ input of the user's audio routing
 ([ADR-0342](../adr/0342-the-sound-of-a-plugin-as-an-input-of-the-routing.md)).
 Since host API 0.1.3 a plugin that holds `audio-effect` is offered in the
 effects of the mixer
-([ADR-0449](../adr/0449-audio-effects-made-by-plugins.md)).
+([ADR-0449](../adr/0449-audio-effects-made-by-plugins.md)), and one that
+holds `video-filter` in the filters of a source
+([ADR-0451](../adr/0451-video-filters-made-by-plugins.md)).
 One that holds `stream-output` can be a channel of Go Live: the user adds it in
 Settings > Destinations
 ([ADR-0452](../adr/0452-plugins-as-destinations-of-go-live.md)). The
-capabilities for scenes, outputs, chat and `video-filter` can be granted, and no
-message uses them yet.
+capabilities for scenes, outputs and chat can be granted, and no message uses
+them yet.
 How the host works inside the app is in the developer guide's
 [plugins page](../dev/plugins.md).
 
@@ -53,12 +55,13 @@ rename the package, and put your identifier and version in both
 | [`source`](../../templates/plugins/source) | `org.openrecord.example.source` | `video-source`, `notify` | draws a white bar crossing a 64 x 36 picture at 60 pixels a second, at the time Open Record asks for; notifies "Test pattern ready" |
 | [`widget`](../../templates/plugins/widget) | `org.openrecord.example.widget` | `video-source` | shows the text `Ticks: 1`, `Ticks: 2`, ..., which Open Record draws |
 | [`audio-effect`](../../templates/plugins/audio-effect) | `org.openrecord.example.gain` | `audio-effect` | halves every sample (-6.02 dB) |
+| [`video-filter`](../../templates/plugins/video-filter) | `org.openrecord.example.grayscale` | `video-filter` | gives the picture of a source back in shades of gray |
 | [`destination`](../../templates/plugins/destination) | `org.openrecord.example.destination` | `stream-output`, `storage` | writes the encoded video to `stream.bin` in its data folder, then stores how many packets came |
 
 The workspace builds these files themselves, and
 `crates/plugins/tests/example_plugins.rs` packages each with the tool
 below, has the package host review, install, enable and run it, asks it
-for pictures or hands it sound or a stream, and checks what comes back.
+for pictures or hands it a picture, sound or a stream, and checks what comes back.
 
 ```sh
 cargo test -p openrecord-plugins --test example_plugins
@@ -86,6 +89,7 @@ cargo test -p openrecord-plugins --test example_plugins
 | `Event::Tick(n)` | nothing: a heartbeat, already answered |
 | `Event::Draw(draw)` | `session.frame(draw, width, height, &rgba)`, or `session.no_frame(draw)` when nothing changed |
 | `Event::Audio(block)` | change `block.samples` in place, then `session.audio(block)`, well within the time the block lasts |
+| `Event::Filter(picture)` | change `picture.rgba` in place, then `session.filtered(picture)`, within the time a frame lasts when it can |
 | `Event::MakeSound(wanted)` | `session.sound(wanted, sample_rate, channels, &samples)` with the next `wanted.ms` milliseconds of the plugin's sound, or no samples for silence |
 | `Event::StreamStart`, `Event::Packet`, `Event::StreamEnd` | take the stream; nothing to answer |
 | `Event::Shutdown`, `Event::Closed` | exit |
@@ -150,6 +154,9 @@ outside the frame's length.
 | host to plugin | `process-audio` | `seq`, `sample_rate`, `channels`, `instance` (host API 0.1.3), `bytes` | 32-bit little-endian floats, channels interleaved; at most 8,192 samples of 8 channels |
 | plugin to host | `audio-block` | `seq`, `bytes` | as many as came |
 | host to plugin | `end-audio` | `instance` | none; host API 0.1.3, never answered |
+| host to plugin | `filter-frame` | `seq`, `instance`, `time_us`, `width`, `height`, `bytes` | the picture, laid out as in `video-frame`; its long side is at most 1920 pixels and its short side 1080; host API 0.1.3 |
+| plugin to host | `filtered-frame` | `seq`, `bytes` | as many as came: a picture of the same size |
+| host to plugin | `end-filter` | `instance` | none; host API 0.1.3, never answered |
 | host to plugin | `stream-start` | `video`: `codec`, `width`, `height`, `fps_num`, `fps_den`, `framing` (`annex-b`, `length-prefixed-4` or `obu`), `config` (hex); `audio`: a list of `codec`, `sample_rate`, `channels`, `config` | none |
 | host to plugin | `packet` | `audio_track` (left out for the video), `pts_us`, `dts_us`, `keyframe`, `bytes` | the packet, at most 8 MiB |
 | host to plugin | `stream-end` | none | none |
@@ -202,6 +209,23 @@ congested and pictures are left out up to the next keyframe. You are given no
 stream key and no channel name; keep your own settings in your data folder. The
 app shows the channel as live while you take the packets, so tell the user with
 a notification when your server refuses them.
+
+**A video filter.** Say `"host_api": "0.1.3"`: the inspector offers no
+plugin that says less. The user puts the filter on a source
+([ADR-0451](../adr/0451-video-filters-made-by-plugins.md)). `filter-frame`
+hands over its picture, before Open Record's own filters, and
+`filtered-frame` gives it back at the same size. `instance` numbers the
+source: keep what the filter remembers apart for each, and forget it at
+`end-filter`. A source has one picture on its way at a time, and the next is
+the newest there is then: a filter that takes 30 ms gives about 30 pictures a
+second and the source is shown that far behind. A picture that does not change
+comes once, so a filter that moves by itself stands still on it. The size may
+change from one picture to the next. Give no picture for half a second and the
+source is shown without the filter until you do. Only sources whose picture
+arrives in memory are filtered, such as a camera or an image: a display or a
+window captured on the graphics card is not, and the inspector says so.
+Settings are the plugin's
+own, as for an audio effect.
 
 **A sound of its own.** `make-sound` (`seq`, `ms`) is answered in order
 with `sound-block` (`seq`, `sample_rate`, `channels`, `bytes`) and the

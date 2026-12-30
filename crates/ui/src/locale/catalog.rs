@@ -4386,6 +4386,26 @@ keys! {
     InspectChooseName = "production.inspector.panel.choose_name",
     InspectChoose = "production.inspector.panel.choose",
     InspectNoImage = "production.inspector.panel.no_image",
+    /// Over the buttons that add the filter of a plugin (ADR-0451).
+    InspectPluginFilters = "production.inspector.plugin.filters",
+    /// Such a button, with the plugin's `{name}`.
+    InspectPluginAdd = "production.inspector.plugin.add",
+    /// Under a filter a plugin makes: it runs.
+    InspectPluginRunning = "production.inspector.plugin.running",
+    /// Its plugin is starting.
+    InspectPluginStarting = "production.inspector.plugin.starting",
+    /// Its plugin is off.
+    InspectPluginOff = "production.inspector.plugin.off",
+    /// Its plugin stopped by a fault.
+    InspectPluginStopped = "production.inspector.plugin.stopped",
+    /// It is not installed.
+    InspectPluginMissing = "production.inspector.plugin.missing",
+    /// Its plugin does not answer in time.
+    InspectPluginLate = "production.inspector.plugin.late",
+    /// The picture of the source cannot be read from the graphics card.
+    InspectPluginUnreadable = "production.inspector.plugin.unreadable",
+    /// How many times, `{count}`, its plugin was too late.
+    InspectPluginLateCount = "production.inspector.plugin.late_count",
     InspectClearName = "production.inspector.panel.clear_name",
     InspectClear = "production.inspector.panel.clear",
     InspectMaskChannel = "production.inspector.panel.mask_channel",

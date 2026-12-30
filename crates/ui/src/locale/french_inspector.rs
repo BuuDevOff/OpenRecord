@@ -51,4 +51,42 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::InspectorFilterNameOff,
         "{filter} {place} sur {count}, désactivé",
     ),
+    // Filters made by plugins (ADR-0451).
+    (
+        Key::InspectPluginFilters,
+        "Filtres produits par des extensions",
+    ),
+    (Key::InspectPluginAdd, "Ajouter {name}"),
+    (
+        Key::InspectPluginRunning,
+        "Produit par une extension. Il s’applique avant les filtres d’Open Record.",
+    ),
+    (
+        Key::InspectPluginStarting,
+        "L’extension démarre. D’ici là, la source s’affiche sans ce filtre.",
+    ),
+    (
+        Key::InspectPluginOff,
+        "L’extension est désactivée\u{a0}: la source s’affiche sans ce filtre. Activez-la dans Paramètres > Extensions.",
+    ),
+    (
+        Key::InspectPluginStopped,
+        "L’extension s’est arrêtée de façon inattendue\u{a0}: la source s’affiche sans ce filtre. Paramètres > Extensions indique si elle redémarre.",
+    ),
+    (
+        Key::InspectPluginMissing,
+        "L’extension n’est pas installée\u{a0}: la source s’affiche sans ce filtre.",
+    ),
+    (
+        Key::InspectPluginLate,
+        "L’extension est trop lente\u{a0}: la source s’affiche sans ce filtre tant qu’elle ne répond pas.",
+    ),
+    (
+        Key::InspectPluginUnreadable,
+        "L’image de cette source reste sur la carte graphique, où les extensions ne peuvent pas la filtrer\u{a0}: elle s’affiche sans ce filtre.",
+    ),
+    (
+        Key::InspectPluginLateCount,
+        "Nombre de fois où une source s’est affichée sans lui depuis le démarrage d’Open Record, l’extension étant trop lente\u{a0}: {count}.",
+    ),
 ];

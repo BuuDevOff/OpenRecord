@@ -139,6 +139,7 @@ mod one_instance;
 mod opus_outputs;
 mod performance;
 mod plugin_destinations;
+mod plugin_filters;
 mod plugin_pictures;
 mod plugin_sounds;
 mod plugins;
