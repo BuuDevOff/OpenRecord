@@ -30,6 +30,11 @@ oxc_semantic = "=0.165.1"
 oxc_span = "=0.165.1"
 oxc_transformer = "=0.165.1"
 
+# What a packed script gives, seen as Open Record sees it.
+[dev-dependencies]
+openrecord-application.workspace = true
+openrecord-media-core.workspace = true
+
 [build-dependencies]
 winresource.workspace = true
 

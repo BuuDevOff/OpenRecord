@@ -35,7 +35,7 @@ How the host works inside the app is in the developer guide's
 
 ## Contents
 
-1. [Start from a template](#start-from-a-template)
+1. [Start with the `or` command](#start-with-the-or-command)
 2. [A plugin in Rust](#a-plugin-in-rust)
 3. [Protocol 1 for other languages](#protocol-1-for-other-languages)
 4. [The package](#the-package)
@@ -44,11 +44,91 @@ How the host works inside the app is in the developer guide's
 7. [List your plugin on the site](#list-your-plugin-on-the-site)
 8. [Install, update, roll back, uninstall](#install-update-roll-back-uninstall)
 
-## Start from a template
+## Start with the `or` command
 
-`templates/plugins/` holds a whole plugin of each kind. Copy the folder,
-rename the package, and put your identifier and version in both
-`src/main.rs` and `plugin.json`.
+`or` is installed with Open Record on Windows
+([the user guide](user/plugins-and-marketplace.md#the-or-command) says where it
+is on Linux and macOS). From nothing to a plugin you can install:
+
+```sh
+or plugin new my-widget --language ts
+or plugin key publisher.seed
+or plugin pack my-widget --key publisher.seed
+```
+
+Then, in Open Record, **Settings > Plugins > Install from a file…** takes
+`my-widget/org.example.my-widget-1.0.0.orplugin`.
+
+**`or plugin new <folder> --language <language>`** copies a template, which `or`
+holds: it works offline and asks nothing. The folder must be new or empty.
+
+| `--language` | Kinds | What you need |
+|---|---|---|
+| `js`, `ts`, `lua` | `widget`, `source`, `audio-effect`, `video-filter` | nothing else |
+| `go` | those the kit has a template for | Go |
+| `rust` | those four and `destination` | Rust |
+
+`--kind` is `widget` when left out. `--id`, `--name` and `--publisher` fill in
+`plugin.json`; left out, the identifier is `org.example.` and the folder's name,
+and the publisher `Example`. Change both before you share the plugin. In Go and
+Rust the identifier and the version are in the source code too: Open Record stops
+a plugin whose two do not agree.
+
+**`or plugin key <file>`** makes your secret key: see
+[Signing and trust](#signing-and-trust). It is never shown nor written over
+another file. The command prints the public key.
+
+**`or plugin check [folder]`** reads the plugin as `pack` does, says what is wrong
+or lists the files the package would hold, and writes nothing in your folder. It
+does not run the plugin.
+
+**`or plugin pack [folder] --key <file> [--out <file>]`** does the same, then
+writes the signed file, `<identifier>-<version>.orplugin` in the plugin's folder
+unless `--out` says otherwise. It never writes over a file: change
+`plugin_version`, or remove the old one.
+
+### What is packed
+
+**A script plugin** starts with `main.js`, `main.ts` or `main.lua`, one of them,
+beside `plugin.json`. The package holds:
+
+- in JavaScript and TypeScript, the main file and those it imports; in Lua, every
+  `.lua` file of the folder;
+- everything in the folder `assets`, for the script to read with
+  `host.readText("assets/names.txt")` (`host.read_text` in Lua).
+
+Nothing else goes in, nor any file or folder whose name starts with a dot. A
+`.seed` file in `assets` is refused.
+
+A script imports `openrecord` and the plugin's own files, by a path that starts
+with `./` or `../`. The ending may be left out, and a TypeScript file may be
+imported as `./text`, `./text.js` or `./text.ts`: `pack` writes the name the
+package has. A package from npm cannot be imported: put its code in your folder.
+
+**TypeScript** becomes JavaScript in `pack`, without Node: the types are taken
+out, and `enum` and the like are turned into plain code. **The types are not
+checked there.** Your editor shows type errors as you write, with the
+`tsconfig.json` and the `openrecord.d.ts` of the template; `tsc` in the folder
+lists them all. A line number in an error of the running plugin is that of the
+JavaScript in the package, which may differ from yours.
+
+**A compiled plugin** is packed with the program your build made:
+`target/release/<name>` of `cargo build --release`, or what `go build` leaves in
+the folder. Give another with `--program <file>`, and several systems with one
+`--program <system>=<file>` each:
+
+```sh
+or plugin pack notes --key publisher.seed --program windows-x86_64=win/notes.exe --program linux-x86_64=linux/notes
+```
+
+Without them, the plugin runs only on the system it was packed on. A WebAssembly
+[component](#a-component-instead-of-a-program) is given the same way:
+`--program counter.wasm`.
+
+### The templates
+
+`templates/plugins/` holds them: those in Rust in a folder for each kind, the
+others in `js`, `ts`, `lua` and `go`, where the same kinds do the same.
 
 | Template | Identifier | Capabilities | What it does |
 |---|---|---|---|
@@ -58,13 +138,15 @@ rename the package, and put your identifier and version in both
 | [`video-filter`](../../templates/plugins/video-filter) | `org.openrecord.example.grayscale` | `video-filter` | gives the picture of a source back in shades of gray |
 | [`destination`](../../templates/plugins/destination) | `org.openrecord.example.destination` | `stream-output`, `storage` | writes the encoded video to `stream.bin` in its data folder, then stores how many packets came |
 
-The workspace builds these files themselves, and
-`crates/plugins/tests/example_plugins.rs` packages each with the tool
-below, has the package host review, install, enable and run it, asks it
-for pictures or hands it a picture, sound or a stream, and checks what comes back.
+The workspace builds those in Rust, and
+`crates/plugins/tests/example_plugins.rs` packages each, has the package host
+review, install, enable and run it, asks it for pictures or hands it a picture,
+sound or a stream, and checks what comes back. `apps/cli/tests/script_plugins.rs`
+does so for each script template, from `or plugin new` on.
 
 ```sh
 cargo test -p openrecord-plugins --test example_plugins
+cargo test -p openrecord-cli --test script_plugins
 ```
 
 ## A plugin in Rust
@@ -337,8 +419,10 @@ list, a link, a listed file missing or of another size or SHA-256, more
 than 256 MiB in all, a manifest over 64 KiB, or an entry for another
 system.
 
-`openrecord-plugin-pack` writes such a folder from `plugin.json`, the
-manifest without its `entry` and `files`, and one program per system:
+[`or plugin pack`](#start-with-the-or-command) writes it for you, as one file,
+from `plugin.json`: the manifest without its `entry` and `files`.
+`openrecord-plugin-pack` writes the folder itself, from the same file and one
+program per system, for a compiled plugin:
 
 ```sh
 openrecord-plugin-pack new-key "$HOME/publisher.seed"
@@ -360,6 +444,8 @@ writes over a key or a package. It is a binary of `crates/plugins`
 from Rust, `openrecord_plugins::pack::pack` does the same.
 
 ### One file for your users
+
+`or plugin pack` makes this file. From a folder made by the other tool,
 
 ```sh
 openrecord-plugin-pack one-file package org.example.notes-1.0.0.orplugin
@@ -384,7 +470,7 @@ then the 32-byte public key. What is signed is the ASCII text
 `openrecord-plugin-manifest-v1`, a zero byte, then the exact bytes of
 `openrecord-plugin.json`. The manifest hashes every file, so the
 signature covers the whole package. Keep the 32-byte secret seed that
-`new-key` wrote offline, and keep a copy: whoever trusts your key has to
+`or plugin key` wrote offline, and keep a copy: whoever trusts your key has to
 trust another if you lose it. Your users need the public key it printed.
 
 The user decides whom to trust in `plugin-trust.json`, in the

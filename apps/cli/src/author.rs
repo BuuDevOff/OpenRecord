@@ -12,7 +12,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use openrecord_domain::plugin::PluginManifest;
+use openrecord_domain::plugin::PluginKind;
 use openrecord_plugins::manifest::Target;
 use openrecord_plugins::pack::{new_seed, one_file, Draft, PackError};
 use openrecord_plugins::signature::SigningKey;
@@ -143,10 +143,6 @@ impl Drop for Folder {
     }
 }
 
-fn is_script(_manifest: &PluginManifest) -> bool {
-    false
-}
-
 /// The plugin of `project`, as it would be packed.
 fn draft(project: &Project) -> Result<Draft, Failure> {
     let description = project.folder.join(DESCRIPTION);
@@ -163,7 +159,9 @@ fn draft(project: &Project) -> Result<Draft, Failure> {
             return Err("a script has no program: leave --program out.".to_owned());
         }
         let script = script::script(&project.folder)?;
-        return Draft::of_files(&description, &script.entry, script.files).map_err(why_not);
+        let draft = Draft::of_files(&description, &script.entry, script.files).map_err(why_not)?;
+        parse(&draft, &script.entry)?;
+        return Ok(draft);
     }
     let programs = if project.programs.is_empty() {
         vec![built(&project.folder)?]
@@ -175,6 +173,18 @@ fn draft(project: &Project) -> Result<Draft, Failure> {
         programs
     };
     Draft::of_programs(&description, &programs).map_err(why_not)
+}
+
+/// Have the engine that will run the script `entry` of `draft` read it and
+/// what it imports, as they are packed.
+fn parse(draft: &Draft, entry: &str) -> Result<(), Failure> {
+    let folder = Folder::new()?;
+    // Signed with a key of nobody's: it is read here and thrown away.
+    let key = SigningKey::from_seed(&[0; SEED_BYTES]);
+    let package = draft
+        .write(&folder.0.join("package"), &key)
+        .map_err(why_not)?;
+    openrecord_plugin_scripts::check(&package, entry)
 }
 
 fn this_system() -> Result<Target, Failure> {

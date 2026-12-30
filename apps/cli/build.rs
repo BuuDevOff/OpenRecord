@@ -13,10 +13,10 @@ const TEMPLATES: &str = "../../templates/plugins";
 const LANGUAGES: [&str; 4] = ["js", "ts", "lua", "go"];
 
 /// Whether a file or folder of a template is part of it: not what a build,
-/// a packaging or a key left there.
+/// a packaging or a key left there, nor what is said of the template itself.
 fn is_part(name: &str) -> bool {
     let left = [".seed", ".orplugin", ".exe", ".lock"];
-    !matches!(name, "target" | "package" | "node_modules")
+    !matches!(name, "target" | "build" | "package" | "node_modules" | "README.md")
         && !left.iter().any(|end| name.ends_with(end))
 }
 

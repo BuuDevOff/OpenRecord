@@ -84,7 +84,7 @@ The modules of `openrecord-plugins`:
 | `runtime` | `PluginRuntime`: polls the host on a thread of its own while a plugin runs |
 | `media` | `PluginMedia`: pictures, sound and streams exchanged with a running plugin, shared by its supervisor and its users |
 | `sounds` | The sound of the running plugins for the audio engine: `PluginRuntime` implements the port `PluginSounds` |
-| `pack` | Packages and signs a plugin for its author; `openrecord-plugin-pack` on the command line |
+| `pack` | Packages and signs a plugin for its author; `or plugin pack` (`apps/cli/src/author`) and `openrecord-plugin-pack` on the command line |
 | `component` | Runs a component plugin on wasmtime: `ComponentLauncher` speaks protocol 1 for it, so the supervisor treats it as a process; the sandbox, its limits and the check of its imports |
 | `sdk` | `PluginSession`, the plugin side of the protocol for plugins written in Rust |
 

@@ -346,20 +346,22 @@ fn tool(args: &[&str]) -> Result<String, String> {
     }
 }
 
-/// Each template is copied to become a repository of its own.
+/// Each template becomes a repository of its own.
 #[test]
 fn every_template_keeps_the_signing_key_out_of_git() {
-    let templates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates/plugins");
     let mut checked = 0;
-    for entry in std::fs::read_dir(templates).unwrap() {
-        let folder = entry.unwrap().path();
-        if folder.is_dir() {
+    let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates/plugins")];
+    while let Some(folder) = folders.pop() {
+        if folder.join("plugin.json").exists() {
             let ignored = std::fs::read_to_string(folder.join(".gitignore")).unwrap_or_default();
             assert!(ignored.lines().any(|line| line == "*.seed"), "{folder:?}");
             checked += 1;
+            continue;
         }
+        let inside = std::fs::read_dir(folder).unwrap();
+        folders.extend(inside.map(|entry| entry.unwrap().path()).filter(|path| path.is_dir()));
     }
-    assert!(checked >= 4, "{checked} templates");
+    assert!(checked >= 17, "{checked} templates");
 }
 
 #[test]

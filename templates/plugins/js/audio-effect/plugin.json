@@ -1,0 +1,12 @@
+{
+  "format": "openrecord.plugin",
+  "version": 5,
+  "id": "org.openrecord.example.js-gain",
+  "name": "Example JavaScript gain",
+  "plugin_version": "1.0.0",
+  "publisher": "Open Record examples",
+  "license": "MIT",
+  "kind": "script",
+  "host_api": "0.1.3",
+  "capabilities": ["audio-effect"]
+}

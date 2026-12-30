@@ -121,8 +121,21 @@ impl Names {
                 .replacen(&json(&self.name), &json(&new.name), 1)
                 .replacen(&json(&self.publisher), &json(&new.publisher), 1);
         }
+        if path == "go.mod" {
+            return go_module(&new.program, &text);
+        }
         text.replace(&self.program, &new.program)
     }
+}
+
+/// The `go.mod` of `program`. The one of a template, `text`, takes the kit
+/// from the folder beside it: `go mod tidy` finds the published one.
+fn go_module(program: &str, text: &str) -> String {
+    let version = text
+        .lines()
+        .find(|line| line.starts_with("go "))
+        .unwrap_or("go 1.24");
+    format!("module example.org/{program}\n\n{version}\n")
 }
 
 /// The languages there are templates in, or the kinds in `language`.
@@ -236,7 +249,10 @@ fn said(new: &NewPlugin, names: &Names, files: &[(&str, &str)], out: &mut dyn Wr
     }
     match new.language.as_str() {
         "rust" => say(out, "Build it with `cargo build --release` in its folder."),
-        "go" => say(out, "Build it with `go build` in its folder."),
+        "go" => say(
+            out,
+            "Build it with `go mod tidy`, which gets the kit, then `go build`, in its folder.",
+        ),
         _ => {}
     }
     say(
