@@ -14,6 +14,8 @@
 //!   chat API is HTTPS (ADR-0305).
 //! - [`HttpsFolder`] reads the files of the plugin registry the user's
 //!   trust file names, when the user asks (ADR-0320).
+//! - [`SiteShowcase`] reads the pictures and the lists the Marketplace shows
+//!   from the site, at the press that reads that list (ADR-0453).
 //! - [`ReleaseFiles`] finds and downloads a plugin's package among the
 //!   files of a GitHub release (ADR-0448).
 //! - [`HttpsFaultReports`] sends crash and error reports, once the user
@@ -45,6 +47,9 @@ mod performance_reports;
 pub mod platform_api;
 pub mod portable;
 mod release_file;
+mod showcase;
+#[cfg(test)]
+mod showcase_tests;
 #[cfg(test)]
 mod test_server;
 mod viewer_counts;
@@ -60,4 +65,5 @@ pub use installer::{installed_by_setup, DownloadingInstaller};
 pub use kept_installers::KeptInstallers;
 pub use performance_reports::HttpsPerformanceReports;
 pub use release_file::{is_link, FindError, ReleaseFiles};
+pub use showcase::SiteShowcase;
 pub use viewer_counts::PlatformViewerCounts;

@@ -67,6 +67,22 @@ fn fuzz_the_checksum_list() {
     );
 }
 
+/// What the site says of the plugins: what is kept is read back the same.
+#[test]
+fn fuzz_the_shop_window() {
+    json::check(
+        "shop window",
+        vec![crate::showcase_tests::ANSWER.as_bytes().to_vec()],
+        ITERATIONS,
+        |input| {
+            if let Some(shown) = crate::showcase::parse(input) {
+                let kept = crate::showcase::encode(&shown);
+                assert_eq!(crate::showcase::decode(&kept), Some(shown));
+            }
+        },
+    );
+}
+
 /// The header check of a chat picture, before anything decodes it: what
 /// passes has the sides it says, within the cap.
 #[test]
