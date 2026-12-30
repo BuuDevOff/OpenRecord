@@ -32,6 +32,9 @@ use crate::tokens::radius;
 /// The smallest pointer move that redraws, in logical pixels.
 const STEP: f32 = 2.0;
 
+/// Where each panel was laid out, by its name.
+type Laid = Vec<(&'static str, Bounds<Pixels>)>;
+
 /// The pointer light of one view's panels.
 #[derive(Debug, Default)]
 pub(super) struct PointerLight {
@@ -39,8 +42,18 @@ pub(super) struct PointerLight {
     on: bool,
     /// Where the pointer is; `None` before it moved or once it left.
     at: Option<Point<Pixels>>,
-    /// Where the panels were laid out when the view was drawn last.
-    panels: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+    /// Where each panel was laid out when it was drawn last. The view may
+    /// be drawn again without its panels, which are kept
+    /// (`views/kept.rs`): each only replaces its own.
+    panels: Rc<RefCell<Laid>>,
+}
+
+/// Note that the panel `name` was laid out at `bounds`.
+fn note(panels: &mut Laid, name: &'static str, bounds: Bounds<Pixels>) {
+    match panels.iter_mut().find(|(known, _)| *known == name) {
+        Some((_, at)) => *at = bounds,
+        None => panels.push((name, bounds)),
+    }
 }
 
 impl PointerLight {
@@ -54,14 +67,13 @@ impl PointerLight {
             && !cx.reduce_motion()
     }
 
-    /// Start drawing the view: whether the light is on. The panels note
-    /// where they are laid out again.
+    /// Start drawing the view: whether the light is on.
     pub(super) fn begin(&mut self, settings: &ThemeSettings, cx: &App) -> bool {
         self.on = Self::is_on(settings, cx);
         if !self.on {
             self.at = None;
+            self.panels.borrow_mut().clear();
         }
-        self.panels.borrow_mut().clear();
         self.on
     }
 
@@ -90,17 +102,17 @@ impl PointerLight {
         let reached = [self.at, to].into_iter().flatten().any(|at| {
             panels
                 .iter()
-                .any(|panel| panel.dilate(px(POINTER_REACH)).contains(&at))
+                .any(|(_, panel)| panel.dilate(px(POINTER_REACH)).contains(&at))
         });
         drop(panels);
         self.at = to;
         reached
     }
 
-    /// The light of a glass panel, inside its 1 px border, under its
-    /// content: add it right after `glass_panel`. `None` while the light
+    /// The light of the glass panel `name`, inside its 1 px border, under
+    /// its content: add it right after `glass_panel`. `None` while the light
     /// is off.
-    pub(super) fn overlay(&self, palette: &Palette) -> Option<Canvas<()>> {
+    pub(super) fn overlay(&self, name: &'static str, palette: &Palette) -> Option<Canvas<()>> {
         if !self.on {
             return None;
         }
@@ -109,7 +121,7 @@ impl PointerLight {
         let color = palette.sheen;
         Some(
             canvas(
-                move |bounds, _, _| panels.borrow_mut().push(bounds),
+                move |bounds, _, _| note(&mut panels.borrow_mut(), name, bounds),
                 move |bounds, (), window, _| {
                     if let Some(at) = at {
                         paint_pointer_sheen(window, bounds, at, radius::LG - 1.0, color);
@@ -151,7 +163,7 @@ impl Render for PanelLight {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let settings = cx.global::<Appearance>().settings;
         self.light.begin(&settings, cx);
-        let overlay: AnyElement = match self.light.overlay(&settings.palette()) {
+        let overlay: AnyElement = match self.light.overlay("rail", &settings.palette()) {
             Some(overlay) => overlay.into_any_element(),
             None => div().absolute().into_any_element(),
         };
@@ -200,10 +212,8 @@ mod tests {
             on: true,
             ..PointerLight::default()
         };
-        light.panels.borrow_mut().push(Bounds::new(
-            point(px(0.0), px(0.0)),
-            size(px(300.0), px(600.0)),
-        ));
+        let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(300.0), px(600.0)));
+        note(&mut light.panels.borrow_mut(), "channels", bounds);
         light
     }
 
@@ -245,13 +255,13 @@ mod tests {
             assert!(!light.begin(&off, cx));
             assert_eq!(light.at(), None);
             assert!(light.panels.borrow().is_empty());
-            assert!(light.overlay(&off.palette()).is_none());
+            assert!(light.overlay("channels", &off.palette()).is_none());
             let on = ThemeSettings {
                 pointer_sheen: true,
                 ..off
             };
             assert!(light.begin(&on, cx));
-            assert!(light.overlay(&on.palette()).is_some());
+            assert!(light.overlay("channels", &on.palette()).is_some());
             cx.set_reduce_motion(true);
             assert!(!light.begin(&on, cx));
             cx.set_reduce_motion(false);
@@ -267,7 +277,7 @@ mod tests {
                 ..on
             };
             assert!(!light.begin(&high, cx));
-            assert!(light.overlay(&high.palette()).is_none());
+            assert!(light.overlay("channels", &high.palette()).is_none());
         });
     }
 }

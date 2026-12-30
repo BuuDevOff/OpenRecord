@@ -346,6 +346,7 @@ supersede an earlier one; we never edit history.
 | [0435](0435-av1-where-it-costs-the-least.md) | Recordings are in AV1 where the card encodes it | Proposed |
 | [0436](0436-why-the-card-did-not-encode.md) | A report says why the graphics card did not encode | Proposed |
 | [0437](0437-the-sound-against-the-picture.md) | How far the sound is from the picture is measured | Proposed |
+| [0438](0438-a-preview-picture-redraws-the-preview-only.md) | A preview picture redraws the preview only | Proposed |
 
 ## Writing a new ADR
 

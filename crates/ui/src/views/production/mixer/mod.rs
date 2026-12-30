@@ -37,9 +37,9 @@ mod strip_layout_tests;
 mod tests;
 mod trim;
 
-use gpui::{div, prelude::*, Context, Div, Role, Stateful, Window};
+use gpui::{div, prelude::*, Context, Div, Role, Stateful, StyleRefinement, Window};
 use openrecord_application::ports::panel_windows::PanelKind;
-use openrecord_application::ports::workspace::MixerDock;
+use openrecord_application::ports::workspace::{MixerDock, WorkspaceLayout};
 
 pub(super) use self::dock::DockTabs;
 pub(super) use self::draw::bind_keys;
@@ -58,10 +58,11 @@ use crate::components::{
 use crate::locale::{self, text, Key};
 use crate::theme::Palette;
 use crate::tokens::{design, icon_size, px, radius, spacing};
+use crate::views::screen_reader;
 use crate::views::settings::{AudioDevicesDialog, CloseDevices};
 
-/// Render the mixer dock.
-pub(super) fn render(
+/// The header of the mixer dock: one line of [`GHOST_HEIGHT`].
+pub(super) fn header(
     view: &ProductionView,
     palette: &Palette,
     window: &mut Window,
@@ -95,9 +96,7 @@ pub(super) fn render(
         .on_click(cx.listener(|view, _, _, cx| view.toggle_mixer(cx)))
         .child(chevron(!collapsed, icon_size::MD, palette.text_muted));
     let fold = header_button(fold, "mixer-toggle", fold_name, palette, window, cx);
-    // The rail is too narrow for who is heard beside the rest: it has a
-    // line of its own, or its headphones alone where the mixer is low.
-    let own_line = beside && !collapsed && layout.mixer >= ROOM_FOR_LINE;
+    let own_line = own_line(&layout);
     let docked = view.panels.docked(layout, view.right_rail_used());
     let width = arrange(&docked, window_room(window), 0.0).stage_width;
     let room = match (beside, own_line) {
@@ -126,24 +125,52 @@ pub(super) fn render(
     // source both end with it.
     let crowded = tight || (beside && tabbed);
     let devices = (!crowded).then(|| devices_button(palette, window, cx));
-    let header = header
+    header
         .child(dock::tabs(view, palette, window, cx))
         .children((!own_line).then(|| bar.clone()))
         .children(devices)
         .child(dock)
         .children(view.panels.button(PanelKind::Mixer, cx))
-        .child(fold);
+        .child(fold)
+}
+
+/// Whether who is heard has a line of its own under the header. The rail is
+/// too narrow for it beside the rest: it has that line, or its headphones
+/// alone where the mixer is low.
+fn own_line(layout: &WorkspaceLayout) -> bool {
+    layout.mixer_dock == MixerDock::Right
+        && !layout.collapsed.mixer
+        && layout.mixer >= ROOM_FOR_LINE
+}
+
+/// Render the mixer dock.
+pub(super) fn render(
+    view: &ProductionView,
+    palette: &Palette,
+    window: &mut Window,
+    cx: &mut Context<'_, ProductionView>,
+) -> Div {
+    let layout = view.workspace.layout();
+    let read = window.is_a11y_active();
     let panel = glass_panel(palette)
-        .children(view.light.overlay(palette))
+        .children(view.light.overlay("mixer", palette))
         .flex_none()
-        .child(header)
-        .children(own_line.then(|| div().flex().flex_none().child(bar)));
-    if collapsed {
+        .child(screen_reader::cached(
+            view.kept.mixer_header.clone(),
+            StyleRefinement::default()
+                .w_full()
+                .h(px(GHOST_HEIGHT))
+                .flex_none(),
+            read,
+        ))
+        .children(
+            own_line(&layout).then(|| div().flex().flex_none().child(view.listen_bar.clone())),
+        );
+    if layout.collapsed.mixer {
         panel
     } else {
         // Sized by the workspace; at its lowest the strips are cut rather
         // than pushing out of the panel.
-        let read = window.is_a11y_active();
         panel
             .min_h(px(0.0))
             .overflow_hidden()

@@ -315,6 +315,8 @@ pub struct ProductionView {
     light: PointerLight,
     /// Whether the window-dependent observers are installed.
     window_wired: bool,
+    /// The parts a preview frame leaves as they are.
+    kept: layout::KeptParts,
     subscriptions: Vec<Subscription>,
     /// Tab stops outside the view (the shell's tab bar): when Tab moves
     /// the focus to one, the view leaves it there.
@@ -353,6 +355,21 @@ fn outputs(scene: bool) -> (LiveState, RecordState) {
     live.set_scene(scene);
     record.set_scene(scene);
     (live, record)
+}
+
+#[cfg(test)]
+impl ProductionView {
+    /// How often the channels, the mixer's header and the transport bar
+    /// were drawn.
+    pub(in crate::views) fn kept_draws(&self, cx: &gpui::App) -> [usize; 3] {
+        self.kept.draws(cx)
+    }
+
+    /// Draw again what moves by itself: the preview and the meters.
+    pub(in crate::views) fn redraw_moving(&self, cx: &mut gpui::App) {
+        self.stage.update(cx, |_, cx| cx.notify());
+        self.mixer.update(cx, |_, cx| cx.notify());
+    }
 }
 
 impl ProductionView {
@@ -422,8 +439,7 @@ impl ProductionView {
         let asks = cx.subscribe(&scenes, |view: &mut Self, _, asked: &GoesOnInRail, cx| {
             view.go_on_in_rail(*asked, cx);
         });
-        // Go Live and Record wait for a scene (ADR-0411), which the rail
-        // follows.
+        // Go Live and Record wait for a scene of the rail (ADR-0411).
         let first_scene = cx.observe(&scenes, |view: &mut Self, _, cx| {
             view.follow_first_scene(cx);
         });
@@ -435,17 +451,16 @@ impl ProductionView {
         });
         let chat = cx.new(ChatPanel::new);
         let stats = cx.new(StatsPanel::new);
-        stage.update(cx, |stage, _| stage.set_studio_bar(studio.clone()));
-        let stage_host = cx.new(|_| StageHost::new(stage.clone(), studio.clone()));
-        let workspace = Workspace::new(stage_host, cx);
+        let workspace = Self::workspace(&stage, &studio, cx);
         Self::save_as_it_goes(cx);
         // A change redraws the tab, which restarts sampling if it is seen.
         let exposed = cx.new(Exposed::new);
         let exposure = cx.observe(&exposed, |view: &mut Self, _, cx| view.request_redraw(cx));
         let panels = Panels::new(cx);
-        let detach = panels.button_view(PanelKind::Scenes);
-        scenes.update(cx, |rail, _| rail.set_detach_button(detach.into()));
+        let detach = panels.button_view(PanelKind::Scenes).into();
+        scenes.update(cx, |rail, _| rail.set_detach_button(detach));
         Self {
+            kept: layout::KeptParts::new(&delay, &chat, cx),
             focus: cx.focus_handle(),
             held: HeldShortcut::default(),
             surfaces: Surfaces::default(),
@@ -500,6 +515,17 @@ impl ProductionView {
             seed_demo_channels: false,
         }
         .with_demo()
+    }
+
+    /// The panes, around `stage` and the studio's bar.
+    fn workspace(
+        stage: &Entity<PreviewStage>,
+        studio: &Entity<StudioBar>,
+        cx: &mut Context<'_, Self>,
+    ) -> Workspace {
+        stage.update(cx, |stage, _| stage.set_studio_bar(studio.clone()));
+        let stage_host = cx.new(|_| StageHost::new(stage.clone(), studio.clone()));
+        Workspace::new(stage_host, cx)
     }
 
     /// Go Live and Record open with the first scene and close with the last.
@@ -1203,7 +1229,6 @@ impl Render for ProductionView {
             .child(layout::render(
                 self,
                 &palette,
-                transport::is_compact(window.viewport_size().width),
                 window,
                 cx,
             ))

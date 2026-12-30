@@ -30,11 +30,14 @@ pub enum View {
     RecoveryView,
     /// The strips of Production's audio mixer.
     MixerPanel,
+    /// A part of the shell or of Production kept between preview frames:
+    /// the title bar, the channels, the mixer's header, the transport bar.
+    KeptPart,
 }
 
 impl View {
     /// Every counted view.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Shell,
         Self::ProductionView,
         Self::ScenesRail,
@@ -42,6 +45,7 @@ impl View {
         Self::SettingsView,
         Self::RecoveryView,
         Self::MixerPanel,
+        Self::KeptPart,
     ];
 
     /// The view's type name.
@@ -54,6 +58,7 @@ impl View {
             Self::SettingsView => "SettingsView",
             Self::RecoveryView => "RecoveryView",
             Self::MixerPanel => "MixerPanel",
+            Self::KeptPart => "KeptPart",
         }
     }
 

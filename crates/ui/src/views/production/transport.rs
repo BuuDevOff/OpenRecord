@@ -28,7 +28,7 @@ use std::sync::{Arc, LazyLock};
 
 use gpui::{
     div, prelude::*, App, Context, Div, Entity, FocusHandle, FontFeatures, MouseButton, Pixels,
-    Role, SharedString, Stateful, Toggled, Window,
+    Role, SharedString, Stateful, StyleRefinement, Toggled, Window,
 };
 
 use openrecord_application::ports::clips::ClipState;
@@ -162,6 +162,14 @@ impl TransportFocus {
     }
 }
 
+/// The style the bar is embedded with, as a view of its own: a row of its
+/// controls inside the panel's padding and border.
+pub(super) fn embedded() -> StyleRefinement {
+    let mut style = StyleRefinement::default().w_full().flex_none();
+    style.size.height = Some((px(control::LG + 2.0 * spacing::M) + gpui::px(2.0)).into());
+    style
+}
+
 /// Render the transport bar.
 pub(super) fn render(
     view: &ProductionView,
@@ -217,7 +225,7 @@ pub(super) fn render(
     let replay_button = replay_menu::opens_menu(replay_button, cx)
         .children(replay_menu::render(view, palette, window, cx));
     glass_panel(palette)
-        .children(view.light.overlay(palette))
+        .children(view.light.overlay("transport", palette))
         .flex_none()
         .flex_row()
         .items_center()

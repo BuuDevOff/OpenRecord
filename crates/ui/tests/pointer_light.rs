@@ -27,12 +27,13 @@ const HEIGHT: f32 = 900.0;
 /// Moves along each path.
 const MOVES: u8 = 20;
 
-/// Renders of the three views.
+/// Renders of the three views, and of the parts kept beside the stage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Renders {
     production: u64,
     rail: u64,
     stage: u64,
+    kept: u64,
 }
 
 impl Renders {
@@ -42,6 +43,7 @@ impl Renders {
             production: drawn.renders(View::ProductionView),
             rail: drawn.renders(View::ScenesRail),
             stage: drawn.renders(View::PreviewStage),
+            kept: drawn.renders(View::KeptPart),
         }
     }
 }
@@ -125,8 +127,9 @@ fn measure(case: Case, from: Point<Pixels>, to: Point<Pixels>, leave: bool) -> R
 enum Lit {
     /// No panel within reach: nothing.
     Nothing,
-    /// A panel of the Production view: that view only.
-    Production,
+    /// A panel of the Production view beside the stage: the part that
+    /// draws it, and the Production view as its parent.
+    Kept,
     /// A panel of the scenes rail: the rail, and the Production view as
     /// its parent; not the stage.
     Rail,
@@ -158,7 +161,7 @@ fn the_light_draws_again_only_the_views_whose_panels_it_reaches() {
             from: at(1250.0, 200.0),
             to: at(1250.0, 300.0),
             leave: true,
-            lit: Lit::Production,
+            lit: Lit::Kept,
         },
         // Down the scene list, then out of the window.
         Path {
@@ -201,14 +204,19 @@ fn the_light_draws_again_only_the_views_whose_panels_it_reaches() {
         assert_eq!(on.stage, off.stage, "{name}");
         let production = on.production - off.production;
         let rail = on.rail - off.rail;
+        let kept = on.kept - off.kept;
         match path.lit {
-            Lit::Nothing => assert_eq!((production, rail), (0, 0), "{name}"),
-            Lit::Production => {
-                assert!((1..=most).contains(&production), "{name}: {production}");
+            Lit::Nothing => assert_eq!((production, rail, kept), (0, 0, 0), "{name}"),
+            Lit::Kept => {
+                // The channels, the mixer's header and the transport bar
+                // follow the view: each at most once a move.
+                assert!((1..=3 * most).contains(&kept), "{name}: {kept}");
+                assert!(production <= most, "{name}: {production}");
                 assert_eq!(rail, 0, "{name}");
             }
             Lit::Rail => {
                 assert!((1..=most).contains(&rail), "{name}: {rail}");
+                assert_eq!(kept, 0, "{name}");
                 assert!(production <= most, "{name}: {production}");
             }
         }

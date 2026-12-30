@@ -620,7 +620,7 @@ pub(super) fn render(
     header = header.children(view.panels.button(PanelKind::Channels, cx));
 
     let mut panel = glass_panel(palette)
-        .children(view.light.overlay(palette))
+        .children(view.light.overlay("channels", palette))
         .min_h(px(0.0))
         .child(header);
     #[cfg(test)]

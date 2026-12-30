@@ -98,7 +98,9 @@ pub fn title_bar(
     };
     let mut bar = div()
         .id("title-bar")
+        .debug_selector(|| "title-bar".to_owned())
         .flex_none()
+        .w_full()
         .h(px(HEIGHT))
         .bg(palette.window_plate)
         .flex()

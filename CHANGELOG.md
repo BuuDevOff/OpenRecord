@@ -59,6 +59,9 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Changed
 
+- A new picture of the preview redraws the preview only. The title bar, the
+  channels, the mixer's header and the transport bar are drawn again when they
+  change (ADR-0438).
 - **Recordings are in AV1 by default on a GeForce RTX 40 or later**, while neither a
   stream nor the clips run; with them, the recording shares their H.264 encoder as
   before. **Settings > Recording > Recording codec** has *Automatic* and *Same as

@@ -91,7 +91,7 @@ pub(super) fn chat(
     let hide = header_button(hide, "chat-hide", hide_label, palette, window, cx);
     glass_panel(palette)
         .debug_selector(|| "chat-drawer".to_owned())
-        .children(view.light.overlay(palette))
+        .children(view.light.overlay("drawer", palette))
         .flex_1()
         .min_h(px(0.0))
         .child(
@@ -133,7 +133,7 @@ pub(super) fn library(
     let read = window.is_a11y_active();
     glass_panel(palette)
         .debug_selector(|| "library-drawer".to_owned())
-        .children(view.light.overlay(palette))
+        .children(view.light.overlay("drawer", palette))
         .flex_1()
         .min_h(px(0.0))
         .child(
@@ -163,7 +163,7 @@ pub(super) fn performance(
 ) -> Div {
     glass_panel(palette)
         .debug_selector(|| "performance-drawer".to_owned())
-        .children(view.light.overlay(palette))
+        .children(view.light.overlay("drawer", palette))
         .flex_1()
         .min_h(px(0.0))
         .child(

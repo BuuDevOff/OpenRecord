@@ -6,16 +6,19 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, prelude::*, App, BoxShadow, Context, Div, Entity, FocusHandle, Hsla, Image, ImageFormat,
-    Render, SharedString, Task, WeakEntity, Window, WindowBackgroundAppearance,
+    div, prelude::*, AnyElement, App, BoxShadow, Context, Div, Entity, FocusHandle, Hsla, Image,
+    ImageFormat, Render, SharedString, StyleRefinement, Task, WeakEntity, Window,
+    WindowBackgroundAppearance,
 };
 
 use openrecord_application::ports::window_backdrop::CORNER_RADIUS;
 
+use super::kept::{follows, Kept};
 use super::library::LibraryTab;
 use super::marketplace::{MarketplaceEvent, MarketplaceView};
 use super::production::ProductionEvent;
 use super::recovery::RecoveryView;
+use super::screen_reader;
 use super::settings::SettingsCategory;
 use super::title_bar::title_bar;
 use super::update::{UpdateHandle, UpdateView};
@@ -146,6 +149,8 @@ pub struct Shell {
     placement: placement::Keeper,
     /// The toasts and the notification centre (ADR-0206).
     notifications: Entity<Notifications>,
+    /// The bar over the tabs, kept between preview frames.
+    title_bar: Entity<Kept<Self>>,
 }
 
 impl fmt::Debug for Shell {
@@ -158,6 +163,25 @@ impl fmt::Debug for Shell {
 }
 
 impl Shell {
+    /// A change made just before closing is saved then rather than lost
+    /// with its delayed save. Closing the last window drops the shell
+    /// before GPUI runs its quit handlers (Windows and Linux), so the
+    /// release is the hook that always sees it; the quit handler covers
+    /// an explicit quit while the window is still open.
+    fn save_on_leaving(cx: &mut Context<'_, Self>) {
+        cx.on_release(|shell, cx| {
+            shell.save_pending_now(cx);
+            shell.placement.save_now(cx);
+        })
+        .detach();
+        cx.on_app_quit(|shell, cx| {
+            shell.save_pending_now(cx);
+            shell.placement.save_now(cx);
+            async {}
+        })
+        .detach();
+    }
+
     /// A shell showing the Production tab with `settings`, in `window`,
     /// in the contrast and transparency the system asks for (ADR-0157).
     pub fn new(settings: ThemeSettings, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
@@ -198,22 +222,7 @@ impl Shell {
         } else {
             Tab::Production
         };
-        // A change made just before closing is saved then rather than lost
-        // with its delayed save. Closing the last window drops the shell
-        // before GPUI runs its quit handlers (Windows and Linux), so the
-        // release is the hook that always sees it; the quit handler covers
-        // an explicit quit while the window is still open.
-        cx.on_release(|shell, cx| {
-            shell.save_pending_now(cx);
-            shell.placement.save_now(cx);
-        })
-        .detach();
-        cx.on_app_quit(|shell, cx| {
-            shell.save_pending_now(cx);
-            shell.placement.save_now(cx);
-            async {}
-        })
-        .detach();
+        Self::save_on_leaving(cx);
         // Where the window is, noted at each move and size change and saved
         // once it rests (ADR-0206).
         cx.observe_window_bounds(window, |shell, window, cx| {
@@ -241,8 +250,7 @@ impl Shell {
         notifications.update(cx, |notifications, cx| {
             notifications.follow_window(window, cx);
         });
-        // The notifications' buttons sit outside Production, which would
-        // otherwise take the focus back from them.
+        // Production does not take the focus back from their buttons.
         let stops: Vec<_> = notifications.read(cx).focus_stops().collect();
         production.update(cx, |production, _| {
             for stop in stops {
@@ -265,6 +273,7 @@ impl Shell {
         let rounded = backdrop::native_window(window)
             .is_some_and(|window| backdrop::port(cx).round_corners(window));
         Self {
+            title_bar: Self::kept_title_bar(&welcome, &notifications, cx),
             placement: placement::Keeper::new(cx),
             notifications,
             production,
@@ -287,6 +296,19 @@ impl Shell {
             resize_animation,
             settle: motion::ResizeSettle::default(),
         }
+    }
+
+    /// [`Self::title_bar`] as a view of its own, which also reads the
+    /// first steps and the notifications.
+    fn kept_title_bar(
+        welcome: &Entity<Welcome>,
+        notifications: &Entity<Notifications>,
+        cx: &mut Context<'_, Self>,
+    ) -> Entity<Kept<Self>> {
+        let bar = Kept::new(Self::title_bar, cx);
+        follows(&bar, welcome, cx);
+        follows(&bar, notifications, cx);
+        bar
     }
 
     /// Where the main window opens (ADR-0206): the bounds and the display
@@ -563,6 +585,8 @@ mod background_tests;
 #[cfg(test)]
 mod display_tests;
 #[cfg(test)]
+mod kept_tests;
+#[cfg(test)]
 mod keyboard_tests;
 #[cfg(test)]
 mod marketplace_tests;
@@ -601,34 +625,16 @@ impl Shell {
         }
         settle.unwrap_or((1.0, 1.0))
     }
-}
 
-impl Render for Shell {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        // Before any size is drawn: the interface scale this window has
-        // room for (ADR-0161).
-        display_settings::fit(window.viewport_size(), cx);
-        let _probe = crate::probe::enter(crate::probe::View::Shell);
+    /// The bar over the tabs' content, drawn again when the shell, the first
+    /// steps or the notifications change and not with each preview frame.
+    fn title_bar(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> AnyElement {
         let palette = self.settings.palette();
+        let first_steps = self.welcome.read(cx).is_open(cx);
         let this = cx.entity().downgrade();
         let on_tab: OnChange<usize> = Rc::new(move |index, _window, cx| {
             let _ = this.update(cx, |shell, cx| shell.select_tab(Tab::ALL[index], cx));
         });
-
-        let first_steps = self.welcome.read(cx).is_open(cx);
-        let content = match self.tab {
-            _ if first_steps => self.welcome.clone().into_any_element(),
-            Tab::Production => self.production.clone().into_any_element(),
-            Tab::Library => self.library.clone().into_any_element(),
-            Tab::Settings => self.settings_view.clone().into_any_element(),
-            // Its title and its categories sit straight on it.
-            Tab::Marketplace => div()
-                .size_full()
-                .rounded(px(radius::LG))
-                .bg(palette.window_plate)
-                .child(self.marketplace.clone())
-                .into_any_element(),
-        };
         let language = locale::language(cx);
         let tabs = tab_bar(
             &Tab::labels(language),
@@ -643,7 +649,39 @@ impl Render for Shell {
         .aria_label(text(TABS_NAME, language));
         // The first steps are in their place.
         let tabs = (!first_steps).then_some(tabs);
+        title_bar(
+            &self.logo,
+            div().children(tabs),
+            centre_button(&self.notifications, &palette, window, cx),
+            &palette,
+            window,
+            cx,
+        )
+        .into_any_element()
+    }
+}
 
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        // Before any size is drawn: the interface scale this window has
+        // room for (ADR-0161).
+        display_settings::fit(window.viewport_size(), cx);
+        let _probe = crate::probe::enter(crate::probe::View::Shell);
+        let palette = self.settings.palette();
+        let first_steps = self.welcome.read(cx).is_open(cx);
+        let content = match self.tab {
+            _ if first_steps => self.welcome.clone().into_any_element(),
+            Tab::Production => self.production.clone().into_any_element(),
+            Tab::Library => self.library.clone().into_any_element(),
+            Tab::Settings => self.settings_view.clone().into_any_element(),
+            // Its title and its categories sit straight on it.
+            Tab::Marketplace => div()
+                .size_full()
+                .rounded(px(radius::LG))
+                .bg(palette.window_plate)
+                .child(self.marketplace.clone())
+                .into_any_element(),
+        };
         let (scale, opacity) = self.settled(window, cx);
         let viewport = window.viewport_size();
 
@@ -663,13 +701,13 @@ impl Render for Shell {
             .text_color(palette.text)
             .text_size(px(font_size::BODY))
             .children(lights(&palette))
-            .child(title_bar(
-                &self.logo,
-                div().children(tabs),
-                centre_button(&self.notifications, &palette, window, cx),
-                &palette,
-                window,
-                cx,
+            .child(screen_reader::cached(
+                self.title_bar.clone(),
+                StyleRefinement::default()
+                    .w_full()
+                    .h(px(super::title_bar::HEIGHT))
+                    .flex_none(),
+                window.is_a11y_active(),
             ))
             .child(
                 div()

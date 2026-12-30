@@ -10,9 +10,10 @@
 //!
 //! The sizes come from `workspace::model`, which needs the room the
 //! workspace has: a container query lays the parts out once that room is
-//! known, in the same frame. The scenes rail and the stage are embedded as
-//! cached views at definite sizes, so a frame that changes neither (a
-//! preview frame redraws the stage only) reuses what they drew.
+//! known, in the same frame. The scenes rail, the stage, the right rail,
+//! the mixer's header and strips and the transport bar are embedded as
+//! cached views at definite sizes, so a preview frame redraws the stage
+//! only and reuses what the others drew (`views/kept.rs`).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -24,24 +25,25 @@ use gpui::{
 use openrecord_application::ports::panel_windows::PanelKind;
 use openrecord_application::ports::workspace::WorkspaceLayout;
 
+use super::chat::ChatPanel;
+use super::delay_control::QuickDelay;
 use super::scenes::ScenesRail;
 use super::surfaces::Drawer;
-use super::workspace::model::{self, Arrangement, MixerPlace, MixerShown, GAP};
+use super::workspace::model::{self, Arrangement, MixerPlace, GAP};
 use super::workspace::{splitter_value, Handle, StageHost};
 use super::{channels, drawers, mixer, panels, transport, ProductionView};
 use crate::components::{
     splitter, OnChange, Splitter, SplitterInput, GHOST_HEIGHT, GHOST_LINE_HEIGHT,
 };
-use crate::theme::Palette;
+use crate::theme::{Appearance, Palette};
 use crate::tokens::{design, font_size, px, spacing};
+use crate::views::kept::{follows, Kept};
 use crate::views::screen_reader;
 
-/// Render the Production tab. A `compact` window gets the narrow
-/// transport bar.
+/// Render the Production tab.
 pub(super) fn render(
     view: &ProductionView,
     palette: &Palette,
-    compact: bool,
     window: &mut Window,
     cx: &mut Context<'_, ProductionView>,
 ) -> Div {
@@ -59,7 +61,72 @@ pub(super) fn render(
                     .left_0(),
             ),
         )
-        .child(transport::render(view, palette, compact, window, cx))
+        .child(screen_reader::cached(
+            view.kept.transport.clone(),
+            transport::embedded(),
+            window.is_a11y_active(),
+        ))
+}
+
+/// The parts of the tab that a preview frame leaves as they are.
+pub(super) struct KeptParts {
+    /// The channels and the drawer.
+    right: Entity<Kept<ProductionView>>,
+    pub(super) mixer_header: Entity<Kept<ProductionView>>,
+    transport: Entity<Kept<ProductionView>>,
+}
+
+impl KeptParts {
+    /// The parts of a new Production view, which reads `delay` and `chat`.
+    pub(super) fn new(
+        delay: &Entity<QuickDelay>,
+        chat: &Entity<ChatPanel>,
+        cx: &mut Context<'_, ProductionView>,
+    ) -> Self {
+        let right = Kept::new(
+            |view, window, cx| {
+                let palette = cx.global::<Appearance>().settings.palette();
+                right_rail(view, &palette, window, cx)
+                    .size_full()
+                    .into_any_element()
+            },
+            cx,
+        );
+        // The drawer's title is the chat's.
+        follows(&right, chat, cx);
+        let mixer_header = Kept::new(
+            |view, window, cx| {
+                let palette = cx.global::<Appearance>().settings.palette();
+                mixer::header(view, &palette, window, cx)
+                    .size_full()
+                    .into_any_element()
+            },
+            cx,
+        );
+        let transport = Kept::new(
+            |view, window, cx| {
+                let palette = cx.global::<Appearance>().settings.palette();
+                let compact = transport::is_compact(window.viewport_size().width);
+                transport::render(view, &palette, compact, window, cx)
+                    .size_full()
+                    .into_any_element()
+            },
+            cx,
+        );
+        // Whether it has the quick control at all.
+        follows(&transport, delay, cx);
+        Self {
+            right,
+            mixer_header,
+            transport,
+        }
+    }
+
+    /// How often each was drawn.
+    #[cfg(test)]
+    pub(super) fn draws(&self, cx: &gpui::App) -> [usize; 3] {
+        [&self.right, &self.mixer_header, &self.transport].map(|part| part.read(cx).draws)
+    }
 }
 
 /// One splitter, ready to be placed once its pane's size is known.
@@ -70,13 +137,20 @@ struct SplitterPart {
     input: OnChange<SplitterInput>,
 }
 
+/// The right rail, as the workspace shows it.
+enum RightRail {
+    /// Drawn with the tab: the library in it has its own cache.
+    WithLibrary(Div),
+    Kept(Entity<Kept<ProductionView>>),
+}
+
 /// The workspace's parts, built before the room is known and placed in it.
 struct Parts {
     layout: WorkspaceLayout,
     scenes: Entity<ScenesRail>,
     stage: Entity<StageHost>,
     /// The channels and the drawer; `None` in preview only or when folded.
-    right: Option<Div>,
+    right: Option<RightRail>,
     /// The mixer; `None` in preview only.
     mixer: Option<Div>,
     /// The splitters, in the order of [`Handle`].
@@ -119,8 +193,13 @@ impl Parts {
             layout,
             scenes: view.scenes.clone(),
             stage: workspace.stage_host.clone(),
-            right: (shown && !layout.collapsed.right_rail)
-                .then(|| right_rail(view, palette, window, cx)),
+            right: (shown && !layout.collapsed.right_rail).then(|| {
+                if view.surfaces.drawer() == Some(Drawer::Library) {
+                    RightRail::WithLibrary(right_rail(view, palette, window, cx))
+                } else {
+                    RightRail::Kept(view.kept.right.clone())
+                }
+            }),
             mixer: (shown && mixer_docked).then(|| mixer::render(view, palette, window, cx)),
             splitters,
             palette: *palette,
@@ -177,9 +256,9 @@ impl Parts {
 
         // The mixer, sized when open, under the bar that resizes it.
         let mut mixer = mixer.map(|panel| {
-            let panel = match arranged.mixer.shown() {
-                Some(MixerShown::Open(height)) => panel.h(px(height)),
-                _ => panel,
+            let panel = match arranged.mixer.open_height() {
+                Some(height) => panel.h(px(height)),
+                None => panel,
             };
             div()
                 .flex_none()
@@ -223,7 +302,14 @@ impl Parts {
                 .flex_none()
                 .flex()
                 .flex_col()
-                .child(rail.flex_1());
+                .child(match rail {
+                    RightRail::WithLibrary(rail) => rail.flex_1().into_any_element(),
+                    RightRail::Kept(rail) => screen_reader::cached(
+                        rail,
+                        StyleRefinement::default().w_full().flex_1().min_h(px(0.0)),
+                        read,
+                    ),
+                });
             #[cfg(test)]
             {
                 column = column.debug_selector(|| "right-rail".to_owned());
