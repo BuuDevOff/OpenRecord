@@ -13,6 +13,7 @@ fn open(roles: Roles) -> (PluginMedia, Receiver<Outbound>, u64) {
 }
 
 const SOUNDS: Roles = Roles {
+    filters: false,
     places: false,
     draws: false,
     sets: false,

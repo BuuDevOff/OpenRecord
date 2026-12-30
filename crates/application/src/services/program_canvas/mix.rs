@@ -124,6 +124,21 @@ impl Other {
         self.list.sources()
     }
 
+    /// The layers of a frame that shows `shown`, with those of an outgoing
+    /// scene drawn with it, each a source and its effects.
+    pub(super) fn drawn<'a>(
+        other: Option<&'a Self>,
+        shown: (&'a RenderList, &'a [LayerEffects]),
+    ) -> impl Iterator<Item = (SourceId, &'a LayerEffects)> {
+        let mixed = other.filter(|other| other.mixed);
+        let outgoing = mixed.map(|other| (&other.list, other.effects.as_slice()));
+        let scenes = [Some(shown), outgoing].into_iter().flatten();
+        scenes.flat_map(|(list, effects)| {
+            let sources = list.layers.iter().map(|layer| layer.source);
+            sources.zip(effects)
+        })
+    }
+
     /// The layer effects whose masks a frame needs: `effects`, those of
     /// the scene drawn, and those of an outgoing scene drawn with it, at
     /// once, so neither forgets the other's masks.
@@ -144,7 +159,7 @@ impl Other {
         self,
         scale: f64,
         background: [u8; 3],
-        frame_of: &dyn Fn(SourceId) -> Option<FrameInfo>,
+        frame_of: &dyn Fn(SourceId, &LayerEffects) -> Option<FrameInfo>,
         mask_of: &dyn Fn(&str) -> Option<usize>,
     ) -> Option<Outgoing> {
         if !self.mixed {

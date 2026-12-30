@@ -640,6 +640,8 @@ fn filter(value: &SourceFilter) -> Result<(), EffectProblem> {
     match value {
         SourceFilter::ColorCorrection(correction) => color_correction(correction),
         SourceFilter::ChromaKey(key) => chroma_key(key),
+        // An identifier is valid once made.
+        SourceFilter::Plugin(_) => Ok(()),
         SourceFilter::ImageMask(mask) => {
             mask.file
                 .as_deref()

@@ -93,7 +93,8 @@
 //!   Filters are `color_correction` (`brightness`, `contrast`,
 //!   `saturation`, `gamma`, `hue_shift_deg`, `opacity`), `chroma_key` (`key` as
 //!   `"#rrggbb"`, `similarity`, `smoothness`, `spill`) and `image_mask`
-//!   (`file`, `channel` one of `alpha` and `luma`, `invert`), each with
+//!   (`file`, `channel` one of `alpha` and `luma`, `invert`), and since
+//!   version 20 `plugin` (`plugin`, its identifier; ADR-0451), each with
 //!   `enabled`, `false` for a filter switched off. Every item has both
 //!   fields; a group or a nested scene has `normal` and `[]`.
 //! - Floats are written as `f32` in their shortest exact form, so a value
@@ -133,7 +134,8 @@
 //! `mobile_items`, and its step gives them `null` (ADR-0419); version 18
 //! items had no `blurred_background`, and its step gives them `false`
 //! (ADR-0446); version 19 plugin sources had no `settings`, and its step
-//! gives them none (ADR-0450). The types keep the suffix
+//! gives them none (ADR-0450), and had no `plugin` filter, which changes
+//! nothing in a file (ADR-0451). The types keep the suffix
 //! of the version that
 //! introduced them. They are private so that the domain stays free of
 //! serde.
@@ -144,6 +146,7 @@ use openrecord_domain::canvas::{FrameRate, Size};
 use openrecord_domain::chat::LinkFilter;
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::platform::PlatformId;
+use openrecord_domain::plugin::PluginId;
 use openrecord_domain::scene::{
     Alignment, BlendMode, Bounds, BoundsFit, ChromaKey, ColorCorrection, Crop, DisabledFilters,
     ImageMask, ItemContent, MaskChannel, Scene, SceneCollection, SceneError, SceneItem,
@@ -1175,6 +1178,8 @@ enum FilterV3 {
         channel: ChannelV2,
         invert: bool,
     },
+    /// Since version 20.
+    Plugin { enabled: bool, plugin: String },
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -1531,6 +1536,10 @@ impl FilterV3 {
                 },
                 invert: m.invert,
             },
+            SourceFilter::Plugin(plugin) => Self::Plugin {
+                enabled,
+                plugin: plugin.to_string(),
+            },
         }
     }
 }
@@ -1859,6 +1868,12 @@ impl FilterV3 {
                     },
                     invert,
                 }),
+                enabled,
+            ),
+            Self::Plugin { enabled, plugin } => (
+                SourceFilter::Plugin(
+                    PluginId::parse(&plugin).map_err(|_| DecodeError::Invalid(None))?,
+                ),
                 enabled,
             ),
         })

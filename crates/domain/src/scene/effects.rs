@@ -3,7 +3,8 @@
 //! An item that shows a source may mix with what lies under it in one of
 //! four [`BlendMode`]s (ADR-0103) and pass its source through a chain of
 //! [`SourceFilter`]s before it is drawn: colour correction, chroma key and
-//! image mask, in the order listed. Groups and nested scenes keep
+//! image mask, in the order listed. The filters of plugins come before
+//! them, in their own order, wherever they stand in the chain (ADR-0451). Groups and nested scenes keep
 //! [`BlendMode::Normal`] and no filter: the render list is flat, with no
 //! intermediate canvas a group could be blended or filtered as one.
 //!
@@ -18,6 +19,8 @@
 //! was.
 
 use std::fmt;
+
+use crate::plugin::PluginId;
 
 /// How an item is mixed with the items under it (ADR-0103).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -133,6 +136,9 @@ pub enum SourceFilter {
     ChromaKey(ChromaKey),
     /// Image mask.
     ImageMask(ImageMask),
+    /// The filter this plugin makes (ADR-0451). It keeps its place when the
+    /// plugin is not installed, and does nothing then.
+    Plugin(PluginId),
 }
 
 /// Which filters of an item's chain are switched off: one bit per
@@ -320,6 +326,14 @@ impl LayerEffects {
         self.blend == BlendMode::Normal && self.filters.is_empty()
     }
 
+    /// The plugins that filter the layer's source, in order.
+    pub fn plugins(&self) -> impl Iterator<Item = &PluginId> {
+        self.filters.iter().filter_map(|filter| match filter {
+            SourceFilter::Plugin(plugin) => Some(plugin),
+            _ => None,
+        })
+    }
+
     /// The opacity the layer is drawn at, 0 to 1: that of every colour
     /// correction of its chain, one times the other.
     #[must_use]
@@ -328,7 +342,9 @@ impl LayerEffects {
             .iter()
             .map(|filter| match filter {
                 SourceFilter::ColorCorrection(correction) => correction.opacity,
-                SourceFilter::ChromaKey(_) | SourceFilter::ImageMask(_) => 1.0,
+                SourceFilter::ChromaKey(_)
+                | SourceFilter::ImageMask(_)
+                | SourceFilter::Plugin(_) => 1.0,
             })
             .product()
     }

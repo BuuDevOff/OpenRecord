@@ -167,7 +167,9 @@ impl LayerFilter {
     /// The compositor filter of a scene item's `filter`. An image mask
     /// needs the index of its image among the sources, `mask`; without
     /// one (no image chosen, or it could not be read) there is no filter
-    /// and `None` is returned, so the layer is drawn unmasked.
+    /// and `None` is returned, so the layer is drawn unmasked. Nor is there
+    /// for the filter of a plugin: the layer is given its picture already
+    /// filtered (ADR-0451).
     #[must_use]
     pub fn from_scene(
         filter: &openrecord_domain::scene::SourceFilter,
@@ -182,6 +184,7 @@ impl LayerFilter {
                 channel: image.channel,
                 invert: image.invert,
             }),
+            SourceFilter::Plugin(_) => None,
         }
     }
 }

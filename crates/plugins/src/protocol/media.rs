@@ -27,6 +27,13 @@ pub const MAX_PICTURE_SIDE: u32 = 3840;
 /// Largest picture, in bytes: 3840 x 2160 pixels of 4 bytes.
 pub const MAX_PICTURE_BYTES: u32 = 3840 * 2160 * 4;
 
+/// Longest side of a picture handed over to be filtered; a larger one is
+/// made smaller first (ADR-0451).
+pub const MAX_FILTER_LONG_SIDE: u32 = 1920;
+
+/// Its shortest side at most.
+pub const MAX_FILTER_SHORT_SIDE: u32 = 1080;
+
 /// Most samples of one channel in a block of sound.
 pub const MAX_BLOCK_SAMPLES: u32 = 8192;
 
@@ -92,6 +99,15 @@ pub fn picture_bytes(width: u32, height: u32) -> Option<u32> {
     }
     let bytes = width.checked_mul(height)?.checked_mul(4)?;
     (bytes <= MAX_PICTURE_BYTES).then_some(bytes)
+}
+
+/// The size in bytes of a picture of `width` by `height` RGBA pixels, if
+/// one may be handed over to be filtered.
+#[must_use]
+pub fn filter_bytes(width: u32, height: u32) -> Option<u32> {
+    let fits =
+        width.max(height) <= MAX_FILTER_LONG_SIDE && width.min(height) <= MAX_FILTER_SHORT_SIDE;
+    picture_bytes(width, height).filter(|_| fits)
 }
 
 /// Whether `bytes` holds a whole number of samples for each of `channels`

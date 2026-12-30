@@ -129,6 +129,7 @@ fn plugin_stream() -> Vec<u8> {
         },
         PluginMessage::NoFrame { seq: 2 },
         PluginMessage::AudioBlock { seq: 3, bytes: 8 },
+        PluginMessage::FilteredFrame { seq: 5, bytes: 16 },
         PluginMessage::SoundBlock {
             seq: 4,
             sample_rate: 48_000,
@@ -174,6 +175,15 @@ fn host_stream() -> Vec<u8> {
             bytes: 8,
         },
         HostMessage::EndAudio { instance: 1 },
+        HostMessage::FilterFrame {
+            seq: 3,
+            instance: 1,
+            time_us: 5,
+            width: 2,
+            height: 2,
+            bytes: 16,
+        },
+        HostMessage::EndFilter { instance: 1 },
         HostMessage::EndPicture { picture: 2 },
         HostMessage::StreamStart {
             video: StreamVideo {

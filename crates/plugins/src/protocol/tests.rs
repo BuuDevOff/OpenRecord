@@ -66,6 +66,7 @@ fn every_message_survives_a_round_trip() {
         },
         HostMessage::EndPicture { picture: 2 },
         HostMessage::EndAudio { instance: 4 },
+        HostMessage::EndFilter { instance: 5 },
         HostMessage::Viewers {
             platforms: vec![Audience {
                 platform: "twitch".into(),

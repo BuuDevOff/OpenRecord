@@ -31,6 +31,8 @@
 //!   not change;
 //! - [`Event::Audio`] hands over a block of sound, answered with
 //!   [`PluginSession::audio`], within the few milliseconds a block lasts;
+//! - [`Event::Filter`] hands over a picture of a source, answered with
+//!   [`PluginSession::filtered`] once its pixels are changed (ADR-0451);
 //! - [`Event::MakeSound`] asks an audio source for its next milliseconds
 //!   of sound, answered with [`PluginSession::sound`] (ADR-0342);
 //! - [`Event::StreamStart`], [`Event::Packet`] and [`Event::StreamEnd`]
@@ -109,6 +111,28 @@ pub struct Block {
     pub samples: Vec<f32>,
 }
 
+/// A picture of a source to filter in place and answer with
+/// [`PluginSession::filtered`].
+#[derive(Debug, PartialEq, Eq)]
+#[must_use = "the host waits for an answer, and stops a plugin that gives none"]
+pub struct Picture {
+    seq: u64,
+    length: usize,
+    /// Which source it is a picture of: keep what the filter remembers of
+    /// each apart, until [`Event::FilterEnd`].
+    pub instance: u32,
+    /// When it was handed over, in microseconds: a filter that moves
+    /// counts with it.
+    pub time_us: u64,
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// The pixels, 4 bytes each: red, green, blue and straight alpha, row
+    /// after row from the top.
+    pub rgba: Vec<u8>,
+}
+
 /// Sound asked for, to answer with [`PluginSession::sound`].
 #[derive(Debug, PartialEq, Eq)]
 #[must_use = "the host waits for an answer, and stops a plugin that gives none"]
@@ -161,6 +185,11 @@ pub enum Event {
     /// The place of the mixer this numbers is gone: what the effect
     /// remembers of it can go too.
     AudioEnd(u32),
+    /// The host hands over a picture of a source. Needs `video-filter`.
+    Filter(Picture),
+    /// The source this numbers is not filtered any more: what the filter
+    /// remembers of it can go too.
+    FilterEnd(u32),
     /// The host asks for the plugin's own sound. Needs `audio-source`.
     MakeSound(SoundWanted),
     /// A stream starts. Needs `stream-output`.
@@ -339,6 +368,20 @@ impl<R: Read, W: Write> PluginSession<R, W> {
         Ok(())
     }
 
+    /// Answer `picture` with its pixels, filtered: as many as were given.
+    pub fn filtered(&mut self, picture: Picture) -> Result<(), SdkError> {
+        let Picture {
+            seq, length, rgba, ..
+        } = picture;
+        if rgba.len() != length {
+            return Err(SdkError::WrongSize);
+        }
+        let bytes = u32::try_from(length).map_err(|_| SdkError::WrongSize)?;
+        let answer = PluginMessage::FilteredFrame { seq, bytes };
+        write_frame_with(&mut self.output, &answer, &rgba)?;
+        Ok(())
+    }
+
     /// Answer `wanted` with the next samples of the plugin's sound at
     /// `sample_rate`, its channels interleaved: exactly the milliseconds
     /// asked for, or none when they are silent. The rate has to make a
@@ -462,6 +505,23 @@ impl<R: Read, W: Write> PluginSession<R, W> {
                 data: payload,
             }),
             HostMessage::EndAudio { instance } => Event::AudioEnd(instance),
+            HostMessage::FilterFrame {
+                seq,
+                instance,
+                time_us,
+                width,
+                height,
+                ..
+            } => Event::Filter(Picture {
+                seq,
+                length: payload.len(),
+                instance,
+                time_us,
+                width,
+                height,
+                rgba: payload,
+            }),
+            HostMessage::EndFilter { instance } => Event::FilterEnd(instance),
             HostMessage::StreamEnd {} => Event::StreamEnd,
             HostMessage::Hello { .. }
             | HostMessage::Ping { .. }
@@ -759,6 +819,47 @@ mod tests {
             read_frame::<_, PluginMessage>(&mut written),
             Ok(None)
         ));
+    }
+
+    #[test]
+    fn a_filter_answers_with_a_picture_of_the_size_given() {
+        let mut input = Vec::new();
+        write_frame(&mut input, &hello(PROTOCOL_VERSION)).unwrap();
+        for seq in [7, 8] {
+            let handed = HostMessage::FilterFrame {
+                seq,
+                instance: 2,
+                time_us: 30,
+                width: 2,
+                height: 1,
+                bytes: 8,
+            };
+            write_frame_with(&mut input, &handed, &[5; 8]).unwrap();
+        }
+        write_frame(&mut input, &HostMessage::EndFilter { instance: 2 }).unwrap();
+        let mut output = Vec::new();
+        let mut session =
+            PluginSession::connect(Cursor::new(input), &mut output, "a.b", "1.0.0").unwrap();
+        let mut handed = || match session.next_event() {
+            Ok(Event::Filter(picture)) => picture,
+            other => panic!("{other:?}"),
+        };
+        let (mut first, mut second) = (handed(), handed());
+        assert_eq!((first.instance, first.time_us), (2, 30));
+        assert_eq!((first.width, first.height), (2, 1));
+        assert_eq!(first.rgba, [5; 8]);
+        first.rgba.fill(6);
+        second.rgba.pop();
+        session.filtered(first).unwrap();
+        assert_eq!(session.filtered(second), Err(SdkError::WrongSize));
+        assert_eq!(session.next_event(), Ok(Event::FilterEnd(2)));
+        let mut written = Cursor::new(output);
+        let mut next = || read_frame::<_, PluginMessage>(&mut written).unwrap();
+        assert!(matches!(next(), Some(PluginMessage::Welcome { .. })));
+        let answer = PluginMessage::FilteredFrame { seq: 7, bytes: 8 };
+        assert_eq!(next(), Some(answer));
+        assert_eq!(read_payload(&mut written, 8), Ok(vec![6; 8]));
+        assert_eq!(read_frame::<_, PluginMessage>(&mut written), Ok(None));
     }
 
     #[test]

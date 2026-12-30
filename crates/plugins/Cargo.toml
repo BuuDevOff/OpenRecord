@@ -33,6 +33,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "openrecord-plugin-example-video-filter"
+path = "../../templates/plugins/video-filter/src/main.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "openrecord-plugin-example-widget"
 path = "../../templates/plugins/widget/src/main.rs"
 test = false
@@ -82,6 +88,8 @@ wat = "1"
 # (ADR-0449).
 openrecord-audio.workspace = true
 openrecord-audio-devices.workspace = true
+# Opens the canvas a filter plugin is drawn on (ADR-0451).
+futures.workspace = true
 
 # The launcher of the app, for the measurement of an effect's delay.
 [target.'cfg(windows)'.dev-dependencies]

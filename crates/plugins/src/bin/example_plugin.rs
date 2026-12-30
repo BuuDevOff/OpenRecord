@@ -9,7 +9,7 @@
 //!
 //! | Mode | What it does after the hello |
 //! |---|---|
-//! | `steady` | welcomes, asks to notify and to store 5 bytes, logs a line, answers every heartbeat, picture and block of sound asked for, says goodbye on shutdown |
+//! | `steady` | welcomes, asks to notify and to store 5 bytes, logs a line, answers every heartbeat, picture and block of sound asked for, hands back each picture to filter as it was, says goodbye on shutdown |
 //! | `crash` | welcomes, then exits with status 3 |
 //! | `hang` | welcomes, then reads and never answers |
 //! | `silent` | never welcomes |
@@ -20,13 +20,13 @@
 //! | `unasked` | welcomes, then sends a picture nobody asked for |
 //! | `wrong-size` | as `steady`, but answers a picture asked for with fewer bytes than its size needs |
 //! | `large` | as `steady`, with pictures of 1920 x 1080 pixels |
-//! | `undrawn` | as `steady`, but never answers a picture asked for |
+//! | `undrawn` | as `steady`, but never answers a picture asked for, nor one to filter |
 
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
 
 use openrecord_plugins::manifest::{decode, MANIFEST_FILE_NAME};
-use openrecord_plugins::protocol::media::samples_to_bytes;
+use openrecord_plugins::protocol::media::{read_payload, samples_to_bytes};
 use openrecord_plugins::protocol::{
     read_frame, write_frame, write_frame_with, Call, HostMessage, PluginMessage, PROTOCOL_VERSION,
 };
@@ -192,6 +192,17 @@ fn steady(mode: &str, input: &mut impl Read, output: &mut impl Write) -> ExitCod
                 }
                 continue;
             }
+            Ok(Some(HostMessage::FilterFrame { seq, bytes, .. })) => {
+                let Ok(rgba) = read_payload(input, bytes) else {
+                    return ExitCode::FAILURE;
+                };
+                let same = PluginMessage::FilteredFrame { seq, bytes };
+                if mode != "undrawn" && write_frame_with(output, &same, &rgba).is_err() {
+                    return ExitCode::FAILURE;
+                }
+                continue;
+            }
+            Ok(Some(HostMessage::EndFilter { .. })) => continue,
             Ok(Some(HostMessage::MakeSound { seq, ms })) => {
                 if sound(output, seq, ms) {
                     continue;

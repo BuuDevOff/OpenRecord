@@ -39,6 +39,7 @@ pub mod display_pictures;
 pub mod encode_loop;
 pub mod encoder_profiles;
 pub mod encoder_settings;
+pub mod filtered_sources;
 pub mod game_picture;
 pub mod library_pictures;
 pub mod live;

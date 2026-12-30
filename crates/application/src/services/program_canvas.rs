@@ -56,6 +56,8 @@ mod device_tests;
 #[cfg(test)]
 mod edit_tests;
 mod effects;
+#[cfg(test)]
+mod filtered_tests;
 mod game;
 #[cfg(test)]
 mod game_tests;
@@ -114,6 +116,7 @@ use crate::ports::text::TextRasterizer;
 use crate::services::alerts::AlertService;
 use crate::services::browser_pages::BrowserPages;
 use crate::services::chat::ChatService;
+use crate::services::filtered_sources::FilteredSources;
 use crate::services::game_picture::{GamePicture, GAME_FRAME};
 use crate::services::recording::DEFAULT_REPEAT_AFTER;
 use crate::services::scene::sounds::{SoundBoard, SoundRank};
@@ -237,6 +240,9 @@ pub struct ProgramCanvas {
     /// What the plugins show (ADR-0306); without them plugin sources are
     /// reported as not drawn.
     plugins: Option<Arc<dyn PluginPictures>>,
+    /// The sources filtered by plugins (ADR-0451); without them such a
+    /// source is shown as it is.
+    filtered: Option<FilteredSources>,
     /// The pages of browser sources (ADR-0313); without them they are not
     /// drawn.
     browsers: Option<Arc<BrowserPages>>,
@@ -305,6 +311,7 @@ impl ProgramCanvas {
             devices: None,
             network: None,
             plugins: None,
+            filtered: None,
             browsers: None,
             metrics: Arc::new(NoRenderMetrics),
             shown: Arc::default(),
@@ -447,6 +454,14 @@ impl ProgramCanvas {
         self
     }
 
+    /// The same canvas, showing sources filtered by plugins through
+    /// `filtered`, shared with the other views (ADR-0451).
+    #[must_use]
+    pub fn with_filtered_sources(mut self, filtered: FilteredSources) -> Self {
+        self.filtered = Some(filtered);
+        self
+    }
+
     /// The same canvas, drawing browser sources from the pages of
     /// `browsers`, shared with the other views (ADR-0313).
     #[must_use]
@@ -556,6 +571,7 @@ impl VideoCapturePort for ProgramCanvas {
             devices: self.devices.clone(),
             network: self.network.clone(),
             plugins: self.plugins.clone(),
+            filtered: self.filtered.clone(),
             browsers: self.browsers.clone(),
             metrics: Arc::clone(&self.metrics),
             composer,
@@ -610,6 +626,7 @@ struct Runner {
     devices: Option<Arc<VideoDeviceFeeds>>,
     network: Option<Arc<dyn NetworkVideoReader>>,
     plugins: Option<Arc<dyn PluginPictures>>,
+    filtered: Option<FilteredSources>,
     program: Option<FollowedProgram>,
     metrics: Arc<dyn RenderMetrics>,
     composer: Composer,
@@ -707,6 +724,7 @@ impl Runner {
         .with_video_devices(self.devices.clone())
         .with_network_videos(self.network.clone())
         .with_plugins(self.plugins.clone())
+        .with_filtered_sources(self.filtered.as_ref(), true)
         .with_browser_pages(self.browsers.clone())
         .with_gpu_frames()
         // Slideshows and videos run on the clock that stamps the frames.
@@ -969,7 +987,8 @@ impl Runner {
             lock(reconnects).close_asked(inputs, collection, &needed);
         }
         inputs.reconcile(collection, &needed);
-        let (mut sources, infos) = inputs.frames();
+        let drawn = Other::drawn(other.as_ref(), (&list, &layer_effects));
+        let (mut sources, placed) = inputs.frames_for(drawn);
         masks.want(&Other::masked(other.as_ref(), &layer_effects));
         let mask_indices = masks.append(&mut sources);
         let effects::EffectScene {
@@ -981,14 +1000,14 @@ impl Runner {
             &layer_effects,
             scale,
             self.config.background,
-            &|source| infos.get(&source).copied(),
+            &|source, effects| placed.of(source, effects),
             &|path| mask_indices.get(path).copied(),
         );
         let outgoing = other.and_then(|other| {
             other.outgoing(
                 scale,
                 self.config.background,
-                &|source| infos.get(&source).copied(),
+                &|source, effects| placed.of(source, effects),
                 &|path| mask_indices.get(path).copied(),
             )
         });

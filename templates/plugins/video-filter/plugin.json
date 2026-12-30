@@ -1,0 +1,12 @@
+{
+  "format": "openrecord.plugin",
+  "version": 1,
+  "id": "org.openrecord.example.grayscale",
+  "name": "Example grayscale",
+  "plugin_version": "1.0.0",
+  "publisher": "Open Record examples",
+  "license": "MIT",
+  "kind": "media-process",
+  "host_api": "0.1.3",
+  "capabilities": ["video-filter"]
+}

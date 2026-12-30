@@ -96,6 +96,10 @@ Notes:
 - **The recordings folder** in the preferences files is `D:\Recordings`,
   a Windows path. On other systems the test reads it as `/srv/Recordings`,
   since only an absolute path is a valid folder there.
+- **Scenes version 20** is not released yet: it holds the settings of
+  plugin sources (ADR-0450) and the filters of plugins (ADR-0451), both
+  added before its first release. Neither is in `v19.json`, and a file of
+  version 19 needs nothing for the second.
 - **Destinations** are written in the lowest version that holds what they
   carry, so each file is written back in its own version.
 - **Routing version 3** gained its saved effect presets, and their

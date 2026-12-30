@@ -153,6 +153,34 @@ pub enum HostMessage {
         /// The place, as [`HostMessage::ProcessAudio`] named it.
         instance: u32,
     },
+    /// Filter a picture of a source, whose pixels follow the frame: 4 bytes
+    /// each (red, green, blue, straight alpha), row after row from the top.
+    /// The plugin answers [`PluginMessage::FilteredFrame`] with the same
+    /// `seq`, a picture of the same size. The next one of the same
+    /// `instance` comes once it answered. Needs `video-filter` and host API
+    /// 0.1.3 (ADR-0451).
+    FilterFrame {
+        /// Grows with each media message.
+        seq: u64,
+        /// Which source it is a picture of: a plugin that filters several
+        /// keeps what it remembers of each apart.
+        instance: u32,
+        /// When it was handed over, in microseconds on a clock that only
+        /// goes forward while the plugin runs.
+        time_us: u64,
+        /// Width in pixels.
+        width: u32,
+        /// Height in pixels.
+        height: u32,
+        /// The bytes that follow: `width` x `height` x 4.
+        bytes: u32,
+    },
+    /// The source `instance` is not filtered any more: what is kept for it
+    /// can go too. Never answered. Needs `video-filter` and host API 0.1.3.
+    EndFilter {
+        /// The source, as [`HostMessage::FilterFrame`] named it.
+        instance: u32,
+    },
     /// Give the next `ms` milliseconds of the plugin's sound: it answers
     /// [`PluginMessage::SoundBlock`] with the same `seq`, in order. Asked
     /// ahead of time, only while its sound is an input of the routing.
@@ -199,6 +227,12 @@ impl HostMessage {
             Self::ProcessAudio {
                 channels, bytes, ..
             } => media::is_block(*channels, *bytes).then_some(*bytes),
+            Self::FilterFrame {
+                width,
+                height,
+                bytes,
+                ..
+            } => media::filter_bytes(*width, *height).filter(|whole| whole == bytes),
             Self::Packet { bytes, .. } => (1..=media::MAX_PACKET_BYTES)
                 .contains(bytes)
                 .then_some(*bytes),
@@ -212,6 +246,7 @@ impl HostMessage {
             | Self::Viewers { .. }
             | Self::MakeSound { .. }
             | Self::EndAudio { .. }
+            | Self::EndFilter { .. }
             | Self::StreamStart { .. }
             | Self::StreamEnd {} => Some(0),
         }
@@ -269,6 +304,14 @@ pub enum PluginMessage {
     NoFrame {
         /// The request's `seq`.
         seq: u64,
+    },
+    /// The answer to [`HostMessage::FilterFrame`]: a picture of the size
+    /// given, whose pixels follow the frame, laid out the same way.
+    FilteredFrame {
+        /// The request's `seq`.
+        seq: u64,
+        /// The bytes that follow: as many as were given.
+        bytes: u32,
     },
     /// The answer to [`HostMessage::ProcessAudio`]: as many samples as
     /// were sent, which follow the frame.

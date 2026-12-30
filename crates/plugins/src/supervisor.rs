@@ -33,8 +33,8 @@ use openrecord_domain::plugin::{Capability, PluginId, PluginKind, PluginManifest
 use thiserror::Error;
 
 use crate::compatibility::{
-    check_host_api, CompatibilityError, EFFECT_HOST_API, HOST_API_VERSION, MEDIA_HOST_API,
-    SETTINGS_HOST_API, SOUND_HOST_API,
+    check_host_api, CompatibilityError, EFFECT_HOST_API, FILTER_HOST_API, HOST_API_VERSION,
+    MEDIA_HOST_API, SETTINGS_HOST_API, SOUND_HOST_API,
 };
 use crate::component::{self, ComponentLauncher};
 use crate::gate::{CapabilityGate, GateError};
@@ -206,6 +206,8 @@ impl Supervisor {
             // An earlier one cannot tell two places of the mixer apart.
             processes: self.manifest.host_api.min() >= EFFECT_HOST_API
                 && self.gate.permits(Capability::AudioEffect),
+            filters: self.manifest.host_api.min() >= FILTER_HOST_API
+                && self.gate.permits(Capability::VideoFilter),
             places: self.manifest.host_api.min() >= EFFECT_HOST_API,
             receives: known && self.gate.permits(Capability::StreamOutput),
             sounds: self.manifest.host_api.min() >= SOUND_HOST_API
@@ -467,6 +469,7 @@ impl Supervisor {
                 | PluginMessage::Goodbye {}
                 | PluginMessage::VideoFrame { .. }
                 | PluginMessage::NoFrame { .. }
+                | PluginMessage::FilteredFrame { .. }
                 | PluginMessage::AudioBlock { .. }
                 | PluginMessage::SoundBlock { .. } => {
                     return self.fault(Some(session), Fault::Protocol);

@@ -1,0 +1,7 @@
+# What the build and the packaging tool write.
+/target
+/package
+*.orplugin
+
+# The key you sign with: a secret, never to be committed.
+*.seed

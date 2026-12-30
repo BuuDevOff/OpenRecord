@@ -18,6 +18,9 @@
 //! A source with settings of its own shows a picture of its own
 //! ([`PluginMedia::picture`], ADR-0450).
 //!
+//! [`PluginMedia::filter_picture`] hands over a picture of a source and
+//! waits for it filtered (ADR-0451).
+//!
 //! [`PluginMedia::want_sound`] asks a sound source for its next block, and
 //! [`PluginMedia::take_sound`] takes it when it is due (ADR-0342).
 //!
@@ -42,9 +45,11 @@ use crate::protocol::media::{
 use crate::protocol::settings::Audience;
 use crate::protocol::{HostMessage, PluginMessage, ProtocolError};
 
+mod filters;
 mod pictures;
 mod sound;
 
+use self::filters::Filters;
 use self::pictures::Pictures;
 pub use self::sound::{Sound, MAX_SOUNDS};
 
@@ -108,6 +113,9 @@ pub(crate) struct Roles {
     pub counts: bool,
     /// Processes sound: holds `audio-effect`.
     pub processes: bool,
+    /// Filters the pictures of sources: holds `video-filter`, built for
+    /// host API 0.1.3.
+    pub filters: bool,
     /// Receives streams: holds `stream-output`.
     pub receives: bool,
     /// Is told which place of the mixer a block is for: built for host
@@ -131,6 +139,7 @@ pub(crate) struct Outbound {
 enum Payload {
     None,
     Samples(Vec<u8>),
+    Pixels(Vec<u8>),
     Packet(EncodedPacket),
 }
 
@@ -139,7 +148,7 @@ impl Outbound {
     pub(crate) fn payload(&self) -> &[u8] {
         match &self.payload {
             Payload::None => &[],
-            Payload::Samples(bytes) => bytes,
+            Payload::Samples(bytes) | Payload::Pixels(bytes) => bytes,
             Payload::Packet(packet) => &packet.data,
         }
     }
@@ -206,6 +215,7 @@ struct State {
     /// answer to this one.
     seq: u64,
     pictures: Pictures,
+    filters: Filters,
     /// The settings it offered for its sources.
     offered: Arc<[SourceSetting]>,
     /// The viewers, as they are now.
@@ -633,7 +643,9 @@ impl PluginMedia {
         let block = state.blocks.front().map(|asked| asked.at);
         let drawing = state.pictures.waiting_since();
         let sound = state.sounds.front().map(|(_, _, at)| *at);
-        block.into_iter().chain(drawing).chain(sound).min()
+        let filter = state.filters.waiting_since();
+        let media = block.into_iter().chain(drawing).chain(sound);
+        media.chain(filter).min()
     }
 
     /// The bytes that follow `message`, when it answers what was asked
@@ -651,6 +663,9 @@ impl PluginMedia {
                 Ok(bytes)
             }
             PluginMessage::NoFrame { seq } if state.pictures.awaits(seq) => Ok(0),
+            PluginMessage::FilteredFrame { seq, bytes } if state.filters.awaits(seq, bytes) => {
+                Ok(bytes)
+            }
             PluginMessage::AudioBlock { seq, bytes }
                 if state
                     .blocks
@@ -690,6 +705,11 @@ impl PluginMedia {
                 state.pictures.answered(seq, Some(picture));
             }
             PluginMessage::NoFrame { seq } => state.pictures.answered(seq, None),
+            PluginMessage::FilteredFrame { seq, .. } => {
+                state.filters.answered(seq, payload);
+                drop(state);
+                self.answered.notify_all();
+            }
             PluginMessage::AudioBlock { seq, .. } => {
                 let Some(asked) = state.blocks.pop_front_if(|asked| asked.seq == seq) else {
                     return;
@@ -719,6 +739,7 @@ impl PluginMedia {
 /// Forget what the last process showed and was asked.
 fn clear(state: &mut State) {
     state.pictures.clear();
+    state.filters.clear();
     state.offered = Arc::default();
     state.blocks.clear();
     state.answered.clear();

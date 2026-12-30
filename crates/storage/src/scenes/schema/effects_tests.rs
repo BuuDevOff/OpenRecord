@@ -148,7 +148,7 @@ fn filter_bits(document: &SceneDocument) -> Vec<u32> {
                     SourceFilter::ChromaKey(k) => {
                         bits.extend([k.similarity, k.smoothness, k.spill].map(f32::to_bits));
                     }
-                    SourceFilter::ImageMask(_) => {}
+                    SourceFilter::ImageMask(_) | SourceFilter::Plugin(_) => {}
                 }
             }
         }

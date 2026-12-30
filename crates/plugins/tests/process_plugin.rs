@@ -11,7 +11,9 @@ use std::time::{Duration, Instant};
 use openrecord_domain::plugin::{
     Capability, PluginId, PluginKind, PluginLimits, PluginManifest, PluginVersion, VersionRange,
 };
-use openrecord_plugins::compatibility::{CompatibilityError, MEDIA_HOST_API, SOUND_HOST_API};
+use openrecord_plugins::compatibility::{
+    CompatibilityError, FILTER_HOST_API, MEDIA_HOST_API, SOUND_HOST_API,
+};
 use openrecord_plugins::gate::GateError;
 use openrecord_plugins::lifecycle::{DisabledBy, Fault, PluginState, RestartPolicy};
 use openrecord_plugins::media::{MediaError, Shown};
@@ -496,6 +498,36 @@ fn a_plugin_that_answers_heartbeats_but_never_draws_is_unresponsive() {
         crashed_by(supervisor) == Some(Fault::Unresponsive)
     });
     assert!(supervisor.activity().heartbeats > 2);
+}
+
+/// A program that filters pictures (ADR-0451), in `mode`.
+fn filtering(mode: &str) -> Supervisor {
+    let capabilities = [Capability::VideoFilter];
+    let mut manifest = manifest(&capabilities);
+    manifest.host_api = VersionRange::compatible_with(FILTER_HOST_API);
+    Supervisor::new(manifest, &capabilities, launch(mode))
+        .unwrap()
+        .with_quotas(quick(defaults(&capabilities)))
+        .with_policy(quick_policy())
+}
+
+#[test]
+fn a_program_that_never_gives_a_picture_back_is_stopped_and_the_wait_ends() {
+    let mut supervisor = filtering("undrawn");
+    let media = supervisor.media().clone();
+    let mut recorder = Recorder::default();
+    supervisor.enable().unwrap();
+    poll_until(&mut supervisor, &mut recorder, |_| {
+        media.filtering().is_some()
+    });
+    let waiting = thread::spawn(move || {
+        let long = Duration::from_secs(60);
+        media.filter_picture(1, (2, 2), vec![9; 16], Duration::ZERO, long)
+    });
+    poll_until(&mut supervisor, &mut recorder, |supervisor| {
+        crashed_by(supervisor) == Some(Fault::Unresponsive)
+    });
+    assert_eq!(waiting.join().unwrap(), Err(MediaError::NotRunning));
 }
 
 /// A program that holds `audio-source`, built for `host_api`.

@@ -69,6 +69,7 @@ pub mod signature;
 mod sounds;
 pub mod supervisor;
 pub mod trust;
+mod video_filters;
 
 /// Placeholder for the plugin host.
 #[derive(Debug, Default)]

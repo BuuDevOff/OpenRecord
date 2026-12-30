@@ -8,7 +8,7 @@ use thiserror::Error;
 use crate::manifest::{ManifestFile, PackagePath, Target};
 
 /// The host API this build offers (ADR-0064, ADR-0306, ADR-0342,
-/// ADR-0449). A plugin built for 0.1.0 to 0.1.3 runs here.
+/// ADR-0449, ADR-0450, ADR-0451). A plugin built for 0.1.0 to 0.1.3 runs here.
 pub const HOST_API_VERSION: PluginVersion = PluginVersion::new(0, 1, 3);
 
 /// The host API that first carried pictures, sound and streams
@@ -27,6 +27,10 @@ pub const EFFECT_HOST_API: PluginVersion = PluginVersion::new(0, 1, 3);
 /// The host API that first gave each source of a plugin settings of its
 /// own, and told the viewers (ADR-0450).
 pub const SETTINGS_HOST_API: PluginVersion = PluginVersion::new(0, 1, 3);
+
+/// The host API that first handed over the pictures of a source to filter
+/// (ADR-0451). A plugin built for an earlier one is offered nowhere.
+pub const FILTER_HOST_API: PluginVersion = PluginVersion::new(0, 1, 3);
 
 /// Why a plugin does not run on this host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Error)]

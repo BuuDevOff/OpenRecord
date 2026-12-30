@@ -75,6 +75,7 @@ use crate::ports::text::TextRasterizer;
 use crate::services::alerts::AlertService;
 use crate::services::browser_pages::BrowserPages;
 use crate::services::chat::ChatService;
+use crate::services::filtered_sources::FilteredSources;
 use crate::services::scene::sounds::{SoundBoard, SoundRank};
 use crate::services::scene::SceneService;
 use crate::services::scene_sources::inputs::alert_widget::AlertPorts;
@@ -226,6 +227,9 @@ struct Inner {
     /// What the plugins show (ADR-0306); without them plugin sources are
     /// reported as not drawn.
     plugins: Option<Arc<dyn PluginPictures>>,
+    /// The sources filtered by plugins (ADR-0451); without them such a
+    /// source is shown as it is.
+    filtered: Option<FilteredSources>,
     /// The pages of browser sources (ADR-0313); without them they are not
     /// drawn.
     browsers: Option<Arc<BrowserPages>>,
@@ -288,6 +292,7 @@ impl ProgramPreviewService {
                 devices: None,
                 network: None,
                 plugins: None,
+                filtered: None,
                 browsers: None,
                 reconnects: None,
                 program: None,
@@ -453,6 +458,14 @@ impl ProgramPreviewService {
     #[must_use]
     pub fn with_network_videos(mut self, network: Arc<dyn NetworkVideoReader>) -> Self {
         self.inner_mut().network = Some(network);
+        self
+    }
+
+    /// The same preview, showing sources filtered by plugins through
+    /// `filtered`, shared with the other views (ADR-0451).
+    #[must_use]
+    pub fn with_filtered_sources(mut self, filtered: FilteredSources) -> Self {
+        self.inner_mut().filtered = Some(filtered);
         self
     }
 
@@ -781,6 +794,7 @@ impl Inner {
         .with_video_devices(devices)
         .with_network_videos(self.network.clone())
         .with_plugins(self.plugins.clone())
+        .with_filtered_sources(self.filtered.as_ref(), false)
         .with_browser_pages(self.browsers.clone());
         if self.gpu_frames {
             inputs = inputs.with_gpu_frames();
@@ -1205,7 +1219,11 @@ impl Inner {
         if laid.is_empty() {
             return prepared;
         }
-        let (mut sources, infos) = inputs.frames();
+        let layers = laid.iter().flat_map(|(_, (list, effects))| {
+            let sources = list.layers.iter().map(|layer| layer.source);
+            sources.zip(effects)
+        });
+        let (mut sources, placed) = inputs.frames_for(layers);
         let mask_indices = masks.append(&mut sources);
         let mut skipped = Vec::new();
         for (id, (list, effects)) in &laid {
@@ -1225,7 +1243,7 @@ impl Inner {
                 effects,
                 scale,
                 self.config.background,
-                &|source| infos.get(&source).copied(),
+                &|source, effects| placed.of(source, effects),
                 &|path| mask_indices.get(path).copied(),
             );
             skipped.append(&mut built.skipped);

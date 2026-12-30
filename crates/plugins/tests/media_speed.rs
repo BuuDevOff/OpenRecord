@@ -1,5 +1,5 @@
-//! How long a picture and a block of sound take to cross to a plugin
-//! process and back (ADR-0306). Not a check: its numbers belong to the
+//! How long a picture, a picture to filter and a block of sound take to
+//! cross to a plugin process and back (ADR-0306, ADR-0451). Not a check: its numbers belong to the
 //! machine it runs on, so it runs by hand only.
 //!
 //! ```sh
@@ -100,6 +100,29 @@ fn how_long_media_takes_to_a_plugin_and_back() {
                 })
                 .collect();
             say("a picture of 1920 x 1080", times);
+        },
+    );
+    // Handed back as it was: the way there and back alone.
+    with_plugin(
+        "org.openrecord.example",
+        env!("CARGO_BIN_EXE_openrecord-plugin-example"),
+        &["steady"],
+        Capability::VideoFilter,
+        |media| {
+            for (width, height) in [(1280, 720), (1920, 1080)] {
+                let rgba = vec![200; (width * height * 4) as usize];
+                let times = (0..ROUNDS)
+                    .map(|_| {
+                        let handed = rgba.clone();
+                        let (start, patience) = (Instant::now(), Duration::from_secs(2));
+                        media
+                            .filter_picture(0, (width, height), handed, Duration::ZERO, patience)
+                            .unwrap();
+                        start.elapsed()
+                    })
+                    .collect();
+                say(&format!("a picture of {width} x {height} and back"), times);
+            }
         },
     );
     with_plugin(

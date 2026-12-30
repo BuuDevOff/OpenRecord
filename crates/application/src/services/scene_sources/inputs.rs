@@ -58,6 +58,7 @@ use self::alert_widget::{AlertFeed, AlertPorts};
 use self::chat_widget::{ChatFeed, ChatPorts};
 use self::device::{DeviceInput, CHOOSE_DEVICE, NO_DEVICES};
 use self::edits::{Held, HeldRule};
+use self::filtered::Filtered;
 use self::network::NetworkFeed;
 use self::newest::Newest;
 use self::playlist::{PlaylistPlayer, PlaylistResume};
@@ -191,6 +192,8 @@ struct Input {
 
 /// The inputs of the sources the preview shows.
 pub(crate) struct Inputs {
+    /// The sources shown filtered by plugins (ADR-0451).
+    filtered: Filtered,
     ports: InputPorts,
     /// Draws text sources; without it they are reported as not drawn.
     text: Option<Arc<dyn TextRasterizer>>,
@@ -249,6 +252,7 @@ pub(crate) struct Inputs {
 impl Inputs {
     pub(crate) fn new(ports: InputPorts) -> Self {
         Self {
+            filtered: Filtered::default(),
             read_every: frame_interval(ports.frame_rate),
             ports,
             text: None,
@@ -421,7 +425,8 @@ impl Inputs {
             }
         }
         let recovered = self.recover_captures(now);
-        self.settle(recovered || changed);
+        let filtered = self.filtered.poll(&self.entries);
+        self.settle(recovered || changed || filtered);
     }
 
     /// The frames of this tick are drawn: those of captures go back as soon
@@ -436,19 +441,21 @@ impl Inputs {
     /// of a display or a window can, and `reader` is told of those from now
     /// on. What a capture says of itself is still to be polled now and then.
     pub(crate) fn only_wait_for_frames(&self, reader: &Sender<()>) -> bool {
-        self.entries.values().all(|input| {
-            if input.held.is_some() || input.recovers() {
-                return false;
-            }
-            match &input.state {
-                State::Ready | State::Problem(_) => true,
-                State::Live(live) => {
-                    live.frames.tell(reader);
-                    true
+        // A filtered picture comes when its plugin gives it.
+        !self.filtered.any()
+            && self.entries.values().all(|input| {
+                if input.held.is_some() || input.recovers() {
+                    return false;
                 }
-                _ => false,
-            }
-        })
+                match &input.state {
+                    State::Ready | State::Problem(_) => true,
+                    State::Live(live) => {
+                        live.frames.tell(reader);
+                        true
+                    }
+                    _ => false,
+                }
+            })
     }
 
     /// End a round: count what `changed`, and say what plays now.
@@ -1326,6 +1333,7 @@ mod device;
 mod drawer;
 mod edits;
 mod ending;
+mod filtered;
 mod network;
 mod newest;
 mod playlist;

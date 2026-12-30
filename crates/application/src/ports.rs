@@ -44,6 +44,7 @@ pub mod panel_windows;
 pub mod performance_reports;
 pub mod platform;
 pub mod plugin_effects;
+pub mod plugin_filters;
 pub mod plugin_host;
 pub mod plugin_pictures;
 pub mod plugin_process;

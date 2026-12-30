@@ -223,6 +223,7 @@ fn start_reader(
                     Ok(Some(
                         message @ (PluginMessage::VideoFrame { .. }
                         | PluginMessage::NoFrame { .. }
+                        | PluginMessage::FilteredFrame { .. }
                         | PluginMessage::AudioBlock { .. }
                         | PluginMessage::SoundBlock { .. }),
                     )) => match media

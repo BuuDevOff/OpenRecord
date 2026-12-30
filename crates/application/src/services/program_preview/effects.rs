@@ -27,7 +27,7 @@ pub(super) struct EffectScene {
 /// The layers of `list` drawn on a preview `scale` times the size of the
 /// canvas, over `background`, each with the blend mode and filter chain of
 /// `effects`, one per render layer of `list` in order. `frame_of` finds a
-/// source's frame, and `mask_of` the index among the sources of a mask
+/// source's frame for a layer with those effects, and `mask_of` the index among the sources of a mask
 /// image by its path; a mask without one is left out and the layer drawn
 /// unmasked, as when its file is missing.
 pub(super) fn effect_scene(
@@ -35,7 +35,7 @@ pub(super) fn effect_scene(
     effects: &[LayerEffects],
     scale: f64,
     background: [u8; 3],
-    frame_of: &dyn Fn(SourceId) -> Option<FrameInfo>,
+    frame_of: &dyn Fn(SourceId, &LayerEffects) -> Option<FrameInfo>,
     mask_of: &dyn Fn(&str) -> Option<usize>,
 ) -> EffectScene {
     let mut scene = Scene {
@@ -55,12 +55,13 @@ pub(super) fn effect_scene(
             undrawn_sources: Vec::new(),
             truncated: false,
         };
-        let (drawn, mut why) = preview_scene(&single, scale, background, frame_of);
+        let effects = effects.get(index).unwrap_or(&plain);
+        let frame_of = |source| frame_of(source, effects);
+        let (drawn, mut why) = preview_scene(&single, scale, background, &frame_of);
         // The item's own layer, which comes next, says why it is not drawn.
         if !layer.background {
             skipped.append(&mut why);
         }
-        let effects = effects.get(index).unwrap_or(&plain);
         for mut port_layer in drawn.layers {
             port_layer.blend = effects.blend.into();
             port_layer.opacity = effects.opacity();
@@ -133,7 +134,7 @@ mod tests {
         }
     }
 
-    fn frame(source: SourceId) -> Option<FrameInfo> {
+    fn frame(source: SourceId, _: &LayerEffects) -> Option<FrameInfo> {
         // Source 2 has no frame yet.
         (source.get() != 2).then(|| FrameInfo {
             index: usize::try_from(source.get()).unwrap(),
@@ -314,7 +315,7 @@ mod tests {
                 &[effects.clone(), effects.clone()],
                 1.0,
                 [0, 0, 0],
-                &move |_| frame,
+                &move |_, _| frame,
                 &|_| None,
             )
         };

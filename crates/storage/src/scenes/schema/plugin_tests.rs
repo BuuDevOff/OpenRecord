@@ -1,4 +1,5 @@
-//! Plugin sources in the scene file (ADR-0306).
+//! Plugin sources (ADR-0306) and plugin filters (ADR-0451) in the scene
+//! file.
 
 use serde_json::{json, Value};
 
@@ -69,4 +70,48 @@ fn plugin_sources_round_trip_and_are_spelled_as_documented() {
         };
         assert_eq!(settings.len(), 0);
     }
+}
+
+#[test]
+fn plugin_filters_round_trip_and_are_spelled_as_documented() {
+    let gray = PluginId::parse("org.example.gray").unwrap();
+    let item = SceneItem {
+        filters: vec![
+            SourceFilter::Plugin(gray.clone()),
+            SourceFilter::Plugin(PluginId::parse("org.example.blur").unwrap()),
+        ],
+        disabled_filters: DisabledFilters::NONE.with(1, true),
+        ..source_item(4, 2)
+    };
+    let picture = SourceKind::Image { file: None };
+    let collection = SceneCollection::from_parts(
+        "Filters".into(),
+        vec![Source::new(SourceId::from_raw(2), "Picture", picture)],
+        vec![Scene {
+            id: SceneId::from_raw(1),
+            name: "Main".into(),
+            items: vec![item],
+            mobile_items: None,
+        }],
+    );
+    let document = SceneDocument {
+        collection: collection.unwrap(),
+        active: Some(SceneId::from_raw(1)),
+        next_id: 5,
+    };
+    let bytes = encode(&document).unwrap();
+    assert_eq!(decode(&bytes).unwrap().document, document);
+    let mut value: Value = serde_json::from_slice(&bytes).unwrap();
+    let filters = &mut value["collection"]["scenes"][0]["items"][0]["filters"];
+    assert_eq!(
+        *filters,
+        json!([
+            { "type": "plugin", "enabled": true, "plugin": "org.example.gray" },
+            { "type": "plugin", "enabled": false, "plugin": "org.example.blur" }
+        ])
+    );
+    // What is not an identifier is not a file of ours.
+    filters[0]["plugin"] = json!("not an identifier");
+    let broken = decode(&serde_json::to_vec(&value).unwrap());
+    assert!(matches!(broken, Err(DecodeError::Invalid(None))));
 }

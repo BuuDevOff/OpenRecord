@@ -3,6 +3,7 @@ use std::thread;
 
 use openrecord_application::ports::encoding::PacketFraming;
 
+use super::filters::MAX_PLACES;
 use super::*;
 use crate::protocol::settings::OnAir;
 
@@ -11,6 +12,7 @@ const ALL: Roles = Roles {
     sets: true,
     counts: true,
     processes: true,
+    filters: true,
     places: true,
     receives: true,
     sounds: true,
@@ -461,4 +463,114 @@ fn a_picture_whose_end_could_not_be_told_is_ended_later() {
     // Its number is not drawn again.
     media.want_picture_in(picture, Duration::ZERO).unwrap();
     assert!(sent.try_recv().is_err());
+}
+
+/// Hand over a picture of 2 x 1 of `place` on a thread of its own.
+fn filter(
+    media: &Arc<PluginMedia>,
+    place: u32,
+    patience: Duration,
+) -> thread::JoinHandle<Result<Vec<u8>, MediaError>> {
+    let media = Arc::clone(media);
+    let time = Duration::from_micros(7);
+    thread::spawn(move || media.filter_picture(place, (2, 1), vec![9; 8], time, patience))
+}
+
+#[test]
+fn a_picture_comes_back_filtered_to_the_place_that_gave_it() {
+    let (media, sent, _) = open(ALL);
+    let first = filter(&media, 3, LONG);
+    let handed = sent.recv().unwrap();
+    let asked = HostMessage::FilterFrame {
+        seq: 1,
+        instance: 3,
+        time_us: 7,
+        width: 2,
+        height: 1,
+        bytes: 8,
+    };
+    assert_eq!(handed.message, asked);
+    assert_eq!(handed.payload(), [9; 8]);
+    assert!(media.waiting_since().is_some());
+
+    // The same place waits for its answer, another one does not.
+    let again = media.filter_picture(3, (2, 1), vec![9; 8], Duration::ZERO, LONG);
+    assert_eq!(again, Err(MediaError::Behind));
+    let second = filter(&media, 4, LONG);
+    sent.recv().unwrap();
+
+    // Of another size, or not asked for: nothing of it is read.
+    for (seq, bytes) in [(1, 4), (3, 8)] {
+        let wrong = PluginMessage::FilteredFrame { seq, bytes };
+        assert!(media.payload_of(&wrong).is_err());
+    }
+    for (seq, value) in [(2, 20), (1, 10)] {
+        let answer = PluginMessage::FilteredFrame { seq, bytes: 8 };
+        assert_eq!(media.payload_of(&answer), Ok(8));
+        media.deliver(&answer, vec![value; 8]);
+        assert!(media.payload_of(&answer).is_err(), "answered once");
+    }
+    assert_eq!(first.join().unwrap(), Ok(vec![10; 8]));
+    assert_eq!(second.join().unwrap(), Ok(vec![20; 8]));
+    assert_eq!(media.waiting_since(), None);
+}
+
+#[test]
+fn a_late_answer_is_dropped_and_the_place_filters_again() {
+    let (media, sent, _) = open(ALL);
+    let late = media.filter_picture(1, (2, 1), vec![9; 8], Duration::ZERO, Duration::ZERO);
+    assert_eq!(late, Err(MediaError::Behind));
+    let answer = PluginMessage::FilteredFrame { seq: 1, bytes: 8 };
+    assert_eq!(media.payload_of(&answer), Ok(8));
+    media.deliver(&answer, vec![1; 8]);
+    sent.recv().unwrap();
+    let next = filter(&media, 1, LONG);
+    sent.recv().unwrap();
+    let answer = PluginMessage::FilteredFrame { seq: 2, bytes: 8 };
+    media.deliver(&answer, vec![2; 8]);
+    assert_eq!(next.join().unwrap(), Ok(vec![2; 8]));
+}
+
+#[test]
+fn a_filter_that_stops_or_may_not_filter_gives_nothing() {
+    let (media, sent, run) = open(ALL);
+    assert_eq!(media.filtering(), Some(run));
+    let waiting = filter(&media, 1, LONG);
+    sent.recv().unwrap();
+    media.close(run);
+    assert_eq!(waiting.join().unwrap(), Err(MediaError::NotRunning));
+    assert_eq!(media.filtering(), None);
+
+    let (media, _sent, _) = open(Roles {
+        filters: false,
+        ..ALL
+    });
+    assert_eq!(media.filtering(), None);
+    let hand = |(width, height): (u32, u32), bytes: usize| {
+        media.filter_picture(1, (width, height), vec![0; bytes], Duration::ZERO, LONG)
+    };
+    assert_eq!(hand((1, 1), 4), Err(MediaError::NotTaken));
+    assert_eq!(hand((1, 1), 5), Err(MediaError::Invalid));
+    // Larger than a filter is given.
+    assert_eq!(hand((1921, 1), 1921 * 4), Err(MediaError::Invalid));
+    assert_eq!(
+        hand((1081, 1081), 1081 * 1081 * 4),
+        Err(MediaError::Invalid)
+    );
+}
+
+#[test]
+fn a_plugin_has_only_so_many_pictures_on_their_way() {
+    let (media, _sent, _) = open(ALL);
+    let hand =
+        |place| media.filter_picture(place, (2, 1), vec![9; 8], Duration::ZERO, Duration::ZERO);
+    let most = u32::try_from(MAX_PLACES).unwrap();
+    for place in 0..=most {
+        assert_eq!(hand(place), Err(MediaError::Behind));
+    }
+    // The last one was not even sent.
+    let sent = u64::from(most);
+    let answer = |seq| PluginMessage::FilteredFrame { seq, bytes: 8 };
+    assert!(media.payload_of(&answer(sent)).is_ok());
+    assert!(media.payload_of(&answer(sent + 1)).is_err());
 }
