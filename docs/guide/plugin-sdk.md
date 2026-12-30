@@ -166,7 +166,8 @@ a `label` by language with `en` at least, and a `type`:
 | `toggle` | `default` | `true` or `false` |
 | `picture` | none | a file in the data folder, such as `pictures/1f…c.png`, or empty |
 
-At most 16 settings. `picture-settings` then gives a number and a value for
+At most 16 settings, offered once a second at most (`over-quota` otherwise).
+`picture-settings` then gives a number and a value for
 each setting, and `draw-frame` asks for the picture of that number: draw it
 with those values. Another source with other values has another number. The
 [viewer counter](https://github.com/BuuDevOff/openrecord-viewer-counter) is a

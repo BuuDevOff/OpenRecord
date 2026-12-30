@@ -37,6 +37,8 @@ without the user's accounts, which a plugin must never hold.
 2. **One picture for each set of values.** `picture-settings` tells the values
    under a number, `draw-frame` names it, and `end-picture` says that no source
    has asked for it in 10 seconds. Two sources with the same values share one.
+   Open Record keeps 256 MiB of drawn pictures for a plugin at most, the ones
+   asked for the longest ago going first, and takes an offer a second.
 3. **The user's picture is copied** into the plugin's data folder, 16 MiB at
    most, under the hash of its content: the plugin learns no path. It is copied
    on a thread of its own, once in the run: a file changed in place is seen

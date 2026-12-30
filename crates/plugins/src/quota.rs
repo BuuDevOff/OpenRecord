@@ -30,6 +30,10 @@ use thiserror::Error;
 
 use crate::gate::CapabilityGate;
 
+/// How long the settings a plugin offered stay before it may offer others:
+/// each change may make every source draw anew.
+const OFFER_EVERY: Duration = Duration::from_secs(1);
+
 /// The limits of one plugin process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Quotas {
@@ -75,6 +79,10 @@ pub enum QuotaExceeded {
     /// refused.
     #[error("the plugin asked for more notifications per minute than allowed")]
     Notifications,
+    /// The settings of the plugin's sources offered twice in a second: the
+    /// second offer is refused.
+    #[error("the plugin offered its settings more often than allowed")]
+    Offers,
     /// A store would keep more bytes than the plugin's quota, or the
     /// plugin holds no storage: the store is refused.
     #[error("the plugin's storage quota would be exceeded")]
@@ -88,6 +96,7 @@ pub struct QuotaMeter {
     messages: Window,
     logs: Window,
     notifications: Window,
+    offers: Window,
     logs_dropped: u64,
     stored: BTreeMap<String, u64>,
     stored_bytes: u64,
@@ -128,6 +137,7 @@ impl QuotaMeter {
             messages: window,
             logs: window,
             notifications: window,
+            offers: window,
             logs_dropped: 0,
             stored: BTreeMap::new(),
             stored_bytes: 0,
@@ -185,6 +195,15 @@ impl QuotaMeter {
             Ok(())
         } else {
             Err(QuotaExceeded::Notifications)
+        }
+    }
+
+    /// Whether the settings offered at `now` are taken.
+    pub fn admit_offer(&mut self, now: Instant) -> Result<(), QuotaExceeded> {
+        if self.offers.admit(now, OFFER_EVERY, 1) {
+            Ok(())
+        } else {
+            Err(QuotaExceeded::Offers)
         }
     }
 
@@ -247,6 +266,16 @@ mod tests {
             storage_bytes: storage,
             ..Quotas::for_gate(&gate(&[]))
         }
+    }
+
+    #[test]
+    fn settings_are_offered_once_a_second() {
+        let mut meter = QuotaMeter::new(quotas(None));
+        let start = Instant::now();
+        assert_eq!(meter.admit_offer(start), Ok(()));
+        let soon = start + OFFER_EVERY / 2;
+        assert_eq!(meter.admit_offer(soon), Err(QuotaExceeded::Offers));
+        assert_eq!(meter.admit_offer(start + OFFER_EVERY), Ok(()));
     }
 
     #[test]

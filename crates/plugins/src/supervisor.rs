@@ -424,6 +424,7 @@ impl Supervisor {
         }) {
             return self.fault(Some(session), Fault::Unresponsive);
         }
+        self.media.tidy(now);
         loop {
             let message = match session.process.receive(Duration::ZERO) {
                 Inbound::Nothing => break,
@@ -536,6 +537,9 @@ impl Supervisor {
                 let Some(settings) = read_settings(settings).filter(|_| self.roles().sets) else {
                     return Outcome::Refused(Refusal::Invalid);
                 };
+                if meter.admit_offer(now).is_err() {
+                    return Outcome::Refused(Refusal::OverQuota);
+                }
                 self.media.offer(settings);
                 return Outcome::Done;
             }

@@ -210,6 +210,8 @@ struct State {
     offered: Arc<[SourceSetting]>,
     /// The viewers, as they are now.
     viewers: Vec<Audience>,
+    /// The process that runs was told them.
+    viewers_told: bool,
     /// The blocks not answered yet, oldest first.
     blocks: VecDeque<Asked>,
     /// The blocks answered and not taken yet; none nobody waits for.
@@ -264,9 +266,10 @@ impl PluginMedia {
         if settings.is_empty() {
             return 0;
         }
-        let (picture, new) = pictures.with(settings);
-        if let Some(wire) = wire.as_ref().filter(|wire| new && wire.roles.sets) {
-            let _ = send(&wire.outbound, pictures::told(picture, settings));
+        let picture = pictures.with(settings, Instant::now());
+        if let Some(wire) = wire {
+            // Told again before it is asked for, if there is no room now.
+            let _ = pictures.tell(picture, wire);
         }
         picture
     }
@@ -277,18 +280,22 @@ impl PluginMedia {
         Arc::clone(&self.state().offered)
     }
 
-    /// Tell the plugin how many people watch, if it asked to know and that
-    /// changed; kept for its next process.
+    /// Tell the plugin how many people watch, if it asked to know and was
+    /// not told yet; kept for its next process.
     pub fn tell_viewers(&self, viewers: &[Audience]) {
         let mut state = self.state();
-        if state.viewers == viewers {
-            return;
+        if state.viewers != viewers {
+            state.viewers = viewers.to_vec();
+            state.viewers_told = false;
         }
-        state.viewers = viewers.to_vec();
-        if let Some(wire) = state.wire.as_ref().filter(|wire| wire.roles.counts) {
-            let platforms = viewers.to_vec();
-            let _ = send(&wire.outbound, HostMessage::Viewers { platforms }.into());
-        }
+        tell_viewers(&mut state);
+    }
+
+    /// Let go of what nobody asks for any more. Its supervisor calls it.
+    pub(crate) fn tidy(&self, now: Instant) {
+        let mut state = self.state();
+        let State { pictures, wire, .. } = &mut *state;
+        pictures.tidy(wire.as_ref(), now);
     }
 
     /// Whether a process that is told the viewers runs.
@@ -322,19 +329,16 @@ impl PluginMedia {
             ..
         } = &mut *state;
         let now = Instant::now();
-        let gone = pictures.wanted(picture, now);
+        let known = pictures.wanted(picture, now);
+        pictures.tidy(wire.as_ref(), now);
         let wire = wire.as_ref().ok_or(MediaError::NotRunning)?;
         if !wire.roles.draws {
             return Err(MediaError::NotTaken);
         }
-        if wire.roles.sets {
-            for picture in gone {
-                send(&wire.outbound, HostMessage::EndPicture { picture }.into())?;
-            }
-        }
-        if !pictures.may_ask(picture) {
+        if !known || !pictures.may_ask(picture) {
             return Ok(());
         }
+        pictures.tell(picture, wire)?;
         let next = *seq + 1;
         send(
             &wire.outbound,
@@ -579,16 +583,6 @@ impl PluginMedia {
     pub(crate) fn open(&self, outbound: SyncSender<Outbound>, roles: Roles) -> u64 {
         let mut state = self.state();
         clear(&mut state);
-        // A new process is told again what is shown and how many watch.
-        if roles.sets {
-            for message in state.pictures.settings() {
-                let _ = send(&outbound, message);
-            }
-        }
-        if roles.counts && !state.viewers.is_empty() {
-            let platforms = state.viewers.clone();
-            let _ = send(&outbound, HostMessage::Viewers { platforms }.into());
-        }
         state.runs += 1;
         let run = state.runs;
         state.wire = Some(Wire {
@@ -598,6 +592,13 @@ impl PluginMedia {
             queued: Arc::default(),
             streaming: false,
         });
+        // A new process is told again what is shown and how many watch.
+        let State { pictures, wire, .. } = &mut *state;
+        if let Some(wire) = wire {
+            pictures.tell_all(wire);
+        }
+        state.viewers_told = state.viewers.is_empty();
+        tell_viewers(&mut state);
         drop(state);
         self.answered.notify_all();
         run
@@ -723,6 +724,19 @@ fn clear(state: &mut State) {
     state.answered.clear();
     state.sounds.clear();
     state.given.clear();
+}
+
+/// Tell the process that runs how many people watch, unless it was: what
+/// does not fit now is told the next time they are looked at.
+fn tell_viewers(state: &mut State) {
+    if state.viewers_told {
+        return;
+    }
+    if let Some(wire) = state.wire.as_ref().filter(|wire| wire.roles.counts) {
+        let platforms = state.viewers.clone();
+        let sent = send(&wire.outbound, HostMessage::Viewers { platforms }.into());
+        state.viewers_told = sent.is_ok();
+    }
 }
 
 fn send(outbound: &SyncSender<Outbound>, message: Outbound) -> Result<(), MediaError> {

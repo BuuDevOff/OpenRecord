@@ -398,3 +398,67 @@ fn a_process_ending_late_does_not_close_the_next_one() {
     assert!(!media.is_running());
     assert_eq!(media.revision(), revision + 1, "it no longer runs");
 }
+
+#[test]
+fn what_did_not_fit_in_the_queue_is_told_before_it_is_needed() {
+    let media = PluginMedia::default();
+    let (sender, sent) = sync_channel(1);
+    media.open(sender, ALL);
+    media.want_picture(Duration::ZERO).unwrap();
+    // The queue is full.
+    let settings: BTreeMap<_, _> = [("platform".to_owned(), "twitch".to_owned())].into();
+    let picture = media.picture(&settings);
+    let platforms = vec![Audience {
+        platform: "twitch".into(),
+        state: OnAir::Offline,
+        viewers: None,
+    }];
+    media.tell_viewers(&platforms);
+    assert_eq!(
+        media.want_picture_in(picture, Duration::ZERO),
+        Err(MediaError::Behind)
+    );
+    let next = || sent.try_recv().map(|outbound| outbound.message);
+    assert!(matches!(next(), Ok(HostMessage::DrawFrame { .. })));
+
+    media.tell_viewers(&platforms);
+    assert_eq!(
+        next(),
+        Ok(HostMessage::Viewers {
+            platforms: platforms.clone()
+        })
+    );
+    media.tell_viewers(&platforms);
+    assert!(next().is_err(), "told once");
+
+    // Only the settings fit, then the question.
+    let asked = media.want_picture_in(picture, Duration::ZERO);
+    assert_eq!(asked, Err(MediaError::Behind));
+    assert_eq!(
+        next(),
+        Ok(HostMessage::PictureSettings { picture, settings })
+    );
+    media.want_picture_in(picture, Duration::ZERO).unwrap();
+    let Ok(HostMessage::DrawFrame { picture: drawn, .. }) = next() else {
+        panic!("not asked for");
+    };
+    assert_eq!(drawn, Some(picture));
+}
+
+#[test]
+fn a_picture_whose_end_could_not_be_told_is_ended_later() {
+    let media = PluginMedia::default();
+    let (sender, sent) = sync_channel(1);
+    media.open(sender, ALL);
+    let picture = media.picture(&[("n".to_owned(), "1".to_owned())].into());
+    let later = Instant::now() + Duration::from_secs(11);
+    media.tidy(later);
+    sent.try_recv().unwrap();
+    assert!(sent.try_recv().is_err());
+    media.tidy(later);
+    let ended = sent.try_recv().unwrap().message;
+    assert_eq!(ended, HostMessage::EndPicture { picture });
+    // Its number is not drawn again.
+    media.want_picture_in(picture, Duration::ZERO).unwrap();
+    assert!(sent.try_recv().is_err());
+}
