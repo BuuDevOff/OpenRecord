@@ -183,6 +183,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     ),
     (
         "views/title_bar.rs",
+        "CARGO_PKG_VERSION",
+        "the name of a build variable, read for the badge, never shown",
+    ),
+    (
+        "views/title_bar.rs",
         "Segoe Fluent Icons",
         "the name of a system font, never shown",
     ),

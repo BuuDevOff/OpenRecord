@@ -165,9 +165,7 @@ fn title(task: SetupTask, found: &Found) -> Key {
 
 /// The titles and paragraphs of the terms of `version`.
 fn terms_of(version: &str) -> Vec<(Key, Key)> {
-    // What follows `+` names a build, not a version.
-    let version = version.split('+').next().unwrap_or_default();
-    let stage = version.split_once('-').map_or("", |(_, stage)| stage);
+    let stage = crate::views::title_bar::stage_of(version);
     let test = if stage.starts_with("alpha") {
         Some(Key::SetupTermsAlpha)
     } else if stage.starts_with("beta") {

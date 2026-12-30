@@ -176,7 +176,7 @@ fn the_kept_consent_reaches_the_interface() {
 
 #[test]
 fn an_alpha_or_a_beta_needs_the_three_and_a_stable_version_does_not() {
-    for version in ["0.1.0-alpha.3", "0.1.0-beta.1", "1.0.0-rc.1"] {
+    for version in ["0.9.0-alpha.4", "0.9.0-beta.1", "1.0.0-rc.1"] {
         assert!(needs_telemetry(version, false), "{version}");
         assert!(
             !needs_telemetry(version, true),

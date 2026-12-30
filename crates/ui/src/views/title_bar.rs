@@ -51,6 +51,25 @@ fn draws_buttons() -> bool {
     cfg!(target_os = "windows")
 }
 
+/// What `version` is called before it is stable, such as `beta.1`; empty
+/// for a stable one. What follows `+` names a build, not a version.
+pub(crate) fn stage_of(version: &str) -> &str {
+    let version = version.split('+').next().unwrap_or_default();
+    version.split_once('-').map_or("", |(_, stage)| stage)
+}
+
+/// The badge of the stage `version` is at.
+pub(crate) fn stage_badge(version: &str) -> Option<Key> {
+    let stage = stage_of(version);
+    if stage.starts_with("alpha") {
+        Some(Key::TitleBarAlpha)
+    } else if stage.starts_with("beta") {
+        Some(Key::TitleBarBeta)
+    } else {
+        None
+    }
+}
+
 /// The bar: the brand around `logo` on the left, `tabs` on the right
 /// then `tools` (the notification centre's button) before the window
 /// buttons. `tools` must occlude the bar under it, so that a press on it
@@ -78,11 +97,10 @@ pub fn title_bar(
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(BRAND),
             )
-            .child(chip(
-                text(Key::TitleBarAlpha, language),
-                palette.border,
-                palette,
-            ))
+            .children(
+                stage_badge(env!("CARGO_PKG_VERSION"))
+                    .map(|badge| chip(text(badge, language), palette.border, palette)),
+            )
             .children(cfg!(debug_assertions).then(|| {
                 chip(
                     text(Key::TitleBarDeveloperMode, language),
@@ -503,6 +521,19 @@ mod tests {
     }
 
     #[test]
+    fn the_badge_follows_the_version() {
+        for (version, badge) in [
+            ("0.9.0-alpha.4", Some(Key::TitleBarAlpha)),
+            ("0.9.0-beta.1", Some(Key::TitleBarBeta)),
+            ("0.9.0-beta.1+build-alpha", Some(Key::TitleBarBeta)),
+            ("1.0.0-rc.1", None),
+            ("1.0.0", None),
+        ] {
+            assert_eq!(stage_badge(version), badge, "{version}");
+        }
+    }
+
+    #[test]
     fn the_badges_and_restore_are_said_in_each_language() {
         let said = |key| {
             Language::ALL
@@ -511,6 +542,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(said(Key::TitleBarAlpha), ["alpha", "alpha"]);
+        assert_eq!(said(Key::TitleBarBeta), ["beta", "bêta"]);
         assert_eq!(
             said(Key::TitleBarDeveloperMode),
             ["developer-mode", "mode-développeur"]

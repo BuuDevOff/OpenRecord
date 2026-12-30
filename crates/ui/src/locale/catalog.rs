@@ -5455,8 +5455,10 @@ keys! {
     WelcomeAgainHelp = "welcome.again.help",
 
     // The window's frame: the title bar and the Marketplace tab.
-    /// The title bar's badge of the release stage, in small letters.
+    /// The title bar's badge of an alpha, in small letters.
     TitleBarAlpha = "window.title_bar.alpha",
+    /// The title bar's badge of a beta, in small letters.
+    TitleBarBeta = "window.title_bar.beta",
     /// The title bar's badge of a debug build, in small letters.
     TitleBarDeveloperMode = "window.title_bar.developer_mode",
     /// The window button that minimizes the window.

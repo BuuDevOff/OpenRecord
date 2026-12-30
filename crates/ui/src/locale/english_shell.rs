@@ -12,6 +12,7 @@ use super::Key;
 #[cfg(test)]
 pub(super) const FRAGMENTS: &[Key] = &[
     Key::TitleBarAlpha,
+    Key::TitleBarBeta,
     Key::TitleBarDeveloperMode,
     Key::SystemAdapterSoftware,
     Key::SystemWarpAvailable,
@@ -27,6 +28,7 @@ pub(super) const FRAGMENTS: &[Key] = &[
 pub(super) const TABLE: &[(Key, &str)] = &[
     // The title bar.
     (Key::TitleBarAlpha, "alpha"),
+    (Key::TitleBarBeta, "beta"),
     (Key::TitleBarDeveloperMode, "developer-mode"),
     (Key::TitleBarMinimize, "Minimize"),
     (Key::TitleBarMaximize, "Maximize"),

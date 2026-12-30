@@ -29,6 +29,7 @@ pub(super) const SAME_AS_ENGLISH: &[Key] = &[
 pub(super) const TABLE: &[(Key, &str)] = &[
     // La barre de titre.
     (Key::TitleBarAlpha, "alpha"),
+    (Key::TitleBarBeta, "bêta"),
     (Key::TitleBarDeveloperMode, "mode-développeur"),
     (Key::TitleBarMinimize, "Réduire"),
     (Key::TitleBarMaximize, "Agrandir"),
