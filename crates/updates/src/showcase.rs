@@ -248,13 +248,13 @@ impl PluginShowcasePort for SiteShowcase {
 
     fn refresh(&self) -> Result<(), ShowcaseError> {
         let _one = lock(&self.refreshing);
-        let answer = self
-            .site
-            .read("plugins/window", MAX_ANSWER_BYTES)
-            .map_err(|error| match error {
-                FolderError::TooLarge => ShowcaseError::Unreadable,
-                _ => ShowcaseError::Offline,
-            })?;
+        let answer =
+            self.site
+                .read("plugins/window", MAX_ANSWER_BYTES)
+                .map_err(|error| match error {
+                    FolderError::TooLarge => ShowcaseError::Unreadable,
+                    _ => ShowcaseError::Offline,
+                })?;
         let mut showcase = parse(&answer).ok_or(ShowcaseError::Unreadable)?;
         let made = fs::create_dir_all(&self.folder);
         let there = self.gather(&places(&showcase));

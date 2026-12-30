@@ -48,6 +48,26 @@ entry. The [support matrix](testing/support-matrix.md) lists it by system, and
 
 ## Entries
 
+### 2026-12-30 — The Marketplace as a discovery page
+
+- Task / milestone: 12.9h and 12.9j; the boxes that waited for tests by hand.
+- Implementation: one plugin put forward, rows of what is trending, new and
+  updated and of each category, a page for each plugin, and **My plugins**
+  (ADR-0453). The pictures, texts and figures come from the site, unsigned, at
+  the press that reads the list; the signed list alone decides what exists and
+  what installs. A summary listed as `fr-FR` is now shown in French.
+- Tests and actual results: 2,200 interface tests passed on Windows; the pages
+  were looked at in the app with 14 made-up plugins, French, dark theme, 1060 by
+  1000. Viewer counter 1.0.0, the first real plugin, is accepted and is in the
+  signed list read from openrecord.studio; `or plugin add` read it from GitHub.
+- Platforms verified / not verified: Windows 11. The pages were not seen on
+  Linux or macOS, in the light theme, or with the pictures of the real site.
+- Known limitations / blockers: what the pictures take in graphics memory was
+  not measured. The owner said that all the tests by hand were done, without
+  details: the boxes ticked on that word say so in `TASK.md`.
+- The beta was not published: its release run was cancelled at the owner's
+  request, and the release workflow is turned off until they ask for it.
+
 ### 2026-12-30 — The texts of the first beta, 0.9.0-beta.1
 
 - **Asked by the owner:** the app is a beta, no longer an alpha, and was not
