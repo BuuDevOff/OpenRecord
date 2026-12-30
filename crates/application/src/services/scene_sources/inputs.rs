@@ -182,6 +182,9 @@ struct Input {
     /// [`Inputs::take_captured`]: set for a display or window frame
     /// just arrived, never for stills, slideshows or videos.
     captured: Option<Timestamp>,
+    /// How often to read the capture being opened, when that changed since
+    /// it was asked for.
+    read_every: Option<Duration>,
     /// Opens a capture again whose graphics device was lost.
     recovery: Recovery,
 }
@@ -478,6 +481,8 @@ impl Inputs {
             }
             match &input.state {
                 State::Live(live) if same_captures => live.frames.read_every(read_every),
+                // It is opening at that rate already.
+                State::Waiting(_) if same_captures => input.read_every = Some(read_every),
                 State::Live(_) | State::Waiting(_) => {
                     let opening = Opening {
                         source: *id,
@@ -498,6 +503,7 @@ impl Inputs {
                         read_every,
                         now,
                     };
+                    input.read_every = None;
                     input.open_at_new_rate(&self.ports, &opening);
                 }
                 _ => {}
@@ -752,6 +758,7 @@ impl Input {
             held: None,
             uniform: false,
             captured: None,
+            read_every: None,
             recovery: Recovery::default(),
         };
         input.state = match kind {
@@ -915,6 +922,7 @@ impl Input {
                     true
                 }
                 Ok(Err(reason)) => {
+                    self.read_every = None;
                     self.open_failed(reason, now);
                     true
                 }
@@ -924,6 +932,9 @@ impl Input {
                     true
                 }
                 Ok(Ok(Opened::Capture(live))) => {
+                    if let Some(every) = self.read_every.take() {
+                        live.frames.read_every(every);
+                    }
                     self.state = State::Live(live);
                     true
                 }
