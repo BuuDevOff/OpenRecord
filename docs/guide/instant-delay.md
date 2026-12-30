@@ -254,8 +254,8 @@ The connections, the encoder and the stream go on through every change.
 - When the stream runs above the bitrate the file was sized for, the
   oldest content is pushed out and the control reads **Degraded**.
 
-Used on a real stream to YouTube, on one computer (2026-12-28). Other
-platforms were not tried: the automated tests send to a local server.
+Used on a real stream to YouTube (2026-12-28). The delay on other platforms, and
+a different delay for each channel, were tested with a local server only.
 
 ## What the protection cannot cover
 

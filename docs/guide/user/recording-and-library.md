@@ -39,8 +39,8 @@ The Record hint and Settings > Output name the one in use, and Settings >
 Output says why each one before it is not used. If the second or the third
 does not open when you record or go live, the next one takes its place
 until you start Open Record again, and Record says so. AMD's encoder was
-tried on one chip, Intel's never was, and the software H.264 encoder uses
-the processor: if frames are lost, choose a smaller canvas or 30 fps in Settings > Video.
+tried on one chip. On the Intel computers that sent a report, the software
+encoder ran instead of Intel's. The software H.264 encoder uses the processor: if frames are lost, choose a smaller canvas or 30 fps in Settings > Video.
 
 While it is written, a recording has a recovery journal next to it
 (`.orjournal`), so a crash loses at most the last moments
@@ -112,7 +112,8 @@ covered by tests.
   at its own size and frame rate; a canvas with no scene on air there
   does not start rather than record the display. Without an
   H.264 encoder the software AV1 encoder makes every canvas smaller and may drop frames when it
-  encodes two at once. Not checked on NVENC hardware for this guide.
+  encodes two at once. Both canvases were recorded at once with NVENC on a virtual
+  Linux screen.
 
 
 ## Settings > Output: the video encoder
@@ -129,8 +130,7 @@ the encoder offers:
   **Quality**, **Best**) and **Low latency**.
 
 The settings apply from the next start of Record or Go Live. With an
-H.264 encoder, Record and Go Live share one capture and one video encoder. Not checked
-on NVENC hardware for this guide.
+H.264 encoder, Record and Go Live share one capture and one video encoder.
 
 ## Replay and screenshots
 

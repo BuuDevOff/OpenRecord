@@ -109,8 +109,9 @@ was built without it: use a stream key.
 can write in a Twitch, YouTube or Kick chat and read a YouTube one
 ([Streaming](streaming.md#the-chat)), and Go Live sets the title and
 category saved for a Twitch, YouTube, Kick or X destination. Go Live still
-streams with the destination's stream key. Not tried with a real platform
-account for this guide.
+streams with the destination's stream key. Channels were added by signing in with
+real accounts; titles, categories and the chat were not tried with one for this
+guide.
 
 **Where it goes.** Open Record talks to Twitch and YouTube directly. Kick
 wants a password of the app's own, which cannot be in the app: its sign-in

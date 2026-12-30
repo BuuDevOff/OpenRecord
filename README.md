@@ -9,7 +9,7 @@
   <a href="https://github.com/BuuDevOff/OpenRecord/actions/workflows/ci.yml"><img src="https://github.com/BuuDevOff/OpenRecord/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT" /></a>
   <a href="#platforms"><img src="https://img.shields.io/badge/platform-Windows-blue" alt="Platform: Windows" /></a>
-  <a href="#status"><img src="https://img.shields.io/badge/status-alpha-orange" alt="Status: alpha" /></a>
+  <a href="#status"><img src="https://img.shields.io/badge/status-beta-orange" alt="Status: beta" /></a>
 </p>
 
 <p align="center">
@@ -30,9 +30,9 @@ take a plugin or a second program. It is a native app: no Electron, no web
 interface.
 
 > [!WARNING]
-> This is an alpha. It has been tested on one Windows 11 computer, with real
-> streams to YouTube, Twitch and Kick from there. Don't use it for anything
-> you can't record twice.
+> This is a beta. Several people have used it on different Windows computers, and
+> real streams went to YouTube, Twitch and Kick. The [status](#status) says what
+> has not been verified. Don't use it for anything you can't record twice.
 
 ## What's different
 
@@ -43,7 +43,7 @@ interface.
 | **Multi-Canvas** | A 16:9 and a 9:16 canvas side by side. Record both, or send each one to different channels. |
 | **Built-in Gameplay Clipping** | Save what just happened, up to 20 minutes back, without cutting a long recording. Runs while you record or stream, or all the time if you turn it on, with F8 as a shortcut. |
 | **Advanced Audio Routing** | Send any source to any track or bus, with effects on each strip and up to four monitoring devices. |
-| **ORPlugin** | Signed plugins in a single `.orplugin` file. You see what a plugin may do before you allow it. |
+| **ORPlugin** | Plugins in a single `.orplugin` file: sources, widgets and audio effects. You see what a plugin may do before you allow it, and a warning when nobody checked it. |
 
 ### Dynamic delay
 
@@ -86,23 +86,23 @@ it has been checked.
 
 | Feature | Status | Checked with |
 |---|---|---|
-| Recording to MP4, MOV, MKV and WebM | Available | Real recordings with NVENC |
-| Scenes, sources, filters, studio mode | Available | Displays, images and text; no real camera or game yet |
-| PC and Mobile canvases | Available | Automated tests, previews on screen |
+| Recording to MP4, MOV, MKV and WebM | Available | Real recordings with NVENC, on GeForce RTX cards of the 30, 40 and 50 series |
+| Scenes, sources, filters, studio mode | Available | Displays, images, text, a webcam and four full-screen games; no capture card yet |
+| PC and Mobile canvases, each arranged on its own | Available | Automated tests; both canvases recorded, each with its own arrangement, on a virtual screen |
 | Clipping (Replay) while recording or streaming | Available | Automated tests |
 | Clipping with F8, and without recording or streaming | Available | Clips saved with NVENC, F8 pressed over a full-screen window; clips of FiveM and Counter-Strike 2 saved by the owner; the game's frame rate not measured |
-| Mixer, routing, effects, multitrack | Available | Simulated devices |
-| Streaming | Available | Real streams to YouTube, Twitch and Kick, on one computer |
-| Multistreaming | Available | Local servers |
-| Adding a Twitch, YouTube or Kick channel by signing in | Available | Real accounts connected on one computer |
-| Dynamic delay | Available | A real stream to YouTube, on one computer |
-| ORPlugin | Available for video, text and audio sources | Automated tests |
-| Virtual camera | Available | Windows Camera app, Discord |
+| Mixer, routing, effects, multitrack | Available | Simulated devices; a real microphone, and six tracks opened in DaVinci Resolve |
+| Streaming | Available | Real streams to YouTube, Twitch and Kick |
+| Multistreaming | Available | Local servers; not several platforms at once |
+| Adding a Twitch, YouTube or Kick channel by signing in | Available | Real accounts |
+| Dynamic delay | Available | A real stream to YouTube; a different delay for each channel, automated tests only |
+| Plugins for sources, widgets and audio effects | Available | Automated tests; a made-up plugin installed from the Marketplace |
+| Virtual camera | Available | Windows Camera app, Discord, a browser |
 | Recovery of interrupted recordings | Available | Automated tests |
 | AV1 on GeForce RTX 40 and later | Available, and the default for recordings while neither a stream nor the clips run | One recording of 5 minutes on an RTX 4090; its playback was not checked |
-| Arranging sources separately on the Mobile canvas | In development | |
-| Plugins for audio effects and destinations | In development | |
-| Public plugin registry | In development | |
+| Marketplace with the plugins accepted on [the site](https://openrecord.studio/plugins/), and the `or` command | Available | The site's signed list read by the app; no plugin accepted there yet |
+| Scenes and settings from OBS Studio, scenes from Streamlabs, clips from Medal | Available | Automated tests; no real Streamlabs or Medal files |
+| Plugins for destinations | In development | |
 | Linux and macOS | To try | Recorded a screen with its sound on virtual machines; no desktop someone uses yet |
 
 The [roadmap](TASK.md) has the full list, and the
@@ -119,8 +119,8 @@ hardware.
    **More info**, then **Run anyway**.
    ([Code signing policy](docs/code-signing-policy.md))
 
-An alpha or a beta opens only if you agree to send its crash and error reports
-and its statistics. Nothing is sent before you say yes, and never what you
+The beta opens only if you agree to send its crash and error reports and its
+statistics. Nothing is sent before you say yes, and never what you
 record or stream. [The full list](docs/telemetry.md) says what they hold. Stable
 versions will leave the choice.
 
@@ -131,8 +131,8 @@ version is out.
 
 | System | State |
 |---|---|
-| Windows 11 | Supported. NVIDIA cards use NVENC (driver 570 or later). AMD and Intel encoders are used through Windows: H.264 was tried on one AMD chip, Intel was not. |
-| Windows 10 | Not tested |
+| Windows 11 | Supported. NVIDIA cards use NVENC (driver 570 or later). AMD and Intel encoders are used through Windows: H.264 was tried on one AMD chip. On the Intel computers that sent a report, the processor encoded instead. |
+| Windows 10 | Not verified. One error report shows the app starting there, not a finished recording. |
 | Linux (x86-64) | To try, since 0.9.0-alpha.4. Recorded, played, cut and streamed to a local server on a virtual X11 screen with NVENC; recorded and played with software AV1. No GNOME, KDE or native AMD or Intel driver was used. |
 | macOS (Apple silicon) | To try, since 0.9.0-alpha.4. macOS 13 or later, 14.4 for the computer's sound. Recorded, played, cut and streamed to a local server on a virtual Mac, never on a physical one. No virtual camera. |
 

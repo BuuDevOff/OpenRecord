@@ -100,8 +100,8 @@ Limits in this build:
   without sound on it.
 - SRT and WHIP were tested against servers on this computer only, not
   yet against a platform.
-- Titles and categories need a platform account, and no platform is set
-  up for sign-in in a default install; none was tried on a real platform.
+- Titles and categories need a platform account. They were not tried on a real
+  platform for this guide.
 - What a platform says about streaming elsewhere was read on 2026-12-22,
   and terms change: the platform's own page counts.
 - Settings > Destinations sets your upload speed, which Go Live checks the
@@ -109,7 +109,7 @@ Limits in this build:
   tried.
 - Each destination is streamed from the canvas its profile takes
   (**Canvas**), each canvas composed on its own pipeline and following its
-  own Program. Not checked on NVENC hardware for this guide.
+  own Program. Not tried on a platform with both canvases at once.
 - Left automatic, a destination takes the PC canvas, and Instagram, which
   documents portrait video, the Mobile one. For TikTok or YouTube Shorts,
   choose **Mobile** under **Canvas**.
@@ -215,8 +215,8 @@ as 2560×1440, never gives the camera more than 1920×1080. Every size is
 wider than tall: the camera shows the PC canvas's program, not the Mobile
 one's.
 
-The install has run on the owner's machine; the camera has not yet been
-seen in another application.
+The camera was seen in the Windows Camera app, in Discord and in a browser. Not
+checked by hand: renaming it and removing it.
 
 ## Adaptive resources
 

@@ -215,9 +215,10 @@ picture server only (`crates/updates/src/chat_pictures.rs`).
 The app opens the plugin host at launch (ADR-0256) and starts only the
 plugins the user turned on, after a prompt that lists every permission
 they ask for and grants all or none, and none in safe mode. The build ships no plugin and trusts no publisher's
-key. A registry is browsed only when the user's trust file names one, and
+key. It trusts one registry, the project's, by its address and the key that
+signs its list; the user's trust file can name another in its place. The list is
 read only when they ask, in the Marketplace or in Settings > Plugins
-(ADR-0320, ADR-0346).
+(ADR-0320, ADR-0346, ADR-0448).
 
 The full plugin threat model is in
 [`../architecture/plugins.md`](../architecture/plugins.md) and ADR-0064;

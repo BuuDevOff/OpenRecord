@@ -35,7 +35,7 @@ What Open Record sends, to whom and when, is in its
 - It never sends what you record, and streams only to the channels you set up,
   after you press **Go Live**.
 - It sends crash reports and statistics only after you say yes. Each can be
-  turned off in **Settings > Privacy**. An alpha or a beta then stays closed.
+  turned off in **Settings > Privacy**. The beta then stays closed.
 - It asks GitHub at startup whether a newer version is out, unless you turn
   that off.
 - It contacts Twitch, YouTube, Kick and other services only for what you

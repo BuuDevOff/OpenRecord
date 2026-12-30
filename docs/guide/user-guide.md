@@ -1,7 +1,8 @@
 # User guide
 
-Open Record is an alpha for Windows. Most of it is covered by automated
-tests rather than daily use, and each page says what has not been tried.
+Open Record is a beta for Windows. Several people have used it on different
+computers, but much of it is covered by automated tests only: each page says
+what has not been tried.
 
 ## Install
 
@@ -43,7 +44,7 @@ To build it yourself, see the [README](../../README.md#build).
 | Your graphics card | Encoder |
 |---|---|
 | NVIDIA, driver 570 or later | NVENC |
-| AMD, Intel or another | The H.264 encoder its driver gives to Windows (tried on one AMD chip, never on Intel) |
+| AMD, Intel or another | The H.264 encoder its driver gives to Windows (tried on one AMD chip; on the Intel computers that sent a report, the processor encoded instead) |
 | None of these | Windows' software H.264, then software AV1 at a reduced size |
 
 [More about encoders](user/recording-and-library.md#which-encoder)
@@ -123,8 +124,7 @@ reads those names.
 - On Linux and macOS: the clipping features that follow a game, the icon near
   the clock and starting with the system. A virtual camera on macOS.
 - Alerts for new followers and donations.
-- An online plugin registry for the Marketplace tab, and plugins that add
-  an audio effect or a destination (one can already show pictures or a text
-  in a scene, and give a sound).
+- Plugins that add a destination (one can already show pictures or a text
+  in a scene, give a sound, or add an audio effect).
 - In Instant Delay, a warning on screen when the disk runs low
   ([Instant Delay](instant-delay.md#not-in-the-app)).

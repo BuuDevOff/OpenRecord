@@ -157,6 +157,10 @@ release; `cargo run -p xtask -- check-secrets` clean.
 README has no screenshots yet. The release notes say what was not tried.
 On 2026-12-27 the owner decided to call the app an alpha from
 `0.1.0-alpha.3` on, with the checks of point 2 still open.
+On 2026-12-30 the owner decided to call it a beta from `0.9.0-beta.1` on. Points
+1 to 4 of its gate are still open in part: boxes that wait for code or a check, a
+capture card, the budgets, a recording with Intel's encoder and a session on
+Windows 10. The release notes name what was not verified on hardware.
 
 Linux and macOS are not part of these gates: their files ship marked
 untested, or not at all, until "After V1" is done.

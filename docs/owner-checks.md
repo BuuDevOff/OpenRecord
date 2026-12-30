@@ -29,8 +29,8 @@ is Ctrl+Shift+J.
   camera, while the preview showed them. Tests on the software renderer
   show the repair; NVENC has not been run since.
 - [ ] **Record with a microphone.** Settings > Audio > Sources, add it,
-  record ten seconds and play the file. No microphone has ever been
-  opened by Open Record.
+  record ten seconds and play the file. Your voice was heard in the streams
+  of 2026-12-28.
 - [ ] **Name the copyright holder**, if you want a legal name or a company
   on the licence: it names the account `BuuDevOff` today, and a licence is
   easier to enforce for a person or a company.

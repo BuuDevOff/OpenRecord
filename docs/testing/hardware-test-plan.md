@@ -199,8 +199,8 @@ person runs it knowing what plays or records.
 | An audio endpoint (loopback capture) | `cargo test -p openrecord-tests --test wasapi_loopback_live -- --ignored --nocapture` |
 | The primary display and the default render endpoint together | `cargo test -p openrecord-tests --test av_multitrack_pipeline -- --ignored` |
 
-Linux (PipeWire, PulseAudio, ALSA) and macOS (Core Audio) devices: none
-yet; there is no device backend for them.
+Linux (PipeWire or PulseAudio) and macOS (Core Audio) devices: no test to run by
+hand is listed yet. What ran is in the [support matrix](support-matrix.md).
 
 ## 7. Displays, cameras and the desktop session
 
@@ -220,8 +220,8 @@ cargo test -p openrecord-desktop --bin openrecord -- --ignored recording::live
 
 `mf_video_devices_live` lists the machine's cameras and capture cards and
 opens the first one's media source; `mf_video_device_capture_live`
-streams pictures from it. Linux (PipeWire portal) and macOS
-(ScreenCaptureKit) capture: none yet.
+streams pictures from it. Linux (X11, PipeWire portal) and macOS
+(ScreenCaptureKit) capture: no test to run by hand is listed yet.
 
 Whether a window can be seen, with another raised over it, the display
 off and the session locked (`crates/platform/tests/exposure_live.rs`),
@@ -269,9 +269,8 @@ cargo test -p openrecord-streaming --test rtmps_publish
 ```
 
 The Linux resource monitor's `/proc` parsing is also tested on every
-system with recorded files. No Linux or macOS test needs hardware yet:
-capture, audio devices and encoders have no backend there (sections 5
-to 7).
+system with recorded files. What captured, played and encoded there, on virtual
+machines, is in the [support matrix](support-matrix.md).
 
 ## 10. Other outside resources
 

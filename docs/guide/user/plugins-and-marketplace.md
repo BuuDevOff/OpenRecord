@@ -29,8 +29,9 @@ A plugin that provides a video source, a picture or a text, is shown in a
 scene: in Production, add a **Plugin** source and pick it in the item's
 menu. A plugin that provides an audio source is heard in the mixer: turn
 it on, then add it in Settings > Audio > **Sources**
-([Audio routing and the mixer](audio.md#inputs)). In this build a plugin
-cannot add an audio effect or a destination to the app yet.
+([Audio routing and the mixer](audio.md#inputs)). A plugin that changes the
+sound is offered in the [effects of the mixer](audio.md#effects). A plugin
+cannot add a destination to the app yet.
 
 ## Who checked a plugin
 
@@ -174,4 +175,5 @@ In the Linux archive, `or` is beside `openrecord`; on macOS it is in
 yourself. In the fish shell, type `command or plugin`, as `or` is a word of its
 own there.
 
-Not checked by hand for this guide: the `or` command after a real installation.
+The installer putting `or` on the PATH was checked on a test machine, not on a
+person's computer. No plugin has been accepted on the site yet.

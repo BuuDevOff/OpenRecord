@@ -2,18 +2,16 @@
 
 ## Project status
 
-Open Record is **alpha**: the Windows app records, previews and recovers
-recordings, but it is not yet a shipping product. Its releases are
-pre-releases for testers and are not code-signed. This policy is in place
-early so that security research on `main` and on the alpha and beta builds
-has a clear reporting channel from day one.
+Open Record is a **beta**: the app records, streams and recovers recordings,
+and its releases are pre-releases for testers that are not code-signed. This
+policy covers `main` and those releases.
 
 ## Supported versions
 
 | Version        | Supported for security fixes      |
 |----------------|-----------------------------------|
-| `main`         | yes (best effort, alpha)          |
-| newest `v0.x`  | yes (best effort, alpha)          |
+| `main`         | yes (best effort, beta)           |
+| newest `v0.x`  | yes (best effort, beta)           |
 | any `v1.x`     | planned, on reaching stable       |
 
 A fix goes into `main` and the next `v0.x`; older `v0.x` versions are not
@@ -62,9 +60,8 @@ We will not take legal action against researchers who:
 In scope:
 
 - Code, configuration and build tooling in this repository.
-- Pre-built binaries and installers once the project starts publishing
-  releases.
-- Official plugin SDK components and sample plugins once published.
+- Pre-built binaries and installers of the published releases.
+- The plugin SDK and the sample plugins of this repository.
 
 Out of scope for this policy:
 
@@ -81,8 +78,9 @@ Out of scope for this policy:
 [`docs/security/threat-model.md`](docs/security/threat-model.md) lists the
 assets, trust boundaries and threats of each area, the mitigations in the
 code, and the known gaps (its section 7), for example that updates are not
-signed yet. Plugin packages are signed and checked, but this build trusts
-no key of its own. A report that shows one of those gaps
+signed yet. The Marketplace trusts one key of the project, which signs the list
+of accepted plugins; a plugin outside that list installs only after a warning.
+A report that shows one of those gaps
 can be exploited is still welcome. What Open Record stores, sends and
 keeps is in [`docs/security/privacy.md`](docs/security/privacy.md).
 

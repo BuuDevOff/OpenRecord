@@ -20,7 +20,7 @@
 | [Architecture](architecture/) | Threads, crash safety, plugins, multitrack audio and Instant Delay in depth |
 | [ADRs](adr/README.md) | Every design decision and its status |
 | [Tests and hardware](testing/hardware-test-plan.md) | Which tests need which hardware |
-| [Checks waiting for hardware](testing/hardware-checklist.md) | What has never run on an Intel card or an RTX 40 |
+| [Checks waiting for hardware](testing/hardware-checklist.md) | What is left to check on an Intel card or an RTX 40 |
 | [Security](security/) | Threat model and privacy model |
 | [Licensing](licensing/) | Dependency licenses, codec patents, contributions |
 | [Research](research/) | Upstream audit and platform documentation |

@@ -10,7 +10,7 @@ Open Record next to OBS Studio, recording 1080p60 on the same computer.
 - **Video memory:** OBS used less, 174 MiB against 234 MiB.
 - **Processor:** too close to call.
 
-One computer, a few short runs, an alpha build. Games, streaming and
+One computer, a few short runs, an early build. Games, streaming and
 picture quality were not compared.
 
 ## Open Record vs OBS Studio

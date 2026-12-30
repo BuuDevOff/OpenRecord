@@ -7,8 +7,9 @@ The routing (inputs, buses, tracks, effects and how they connect) is
 saved in `audio-routing.json` in your settings folder.
 
 **What has been tried.** The engine, the mixer and the routing are
-covered by automated tests with simulated devices. The app has not been
-heard on real speakers or with a real microphone for this guide.
+covered by automated tests with simulated devices. A real microphone was heard in
+streams to YouTube, Twitch and Kick, and unplugged then plugged back during a
+recording. Listening on real speakers or a headset was not checked for this guide.
 
 ## Inputs
 

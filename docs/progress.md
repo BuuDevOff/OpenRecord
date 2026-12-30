@@ -19,40 +19,48 @@ Use the template from the bottom of `TASK.md` for each entry.
 
 ## Current status
 
-State at `bcc56c22` (2026-12-23). **Alpha; `0.9.0-alpha.4` is the current release.** The
-app runs on Windows 11, in English and French; on Linux and macOS it has
-recorded on virtual machines only.
+State on 2026-12-30. **Beta: `0.9.0-beta.1` is prepared**; the last published
+release is `0.9.0-alpha.4`. The app runs on Windows 11, in English and French.
+Several people have used it on different Windows computers; on Linux and macOS it
+has run on virtual machines only.
 
-- **Record and Go Live** compose the active scene, or the studio's
-  Program, with Direct3D 11 on each enabled canvas: displays, windows, a
-  full-screen game, cameras, images, slideshows, videos and playlists
-  with their sound, network videos, web pages, text, chat and alert
-  widgets and plugins, with filters, masks and transitions.
-- **Encoders:** NVENC, then the H.264 of an AMD, Intel or other card,
-  then Microsoft's, then software AV1 at a small size; the graphics card
-  can be chosen, and a recording can be in VP9, or in AV1 where the card
-  encodes it (never run yet), on an encoder of its own.
-- **Recordings** go to MP4, MKV, WebM or MOV, with the chosen tracks in
-  AAC, Opus, FLAC or PCM, split by size or time, watched for free space,
-  journalled for recovery and listed in a library.
-- **Streams** go over RTMP, RTMPS, SRT and WHIP to every enabled channel,
-  each with its canvas, its mix and, if it asks, its own encode, behind an
-  Instant Delay of up to 20 minutes that can change while live and leave
-  chosen sources live.
-- **Around them:** an audio engine with mixer, routing matrix, patchbay,
-  effects and monitoring; the chats of Twitch, YouTube and Kick as far as
-  each allows; the virtual camera; plugins in confined processes or a
-  sandbox; panels in windows of their own; crash logs and a safe mode.
+- **Record, Go Live and the virtual camera** show the active scene, or the
+  studio's Program, on a PC and a Mobile canvas, each arranged on its own.
+  Scenes hold displays, windows, full-screen games, cameras, images, videos, web
+  pages, text, chat and alert widgets, and plugins.
+- **Encoders:** NVENC, then the encoder of an AMD, Intel or other card, then
+  Microsoft's, then software AV1. Recordings are in AV1 by default on a GeForce
+  RTX 40 or later, while neither a stream nor the clips run.
+- **Files:** MP4, MKV, WebM or MOV with several tracks, clips, a library, and
+  recovery of a recording that was cut short.
+- **Streams** go over RTMP, RTMPS, SRT and WHIP to several channels, behind an
+  Instant Delay for all of them or for one. Real streams went to YouTube, Twitch
+  and Kick.
+- **Sound:** mixer, routing matrix, patchbay, effects and monitoring.
+- **Plugins** give sources, widgets and audio effects. They come from the site's
+  signed list, or from anywhere after a warning, and through the `or` command.
+- **From other programs:** scenes and settings of OBS Studio, scenes of
+  Streamlabs, clips of Medal.
 
-Much of this is tested headless, over fakes, on WARP and on loopback, on
-one machine. What was never tried on real devices, a platform or on
-screen is said in each entry, and `docs/owner-checks.md` lists it in
-order. `docs/progress/release-review.md` accounts for every open box.
-
-The last green `ci` run is on `d7bbd08a`; what the runs since say is under
-"CI" in the entry on the rounds up to `bcc56c22`.
+What was never tried on a real device, a platform or on screen is said in each
+entry. The [support matrix](testing/support-matrix.md) lists it by system, and
+`docs/owner-checks.md` lists what to try by hand.
 
 ## Entries
+
+### 2026-12-30 — The texts of the first beta, 0.9.0-beta.1
+
+- **Asked by the owner:** the app is a beta, no longer an alpha, and was not
+  tested on one computer only.
+- **Done:** the version, its section of the changelog, and the README, guides,
+  security policy, support matrix and issue form, read against the code and the
+  entries below. The badge of the title bar and the release notes follow the
+  version. The question on reports and statistics speaks of this beta, in both
+  languages; a test fails when these words and the version part.
+- **Known of other computers:** the reports told below, from GeForce RTX cards of
+  the 30, 40 and 50 series and from Intel graphics, and what the owner says.
+- **Not done:** nobody has used this exact version. The points of the beta's gate
+  that stay open are in `docs/progress/release-review.md`.
 
 ### 2026-12-30 — Plugins from the site, plugins nobody checked, and `or` (ADR-0448)
 
@@ -8834,27 +8842,26 @@ each ran while other lanes still had uncommitted work in the tree.
 
 ## Where to resume
 
-State at `bcc56c22` (2026-12-23). This part is rewritten each time, not
-added to.
+State on 2026-12-30. This part is rewritten each time, not added to.
 
-1. **Get `ci` green again.** The last green run is on `d7bbd08a`. Five
-   tests fail on `4bb1cb5e` and four of them again on `deaa5646`, named
-   under "CI" in the newest entry. Read the runs that end after it and
-   repair what they find.
-2. **The owner's checks**, in the order of `docs/owner-checks.md`: the
-   display and window recorded with NVENC, a microphone, a platform.
-3. **What still needs code**, from `docs/progress/release-review.md`:
-   of the open boxes only 6.1x does. The settings written without a page
-   are listed in the newest entry.
-4. **Decisions only the owner takes**: the licence and its holder (1.5a),
-   the protection of `main` (1.7b), the codec and licence questions
-   (2.4c), the eight records still Proposed. They are in
-   `docs/owner-checks.md`.
+1. **The plugins of the beta** (`TASK.md` 12.9): destinations in Go Live
+   (12.9d), video filters on a source (12.9g), the reference plugin that shows
+   the viewers (12.9h) and the page of the plugins on the site (12.9i).
+2. **The release `0.9.0-beta.1`.** Its version, changelog and texts are ready. It
+   is published by the push of its version to `main`, once `ci` is green there and
+   the owner has said yes to that version.
+3. **Checks by hand:** the camera seen by programs already open (7.9h), its
+   rename and removal (7.9d), a headset unplugged (6.10b), files in VLC and
+   others (6.1t), a real scene collection of Streamlabs (5.10b) and real clips of
+   Medal (18.7).
+4. **Measurements:** the app beside OBS Studio and Medal at the same settings
+   (13.3), and the benchmarks of sections 15 and 17.11a.
+5. **After V1:** a real Linux desktop and a physical Mac.
 
-Known to stop some work here: no signing certificate, no platform
-account, no Intel graphics card (the AMD graphics of this processor were
-never used to encode), no camera, capture card or HDR display opened by a
-session, and no Linux or macOS desktop.
+Known to stop some work here: no signing certificate until SignPath accepts the
+project (ADR-0434), no Intel graphics card, no GeForce RTX 40 or later, no
+capture card, and no Linux or macOS desktop. The checks that wait for a card are
+in the [hardware checklist](testing/hardware-checklist.md).
 
 ---
 

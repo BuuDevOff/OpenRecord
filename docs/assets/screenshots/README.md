@@ -13,7 +13,7 @@ computer with an NVIDIA card; the video memory is the median of the
 `audio-routing.png` was taken the same way on 2026-12-27, for `0.1.0-alpha.3`:
 that page has not changed since.
 `instant-delay.png` was taken the same way on 2026-12-29, from `main` after
-`0.9.0-alpha.4`: no published version has that panel yet.
+`0.9.0-alpha.4`: the panel is new in `0.9.0-beta.1`.
 
 | File | What it shows |
 |---|---|
