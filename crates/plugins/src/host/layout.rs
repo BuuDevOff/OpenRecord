@@ -7,6 +7,7 @@
 //! <config>/plugins/installed/<id>/<version>/
 //! <config>/plugins/data/<id>/              a plugin's own data
 //! <config>/plugins/marketplace/            the last registry list accepted
+//! <config>/plugins/marketplace-showcase/   its pictures and longer texts
 //! <config>/plugins/staging/                packages not installed yet
 //! ```
 //!
@@ -29,6 +30,9 @@ pub const INSTALLED_DIR: &str = "installed";
 pub const PLUGIN_DATA_DIR: &str = "data";
 /// The last registry list accepted, and its signature.
 pub const MARKETPLACE_DIR: &str = "marketplace";
+/// What the site last said of the plugins beside that list, unsigned
+/// (ADR-0453). The host neither reads nor writes it.
+pub const SHOWCASE_DIR: &str = "marketplace-showcase";
 /// Packages reviewed and not installed yet.
 pub const STAGING_DIR: &str = "staging";
 

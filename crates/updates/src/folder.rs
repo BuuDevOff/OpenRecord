@@ -67,9 +67,14 @@ impl HttpsFolder {
         Self::at(address, true)
     }
 
-    fn at(address: &str, https_only: bool) -> Self {
+    pub(crate) fn at(address: &str, https_only: bool) -> Self {
+        Self::within(address, https_only, TOTAL)
+    }
+
+    /// [`Self::at`], where a file may take `total` at most.
+    pub(crate) fn within(address: &str, https_only: bool, total: Duration) -> Self {
         Self {
-            agent: agent(https_only),
+            agent: agent(https_only, total),
             base: format!("{}/", address.trim_end_matches('/')),
         }
     }
@@ -111,7 +116,7 @@ impl HttpsFolder {
 /// as for the update check (ADR-0036), no redirects, error statuses
 /// returned as answers.
 #[allow(deprecated)]
-fn agent(https_only: bool) -> Agent {
+fn agent(https_only: bool, total: Duration) -> Agent {
     let tls = TlsConfig::builder()
         .provider(TlsProvider::Rustls)
         .root_certs(RootCerts::PlatformVerifier)
@@ -125,7 +130,7 @@ fn agent(https_only: bool) -> Agent {
         .http_status_as_error(false)
         .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_recv_response(Some(Duration::from_secs(30)))
-        .timeout_global(Some(TOTAL))
+        .timeout_global(Some(total))
         .build();
     Agent::new_with_config(config)
 }

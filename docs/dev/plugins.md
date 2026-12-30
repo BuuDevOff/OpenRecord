@@ -50,7 +50,10 @@ object) and
   (`crates/ui/src/views/marketplace/browse.rs`, ADR-0320) browses the
   registry the trust file names, over `PluginRegistryPort`, and hands a
   package it downloads to that same question; the user lists the registry
-  and the keys they trust in `plugin-trust.json` by hand.
+  and the keys they trust in `plugin-trust.json` by hand. The pictures and
+  figures beside Open Record's own list come from the site, unsigned, over
+  `PluginShowcasePort` (`crates/updates/src/showcase.rs`,
+  [ADR-0453](../adr/0453-the-marketplaces-shop-window.md)).
 
 ## Where the code is
 

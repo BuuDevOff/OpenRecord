@@ -360,6 +360,7 @@ supersede an earlier one; we never edit history.
 | [0450](0450-settings-of-a-plugin-source-and-viewers.md) | Settings for each source of a plugin, and the viewers of the streams | Proposed |
 | [0451](0451-video-filters-made-by-plugins.md) | Video filters made by plugins, on the sources of a scene | Proposed |
 | [0452](0452-plugins-as-destinations-of-go-live.md) | Plugins as destinations of Go Live | Proposed |
+| [0453](0453-the-marketplaces-shop-window.md) | The Marketplace's shop window | Proposed |
 
 ## Writing a new ADR
 

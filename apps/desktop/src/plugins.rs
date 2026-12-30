@@ -16,7 +16,8 @@
 //!
 //! The Marketplace browses Open Record's registry over HTTPS, or the one the
 //! trust store names (ADR-0320, ADR-0448), when the user asks and never at
-//! launch, with the plugins the user added with `or plugin add`.
+//! launch, with the plugins the user added with `or plugin add`. The site's
+//! pictures and lists go with Open Record's registry only (ADR-0453).
 //!
 //! On Windows the host starts each plugin process through the system's
 //! launcher, in a job object with its memory limit and processor share,
@@ -29,18 +30,22 @@ use std::sync::Arc;
 
 use openrecord_application::ports::plugin_host::PluginHostPort;
 use openrecord_application::ports::plugin_registry::PluginRegistryPort;
+use openrecord_application::ports::plugin_showcase::PluginShowcasePort;
 use openrecord_application::services::plugin_catalog::{PluginCatalog, PluginEvents};
 use openrecord_application::services::safe_mode::StartupMode;
 use openrecord_plugins::added::HostAdded;
 use openrecord_plugins::compatibility::HOST_API_VERSION;
-use openrecord_plugins::host::layout::bring_over;
+use openrecord_plugins::host::layout::{bring_over, SHOWCASE_DIR};
 use openrecord_plugins::host::{HostConfig, HostRegistry, PackageHost};
 use openrecord_plugins::registry::{RegistryError, RegistryFiles, WebRegistry};
 use openrecord_plugins::runtime::PluginRuntime;
-use openrecord_plugins::trust::{TrustStore, TRUST_FILE_NAME};
+use openrecord_plugins::trust::{TrustStore, OPEN_RECORD_REGISTRY, TRUST_FILE_NAME};
 use openrecord_ui::UiServices;
-use openrecord_updates::{FolderError, HttpsFolder, ReleaseFiles};
+use openrecord_updates::{FolderError, HttpsFolder, ReleaseFiles, SiteShowcase};
 use tracing::{info, warn};
+
+/// The API of Open Record's site, which has the pictures of its registry.
+const SITE_API: &str = "https://openrecord.studio/api";
 
 /// The plugin runtime of the run, if the host opened: dropped at exit,
 /// it stops every running plugin.
@@ -105,6 +110,9 @@ pub fn with_plugins(
             return (services, RunningPlugins::default());
         }
     };
+    services.plugin_showcase = registry
+        .as_deref()
+        .and_then(|address| shown_with(address, &folder));
     services.plugins_folder = Some(folder);
     services.added_plugins = Some(Arc::new(HostAdded::new(
         Arc::clone(&host),
@@ -181,6 +189,16 @@ impl RegistryFiles for RegistryFolder {
 fn browsed(host: Arc<PackageHost>, address: &str) -> Arc<dyn PluginRegistryPort> {
     let files = RegistryFolder::new(address);
     Arc::new(HostRegistry::new(host, WebRegistry::new(files)))
+}
+
+/// What the site shows beside the registry at `address`, kept in the
+/// plugins' `folder` (ADR-0453): `None` for a registry of the user's, whose
+/// plugins the site knows nothing of. Connects to nothing.
+fn shown_with(address: &str, folder: &Path) -> Option<Arc<dyn PluginShowcasePort>> {
+    (address == OPEN_RECORD_REGISTRY).then(|| {
+        Arc::new(SiteShowcase::new(SITE_API, folder.join(SHOWCASE_DIR)))
+            as Arc<dyn PluginShowcasePort>
+    })
 }
 
 /// The host's configuration on `data_dir`: on Windows, plugin processes
