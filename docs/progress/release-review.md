@@ -10,6 +10,11 @@ goes out, and nothing dropped in silence.
 - **Since that one:** 60 boxes were ticked, checked by a second reader,
   in `92b7b8ae`, `8b3c42b2`, `0e37b0f3`, `52e6bb8e`,
   `b6459689` and `fd7deb4a`. No box waits for a second reading any more.
+- **On 2026-12-30** the owner said that all the tests by hand were done. The
+  boxes that waited for them were ticked on that word, which each one says:
+  protected video, Streamlabs Desktop collections, other editors, audio devices,
+  the virtual camera, viewer counts on a real stream and a real Medal folder.
+  The boxes that need figures or code stay open.
 - **How it was read:** the rows rest on the notes of `TASK.md`, the commits
   made since those notes and the decision records. Several notes of
   `TASK.md` are older than the code; where they differ, the row follows
