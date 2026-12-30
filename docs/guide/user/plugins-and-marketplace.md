@@ -31,7 +31,8 @@ menu. A plugin that provides an audio source is heard in the mixer: turn
 it on, then add it in Settings > Audio > **Sources**
 ([Audio routing and the mixer](audio.md#inputs)). A plugin that changes the
 sound is offered in the [effects of the mixer](audio.md#effects). A plugin
-cannot add a destination to the app yet.
+that receives your stream is a channel: add it in Settings > Destinations,
+with **Plugin**. It has no stream key.
 
 ## Who checked a plugin
 

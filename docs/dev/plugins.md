@@ -40,8 +40,9 @@ object) and
   ([ADR-0342](../adr/0342-the-sound-of-a-plugin-as-an-input-of-the-routing.md)).
   Since host API 0.1.3 one that holds `audio-effect` is offered in the
   effects of the mixer
-  ([ADR-0449](../adr/0449-audio-effects-made-by-plugins.md)). No plugin is
-  offered as a destination yet.
+  ([ADR-0449](../adr/0449-audio-effects-made-by-plugins.md)). One that holds
+  `stream-output` is a destination of Go Live
+  ([ADR-0452](../adr/0452-plugins-as-destinations-of-go-live.md)).
 - **Installing** a package folder, updating, going back and uninstalling
   are on the Plugins page (`manage.rs` there, over
   `PluginCatalog::plan_install` and `install_planned`): a package is

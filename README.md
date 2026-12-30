@@ -102,7 +102,7 @@ it has been checked.
 | AV1 on GeForce RTX 40 and later | Available, and the default for recordings while neither a stream nor the clips run | One recording of 5 minutes on an RTX 4090; its playback was not checked |
 | Marketplace with the plugins accepted on [the site](https://openrecord.studio/plugins/), and the `or` command | Available | The site's signed list read by the app; no plugin accepted there yet |
 | Scenes and settings from OBS Studio, scenes from Streamlabs, clips from Medal | Available | Automated tests; no real Streamlabs or Medal files |
-| Plugins for destinations | In development | |
+| Plugins for destinations | Available | Automated tests with a real plugin process; no stream sent on by a plugin yet |
 | Linux and macOS | To try | Recorded a screen with its sound on virtual machines; no desktop someone uses yet |
 
 The [roadmap](TASK.md) has the full list, and the

@@ -124,7 +124,5 @@ reads those names.
 - On Linux and macOS: the clipping features that follow a game, the icon near
   the clock and starting with the system. A virtual camera on macOS.
 - Alerts for new followers and donations.
-- Plugins that add a destination (one can already show pictures or a text
-  in a scene, give a sound, or add an audio effect).
 - In Instant Delay, a warning on screen when the disk runs low
   ([Instant Delay](instant-delay.md#not-in-the-app)).

@@ -8844,9 +8844,8 @@ each ran while other lanes still had uncommitted work in the tree.
 
 State on 2026-12-30. This part is rewritten each time, not added to.
 
-1. **The plugins of the beta** (`TASK.md` 12.9): destinations in Go Live
-   (12.9d), video filters on a source (12.9g), the reference plugin that shows
-   the viewers (12.9h) and the page of the plugins on the site (12.9i).
+1. **The reference plugin** that shows the viewers (`TASK.md` 12.9h): its page
+   accepted in the list of the site, and a try on a real stream.
 2. **The release `0.9.0-beta.1`.** Its version, changelog and texts are ready. It
    is published by the push of its version to `main`, once `ci` is green there and
    the owner has said yes to that version.
