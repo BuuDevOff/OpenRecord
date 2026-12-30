@@ -35,7 +35,8 @@ How the host works inside the app is in the developer guide's
 4. [The package](#the-package)
 5. [Signing and trust](#signing-and-trust)
 6. [The registry](#the-registry)
-7. [Install, update, roll back, uninstall](#install-update-roll-back-uninstall)
+7. [List your plugin on the site](#list-your-plugin-on-the-site)
+8. [Install, update, roll back, uninstall](#install-update-roll-back-uninstall)
 
 ## Start from a template
 
@@ -366,6 +367,54 @@ A registry is a plain folder served over HTTPS at the address the trust
 file gives (ADR-0320): `index.json` and `index.sig` at its root, and each
 package folder at `packages/<id>/<version>/`. No redirect is followed.
 The same folder on a disk is a mirror (`FolderRegistry`).
+
+## List your plugin on the site
+
+<https://openrecord.studio/plugins/> lists plugins whose files stay on GitHub
+(ADR-0447). To submit yours, publish a release of your public repository with
+two files, then paste the address of the release in the form:
+
+1. the package as [one file](#one-file-for-your-users);
+2. `openrecord-listing.json`:
+
+```json
+{
+  "title": "Notes",
+  "author": "Example",
+  "description": "Notes beside the preview.",
+  "local_description": {
+    "fr-FR": "Des notes à côté de l'aperçu.",
+    "en-EN": "Notes beside the preview."
+  },
+  "logo": "https://example.org/logo.png",
+  "banner": "https://example.org/banner.png",
+  "image": ["https://example.org/image1.png"],
+  "contact": "contact@example.org",
+  "file": "org.example.notes-1.0.0.orplugin"
+}
+```
+
+| Field | What it is |
+|---|---|
+| `title`, `author` | up to 80 characters |
+| `description` | the text for everyone, up to 300 characters |
+| `local_description` | the same text for a language; optional |
+| `logo` | a square picture |
+| `banner`, `image` | a wide picture, and up to 6 others; optional |
+| `contact` | an email address for the review, never shown |
+| `file` | the name of the `.orplugin` file in the release |
+
+Pictures are PNG, JPEG or WebP, 2 MB each at most, at a direct `https`
+address. The site copies them.
+
+The site checks the signature and every file, then a person reviews the
+listing. The first version accepted ties the identifier to your key and your
+repository: a later version needs the same two and a higher number. Do not
+replace the file in a release once it is accepted: the site then withdraws
+it. Publish a new version instead.
+
+Being listed does not make the app trust your key: until the Marketplace
+installs from this list, users add it [themselves](#signing-and-trust).
 
 ## Install, update, roll back, uninstall
 

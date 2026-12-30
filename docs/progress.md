@@ -148,8 +148,8 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 - **Not known:** why the first six clips have no sound of the game (the routing
   may not have had its device yet; those from 21:56 on have it), and which games
   ran in full screen or borderless.
-- **Left:** the figures of 18.6a, and for 18.6b a full-screen and a borderless
-  game.
+- **Left:** nothing the owner asks for: they accepted 18.6a without published
+  figures (2026-12-30).
 
 ### 2026-12-29 — The Mobile canvas arranged by hand, a delay for each channel, and RTX 40 sessions
 

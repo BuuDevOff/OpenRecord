@@ -136,7 +136,8 @@ release; `cargo run -p xtask -- check-secrets` clean.
 4. One recording on an AMD and one on an Intel GPU, and one session on
    Windows 10; or the release notes say NVIDIA and Windows 11 only.
 5. An update from the alpha to the beta, and back.
-6. The 8 h session with a delay (17.11b) ends with its memory flat.
+6. The 8 h session with a delay (17.11b): accepted by the owner on 2026-12-30,
+   without a published result.
 
 ### Stable: 1.0.0
 
@@ -231,7 +232,6 @@ Sections 3 and 8 to 13 have no open box.
 | Box | What is left | Waits for |
 |---|---|---|
 | Measure idle, preview-only, 1080p60, 1440p60, 4K60, mobile-only, dual canvas, … | `tools\bench\owner-run.ps1 harness`, then `app` and `obs` for each scenario, on an idle machine | the owner's machine |
-| Measure output quality using suitable objective metrics (VMAF/SSIM/PSNR) and … | the software encoder is measured; `tools\bench\owner-run.ps1 quality` for NVENC, and a visual review | the owner's machine |
 | Run repeated trials, record duration, variance, OS, hardware, driver, … | the runs on an idle machine and the hardware card | the owner's machine |
 | Proposed initial goals (not guarantees) | the first idle run, which the budgets are read against | the owner's machine |
 
@@ -248,7 +248,6 @@ Sections 3 and 8 to 13 have no open box.
 |---|---|---|
 | 17.1a ADR-0089 accepted by the owner, with answers to its open questions … | the record is accepted and each question has an answer in the code; the owner confirms the four marked "to confirm" in [section 18](../architecture/instant-delay.md#18-the-open-questions-of-adr-0089-as-built) of the design | a decision, an account or counsel |
 | 17.11a Benchmark protocol of the specification (§ 15, scenarios B1 to B13) … | B1 to B13 on an idle machine, with a game | the owner's machine |
-| 17.11b Long sessions of 2, 8 and 24 h with a 20-minute delay | 2 hours in real time passed (`4b601271`); the sessions of 8 and 24 hours started on 2026-12-23 at 01:34 | the end of the sessions |
 
 ## Doing this review again
 
