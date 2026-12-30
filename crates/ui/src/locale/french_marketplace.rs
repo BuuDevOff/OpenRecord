@@ -21,8 +21,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::MarketplaceAskStorage, "Garder ses propres données"),
     (Key::MarketplaceAskUnknown, "{word} (inconnue de cette version)"),
     (Key::MarketplaceAdded, "Ajoutées par vous"),
-    (Key::MarketplaceAddedBody, "Vous avez ajouté ces extensions avec la commande or plugin add. Le registre ne les a pas vérifiées. Pour en retirer une de cette liste, utilisez or plugin delete."),
-    (Key::MarketplaceAddedFailed, "Le paquet de {name} n’a pas pu être lu là où vous l’avez ajouté, ou ce n’est plus le même fichier. Ajoutez-le de nouveau avec or plugin add."),
+    (Key::MarketplaceAddedBody, "Vous avez ajouté ces extensions avec la commande «\u{a0}or plugin add\u{a0}». Le registre ne les a pas vérifiées. Pour en retirer une de cette liste, utilisez «\u{a0}or plugin delete\u{a0}»."),
+    (Key::MarketplaceAddedFailed, "Le paquet de {name} n’a pas pu être lu là où vous l’avez ajouté, ou ce n’est plus le même fichier. Ajoutez-le de nouveau avec «\u{a0}or plugin add\u{a0}»."),
     (Key::MarketplaceInstall, "Installer…"),
     (Key::MarketplaceInstallName, "Installer {name} {version}"),
     (Key::MarketplaceUpdate, "Mettre à jour vers {version}…"),
@@ -38,5 +38,5 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::MarketplaceWhyNotOffered, "Le registre ne propose plus cette version. Actualisez la liste."),
     (Key::MarketplaceWhyStorage, "Les fichiers du registre n’ont pas pu être écrits sur cet ordinateur."),
     (Key::MarketplaceManage, "Sur cet ordinateur"),
-    (Key::MarketplaceManageBody, "Paramètres > Extensions montre les extensions installées et ce que chacune peut faire, les met à jour, les ramène à leur version précédente et les désinstalle, et installe une extension que vous avez sous forme de fichiers. Pour ajouter une extension à cette page depuis GitHub ou un dossier, utilisez la commande or plugin add dans un terminal."),
+    (Key::MarketplaceManageBody, "Paramètres > Extensions montre les extensions installées et ce que chacune peut faire, les met à jour, les ramène à leur version précédente et les désinstalle, et installe une extension que vous avez sous forme de fichiers. Pour ajouter une extension à cette page depuis GitHub ou un dossier, utilisez la commande «\u{a0}or plugin add\u{a0}» dans un terminal."),
 ];

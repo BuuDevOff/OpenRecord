@@ -21,8 +21,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::MarketplaceAskStorage, "Keep data of its own"),
     (Key::MarketplaceAskUnknown, "{word} (not known to this version)"),
     (Key::MarketplaceAdded, "Added by you"),
-    (Key::MarketplaceAddedBody, "You added these plugins with the command or plugin add. The registry has not checked them. To take one out of this list, use or plugin delete."),
-    (Key::MarketplaceAddedFailed, "The package of {name} could not be read where you added it from, or it is no longer the same file. Add it again with or plugin add."),
+    (Key::MarketplaceAddedBody, "You added these plugins with the command “or plugin add”. The registry has not checked them. To take one out of this list, use “or plugin delete”."),
+    (Key::MarketplaceAddedFailed, "The package of {name} could not be read where you added it from, or it is no longer the same file. Add it again with “or plugin add”."),
     (Key::MarketplaceInstall, "Install…"),
     (Key::MarketplaceInstallName, "Install {name} {version}"),
     (Key::MarketplaceUpdate, "Update to {version}…"),
@@ -38,5 +38,5 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::MarketplaceWhyNotOffered, "The registry does not offer this version any more. Refresh the list."),
     (Key::MarketplaceWhyStorage, "The registry’s files could not be written to this computer."),
     (Key::MarketplaceManage, "On this computer"),
-    (Key::MarketplaceManageBody, "Settings > Plugins shows the plugins installed and what each may do, updates them, takes them back and uninstalls them, and installs a plugin you have as files. To add a plugin to this page from GitHub or from a folder, use the command or plugin add in a terminal."),
+    (Key::MarketplaceManageBody, "Settings > Plugins shows the plugins installed and what each may do, updates them, takes them back and uninstalls them, and installs a plugin you have as files. To add a plugin to this page from GitHub or from a folder, use the command “or plugin add” in a terminal."),
 ];

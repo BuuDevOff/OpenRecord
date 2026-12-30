@@ -174,5 +174,4 @@ In the Linux archive, `or` is beside `openrecord`; on macOS it is in
 yourself. In the fish shell, type `command or plugin`, as `or` is a word of its
 own there.
 
-Not checked by hand for this guide: the tab on screen, and the `or` command after
-a real installation.
+Not checked by hand for this guide: the `or` command after a real installation.

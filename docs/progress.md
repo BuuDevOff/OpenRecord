@@ -67,9 +67,10 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
   `openrecord-plugins`, `openrecord-updates`, `openrecord-setup` and
   `openrecord-cli`, `openrecord-desktop`. By hand: `or` with a file and a folder, in
   a folder of its own; the site's real list read by the app's code; a file of a
-  real release downloaded from GitHub.
+  real release downloaded from GitHub; and in the app's window, a made-up plugin
+  added with `or`, then installed from the Marketplace after the warning.
 - **Not checked:** a real plugin accepted on the site, as there is none; the
-  Marketplace on screen; the PATH, which a run of the release workflow is
+  PATH, which a run of the release workflow is
   to check.
 
 ### 2026-12-29 — Sound against picture, and why Intel's encoder is passed over (ADR-0436, ADR-0437)
