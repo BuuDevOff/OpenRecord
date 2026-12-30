@@ -120,12 +120,13 @@ mod tests {
 
     #[test]
     fn the_pause_grows_over_quiet_reads_and_data_shortens_it() {
-        let limit = Duration::from_millis(100);
+        let limit = Duration::from_millis(50);
         let (mut near, mut far) = connection(limit);
         assert!(near.read(&mut [0; 8]).is_err());
         assert_eq!(near.nap, NAP, "not asked to rest");
         near.rest();
-        for _ in 0..2 {
+        // Each doubles it at least once, however late its pause ends.
+        for _ in 0..4 {
             let asked = Instant::now();
             assert!(near.read(&mut [0; 8]).is_err());
             assert!(asked.elapsed() >= limit);
