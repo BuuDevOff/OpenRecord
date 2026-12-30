@@ -264,6 +264,12 @@ def plist(version: str) -> str:
     return "\n".join(lines)
 
 
+DISCORD = (
+    "**[Join us on Discord](https://discord.gg/OpenRecord)** for help, news of the next versions and your ideas. "
+    "Contributors earn XP there, and there are rewards for everyone."
+)
+
+
 def notes(section: str, label: str, windows_signed: bool = False, root: Path = ROOT) -> str:
     changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
     body = changelog_section(changelog, section)
@@ -276,7 +282,7 @@ def notes(section: str, label: str, windows_signed: bool = False, root: Path = R
     body = body.replace("](docs/", "](https://github.com/BuuDevOff/OpenRecord/blob/main/docs/")
     opening, heading, lists = body.partition("### ")
     changes = f"\n## Changes\n\n{heading}{lists}\n" if heading else ""
-    return f"{opening.rstrip()}\n{downloads(label, windows_signed)}{changes}"
+    return f"{opening.rstrip()}\n\n{DISCORD}\n{downloads(label, windows_signed)}{changes}"
 
 
 def main(argv: list[str]) -> None:

@@ -15,10 +15,19 @@
 <p align="center">
   <a href="https://openrecord.studio"><strong>Website</strong></a> |
   <a href="https://github.com/BuuDevOff/OpenRecord/releases"><strong>Download</strong></a> |
+  <a href="https://discord.gg/OpenRecord"><strong>Discord</strong></a> |
   <a href="docs/guide/user-guide.md">User guide</a> |
   <a href="docs/benchmarks.md">Benchmarks</a> |
   <a href="docs/guide/plugin-sdk.md">Write a plugin</a> |
   <a href="https://github.com/BuuDevOff/OpenRecord/discussions">Discussions</a>
+</p>
+
+<p align="center">
+  <a href="https://discord.gg/OpenRecord"><img src="https://img.shields.io/badge/Join_us_on_Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40" alt="Join us on Discord" /></a>
+</p>
+<p align="center">
+  Get help, hear about new versions first, and say what should come next.<br />
+  Contributors earn XP there, and there are rewards for everyone.
 </p>
 
 ![The Production tab: scenes on the left, the PC and Mobile canvases in the middle, the mixer below and three channels on the right](docs/assets/screenshots/production.png)
@@ -97,6 +106,7 @@ it has been checked.
 | Adding a Twitch, YouTube or Kick channel by signing in | Available | Real accounts |
 | Dynamic delay | Available | A real stream to YouTube; a different delay for each channel, automated tests only |
 | Plugins for sources, widgets and audio effects | Available | Automated tests; a made-up plugin installed from the Marketplace |
+| Plugins that filter a camera or an image | Available | Automated tests with a real plugin process; displays, windows and games are not filtered yet |
 | Virtual camera | Available | Windows Camera app, Discord, a browser |
 | Recovery of interrupted recordings | Available | Automated tests |
 | AV1 on GeForce RTX 40 and later | Available, and the default for recordings while neither a stream nor the clips run | One recording of 5 minutes on an RTX 4090; its playback was not checked |
@@ -151,6 +161,9 @@ Linux packages, tests and troubleshooting are in the
 [developer guide](docs/dev/building-and-testing.md).
 
 ## Contributing
+
+Come and talk about it on [Discord](https://discord.gg/OpenRecord): what you
+contribute earns you XP there.
 
 Bug reports from real setups help most right now, above all AMD and Intel
 graphics cards, microphones, cameras and real streaming platforms. Open an
