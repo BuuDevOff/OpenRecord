@@ -21,6 +21,8 @@ pub enum IconName {
     LockOpen,
     /// A collapsed group, pointing right.
     Chevron,
+    /// Back along a row, pointing left.
+    ChevronBack,
     /// A menu of more actions.
     More,
     /// Start recording: a filled dot.
@@ -124,12 +126,13 @@ pub enum IconName {
 #[cfg(test)]
 impl IconName {
     /// Every icon.
-    pub const ALL: [Self; 54] = [
+    pub const ALL: [Self; 55] = [
         Self::Eye,
         Self::EyeOff,
         Self::Lock,
         Self::LockOpen,
         Self::Chevron,
+        Self::ChevronBack,
         Self::More,
         Self::Record,
         Self::Stop,
@@ -189,6 +192,7 @@ impl IconName {
             Self::Lock => "lock.svg",
             Self::LockOpen => "lock-open.svg",
             Self::Chevron => "chevron.svg",
+            Self::ChevronBack => "chevron-back.svg",
             Self::More => "more.svg",
             Self::Record => "record.svg",
             Self::Stop => "stop.svg",

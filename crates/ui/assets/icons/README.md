@@ -16,6 +16,7 @@ link, script or embedded image, and at most 1 KiB (checked by the
 | `lock.svg` | an item whose transform is locked |
 | `lock-open.svg` | an item that is not locked |
 | `chevron.svg` | a group that can be expanded (turned 90° when it is) |
+| `chevron-back.svg` | the cards before, in a row |
 | `more.svg` | a menu of more actions |
 | `record.svg` | start recording |
 | `stop.svg` | stop recording or streaming |

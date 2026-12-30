@@ -485,6 +485,9 @@ impl Shell {
         if self.tab == Tab::Library && tab != Tab::Library {
             self.library.update(cx, LibraryTab::leave);
         }
+        if self.tab == Tab::Marketplace && tab != Tab::Marketplace {
+            self.marketplace.update(cx, MarketplaceView::leave);
+        }
         if tab == Tab::Library && self.tab != Tab::Library {
             self.library.update(cx, LibraryTab::shown);
         }

@@ -1,7 +1,7 @@
 //! Browsing the plugin registry in the Marketplace tab (TASK.md 11.9,
-//! ADR-0320): a search field, the categories, and the plugins the last
-//! signed list accepted offers, each with a button to install or update
-//! it.
+//! ADR-0320): what the tab holds of the last signed list accepted and of
+//! the shop window (ADR-0453), and what its buttons do. The pages are
+//! drawn by `discover.rs`, `details.rs` and `mine.rs`.
 //!
 //! Opening the tab reads what is in memory and which plugins are
 //! installed; it connects to nothing. The list is read from the registry
@@ -11,41 +11,50 @@
 //! user allows it (ADR-0290). What the list last read says of the plugins
 //! installed comes first (`news.rs`, ADR-0346).
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, Role,
-    SharedString, Stateful, Subscription, Window,
+    prelude::*, AnyElement, App, Context, Div, Entity, FocusHandle, Role, SharedString, Stateful,
+    Subscription, Window,
 };
 use openrecord_application::ports::plugin_host::{InstalledPlugin, PluginHostError};
 use openrecord_application::ports::plugin_registry::{
-    AddedPlugin, AskedPermission, PluginCategory, PluginRegistryError, PluginRegistryPort,
-    RegistryListing, RegistryShelf,
+    AddedPlugin, PluginCategory, PluginRegistryError, PluginRegistryPort, RegistryListing,
+    RegistryShelf,
 };
+use openrecord_application::ports::plugin_showcase::{PluginShowcasePort, Showcase};
 use openrecord_application::services::plugin_news::{news, RegistryNews};
-use openrecord_application::services::plugin_shelf::{browse, standing, Standing};
+use openrecord_application::services::plugin_shelf::Standing;
+use openrecord_domain::plugin::PluginId;
 
-use super::added::Added;
-use super::{MarketplaceEvent, MarketplaceView, BUTTON_BORDER};
-use crate::components::{
-    button, focus_ring, glass_panel, section_header, segmented, ButtonKind, OnChange, TextInput,
-    TextInputEvent,
-};
+use super::look::{Focuses, Look};
+use super::mine::Added;
+use super::pictures::Pictures;
+use super::strip::Strip;
+use super::{MarketplaceEvent, MarketplaceView};
+use crate::components::{segmented, OnChange, TextInput, TextInputEvent};
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
-use crate::tokens::{font_size, line_height, px, radius, spacing};
-use crate::views::settings::asked_text;
 
 /// Longest search, in bytes.
 const QUERY_MAX_BYTES: usize = 80;
 /// Most plugins drawn at once; the rest are counted, and found by a
 /// narrower search.
-const MOST_SHOWN: usize = 60;
-/// Widest the list grows, as a Settings page.
-pub(super) const MAX_WIDTH: f32 = 720.0;
+pub(super) const MOST_SHOWN: usize = 60;
+
+/// The pages of the tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Page {
+    /// What the registry offers.
+    Discover,
+    /// The plugins of this computer.
+    Mine,
+}
 
 /// What is under way.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,13 +74,23 @@ pub(in crate::views) struct RegistryBrowser {
     /// The language the field is named in.
     language: Language,
     /// The category shown; `None` for all.
-    category: Option<PluginCategory>,
+    pub(super) category: Option<PluginCategory>,
     category_focus: FocusHandle,
-    refresh_focus: FocusHandle,
-    /// The focus of each row's button, by its place in the list drawn.
-    row_focus: Vec<FocusHandle>,
+    /// The page shown.
+    pub(super) page: Page,
+    /// The plugin whose own page is open over it.
+    pub(super) opened: Option<PluginId>,
+    /// The card under the pointer.
+    pub(super) near: Option<SharedString>,
+    pub(super) focuses: Focuses,
+    /// Where each row of cards is.
+    strips: RefCell<HashMap<SharedString, Strip>>,
+    pub(super) showcase_port: Option<Arc<dyn PluginShowcasePort>>,
+    /// The shop window last read.
+    pub(super) showcase: Option<Arc<Showcase>>,
+    pub(super) pictures: Pictures,
     /// The last list accepted.
-    shelf: Option<Arc<RegistryShelf>>,
+    pub(super) shelf: Option<Arc<RegistryShelf>>,
     pub(super) installed: Vec<InstalledPlugin>,
     /// What the last list says of the plugins installed.
     pub(super) news: Option<RegistryNews>,
@@ -121,8 +140,14 @@ impl RegistryBrowser {
             language,
             category: None,
             category_focus: cx.focus_handle().tab_stop(true),
-            refresh_focus: cx.focus_handle().tab_stop(true),
-            row_focus: Vec::new(),
+            page: Page::Discover,
+            opened: None,
+            near: None,
+            focuses: Focuses::default(),
+            strips: RefCell::default(),
+            showcase_port: cx.try_global::<UiServices>()?.plugin_showcase.clone(),
+            showcase: None,
+            pictures: Pictures::default(),
             shelf: None,
             installed: Vec::new(),
             news: None,
@@ -149,7 +174,7 @@ pub(in crate::views) fn why(error: PluginRegistryError, language: Language) -> &
 }
 
 /// The name of `category` in `language`.
-fn category_name(category: PluginCategory, language: Language) -> &'static str {
+pub(super) fn category_name(category: PluginCategory, language: Language) -> &'static str {
     let key = match category {
         PluginCategory::Source => Key::MarketplaceSources,
         PluginCategory::AudioEffect => Key::MarketplaceAudioEffects,
@@ -160,18 +185,9 @@ fn category_name(category: PluginCategory, language: Language) -> &'static str {
     text(key, language)
 }
 
-/// `words` on a line of its own, in `color`.
-pub(super) fn line(words: impl Into<SharedString>, color: gpui::Hsla) -> Div {
-    div()
-        .text_size(px(font_size::BODY))
-        .line_height(px(line_height::BODY))
-        .text_color(color)
-        .child(words.into())
-}
-
 /// What a row's button says, in the row and to a screen reader; `None`
 /// for a plugin installed already.
-fn action(
+pub(super) fn action(
     listing: &RegistryListing,
     standing: Standing,
     language: Language,
@@ -212,6 +228,7 @@ impl MarketplaceView {
         browse.shelf = browse.registry.shelf().map(Arc::new);
         let registry = Arc::clone(&browse.registry);
         self.read_added(cx);
+        self.read_showcase(cx);
         cx.notify();
         let Some(catalog) = cx.global::<UiServices>().plugins.clone() else {
             return;
@@ -235,6 +252,76 @@ impl MarketplaceView {
             .ok();
         })
         .detach();
+    }
+
+    /// Read the shop window kept on the disk.
+    fn read_showcase(&self, cx: &Context<'_, Self>) {
+        let port = self
+            .browse
+            .as_ref()
+            .and_then(|browse| browse.showcase_port.clone());
+        let Some(port) = port else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let showcase = cx
+                .background_executor()
+                .spawn(async move { port.showcase() })
+                .await;
+            this.update(cx, |view, cx| {
+                if let Some(browse) = &mut view.browse {
+                    browse.showcase = showcase.map(Arc::new);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The tab is left: its pictures are given back.
+    pub(in crate::views) fn leave(&mut self, cx: &mut Context<'_, Self>) {
+        self.want_pictures(Vec::new(), cx);
+        if let Some(browse) = &mut self.browse {
+            browse.near = None;
+        }
+    }
+
+    /// Show the page of `plugin`.
+    pub(super) fn open(&mut self, plugin: PluginId, cx: &mut Context<'_, Self>) {
+        self.turn_to(None, Some(plugin), cx);
+    }
+
+    /// Leave the page of a plugin for the one it was opened from.
+    pub(super) fn close_page(&mut self, cx: &mut Context<'_, Self>) {
+        self.turn_to(None, None, cx);
+    }
+
+    /// Show `page`, or the same one, with the page of `opened` over it.
+    pub(super) fn turn_to(
+        &mut self,
+        page: Option<Page>,
+        opened: Option<PluginId>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(browse) = &mut self.browse else {
+            return;
+        };
+        browse.page = page.unwrap_or(browse.page);
+        // Back where the page was left.
+        if opened.is_some() && browse.opened.is_none() {
+            self.kept = self.scroll.offset();
+        }
+        let back = browse.opened.is_some() && opened.is_none() && page.is_none();
+        browse.opened = opened;
+        browse.near = None;
+        let to = if back {
+            self.kept
+        } else {
+            gpui::Point::default()
+        };
+        self.scroll.set_offset(to);
+        cx.notify();
     }
 
     /// Run `work` on the background executor as `task`, nothing else
@@ -274,10 +361,21 @@ impl MarketplaceView {
     }
 
     /// Read the list from the registry again, at the user's press.
-    fn refresh(&mut self, cx: &mut Context<'_, Self>) {
+    pub(super) fn refresh(&mut self, cx: &mut Context<'_, Self>) {
+        let showcase = self
+            .browse
+            .as_ref()
+            .and_then(|browse| browse.showcase_port.clone());
         self.ask_registry(
             Task::Refreshing,
-            |registry| registry.refresh(),
+            move |registry| {
+                let withdrawn = registry.refresh()?;
+                // The list does without its pictures: they come another time.
+                if let Some(showcase) = showcase {
+                    let _ = showcase.refresh();
+                }
+                Ok(withdrawn)
+            },
             // The plugins it withdrew were turned off: read them again.
             |view, _, cx| view.shown(cx),
             cx,
@@ -285,7 +383,7 @@ impl MarketplaceView {
     }
 
     /// Download the package of `listing`, then have it reviewed.
-    fn get(&mut self, listing: &RegistryListing, cx: &mut Context<'_, Self>) {
+    pub(super) fn get(&mut self, listing: &RegistryListing, cx: &mut Context<'_, Self>) {
         let (id, version) = (listing.id.clone(), listing.version);
         self.ask_registry(
             Task::Downloading(listing.name.clone()),
@@ -328,87 +426,8 @@ impl MarketplaceView {
         .detach();
     }
 
-    /// A button of the panel, ringed while the keyboard is on it.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn browse_button(
-        id: impl Into<SharedString>,
-        label: SharedString,
-        name: SharedString,
-        kind: ButtonKind,
-        disabled: bool,
-        focus: &FocusHandle,
-        palette: &Palette,
-        window: &Window,
-    ) -> Stateful<Div> {
-        let id: SharedString = id.into();
-        let ringed = window.last_input_was_keyboard() && focus.is_focused(window);
-        let control = button(id.clone(), label, kind, disabled, palette)
-            .aria_label(name)
-            .track_focus(focus)
-            .when(ringed, |control| {
-                control
-                    .relative()
-                    .child(focus_ring(radius::MD, BUTTON_BORDER, palette))
-            });
-        #[cfg(test)]
-        let control = control.debug_selector(move || id.to_string());
-        control
-    }
-
-    /// The title, the search field, the button that reads the list and
-    /// what is under way.
-    fn head(
-        browsing: &RegistryBrowser,
-        language: Language,
-        palette: &Palette,
-        window: &Window,
-        cx: &Context<'_, Self>,
-    ) -> Div {
-        let say = |key| text(key, language);
-        let busy = browsing.task.is_some();
-        let refresh_label = say(if browsing.shelf.is_some() {
-            Key::MarketplaceRefresh
-        } else {
-            Key::MarketplaceRead
-        });
-        let refresh = Self::browse_button(
-            "marketplace-refresh",
-            refresh_label.into(),
-            refresh_label.into(),
-            ButtonKind::Secondary,
-            busy,
-            &browsing.refresh_focus,
-            palette,
-            window,
-        )
-        .when(!busy, |refresh| {
-            refresh.on_click(cx.listener(|view, _, _, cx| view.refresh(cx)))
-        });
-        let mut panel = glass_panel(palette)
-            .w_full()
-            .max_w(px(MAX_WIDTH))
-            .gap(px(spacing::M))
-            .child(section_header(
-                say(Key::MarketplaceBrowseTitle),
-                None,
-                palette,
-            ))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(spacing::M))
-                    .child(div().flex_1().min_w_0().child(browsing.field.clone()))
-                    .child(refresh),
-            );
-        if let Some(said) = browsing.status(language) {
-            panel = panel.child(said.draw(palette));
-        }
-        panel
-    }
-
     /// The choice of a category, or of all of them.
-    fn category_bar(
+    pub(super) fn category_bar(
         browsing: &RegistryBrowser,
         language: Language,
         palette: &Palette,
@@ -455,126 +474,17 @@ impl MarketplaceView {
         .flex_wrap()
         .into_any_element()
     }
-
-    /// The plugins `found` on `shelf`, at most [`MOST_SHOWN`], each with
-    /// its button.
-    fn list(
-        browsing: &RegistryBrowser,
-        shelf: &RegistryShelf,
-        found: &[usize],
-        language: Language,
-        palette: &Palette,
-        window: &Window,
-        cx: &Context<'_, Self>,
-    ) -> Stateful<Div> {
-        let say = |key| text(key, language);
-        let may_get = browsing.task.is_none() && !shelf.expired;
-        let mut list = div()
-            .id("marketplace-list")
-            .role(Role::List)
-            .aria_label(say(Key::MarketplaceBrowseTitle))
-            .flex()
-            .flex_col()
-            .gap(px(spacing::S));
-        for (place, index) in found.iter().take(MOST_SHOWN).enumerate() {
-            let listing = &shelf.listings[*index];
-            let action = action(listing, standing(listing, &browsing.installed), language);
-            let control = match action {
-                Some((label, name)) => {
-                    let wanted = listing.clone();
-                    Self::browse_button(
-                        format!("marketplace-get-{}", listing.id),
-                        label.into(),
-                        name.into(),
-                        ButtonKind::Primary,
-                        !may_get,
-                        &browsing.row_focus[place],
-                        palette,
-                        window,
-                    )
-                    .when(may_get, |get| {
-                        get.on_click(cx.listener(move |view, _, _, cx| view.get(&wanted, cx)))
-                    })
-                    .into_any_element()
-                }
-                None => line(say(Key::MarketplaceInstalled), palette.text_muted).into_any_element(),
-            };
-            list = list.child(listed(listing, control, language, palette));
-        }
-        list
-    }
-
-    /// The registry's plugins; `None` without a registry to browse.
-    pub(super) fn browse_panel(
-        &mut self,
-        palette: &Palette,
-        window: &Window,
-        cx: &mut Context<'_, Self>,
-    ) -> Option<AnyElement> {
-        let language = locale::language(cx);
-        let browsing = self.browse.as_mut()?;
-        if browsing.language != language {
-            browsing.language = language;
-            let label = text(Key::MarketplaceSearch, language);
-            browsing
-                .field
-                .update(cx, |field, cx| field.set_labels(label, label, cx));
-        }
-        let say = |key| text(key, language);
-        let mut panel = Self::head(browsing, language, palette, window, cx);
-        let Some(offered) = browsing.shelf.clone() else {
-            return Some(
-                panel
-                    .child(line(say(Key::MarketplaceNeverRead), palette.text_muted))
-                    .into_any_element(),
-            );
-        };
-        panel = panel.children(browsing.news_lines(language, palette));
-        panel = panel.child(Self::category_bar(browsing, language, palette, window, cx));
-        if offered.expired {
-            panel = panel.child(line(say(Key::MarketplaceExpired), palette.text_muted));
-        }
-        let query = browsing.field.read(cx).text().to_owned();
-        let found = browse(&offered.listings, &query, browsing.category);
-        if found.is_empty() {
-            let key = if offered.listings.is_empty() {
-                Key::MarketplaceEmpty
-            } else {
-                Key::MarketplaceNothingFound
-            };
-            return Some(
-                panel
-                    .child(line(say(key), palette.text_muted))
-                    .into_any_element(),
-            );
-        }
-        let shown = found.len().min(MOST_SHOWN);
-        while browsing.row_focus.len() < shown {
-            let focus = cx.focus_handle().tab_stop(true);
-            browsing.row_focus.push(focus);
-        }
-        let list = Self::list(browsing, &offered, &found, language, palette, window, cx);
-        panel = panel.child(list);
-        if found.len() > shown {
-            let more = (found.len() - shown).to_string();
-            panel = panel.child(line(
-                fill(Key::MarketplaceMore, language, &[("count", &more)]),
-                palette.text_muted,
-            ));
-        }
-        Some(panel.into_any_element())
-    }
 }
 
 /// What the panel says of the work under way, or of how the last one
 /// failed.
-struct Said {
+pub(super) struct Said {
     words: String,
     failed: bool,
 }
 
 impl Said {
-    fn draw(self, palette: &Palette) -> Stateful<Div> {
+    pub(super) fn draw(self, palette: &Palette) -> Stateful<Div> {
         let color = if self.failed {
             palette.error_text
         } else {
@@ -586,7 +496,7 @@ impl Said {
             Role::Status
         };
         let words = SharedString::from(self.words);
-        let said = line(words.clone(), color)
+        let said = Look::line(words.clone(), color)
             .id("marketplace-status")
             .role(role)
             .aria_label(words);
@@ -597,12 +507,31 @@ impl Said {
 }
 
 impl RegistryBrowser {
+    /// Where the row called `id` is.
+    pub(super) fn strip(&self, id: &SharedString) -> Strip {
+        self.strips
+            .borrow_mut()
+            .entry(id.clone())
+            .or_default()
+            .clone()
+    }
+
+    /// Name the field in `language`.
+    pub(super) fn speak(&mut self, language: Language, cx: &mut App) {
+        if self.language != language {
+            self.language = language;
+            let label = text(Key::MarketplaceSearch, language);
+            self.field
+                .update(cx, |field, cx| field.set_labels(label, label, cx));
+        }
+    }
+
     /// Whether something is under way: nothing else starts.
     pub(super) const fn is_busy(&self) -> bool {
         self.task.is_some()
     }
 
-    fn status(&self, language: Language) -> Option<Said> {
+    pub(super) fn status(&self, language: Language) -> Option<Said> {
         match (&self.task, &self.failed) {
             (Some(Task::Refreshing), _) => Some(Said {
                 words: text(Key::MarketplaceReading, language).to_owned(),
@@ -623,81 +552,4 @@ impl RegistryBrowser {
             (None, None) => None,
         }
     }
-}
-
-/// One plugin of the registry: its name and version, its publisher and
-/// category, what it does and asks for, and `control` on the right.
-fn listed(
-    listing: &RegistryListing,
-    control: AnyElement,
-    language: Language,
-    palette: &Palette,
-) -> Stateful<Div> {
-    let category = listing
-        .category
-        .map_or("", |category| category_name(category, language));
-    row(
-        format!("marketplace-row-{}", listing.id),
-        format!("{} {}", listing.name, listing.version),
-        [&listing.publisher, category],
-        listing.summary_in(language.code()),
-        &listing.asks,
-        control,
-        language,
-        palette,
-    )
-}
-
-/// One plugin of a list: its `title`, what it is `about`, its `summary`,
-/// what it `asks` for, and `control` on the right.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn row(
-    id: String,
-    title: String,
-    about: [&str; 2],
-    summary: &str,
-    asks: &[AskedPermission],
-    control: AnyElement,
-    language: Language,
-    palette: &Palette,
-) -> Stateful<Div> {
-    let id = SharedString::from(id);
-    let about: Vec<&str> = about.into_iter().filter(|part| !part.is_empty()).collect();
-    let asks: Vec<String> = asks.iter().map(|ask| asked_text(ask, language)).collect();
-    let words = div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .child(line(title.clone(), palette.text).font_weight(FontWeight::SEMIBOLD))
-        .when(!about.is_empty(), |words| {
-            words.child(
-                line(about.join(" · "), palette.text_muted).text_size(px(font_size::CAPTION)),
-            )
-        })
-        .when(!summary.is_empty(), |words| {
-            words.child(line(summary.to_owned(), palette.text_muted))
-        })
-        .when(!asks.is_empty(), |words| {
-            let list = asks.join(", ");
-            let said = fill(Key::MarketplaceAsks, language, &[("list", &list)]);
-            words.child(line(said, palette.text_muted).text_size(px(font_size::CAPTION)))
-        });
-    let row = div()
-        .id(id.clone())
-        .role(Role::ListItem)
-        .aria_label(title)
-        .flex()
-        .items_center()
-        .gap(px(spacing::M))
-        .p(px(spacing::M))
-        .rounded(px(radius::MD))
-        .border_1()
-        .border_color(palette.border)
-        .bg(palette.raised)
-        .child(words)
-        .child(div().flex_none().child(control));
-    #[cfg(test)]
-    let row = row.debug_selector(move || id.to_string());
-    row
 }

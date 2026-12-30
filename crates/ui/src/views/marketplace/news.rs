@@ -4,7 +4,8 @@
 
 use gpui::{prelude::*, AnyElement, Role, SharedString};
 
-use super::browse::{line, RegistryBrowser};
+use super::browse::RegistryBrowser;
+use super::look::Look;
 use crate::locale::Language;
 use crate::theme::Palette;
 use crate::views::settings::news_text;
@@ -21,7 +22,7 @@ impl RegistryBrowser {
                 palette.text
             };
             let id = SharedString::from(format!("marketplace-news-{}", news.id));
-            let drawn = line(said.clone(), color)
+            let drawn = Look::line(said.clone(), color)
                 .id(id.clone())
                 .role(Role::Status)
                 .aria_label(said);

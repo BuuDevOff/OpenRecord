@@ -15,8 +15,11 @@ use openrecord_application::ports::plugin_registry::{
     AddedPlugin, AddedPluginsPort, AskedPermission, PluginCategory, PluginRegistryError,
     RegistryListing, RegistryShelf,
 };
+use openrecord_application::ports::plugin_showcase::{Showcase, ShowcaseEntry, ShowcasePicture};
 use openrecord_application::services::plugin_catalog::PluginCatalog;
-use openrecord_application::stand_ins::{InMemoryPluginHost, InMemoryPluginRegistry};
+use openrecord_application::stand_ins::{
+    InMemoryPluginHost, InMemoryPluginRegistry, InMemoryPluginShowcase,
+};
 use openrecord_domain::plugin::{
     Capability, PluginId, PluginKind, PluginLimits, PluginManifest, PluginVersion, VersionRange,
 };
@@ -69,6 +72,7 @@ fn manifest(id: &str, name: &str, version: PluginVersion) -> PluginManifest {
 
 struct Rig {
     registry: Arc<InMemoryPluginRegistry>,
+    showcase: Arc<InMemoryPluginShowcase>,
     host: Arc<InMemoryPluginHost>,
     shell: Entity<Shell>,
     cx: VisualTestContext,
@@ -95,6 +99,7 @@ impl Rig {
         if let Some(kept) = kept {
             registry.set_shelf(kept);
         }
+        let showcase = Arc::new(InMemoryPluginShowcase::default());
         let host = Arc::new(InMemoryPluginHost::default());
         for manifest in installed {
             host.seed(InstalledPlugin {
@@ -111,6 +116,7 @@ impl Rig {
                 HOST_API,
             ))),
             plugin_registry: Some(Arc::clone(&registry) as _),
+            plugin_showcase: Some(Arc::clone(&showcase) as _),
             added_plugins,
             ..UiServices::in_memory()
         });
@@ -121,6 +127,7 @@ impl Rig {
         let cx = VisualTestContext::from_window(window.into(), &app);
         let mut rig = Self {
             registry,
+            showcase,
             host,
             shell,
             cx,
@@ -179,16 +186,19 @@ impl Rig {
 fn the_registry_is_read_only_when_the_user_asks_and_a_failure_is_said() {
     let mut rig = Rig::open(None, &[]);
     assert_eq!(rig.registry.calls().refreshes, 0, "opening reads nothing");
+    assert_eq!(rig.showcase.refreshes(), 0, "nor its pictures");
     assert!(!rig.drawn("marketplace-status"));
     assert_eq!(rig.rows(), [false; 3]);
     rig.click("marketplace-refresh");
     assert_eq!(rig.registry.calls().refreshes, 1);
     assert!(rig.drawn("marketplace-status"), "offline is said");
     assert!(rig.tree().contains("cannot be reached"));
+    assert_eq!(rig.showcase.refreshes(), 0, "nothing without the list");
 
     rig.registry.answer_refresh(Ok(shelf(false)));
     rig.click("marketplace-refresh");
-    assert_eq!(rig.rows(), [true; 3]);
+    assert_eq!(rig.rows(), [true; 3], "without its pictures: offline");
+    assert_eq!(rig.showcase.refreshes(), 1);
     assert!(!rig.drawn("marketplace-status"));
 
     // A later refusal keeps the list there was.
@@ -321,6 +331,7 @@ fn the_tab_says_which_installed_plugins_have_an_update_or_were_withdrawn() {
     assert!(rig.tree().contains("The registry withdrew Reverb 1.2.0."));
 
     // Settings says the same, though its page was read before.
+    rig.click("marketplace-to-mine");
     rig.click("marketplace-open-plugins");
     assert!(rig.drawn("plugins-news-org.a.reverb"));
     assert!(rig.drawn("plugins-news-org.a.clock"));
@@ -393,6 +404,7 @@ fn a_plugin_the_user_added_installs_after_a_warning_and_a_ticked_box() {
         manifest("org.b.mine", "Mine", PluginVersion::new(0, 1, 0)),
         SignatureState::UnknownKey,
     );
+    rig.click("marketplace-to-mine");
     assert!(rig.drawn("marketplace-added-org.b.mine"));
     let tree = rig.tree();
     assert!(tree.contains("Install Mine 0.1.0"), "{tree}");
@@ -410,7 +422,94 @@ fn a_plugin_the_user_added_installs_after_a_warning_and_a_ticked_box() {
 fn a_package_the_user_added_that_is_gone_is_said() {
     let gone = Mine(Err(PluginRegistryError::Unreadable));
     let mut rig = Rig::open_with(Some(shelf(false)), &[], gone);
+    rig.click("marketplace-to-mine");
     rig.click("marketplace-added-get-org.b.mine");
     assert!(rig.tree().contains("The package of Mine could not be read"));
     assert!(!rig.drawn("plugin-question"));
+}
+
+fn png() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut file = std::io::Cursor::new(&mut bytes);
+    image::RgbImage::new(64, 36)
+        .write_to(&mut file, image::ImageFormat::Png)
+        .expect("a picture");
+    bytes
+}
+
+/// A shop window with a picture and a text for the notes.
+fn window() -> (Showcase, ShowcasePicture) {
+    let picture = ShowcasePicture("1/image-1".into());
+    let id = PluginId::parse("org.a.notes").expect("an identifier");
+    let entry = ShowcaseEntry {
+        images: vec![picture.clone()],
+        details: "Write beside the preview.\n\n- Keeps every note".into(),
+        downloads: Some(1204),
+        ..ShowcaseEntry::default()
+    };
+    let showcase = Showcase {
+        entries: [(id.clone(), entry)].into(),
+        featured: Some(id.clone()),
+        fresh: vec![id],
+        ..Showcase::default()
+    };
+    (showcase, picture)
+}
+
+/// How many pictures the tab holds.
+fn held(rig: &Rig) -> usize {
+    rig.shell.read_with(&rig.cx, |shell, cx| {
+        let marketplace = shell.marketplace.read(cx);
+        marketplace
+            .browse
+            .as_ref()
+            .expect("a registry")
+            .pictures_held()
+    })
+}
+
+#[test]
+fn a_plugin_has_its_page_with_its_pictures_which_are_given_back_after() {
+    let mut rig = Rig::open(Some(shelf(false)), &[]);
+    let (showcase, picture) = window();
+    rig.showcase.answer(showcase);
+    rig.showcase.draw(picture, png());
+    rig.registry.answer_refresh(Ok(shelf(false)));
+    rig.click("marketplace-refresh");
+    // Across the page, and on its card.
+    assert_eq!(held(&rig), 2);
+    let tree = rig.tree();
+    assert!(tree.contains("1204 downloads") || rig.drawn("marketplace-row-org.a.notes"));
+
+    // A press on the card, not on its button.
+    let card = rig
+        .cx
+        .debug_bounds("marketplace-row-org.a.notes")
+        .expect("the card");
+    let on_picture = card.origin + gpui::point(px(60.0), px(40.0));
+    rig.cx.simulate_click(on_picture, Modifiers::none());
+    rig.frame();
+    assert!(rig.drawn("marketplace-page"));
+    assert!(!rig.drawn("marketplace-row-org.a.clock"));
+    assert_eq!(rig.registry.calls().downloads, [], "nothing was installed");
+    rig.click("marketplace-back");
+    assert_eq!(rig.rows(), [true; 3]);
+
+    rig.shell.update(&mut rig.cx, |shell, cx| {
+        shell.select_tab(Tab::Settings, cx);
+    });
+    rig.frame();
+    assert_eq!(held(&rig), 0, "nothing is kept once the tab is left");
+}
+
+#[test]
+fn a_plugin_installed_is_with_mine_and_leads_to_settings_when_no_list_has_it() {
+    let v = PluginVersion::new(1, 0, 0);
+    let mut rig = Rig::open(None, &[manifest("org.c.alone", "Alone", v)]);
+    assert!(!rig.drawn("marketplace-mine-org.c.alone"));
+    rig.click("marketplace-to-mine");
+    assert!(rig.drawn("marketplace-mine-org.c.alone"));
+    rig.click("marketplace-mine-org.c.alone");
+    rig.shell
+        .read_with(&rig.cx, |shell, _| assert_eq!(shell.tab, Tab::Settings));
 }

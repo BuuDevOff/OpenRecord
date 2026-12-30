@@ -1,26 +1,35 @@
 //! Marketplace tab (TASK.md 11.9, §12, ADR-0290, ADR-0320): the plugins
 //! of Open Record's registry or of the one the user's trust file names
-//! ([`browse`]), those the user added with `or plugin add` ([`added`],
-//! ADR-0448), or what stands between this build and browsing, and the way
-//! to install a plugin that is already on the computer.
+//! ([`discover`], [`details`]), those of this computer ([`mine`]), or what
+//! stands between this build and browsing, and the way to install a plugin
+//! that is already on the computer.
 //!
 //! It opens no connection by itself, and reads only the user's own list. Its button opens
 //! Settings > Plugins, where a plugin is installed from its files and
 //! where installed ones are updated, taken back and uninstalled.
 
-mod added;
 mod browse;
+mod card;
+mod details;
+mod discover;
+mod head;
+mod look;
+mod mine;
 mod news;
+mod pictures;
+mod shelves;
+mod strip;
 
 use std::path::PathBuf;
 
 use gpui::{
-    div, prelude::*, Context, Div, EventEmitter, FocusHandle, FontWeight, KeyDownEvent, Window,
+    div, prelude::*, Context, Div, EventEmitter, FocusHandle, FontWeight, KeyDownEvent, Pixels,
+    Point, ScrollHandle, Window,
 };
 
 pub(super) use self::browse::why;
 use self::browse::RegistryBrowser;
-use crate::components::{button, focus_ring, glass_panel, section_header, ButtonKind, RING_ROOM};
+use crate::components::{button, focus_ring, glass_panel, section_header, ButtonKind};
 use crate::locale::{self, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::{Appearance, Palette};
@@ -105,6 +114,10 @@ pub(super) struct MarketplaceView {
     open_focus: FocusHandle,
     /// The registry browsed; `None` without one.
     pub(super) browse: Option<RegistryBrowser>,
+    /// Where the page is scrolled, and where it was when the page of a
+    /// plugin was opened over it.
+    scroll: ScrollHandle,
+    kept: Point<Pixels>,
 }
 
 impl EventEmitter<MarketplaceEvent> for MarketplaceView {}
@@ -114,6 +127,8 @@ impl MarketplaceView {
         Self {
             open_focus: cx.focus_handle().tab_stop(true),
             browse: RegistryBrowser::new(cx),
+            scroll: ScrollHandle::new(),
+            kept: Point::default(),
         }
     }
 }
@@ -122,8 +137,7 @@ impl Render for MarketplaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let palette = cx.global::<Appearance>().settings.palette();
         let language = locale::language(cx);
-        let browsed = self.browse_panel(&palette, window, cx);
-        let added = self.added_panel(&palette, window, cx);
+        let browsed = self.pages(&palette, window, cx);
         let standing = Standing::of(cx.try_global::<UiServices>());
         let (title, lines) = if browsed.is_some() {
             (
@@ -174,7 +188,12 @@ impl Render for MarketplaceView {
                 )
                 .child(div().flex().child(open));
         }
+        // What leads to Settings is with the plugins of this computer.
         let browsing = browsed.is_some();
+        let leads = self
+            .browse
+            .as_ref()
+            .is_none_or(|browse| browse.page == browse::Page::Mine && browse.opened.is_none());
         div()
             .id("marketplace")
             // Tab goes from control to control, as in Settings.
@@ -197,19 +216,21 @@ impl Render for MarketplaceView {
             })
             .size_full()
             .overflow_y_scroll()
-            .p(px(RING_ROOM))
+            .track_scroll(&self.scroll)
+            .p(px(spacing::L))
             .flex()
             .flex_col()
-            .gap(px(spacing::M))
-            .child(
-                div()
-                    .text_size(px(font_size::HEADING))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(text(Key::MarketplaceTitle, language)),
-            )
-            .children(browsed)
-            .children(added)
-            .child(panel)
+            .gap(px(spacing::L))
+            .when(!browsing, |page| {
+                page.child(
+                    div()
+                        .text_size(px(font_size::HEADING))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(text(Key::MarketplaceTitle, language)),
+                )
+            })
+            .children(browsed.into_iter().flatten())
+            .when(leads, |page| page.child(panel))
             .when(!browsing, |page| {
                 page.child(
                     div()

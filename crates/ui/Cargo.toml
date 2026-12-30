@@ -20,7 +20,9 @@ unicode-segmentation = "1.10"
 
 # Preview frames are handed to GPUI as `image::Frame` (ADR-0028); GPUI
 # itself depends on the same version.
-image.workspace = true
+# The pictures of the Marketplace (ADR-0453) are PNG, JPEG or WebP files;
+# GPUI builds the same three.
+image = { workspace = true, features = ["png", "jpeg", "webp"] }
 
 # The window's operating-system handle, for the compositor settings of its
 # backdrop (ADR-0032) and for the exposure tracker (ADR-0034): GPUI's

@@ -534,7 +534,7 @@ fn row(plugin: &InstalledPlugin, palette: &Palette, language: Language) -> Div {
 }
 
 /// Where a plugin stands, in `language`.
-pub(super) fn state_text(status: PluginStatus, language: Language) -> String {
+pub(in crate::views) fn state_text(status: PluginStatus, language: Language) -> String {
     match status {
         PluginStatus::Disabled => text(Key::PluginsStateOff, language).to_owned(),
         PluginStatus::NotStarted => text(Key::PluginsStateNotStarted, language).to_owned(),

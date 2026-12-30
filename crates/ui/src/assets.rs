@@ -87,6 +87,7 @@ const ICONS: &[IconAsset] = &[
     icon!(IconName::Lock, "lock.svg"),
     icon!(IconName::LockOpen, "lock-open.svg"),
     icon!(IconName::Chevron, "chevron.svg"),
+    icon!(IconName::ChevronBack, "chevron-back.svg"),
     icon!(IconName::More, "more.svg"),
     icon!(IconName::Record, "record.svg"),
     icon!(IconName::Stop, "stop.svg"),

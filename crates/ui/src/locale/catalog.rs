@@ -5608,6 +5608,50 @@ keys! {
     /// What Settings > Plugins does.
     MarketplaceManageBody = "marketplace.browse.manage_body",
 
+    // The pages of the Marketplace (ADR-0453).
+    /// The page that puts plugins forward.
+    MarketplaceDiscover = "marketplace.page.discover",
+    /// The page of the plugins on this computer.
+    MarketplaceMine = "marketplace.page.mine",
+    /// Plugins downloaded more than usual lately.
+    MarketplaceTrending = "marketplace.page.trending",
+    /// New plugins.
+    MarketplaceFresh = "marketplace.page.fresh",
+    /// Plugins with a new version.
+    MarketplaceUpdated = "marketplace.page.updated",
+    /// The plugin across the page.
+    MarketplaceFeatured = "marketplace.page.featured",
+    /// Every plugin of the registry.
+    MarketplaceAllPlugins = "marketplace.page.all_plugins",
+    /// What a search or a category finds.
+    MarketplaceResults = "marketplace.page.results",
+    /// Opens the page of a plugin.
+    MarketplaceDetails = "marketplace.page.details",
+    /// The same, with the plugin's name.
+    MarketplaceDetailsName = "marketplace.page.details_name",
+    /// Leaves the page of a plugin.
+    MarketplaceBack = "marketplace.page.back",
+    /// How often a plugin was downloaded.
+    MarketplaceDownloads = "marketplace.page.downloads",
+    /// The same, once.
+    MarketplaceDownloadOne = "marketplace.page.download_one",
+    /// The version of a plugin.
+    MarketplaceVersion = "marketplace.page.version",
+    /// The title of what a plugin asks for.
+    MarketplacePermissions = "marketplace.page.permissions",
+    /// The pictures of a plugin in use.
+    MarketplacePictures = "marketplace.page.pictures",
+    /// The arrow to the cards before, in a row.
+    MarketplaceBefore = "marketplace.page.before",
+    /// The arrow to the cards after, in a row.
+    MarketplaceAfter = "marketplace.page.after",
+    /// The page before the list was ever read.
+    MarketplaceStart = "marketplace.page.start",
+    /// The page of a computer without plugins.
+    MarketplaceNoneMine = "marketplace.page.none_mine",
+    /// Under a plugin the user added.
+    MarketplaceUnchecked = "marketplace.page.unchecked",
+
     // The fullscreen projectors (ADR-0166, ADR-0334).
     /// The button of the projector menu, and the menu's name.
     ProjectorButton = "projector.button",
