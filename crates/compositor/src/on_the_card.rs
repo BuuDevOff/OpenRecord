@@ -7,7 +7,9 @@
 //! preview renderer are.
 
 use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
+#[cfg(windows)]
+use std::sync::Arc;
+use std::sync::{Mutex, PoisonError};
 
 use openrecord_application::ports::compositor::{
     CanvasFormat, CompositorError, LayerFilter, PreviewTransition, PreviewTransitionRenderer,
