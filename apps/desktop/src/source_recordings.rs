@@ -15,7 +15,9 @@ use openrecord_application::ports::source_recordings::{
 };
 use openrecord_application::services::recordings_folder::{MediaKind, RecordingsFolderService};
 use openrecord_application::services::source_recordings::SourceRecordings;
-use openrecord_storage::{JsonSourceRecordings, SOURCE_RECORDINGS_FILE};
+use openrecord_storage::{
+    FsEmergencyReserve, FsVolumeSpace, JsonSourceRecordings, SOURCE_RECORDINGS_FILE,
+};
 use openrecord_ui::{Persistence, UiServices};
 use tracing::warn;
 
@@ -44,6 +46,7 @@ pub fn compose(
             store: store(services.preferences_persistence),
             folder: recordings.kept_in(MediaKind::Recording),
             preferences: Arc::clone(&services.preferences),
+            disk: (Arc::new(FsVolumeSpace), Arc::new(FsEmergencyReserve)),
             in_use: Arc::clone(outputs),
             scene: studio_wiring::scene_on_air(services),
             stops,
@@ -94,31 +97,117 @@ impl Drop for StoppedAtExit {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
-    use openrecord_application::in_memory::UnavailableRecorder;
+    use openrecord_application::in_memory::UnavailableLive;
+    use openrecord_application::ports::keep_awake::AwakeReason;
     use openrecord_application::ports::live::LiveStatus;
-    use openrecord_application::ports::recorder::RecorderStatus;
+    use openrecord_application::ports::recorder::{RecordedFile, RecorderError, RecorderStatus};
+    use openrecord_application::ports::source_recordings::SourceRecording;
+    use openrecord_application::services::source_recordings::CaptureRates;
+    use openrecord_application::stand_ins::InMemoryKeepAwake;
+    use openrecord_domain::ids::SourceId;
+    use openrecord_domain::source_recording::SourceTarget;
 
     use super::*;
+    use crate::recording::{follow_conditions_awake, recording_runs};
 
+    /// A Record control that writes nothing.
+    #[derive(Default)]
+    struct Control(AtomicBool);
+
+    impl Recorder for Control {
+        fn status(&self) -> RecorderStatus {
+            if self.0.load(Ordering::SeqCst) {
+                RecorderStatus::Recording {
+                    path: PathBuf::from("a.mp4"),
+                    recorded: Duration::ZERO,
+                    note: None,
+                    paused: false,
+                }
+            } else {
+                RecorderStatus::Ready {
+                    setup: String::new(),
+                    last: None,
+                    problem: None,
+                }
+            }
+        }
+
+        fn start(&self) -> Result<PathBuf, RecorderError> {
+            self.0.store(true, Ordering::SeqCst);
+            Ok(PathBuf::from("a.mp4"))
+        }
+
+        fn stop(&self) -> Result<RecordedFile, RecorderError> {
+            self.0.store(false, Ordering::SeqCst);
+            Err(RecorderError::NotRecording)
+        }
+    }
+
+    fn wait_for(what: &str, done: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !done() {
+            assert!(Instant::now() < deadline, "{what}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// The watch as the app wires it: a recording of a source keeps the
+    /// system awake, and a rule on the recording hears of the main one alone.
     #[test]
-    fn a_rule_on_the_recording_does_not_see_one_of_a_source() {
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let keep = Arc::clone(&seen);
+    fn a_rule_on_the_recording_means_the_main_one_and_the_system_stays_awake_for_all() {
+        let main = Arc::new(Control::default());
+        let sources = SourceRecordings::new(
+            Arc::new(InMemorySourceRecordings::default()),
+            Arc::new(|_: &SourceRecording| Arc::new(Control::default()) as _),
+            CaptureRates::default(),
+        );
+        let target = SourceTarget::Source(SourceId::from_raw(1));
+        let camera = sources
+            .add(|id| SourceRecording::new(id, "Camera", target, None))
+            .unwrap();
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let keep = Arc::clone(&heard);
         let told: OutputsTold = Box::new(move |recorder: &RecorderStatus, _: &LiveStatus| {
-            keep.lock().unwrap().push(recorder.clone());
+            keep.lock().unwrap().push(recording_runs(recorder));
         });
-        let main = Arc::new(UnavailableRecorder::new("Not here."));
-        let idle = main.status();
-        let source = RecorderStatus::Recording {
-            path: PathBuf::new(),
-            recorded: Duration::ZERO,
-            note: None,
-            paused: false,
-        };
-        told_of_main(told, main)(&source, &LiveStatus::Stopping);
-        assert_eq!(*seen.lock().unwrap(), [idle]);
+        let awake = Arc::new(InMemoryKeepAwake::default());
+        let watch = follow_conditions_awake(
+            sources.counted_in(Arc::clone(&main) as _),
+            Arc::new(UnavailableLive::new("Not here.")),
+            Box::new(|| None),
+            (None, Some(told_of_main(told, Arc::clone(&main) as _))),
+            Arc::clone(&awake) as _,
+            Duration::from_millis(1),
+        );
+        let arm = watch.arm();
+        sources.when_started(move || arm.wake());
+
+        sources.start(camera).unwrap();
+        wait_for("the system is kept awake", || {
+            awake.held(AwakeReason::Recording) == 1
+        });
+        wait_for("a few reads", || heard.lock().unwrap().len() > 5);
+        assert!(
+            heard.lock().unwrap().iter().all(|records| !records),
+            "a rule saw the recording of a source"
+        );
+
+        main.start().unwrap();
+        wait_for("the main one is told", || {
+            heard.lock().unwrap().last() == Some(&true)
+        });
+        let _ = main.stop();
+        wait_for("its end is told while the other goes on", || {
+            heard.lock().unwrap().last() == Some(&false)
+        });
+        assert_eq!(awake.held(AwakeReason::Recording), 1);
+        let _ = sources.stop(camera);
+        wait_for("the system may sleep", || {
+            awake.held(AwakeReason::Recording) == 0
+        });
     }
 }

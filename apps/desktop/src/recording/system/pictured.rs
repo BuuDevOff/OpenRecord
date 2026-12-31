@@ -34,6 +34,9 @@ use super::encoder_fallback::NotReady;
 use super::output_settings::{path_controls, SETTING_REFUSED};
 use super::{system_encoder, Prepared, SceneShape, SystemProgram};
 
+#[cfg(test)]
+mod tests;
+
 /// Why a source is not recorded where no scene is composed.
 pub const NOT_COMPOSED: &str = "This computer cannot compose the picture of a source.";
 

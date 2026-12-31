@@ -10,16 +10,21 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use openrecord_application::in_memory::InMemoryPreferencesStore;
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::recorder::RecordingContainer;
 use openrecord_application::ports::source_recordings::{InMemorySourceRecordings, SourceRecording};
+use openrecord_application::ports::volume_space::{
+    VolumeSpace, VolumeSpaceError, VolumeSpaceProbe,
+};
+use openrecord_application::services::recorder_space::STOPPED_FULL;
 use openrecord_application::services::recordings_folder::MediaKind;
 use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::source_recordings::{SourceRecordingState, SourceRecordings};
+use openrecord_application::stand_ins::InMemoryEmergencyReserve;
 use openrecord_capture::ImageFileLoader;
 use openrecord_domain::canvas::{CanvasSet, Size};
 use openrecord_domain::ids::{CanvasId, SceneId, SceneItemId, SourceId};
@@ -78,6 +83,22 @@ struct Rig {
     scenes: Scenes,
     program: Program,
     scratch: Scratch,
+    drives: Arc<Drives>,
+}
+
+/// Drives with room, but the one of the folder that is full.
+#[derive(Default)]
+struct Drives(Mutex<Option<PathBuf>>);
+
+impl VolumeSpaceProbe for Drives {
+    fn space(&self, folder: &Path) -> Result<VolumeSpace, VolumeSpaceError> {
+        let full = self.0.lock().unwrap();
+        let is_full = full.as_ref().is_some_and(|full| folder.starts_with(full));
+        Ok(VolumeSpace {
+            available: if is_full { 1 } else { 1 << 40 },
+            total: 1 << 41,
+        })
+    }
 }
 
 impl Rig {
@@ -85,12 +106,17 @@ impl Rig {
         let scratch = Scratch::new(name);
         let preferences: Arc<dyn PreferencesStore> = Arc::new(InMemoryPreferencesStore::default());
         let folder = folder_service(Arc::clone(&preferences), Some(scratch.0.join("main")), None);
+        let drives = Arc::new(Drives::default());
         let sources = source_recordings(
             &program,
             SourceParts {
                 store: Arc::new(InMemorySourceRecordings::default()),
                 folder: folder.kept_in(MediaKind::Recording),
                 preferences,
+                disk: (
+                    Arc::clone(&drives) as _,
+                    Arc::new(InMemoryEmergencyReserve::default()),
+                ),
                 in_use: Arc::default(),
                 scene: Arc::new(NoScene),
                 stops: crate::notices::stop_notices(&Arc::default()),
@@ -101,6 +127,7 @@ impl Rig {
             scenes,
             program,
             scratch,
+            drives,
         }
     }
 
@@ -344,6 +371,37 @@ fn a_canvas_and_the_filters_of_an_item_are_recorded() {
             "{on_canvas:?} {alone:?}"
         );
     }
+}
+
+/// Each has the space of its own drive watched (ADR-0084).
+#[test]
+fn a_full_drive_stops_the_recordings_on_it_alone() {
+    let rig = Rig::in_software("sources-drives");
+    let small = rig.scratch.0.join("small drive");
+    let target = SourceTarget::Source(rig.scenes.red);
+    let good = rig.add("Good", target, SMALL);
+    let short = rig.add_with("Short", target, SMALL, |new| {
+        new.folder = Some(small.clone());
+    });
+    rig.sources.start_all();
+    rig.recorded(&[good, short], Duration::from_secs(1));
+    *rig.drives.0.lock().unwrap() = Some(small.clone());
+    wait_for("the one on the full drive to stop", || {
+        matches!(
+            rig.state(short),
+            SourceRecordingState::Idle { problem: Some(ref problem), .. } if problem == STOPPED_FULL
+        )
+    });
+    // The other shares its encoder, and goes on.
+    let SourceRecordingState::Recording { recorded, .. } = rig.state(good) else {
+        panic!("the other one stopped");
+    };
+    rig.recorded(&[good], recorded + Duration::from_secs(1));
+    rig.stop(good);
+    let error = rig.sources.start(short).expect_err("its drive is full");
+    println!("{error}");
+    let files = std::fs::read_dir(&small).unwrap();
+    assert_eq!(files.count(), 1, "its file is kept, and no other is made");
 }
 
 /// The app's program on this computer's encoder.

@@ -108,7 +108,7 @@ impl Rig {
                 let engine = engine.engine(Duration::ZERO).ok()?;
                 Some(engine as Arc<dyn AudioEnginePort>)
             }),
-            Some(sound),
+            (Some(sound), None),
             Arc::new(InMemoryKeepAwake::default()),
             crate::recording::CONDITIONS_POLL,
         );

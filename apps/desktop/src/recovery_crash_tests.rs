@@ -64,3 +64,32 @@ fn a_recording_on_a_drive_that_is_not_connected_is_found_once_it_is() {
     assert_eq!(list.recordings[0].name, "take.mp4");
     let _ = std::fs::remove_dir_all(&drive);
 }
+
+/// ADR-0465: what a crash left of a recording of a source, in a folder of its
+/// own, is in the report of the next launch with the others.
+#[test]
+fn a_recording_of_a_source_cut_short_in_its_own_folder_is_found() {
+    let root = std::env::temp_dir().join(format!("openrecord-crash-source-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (main, cameras) = (root.join("Recordings"), root.join("Cameras"));
+    for (folder, name) in [(&main, "main.mp4"), (&cameras, "camera.mp4")] {
+        std::fs::create_dir_all(folder).unwrap();
+        let path = folder.join(name);
+        let header = JournalHeader {
+            session: 1,
+            media: name.to_owned(),
+            container: "fmp4".to_owned(),
+        };
+        drop(create_recording_file(&path).unwrap());
+        drop(create_journal_file(&path, &header).unwrap());
+    }
+    let preferences: Arc<dyn PreferencesStore> = Arc::new(InMemoryPreferencesStore::default());
+    let recovery = start(Some(&main), vec![cameras], Arc::default(), &preferences);
+    let RecoveryStatus::Scanned(list) = looked(&recovery) else {
+        panic!("both folders are there");
+    };
+    let mut names: Vec<_> = list.recordings.iter().map(|one| one.name.clone()).collect();
+    names.sort();
+    assert_eq!(names, ["camera.mp4", "main.mp4"]);
+    let _ = std::fs::remove_dir_all(&root);
+}

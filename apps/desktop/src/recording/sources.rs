@@ -13,11 +13,13 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use openrecord_application::ports::emergency_reserve::EmergencyReserve;
 use openrecord_application::ports::recorder::{
     LaunchError, LaunchedRecording, RecordedFile, Recorder, RecordingChoice, RecordingContainer,
     RecordingFolder, RecordingLauncher, SceneOnAir, SplitRequest,
 };
 use openrecord_application::ports::source_recordings::{SourceRecording, SourceRecordingStore};
+use openrecord_application::ports::volume_space::VolumeSpaceProbe;
 use openrecord_application::services::program_output::ProgramOutputs;
 use openrecord_application::services::recorder::RecorderService;
 use openrecord_application::services::recorder_space::SpaceValve;
@@ -219,6 +221,9 @@ pub struct SourceParts {
     pub folder: Arc<dyn RecordingFolder>,
     /// The levels of free space and the reserve.
     pub preferences: Arc<dyn openrecord_application::ports::preferences::PreferencesStore>,
+    /// What reads the free space of each folder, and what holds a reserve in
+    /// it.
+    pub disk: (Arc<dyn VolumeSpaceProbe>, Arc<dyn EmergencyReserve>),
     /// The files being written, which the recovery scan leaves alone.
     pub in_use: Arc<OutputsInUse>,
     /// The scene on air, for file names.
@@ -237,6 +242,7 @@ pub fn source_recordings(program: &Program, parts: SourceParts) -> Arc<SourceRec
         store,
         folder,
         preferences,
+        disk,
         in_use,
         scene,
         stops,
@@ -256,7 +262,8 @@ pub fn source_recordings(program: &Program, parts: SourceParts) -> Arc<SourceRec
             RecorderService::new(track(Arc::new(launcher), &in_use), Arc::clone(&folder))
                 .with_scene(Arc::clone(&scene))
                 .with_ended_hook(Arc::clone(&stops.ended));
-        let (recorder, _) = super::watch_space(
+        let (recorder, _) = super::watch_space_on(
+            disk.clone(),
             Arc::new(recorder),
             folder,
             Arc::clone(&preferences),
