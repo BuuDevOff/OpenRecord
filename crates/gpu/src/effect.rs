@@ -17,36 +17,64 @@ use crate::GpuError;
 pub const MAX_SOURCE_BYTES: usize = 64 * 1024;
 /// The most numbers the parameters of an effect hold.
 pub const MAX_PARAM_VECTORS: usize = 16;
+/// The most actions of an effect.
+pub const MAX_ACTION_VECTORS: usize = 8;
 /// Turns of loops and calls of functions one pixel may take in one pass.
 /// Past it, loops end and functions give zero.
 pub const MAX_STEPS: u32 = 1024;
 
 /// What an effect may call, before its own source.
+///
+/// The transparent margin an effect asks for is not in a texture: what reads
+/// the source counts it (`or_load`), so it takes no memory and no pass.
 pub const PRELUDE: &str = "\
-struct OrFrame { size: vec2f, time: f32, pass_index: u32, params: array<vec4f, 16> }
+struct OrFrame {
+  size: vec2f, time: f32, pass_index: u32,
+  edge: vec2f, image_size: vec2f, margins: vec2i,
+  params: array<vec4f, 16>, actions: array<vec4f, 8>,
+}
 @group(0) @binding(0) var or_picture: texture_2d<f32>;
 @group(0) @binding(1) var or_original: texture_2d<f32>;
 @group(0) @binding(2) var<uniform> or_frame: OrFrame;
+@group(0) @binding(3) var or_before: texture_2d<f32>;
+@group(0) @binding(4) var or_image: texture_2d<f32>;
 fn size() -> vec2f { return or_frame.size; }
 fn time() -> f32 { return or_frame.time; }
 fn pass_index() -> u32 { return or_frame.pass_index; }
+fn edge() -> vec2f { return or_frame.edge; }
+fn image_size() -> vec2f { return or_frame.image_size; }
+fn or_size(source: texture_2d<f32>, margin: i32) -> vec2f {
+  return vec2f(vec2i(textureDimensions(source)) + vec2i(2 * margin));
+}
+fn picture_size() -> vec2f { return or_size(or_picture, or_frame.margins.x); }
+fn original_size() -> vec2f { return or_size(or_original, or_frame.margins.y); }
 fn param(index: u32) -> vec4f { return or_frame.params[min(index, 15u)]; }
-fn or_load(source: texture_2d<f32>, at: vec2i) -> vec4f {
+fn action(index: u32) -> vec4f { return or_frame.actions[min(index, 7u)]; }
+fn or_load(source: texture_2d<f32>, at: vec2i, margin: i32) -> vec4f {
   let last = vec2i(textureDimensions(source)) - vec2i(1);
-  let c = textureLoad(source, clamp(at, vec2i(0), last), 0);
+  let inside = at - vec2i(margin);
+  if (margin > 0 && (any(inside < vec2i(0)) || any(inside > last))) { return vec4f(0.0); }
+  let c = textureLoad(source, clamp(inside, vec2i(0), last), 0);
   return vec4f(c.rgb * c.a, c.a);
 }
-fn or_smooth(source: texture_2d<f32>, uv: vec2f) -> vec4f {
-  let p = uv * vec2f(textureDimensions(source)) - vec2f(0.5);
+fn or_smooth(source: texture_2d<f32>, uv: vec2f, margin: i32) -> vec4f {
+  let p = uv * vec2f(vec2i(textureDimensions(source)) + vec2i(2 * margin)) - vec2f(0.5);
   let i = vec2i(floor(p));
   let f = fract(p);
-  return mix(mix(or_load(source, i), or_load(source, i + vec2i(1, 0)), f.x),
-             mix(or_load(source, i + vec2i(0, 1)), or_load(source, i + vec2i(1, 1)), f.x), f.y);
+  return mix(mix(or_load(source, i, margin), or_load(source, i + vec2i(1, 0), margin), f.x),
+             mix(or_load(source, i + vec2i(0, 1), margin),
+                 or_load(source, i + vec2i(1, 1), margin), f.x), f.y);
 }
-fn picture(uv: vec2f) -> vec4f { return or_smooth(or_picture, uv); }
-fn original(uv: vec2f) -> vec4f { return or_smooth(or_original, uv); }
-fn pixel(at: vec2i) -> vec4f { return or_load(or_picture, at); }
+fn picture(uv: vec2f) -> vec4f { return or_smooth(or_picture, uv, or_frame.margins.x); }
+fn original(uv: vec2f) -> vec4f { return or_smooth(or_original, uv, or_frame.margins.y); }
+fn before(uv: vec2f) -> vec4f { return or_smooth(or_before, uv, 0); }
+fn image(uv: vec2f) -> vec4f { return or_smooth(or_image, uv, 0); }
+fn pixel(at: vec2i) -> vec4f { return or_load(or_picture, at, or_frame.margins.x); }
+fn before_pixel(at: vec2i) -> vec4f { return or_load(or_before, at, 0); }
 ";
+
+/// The bindings of [`PRELUDE`].
+const BINDINGS: usize = 5;
 
 /// The entry point, after the plugin's source. Colors are multiplied by
 /// their alpha inside an effect and are not in textures.
@@ -56,6 +84,34 @@ const EPILOGUE: &str = "
   return vec4f(select(vec3f(0.0), min(c.rgb / max(c.a, 0.00001), vec3f(1.0)), c.a > 0.0), c.a);
 }
 ";
+
+/// Constants of a pass of an effect: `OrFrame` of [`PRELUDE`].
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct EffectParams {
+    /// Width and height of the picture made, in pixels.
+    pub size: [f32; 2],
+    /// Seconds since the effect was put on the source.
+    pub time: f32,
+    /// Which pass this is, from 0.
+    pub pass_index: u32,
+    /// The margin added on each side of the source, in parts of the picture
+    /// made.
+    pub edge: [f32; 2],
+    /// Width and height of the user's picture; 0, 0 without one.
+    pub image_size: [f32; 2],
+    /// Transparent pixels to read around what the pass is given, and around
+    /// the original.
+    pub margins: [i32; 2],
+    /// Padding to 16 bytes.
+    pub unused: [u32; 2],
+    /// What the user set, in the plugin's order.
+    pub params: [[f32; 4]; MAX_PARAM_VECTORS],
+    /// The state of each action.
+    pub actions: [[f32; 4]; MAX_ACTION_VECTORS],
+}
+
+const _: () = assert!(std::mem::size_of::<EffectParams>() == 432);
 
 /// A checked and bounded effect.
 #[derive(Debug, Clone)]
@@ -79,12 +135,8 @@ impl EffectShader {
         }
         let whole = format!("{PRELUDE}{source}{EPILOGUE}");
         let before = PRELUDE.lines().count();
-        let mut module = naga::front::wgsl::parse_str(&whole).map_err(|error| {
-            let line = error
-                .location(&whole)
-                .map_or(0, |at| (at.line_number as usize).saturating_sub(before));
-            invalid(format!("line {line}: {}", error.message()))
-        })?;
+        let mut module = naga::front::wgsl::parse_str(&whole)
+            .map_err(|error| invalid(told(error.location(&whole), before, error.message())))?;
         only_what_is_offered(&module)?;
         bound(&mut module);
         let info = naga::valid::Validator::new(
@@ -92,7 +144,22 @@ impl EffectShader {
             naga::valid::Capabilities::empty(),
         )
         .validate(&module)
-        .map_err(|error| invalid(error.into_inner().to_string()))?;
+        .map_err(|error| {
+            // The outer error only names the function.
+            let mut why = error.as_inner().to_string();
+            let mut cause = std::error::Error::source(error.as_inner());
+            while let Some(deeper) = cause {
+                why = deeper.to_string();
+                cause = deeper.source();
+            }
+            // The narrowest place it names: the others are what holds it.
+            let place = error
+                .spans()
+                .filter(|(span, _)| span.is_defined())
+                .min_by_key(|(span, _)| span.to_range().map_or(usize::MAX, |range| range.len()))
+                .map(|(span, _)| span.location(&whole));
+            invalid(told(place, before, &why))
+        })?;
         Ok(Self { module, info })
     }
 
@@ -109,7 +176,7 @@ impl EffectShader {
             fake_missing_bindings: false,
             ..hlsl::Options::default()
         };
-        for (binding, register) in [(0, 0), (1, 1), (2, 0)] {
+        for (binding, register) in [(0, 0), (1, 1), (2, 0), (3, 2), (4, 3)] {
             options.binding_map.insert(
                 naga::ResourceBinding { group: 0, binding },
                 hlsl::BindTarget {
@@ -127,6 +194,29 @@ impl EffectShader {
             .write(&self.module, &self.info, None)
             .map_err(|error| invalid(error.to_string()))?;
         Ok(text)
+    }
+
+    /// The effect in WGSL again, bounded, entry point `or_main`: what runs
+    /// on Vulkan and Metal, never the plugin's own text.
+    ///
+    /// # Errors
+    ///
+    /// [`GpuError::Invalid`] when it has no such form.
+    #[cfg(any(test, not(windows)))]
+    pub fn wgsl(&self) -> Result<String, GpuError> {
+        use naga::back::wgsl;
+        wgsl::write_string(&self.module, &self.info, wgsl::WriterFlags::empty())
+            .map_err(|error| invalid(error.to_string()))
+    }
+}
+
+/// `why`, with the line of the plugin's own source when it is in it.
+fn told(at: Option<naga::SourceLocation>, before: usize, why: &str) -> String {
+    let line = at.map_or(0, |at| (at.line_number as usize).saturating_sub(before));
+    if line == 0 {
+        why.to_owned()
+    } else {
+        format!("line {line}: {why}")
     }
 }
 
@@ -147,7 +237,7 @@ fn only_what_is_offered(module: &Module) -> Result<(), GpuError> {
         .iter()
         .filter(|(_, v)| !matches!(v.space, AddressSpace::Private))
         .count();
-    if ours != 3 {
+    if ours != BINDINGS {
         return Err(invalid(
             "an effect declares no texture, sampler or buffer: `picture(uv)` reads the picture"
                 .into(),
@@ -294,5 +384,37 @@ mod tests {
             assert!(EffectShader::new(source).is_err(), "{source}");
         }
         assert!(EffectShader::new(&" ".repeat(MAX_SOURCE_BYTES + 1)).is_err());
+    }
+
+    #[test]
+    fn a_wrong_type_is_told_with_its_line() {
+        let error = EffectShader::new(
+            "fn effect(uv: vec2f) -> vec4f {\n  var a = 1.0;\n  a = vec2f(1.0);\n  return picture(uv);\n}",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("line 3"), "{error}");
+    }
+
+    #[test]
+    fn what_vulkan_and_metal_run_is_the_bounded_effect() {
+        let endless = "fn effect(uv: vec2f) -> vec4f {
+            var sum = before(uv) + image(uv) * action(1u).x + before_pixel(vec2i(1));
+            while (sum.x >= 0.0) { sum += pixel(vec2i(0)) + vec4f(edge(), image_size()); }
+            return sum;
+        }";
+        let text = EffectShader::new(endless).unwrap().wgsl().unwrap();
+        assert!(text.contains("or_steps") && text.contains(&format!("{MAX_STEPS}u")));
+        let module = naga::front::wgsl::parse_str(&text).expect("it reads back");
+        assert!(module
+            .entry_points
+            .iter()
+            .any(|entry| entry.name == "or_main"));
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::empty(),
+        )
+        .validate(&module)
+        .expect("and is valid");
     }
 }

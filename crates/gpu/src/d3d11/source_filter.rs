@@ -32,9 +32,10 @@ use windows::Win32::Graphics::Dxgi::Common::{
 use super::context::ContextGuard;
 use super::copy::texture_desc;
 use super::device::D3d11Device;
-use super::effect::{Effect, EffectParams};
+use super::effect::{Effect, EffectInputs};
 use super::pool::PooledTexture;
 use super::shader::{compile_all, Compiled, ShaderSource};
+use crate::effect::EffectParams;
 use crate::GpuError;
 
 /// Constants of the color correction pass (`filter_color.hlsl`).
@@ -173,7 +174,10 @@ const SHADERS: [ShaderSource; SHADER_COUNT] = [
 
 /// Size of the one constant buffer: the largest constants, a multiple of
 /// 16 bytes.
-const CONSTANTS_SIZE: u32 = 272;
+const CONSTANTS_SIZE: u32 = 432;
+
+/// Textures a pass reads at most.
+const INPUTS: usize = 4;
 
 const _: () = {
     assert!(std::mem::size_of::<ColorFilterParams>() <= CONSTANTS_SIZE as usize);
@@ -253,7 +257,14 @@ impl SourceFilterEngine {
         source: &PooledTexture,
         output: &PooledTexture,
     ) -> Result<(), GpuError> {
-        self.run(guard, &self.color, params, &[source], output, source.size())
+        self.run(
+            guard,
+            &self.color,
+            params,
+            &[Some(source)],
+            output,
+            source.size(),
+        )
     }
 
     /// Key `source` into `output`.
@@ -272,7 +283,7 @@ impl SourceFilterEngine {
             guard,
             &self.chroma_key,
             params,
-            &[source],
+            &[Some(source)],
             output,
             source.size(),
         )
@@ -308,7 +319,7 @@ impl SourceFilterEngine {
             guard,
             &self.mask,
             params,
-            &[source, mask],
+            &[Some(source), Some(mask)],
             output,
             source.size(),
         )
@@ -341,7 +352,7 @@ impl SourceFilterEngine {
             )));
         }
         let size = (params.cells[0], params.cells[1]);
-        self.run(guard, &self.backdrop, params, &[source], output, size)
+        self.run(guard, &self.backdrop, params, &[Some(source)], output, size)
     }
 
     /// Ready the bytecode of [`super::compile_effect`] for this device.
@@ -355,8 +366,9 @@ impl SourceFilterEngine {
         })
     }
 
-    /// One pass of a plugin's effect: `source`, and `original` as it was
-    /// before the first pass, into `output`, whose size `params` gives.
+    /// One pass of a plugin's effect without past nor picture: `source`,
+    /// and `original` as it was before the first pass, into `output`, whose
+    /// size `params` gives.
     ///
     /// # Errors
     ///
@@ -370,6 +382,30 @@ impl SourceFilterEngine {
         original: &PooledTexture,
         output: &PooledTexture,
     ) -> Result<(), GpuError> {
+        let inputs = EffectInputs {
+            picture: source,
+            original,
+            before: None,
+            image: None,
+        };
+        self.effect_pass(guard, effect, params, inputs, output)?;
+        guard.flush();
+        Ok(())
+    }
+
+    /// One pass of a plugin's effect, queued: flush after the last.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::run_effect`].
+    pub fn effect_pass(
+        &self,
+        guard: &ContextGuard<'_>,
+        effect: &Effect,
+        params: &EffectParams,
+        inputs: EffectInputs<'_>,
+        output: &PooledTexture,
+    ) -> Result<(), GpuError> {
         let (width, height) = output.size();
         #[allow(clippy::cast_precision_loss)] // A texture has 16384 pixels a side at most.
         let size = [width as f32, height as f32];
@@ -379,27 +415,58 @@ impl SourceFilterEngine {
                 params.size
             )));
         }
-        if output.texture().as_raw() == original.texture().as_raw() {
+        // `or_picture`, `or_original`, `or_before` and `or_image`, in the
+        // registers of `EffectShader::hlsl`. Without a texture a register
+        // reads zero.
+        let inputs = [
+            Some(inputs.picture),
+            Some(inputs.original),
+            inputs.before,
+            inputs.image,
+        ];
+        let written = output.texture().as_raw();
+        if inputs
+            .iter()
+            .flatten()
+            .any(|input| input.texture().as_raw() == written)
+        {
             return Err(GpuError::Invalid(
-                "an effect cannot write the texture it reads".into(),
+                "an effect cannot write a texture it reads".into(),
             ));
         }
-        self.run(
+        self.draw(
             guard,
             &effect.shader,
             params,
-            &[source, original],
+            &inputs,
             output,
             (width, height),
         )
     }
 
+    /// [`Self::draw`], sent to the card at once.
     fn run<T: Copy>(
         &self,
         guard: &ContextGuard<'_>,
         shader: &ID3D11PixelShader,
         constants: &T,
-        inputs: &[&PooledTexture],
+        inputs: &[Option<&PooledTexture>],
+        output: &PooledTexture,
+        size: (u32, u32),
+    ) -> Result<(), GpuError> {
+        self.draw(guard, shader, constants, inputs, output, size)?;
+        guard.flush();
+        Ok(())
+    }
+
+    /// Queue one pass from `inputs`, [`INPUTS`] at most, the first of them
+    /// given, into `output`.
+    fn draw<T: Copy>(
+        &self,
+        guard: &ContextGuard<'_>,
+        shader: &ID3D11PixelShader,
+        constants: &T,
+        inputs: &[Option<&PooledTexture>],
         output: &PooledTexture,
         (width, height): (u32, u32),
     ) -> Result<(), GpuError> {
@@ -410,21 +477,22 @@ impl SourceFilterEngine {
                 self.device.id()
             )));
         }
-        let views = inputs
-            .iter()
-            .map(|input| self.source_view(input))
-            .collect::<Result<Vec<_>, _>>()?;
-        let target = self.output_view(output, inputs[0], (width, height))?;
+        let mut views: [Option<ID3D11ShaderResourceView>; INPUTS] = [const { None }; INPUTS];
+        for (view, input) in views.iter_mut().zip(inputs) {
+            *view = input.map(|input| self.source_view(input)).transpose()?;
+        }
+        let Some(Some(source)) = inputs.first() else {
+            return Err(GpuError::Invalid("a filter reads a source".into()));
+        };
+        let target = self.output_view(output, source, (width, height))?;
         write_constants(guard, &self.constants, constants)?;
-        let views: Vec<Option<ID3D11ShaderResourceView>> = views.into_iter().map(Some).collect();
-        let slots = u32::try_from(views.len()).unwrap_or(0);
         let context = guard.context();
         // SAFETY: the shaders, state, buffer and views belong to the
         // guard's device (checked above for the textures); the output is
-        // not one of the inputs (checked by `output_view`), so no resource
-        // is bound for reading and writing at once; ClearState at the end
-        // leaves nothing of ours bound. The guard gives this thread the
-        // context.
+        // not one of the inputs (checked by `output_view` and by
+        // `effect_pass`), so no resource is bound for reading and writing
+        // at once; ClearState at the end leaves nothing of ours bound. The
+        // guard gives this thread the context.
         unsafe {
             context.ClearState();
             context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -436,11 +504,8 @@ impl SourceFilterEngine {
             context.PSSetShaderResources(0, Some(&views));
             context.OMSetRenderTargets(Some(&[Some(target)]), None);
             context.Draw(3, 0);
-            context.OMSetRenderTargets(None, None);
-            context.PSSetShaderResources(0, Some(&vec![None; slots as usize]));
             context.ClearState();
         }
-        guard.flush();
         Ok(())
     }
 
@@ -453,6 +518,9 @@ impl SourceFilterEngine {
                 self.device.id()
             )));
         }
+        if let Some(view) = input.views().read.get() {
+            return Ok(view.clone());
+        }
         let desc = texture_desc(input.texture());
         if !is_rgba8(desc.Format)
             || desc.SampleDesc.Count != 1
@@ -464,7 +532,10 @@ impl SourceFilterEngine {
                 desc.Format.0, desc.BindFlags
             )));
         }
-        shader_view(&self.device, input.texture(), desc.Format)
+        let view = shader_view(&self.device, input.texture(), desc.Format)?;
+        // Another thread may have been first: its view serves as well.
+        let _ = input.views().read.set(view.clone());
+        Ok(view)
     }
 
     /// A render-target view of `output`, a texture of this device distinct
@@ -503,7 +574,12 @@ impl SourceFilterEngine {
                 desc.BindFlags
             )));
         }
-        render_view(&self.device, output.texture(), desc.Format)
+        if let Some(view) = output.views().write.get() {
+            return Ok(view.clone());
+        }
+        let view = render_view(&self.device, output.texture(), desc.Format)?;
+        let _ = output.views().write.set(view.clone());
+        Ok(view)
     }
 }
 

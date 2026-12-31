@@ -36,6 +36,7 @@ use crate::cpu_scene::{RgbaImage, ALPHA_SCALE};
 pub(crate) use backdrop::WEIGHTS as BACKDROP_WEIGHTS;
 pub use backdrop::{backdrop, BackdropConstants};
 pub(crate) use cache::FilterCache;
+pub(crate) use cache::{has_effect, stamped};
 pub use chroma_key::{chroma_key, key_pixel, ChromaKey, ChromaKeyConstants};
 pub use color::{color_correct, correct_color, ColorConstants, ColorCorrection};
 pub use layer::{apply_layer_filter, filter_scene};
