@@ -1157,9 +1157,12 @@ impl ProductionView {
             .on_action(once(cx, |view, _: &StudioCanvas, cx| {
                 view.studio.update(cx, StudioBar::cycle_target);
             }))
-            .on_action(once(cx, |_, ask: &AskPlugin, cx| {
-                // Nothing to say where it is not offered any more.
-                let _ = ask_plugin(&ask.id, cx);
+            .on_action(cx.listener(|view, ask: &AskPlugin, _, cx| {
+                let now = cx.background_executor().now();
+                if view.held.is_new_of::<AskPlugin>(ask.id.clone(), now) {
+                    // Nothing to say where it is not offered any more.
+                    let _ = ask_plugin(&ask.id, cx);
+                }
             }))
             .map(|root| delay_control::on_actions(root, &self.delay))
             .map(|root| scene_shortcuts::on_actions(root, &self.scenes))

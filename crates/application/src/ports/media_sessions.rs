@@ -89,10 +89,9 @@ impl NowPlaying {
 /// [`MAX_PLAYING_CHARS`] characters.
 #[must_use]
 pub fn playing_text(text: &str) -> String {
-    let line = text.trim().chars();
-    line.map(|c| if c.is_control() { ' ' } else { c })
-        .take(MAX_PLAYING_CHARS)
-        .collect()
+    let line = text.chars();
+    let line: String = line.map(|c| if c.is_control() { ' ' } else { c }).collect();
+    line.trim().chars().take(MAX_PLAYING_CHARS).collect()
 }
 
 /// `bytes` as the picture of an album, when they are a PNG or a JPEG that is
