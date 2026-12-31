@@ -130,10 +130,10 @@ impl CollectionOnAir {
         })
     }
 
-    /// Whether an item of `scene` is on its way, so that the next frame is
-    /// another.
-    pub(crate) fn moves(&self, scene: SceneId) -> bool {
-        self.clock.moves(&self.scenes, scene)
+    /// Whether an item `canvas` draws of `scene` is on its way, so that
+    /// its next frame is another.
+    pub(crate) fn moves(&self, scene: SceneId, canvas: StudioCanvas) -> bool {
+        self.clock.moves(&self.scenes, scene, canvas)
     }
 
     /// The active scene of `scenes` and its live collection, for a frame

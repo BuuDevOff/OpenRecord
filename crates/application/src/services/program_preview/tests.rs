@@ -470,6 +470,42 @@ fn a_colour_fills_the_preview_and_a_still_scene_is_drawn_once() {
 }
 
 #[test]
+fn a_timeline_of_the_mobile_canvas_keeps_the_pc_preview_still() {
+    use openrecord_domain::scene::{Keyframe, Timeline, Vec2};
+    use openrecord_domain::studio::{CanvasTarget, StudioCanvas};
+    let f = fixture();
+    let color = SourceKindTag::Color.default_kind();
+    f.scenes.add_source(f.scene, color.clone(), None).unwrap();
+    // The Mobile canvas has an item of its own, on its way for ten minutes.
+    let mobile = CanvasTarget::One(StudioCanvas::Mobile);
+    let (_, placed) = f
+        .scenes
+        .add_source_to(f.scene, mobile, color, None)
+        .unwrap();
+    let item = placed.mobile.unwrap();
+    let line = Timeline {
+        length_ms: 600_000,
+        keys: vec![Keyframe {
+            offset: Vec2::new(200.0, 0.0),
+            ..Keyframe::at_rest(0)
+        }],
+        ..Timeline::new()
+    };
+    f.scenes
+        .set_item_timeline_on(f.scene, StudioCanvas::Mobile, item, Some(line))
+        .unwrap();
+    f.scenes.play_item(f.scene, item, true).unwrap();
+    // This preview is of the PC canvas, which shows none of it.
+    f.preview.start(192, 108);
+    wait_for("a frame", || f.renderer.count() >= 1);
+    std::thread::sleep(Duration::from_millis(100));
+    let drawn = f.renderer.count();
+    println!("frames of the PC preview in 0.1 s at 200 a second: {drawn}");
+    assert_eq!(drawn, 1);
+    f.preview.stop();
+}
+
+#[test]
 fn sources_without_a_target_and_kinds_not_drawn_yet_say_why() {
     let f = fixture();
     for tag in [
