@@ -69,7 +69,7 @@ impl Host for Heard {
 }
 
 /// One of each event, with every field there is.
-fn events() -> Vec<Event> {
+pub(super) fn events() -> Vec<Event> {
     let audio = StreamAudio {
         codec: "aac".into(),
         sample_rate: 48_000,

@@ -6,6 +6,7 @@ use crate::event::Fault;
 use crate::files::beside;
 use crate::Asked;
 
+mod guide;
 mod offered;
 mod outside;
 

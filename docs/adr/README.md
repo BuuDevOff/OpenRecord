@@ -367,6 +367,7 @@ supersede an earlier one; we never edit history.
 | [0457](0457-report-of-an-import-from-obs.md) | The report of an import from OBS Studio | Proposed |
 | [0458](0458-instances-of-a-source.md) | Instances of a source: placed again, an opacity, and which item stands for which | Proposed |
 | [0459](0459-plugins-that-listen-to-a-sound.md) | Plugins that listen to a sound: levels, bands and wave, never the samples | Proposed |
+| [0468](0468-controls-of-plugin-settings.md) | The controls of what plugins let the user set: numbers, colors, texts, files and sounds | Proposed |
 
 ## Writing a new ADR
 

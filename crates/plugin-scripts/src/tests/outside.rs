@@ -24,6 +24,7 @@ fn run(name: &str, source: &str, times: usize) -> (Vec<String>, Option<String>) 
         files: Rc::new(Files::of_one(&folder, "main", source.len())),
         clock: Clock::default(),
         logs: RefCell::default(),
+        asked: RefCell::default(),
     });
     let shared = Rc::clone(&host) as Rc<dyn Host>;
     let loaded: Result<Box<dyn Engine>, _> = if name.starts_with("js") {
