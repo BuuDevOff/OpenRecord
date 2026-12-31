@@ -12,12 +12,15 @@
 //!   applies before it installs, updates or enables a plugin.
 //! - [`ConsentPrompt`] is what the permission prompt shows: one line per
 //!   capability to consent to, elevated first, with its text's identifier.
+//! - [`effect::EffectDescription`] is an effect of a plugin on the graphics
+//!   card: its passes and what the user sets.
 //!
 //! The model is pure: no serde, no I/O. Reading the manifest file, checking
 //! the package's signature and running a plugin are the plugins adapter's.
 
 mod capability;
 pub mod consent;
+pub mod effect;
 mod id;
 pub mod limits;
 mod manifest;
