@@ -109,7 +109,7 @@ impl Layer {
         match self {
             Layer::Domain => Some(&["serde", "thiserror"]),
             Layer::MediaCore => Some(&["thiserror"]),
-            Layer::GpuInterop => Some(&["pollster", "thiserror", "tracing", "wgpu", "windows"]),
+            Layer::GpuInterop => Some(&["naga", "pollster", "thiserror", "tracing", "wgpu", "windows"]),
             Layer::Application => Some(&[
                 "async-trait",
                 "bytes",
