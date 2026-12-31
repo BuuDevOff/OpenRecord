@@ -58,8 +58,10 @@ while the main recording and the stream go on.
    encoder is left as it was. The message says to stop another output or to use the
    processor.
 8. **Settings in `source-recordings.json`**, version 1, exported, imported and reset
-   with the scene collections, whose scenes they name. Eight recordings at most: each
-   may take an encoder and the taps of a pipeline in the mixer.
+   with the scene collections, whose scenes they name. An archive that holds it is
+   version 4, which builds that do not know the file refuse as newer. Eight
+   recordings at most: each may take an encoder and the taps of a pipeline in the
+   mixer.
 9. **The folders are remembered.** The recovery scan reads the folder of each
    recording and the last 16 used, with the recordings folder.
 10. **A shortcut each**, kept with the recording as those of the delay presets are. It
@@ -82,4 +84,16 @@ while the main recording and the stream go on.
 - Files in a folder outside the recordings folder are not listed in the library.
 - AV1 on the processor is recorded in 640 x 360 pixels at most and 30 pictures a
   second, as elsewhere (ADR-0321), and the row says so.
+- A display, a window, a game or a camera is not picked by itself: it has to be a
+  source of a scene first.
+- The encoder is the one the program uses, or the processor. Another card's cannot be
+  chosen.
+- The sound is the recorded tracks of the mixer. To have one source's sound alone,
+  give it a track in the audio routing and keep that track.
+- Files that share an encoder end together when it fails. The recordings on other
+  encoders, the main one and the stream go on.
+- When another scene collection is opened, a recording that runs goes on with an empty
+  picture until it is stopped.
+- One that follows the main recording counts in the rate its sources are captured at
+  even while nothing records.
 - Splitting into parts, automatic conversion and VP9 stay with the main recording.

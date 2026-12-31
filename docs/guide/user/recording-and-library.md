@@ -253,6 +253,11 @@ or not), or a canvas. Open the **Recordings** panel of Production, or
   main recording and the stream go on.
 - Settings change once it is stopped. A pause of the main recording does not pause
   it.
+- The sound is that of the recorded tracks of the mixer, not of the source alone. To
+  record one source's sound, give it a track of its own and choose **Some tracks**.
+- Stop them before you open another scene collection: one that runs goes on with an
+  empty picture.
+- A rule of Advanced Automation on the recording means the main one.
 - If the graphics card refuses one more encoder, choose **Processor**. AV1 on the
   processor is recorded smaller, at 640 x 360 pixels at most.
 
