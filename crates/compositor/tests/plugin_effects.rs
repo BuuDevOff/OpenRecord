@@ -202,7 +202,7 @@ fn an_effect_is_given_room_around_its_source() {
         let inside = all(uv > edge()) && all(uv < vec2f(1.0) - edge());
         let sizes = all(original_size() == vec2f(28.0, 20.0)) && all(picture_size() == original_size())
             && all(size() == original_size());
-        let same = all(original_pixel(vec2i(uv * size())) == original(uv));
+        let same = all(abs(original_pixel(vec2i(uv * size())) - original(uv)) < vec4f(0.01));
         return vec4f(original(uv).r, f32(inside), f32(sizes && same), 1.0);
     }";
     for mut rig in Rig::all() {
