@@ -240,7 +240,7 @@ there.
 
 Tests, with nothing installed and no administrator rights: the table of
 paths (`place.rs`), the permissions (`access.rs`), the step over a
-computer in memory (`step_place_tests.rs`: remembered, update stays, move
+computer in memory (`step/tests/place.rs`: remembered, update stays, move
 whole and back, a move that fails, a listed folder that is no longer ours,
 every refusal), real folders in the temporary folder with the account of
 the tests as the one trusted (`windows_place_tests.rs`: made and locked, a

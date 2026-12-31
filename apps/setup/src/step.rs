@@ -852,6 +852,5 @@ mod tests {
         }
     }
 
-    #[path = "../../step_place_tests.rs"]
     mod place;
 }
