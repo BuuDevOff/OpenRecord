@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 use openrecord_application::ports::plugin_host::PluginHostError;
 use openrecord_domain::plugin::effect::{
-    color_of, EffectControl, EffectDescription, EffectPass, EffectPreset, EffectSetting,
+    color_of, EffectAction, EffectControl, EffectDescription, EffectGrow, EffectMoves, EffectPass,
+    EffectPreset, EffectSetting,
 };
 use openrecord_domain::plugin::settings::{LocalText, SettingOption};
 use openrecord_domain::plugin::PluginKind;
@@ -31,7 +32,48 @@ struct Description {
     #[serde(default)]
     presets: Vec<Preset>,
     #[serde(default)]
-    moves: bool,
+    moves: Option<Moves>,
+    #[serde(default)]
+    grow: Option<Grow>,
+    #[serde(default)]
+    remembers: Option<Remembers>,
+    #[serde(default)]
+    actions: Vec<Action>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BySetting {
+    setting: String,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Moves {
+    Said(bool),
+    By(BySetting),
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Grow {
+    Pixels(u32),
+    By(BySetting),
+}
+
+/// `true` for the last pass, or the place of one.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Remembers {
+    Said(bool),
+    Pass(usize),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Action {
+    id: String,
+    label: Label,
 }
 
 #[derive(Deserialize)]
@@ -40,6 +82,8 @@ struct Pass {
     shader: String,
     #[serde(default = "one")]
     shrink: u32,
+    #[serde(default)]
+    only_when: Option<(String, String)>,
 }
 
 const fn one() -> u32 {
@@ -75,6 +119,8 @@ enum Control {
         options: Vec<Choice>,
         default: String,
     },
+    Picture {},
+    Shader {},
 }
 
 #[derive(Deserialize)]
@@ -96,9 +142,13 @@ struct Preset {
 pub struct CardEffect {
     /// Its passes and what the user sets.
     pub description: EffectDescription,
-    /// Its shaders in WGSL, by place.
+    /// Its shaders in WGSL, by place. That of a file of the user's is
+    /// empty: see [`Self::texts`].
     pub shaders: Vec<Arc<str>>,
 }
+
+/// What a shader named `@key` begins with: the file of that setting.
+const OF_THE_USER: char = '@';
 
 impl CardEffect {
     /// The effect described by `bytes`, whose shaders `read` gives by their
@@ -108,19 +158,32 @@ impl CardEffect {
         let mut places: HashMap<String, usize> = HashMap::new();
         let mut shaders = Vec::new();
         let mut passes = Vec::new();
+        let mut user_shaders = BTreeMap::new();
         for pass in written.passes {
             let shader = if let Some(&place) = places.get(&pass.shader) {
                 place
             } else {
-                shaders.push(Arc::from(String::from_utf8(read(&pass.shader)?).ok()?));
+                if let Some(key) = pass.shader.strip_prefix(OF_THE_USER) {
+                    user_shaders.insert(shaders.len(), key.to_owned());
+                    shaders.push(Arc::from(""));
+                } else {
+                    shaders.push(Arc::from(String::from_utf8(read(&pass.shader)?).ok()?));
+                }
                 places.insert(pass.shader, shaders.len() - 1);
                 shaders.len() - 1
             };
             passes.push(EffectPass {
                 shader,
                 shrink: pass.shrink,
+                only_when: pass.only_when,
             });
         }
+        let actions = written.actions.into_iter().map(|action| {
+            Some(EffectAction {
+                id: action.id,
+                label: LocalText::new(action.label)?,
+            })
+        });
         let presets = written.presets.into_iter().map(|preset| {
             Some(EffectPreset {
                 label: LocalText::new(preset.label)?,
@@ -129,6 +192,12 @@ impl CardEffect {
         });
         let description = EffectDescription {
             shaders: shaders.len(),
+            user_shaders,
+            remembers: match written.remembers {
+                None | Some(Remembers::Said(false)) => None,
+                Some(Remembers::Said(true)) => passes.len().checked_sub(1),
+                Some(Remembers::Pass(pass)) => Some(pass),
+            },
             passes,
             settings: written
                 .settings
@@ -136,13 +205,45 @@ impl CardEffect {
                 .map(setting)
                 .collect::<Option<_>>()?,
             presets: presets.collect::<Option<_>>()?,
-            moves: written.moves,
+            moves: match written.moves {
+                None | Some(Moves::Said(false)) => EffectMoves::Never,
+                Some(Moves::Said(true)) => EffectMoves::Always,
+                Some(Moves::By(by)) => EffectMoves::Setting(by.setting),
+            },
+            grow: match written.grow {
+                None => EffectGrow::default(),
+                Some(Grow::Pixels(pixels)) => EffectGrow::Fixed(pixels),
+                Some(Grow::By(by)) => EffectGrow::Setting(by.setting),
+            },
+            actions: actions.collect::<Option<_>>()?,
         };
         description.validate().ok()?;
         Some(Self {
             description,
             shaders,
         })
+    }
+
+    /// The WGSL of every shader, by place, those of the user's files given
+    /// by `file` for the key of their setting. Each compiles alone, so an
+    /// error is that of one file.
+    ///
+    /// # Errors
+    ///
+    /// The key of the first setting `file` has no text for.
+    pub fn texts(
+        &self,
+        mut file: impl FnMut(&str) -> Option<Arc<str>>,
+    ) -> Result<Vec<Arc<str>>, String> {
+        let shaders = self.shaders.iter().enumerate();
+        shaders
+            .map(
+                |(place, text)| match self.description.user_shaders.get(&place) {
+                    Some(key) => file(key).ok_or_else(|| key.clone()),
+                    None => Ok(Arc::clone(text)),
+                },
+            )
+            .collect()
     }
 
     /// The effect of a package just checked, whose files are in `folder`.
@@ -213,6 +314,8 @@ fn setting(written: Setting) -> Option<EffectSetting> {
                 default,
             }
         }
+        Control::Picture {} => EffectControl::Picture,
+        Control::Shader {} => EffectControl::Shader,
     };
     Some(EffectSetting {
         key: written.key,
@@ -274,5 +377,62 @@ mod tests {
             assert!(CardEffect::read(broken.as_bytes(), files).is_none(), "{to}");
         }
         assert!(CardEffect::read(BLUR.as_bytes(), |_| Some(vec![0xff])).is_none());
+    }
+
+    const HOLD: &str = r#"{
+        "passes": [
+            {"shader": "@code", "only_when": ["own", "true"]},
+            {"shader": "up.wgsl"}
+        ],
+        "settings": [
+            {"key": "own", "label": {"en": "Mine"}, "control": {"type": "toggle", "default": false}},
+            {"key": "room", "label": {"en": "Room"},
+             "control": {"type": "number", "min": 0, "max": 90, "step": 1, "default": 9}},
+            {"key": "code", "label": {"en": "Code"}, "control": {"type": "shader"}},
+            {"key": "logo", "label": {"en": "Logo"}, "control": {"type": "picture"}}
+        ],
+        "grow": {"setting": "room"},
+        "moves": {"setting": "own"},
+        "remembers": true,
+        "actions": [{"id": "hold", "label": {"en": "Hold"}}]
+    }"#;
+
+    #[test]
+    fn a_shader_room_memory_and_actions_are_read() {
+        let effect = CardEffect::read(HOLD.as_bytes(), files).unwrap();
+        let description = &effect.description;
+        assert_eq!(description.user_shaders, [(0, "code".to_owned())].into());
+        assert_eq!(description.remembers, Some(1));
+        assert_eq!(description.grow, EffectGrow::Setting("room".into()));
+        assert_eq!(description.moves, EffectMoves::Setting("own".into()));
+        assert_eq!(description.actions[0].id, "hold");
+        assert_eq!(effect.texts(|_| None), Err("code".to_owned()));
+        let texts = effect.texts(|key| Some(Arc::from(key))).unwrap();
+        assert_eq!(
+            texts.iter().map(|t| &**t).collect::<Vec<_>>(),
+            ["code", "up.wgsl"]
+        );
+
+        let read = |from: &str, to: &str| {
+            assert!(HOLD.contains(from), "{from}");
+            CardEffect::read(HOLD.replace(from, to).as_bytes(), files)
+        };
+        let remembers = |to: &str| read("\"remembers\": true", to).map(|e| e.description.remembers);
+        assert_eq!(remembers("\"remembers\": 0"), Some(Some(0)));
+        assert_eq!(remembers("\"remembers\": false"), Some(None));
+        assert_eq!(remembers("\"remembers\": 2"), None);
+        let grow = read("{\"setting\": \"room\"}", "12").unwrap();
+        assert_eq!(grow.description.grow, EffectGrow::Fixed(12));
+        for (from, to) in [
+            ("@code", "@logo"),
+            ("@code", "@none"),
+            ("{\"setting\": \"room\"}", "-1"),
+            (
+                "\"type\": \"picture\"",
+                "\"type\": \"picture\", \"more\": 1",
+            ),
+        ] {
+            assert!(read(from, to).is_none(), "{to}");
+        }
     }
 }

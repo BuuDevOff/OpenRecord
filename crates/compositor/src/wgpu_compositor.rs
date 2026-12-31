@@ -17,15 +17,17 @@ use openrecord_media_core::{PixelFormat, Timestamp, VideoFrame};
 use crate::blend::LayerBlend;
 use crate::cpu::canvas_coefficients;
 use crate::engine_params::{check_source_format, fit_placement, gpu_error, visible_layers};
-use crate::filters::FilterCache;
+use crate::filters::{has_effect, FilterCache};
 use crate::kept_uploads::{KeptUploads, Layers};
 use crate::scene::Scene;
 use crate::transition::{MixParams, TransitionKind};
+use crate::wgpu_effects::WgpuEffects;
 use crate::wgpu_uploads::upload;
 
 /// [`FrameConverter`] and scene compositor on a Vulkan or Metal device.
 ///
-/// - Input: CPU BGRA8 or RGBA8 frames. A frame drawn again is not uploaded
+/// - Input: CPU BGRA8 or RGBA8 frames, or the textures an effect of the same
+///   device gave. A frame drawn again is not uploaded
 ///   again.
 /// - Output: CPU NV12 or I420 frames of the canvas size, as the canvas
 ///   asks, in its color space (limited or full range, BT.709 or BT.601).
@@ -48,6 +50,8 @@ pub struct WgpuCompositor {
     /// Filtered copies of the sources of the last calls: a source met again
     /// is not filtered again (ADR-0198).
     filtered: FilterCache,
+    /// The effects of plugins, made when a layer first has one (ADR-0455).
+    effects: Option<WgpuEffects>,
 }
 
 impl WgpuCompositor {
@@ -75,6 +79,7 @@ impl WgpuCompositor {
             uploads: KeptUploads::default(),
             fit_upload: UploadSlot::new(),
             filtered: FilterCache::default(),
+            effects: None,
         })
     }
 
@@ -136,8 +141,9 @@ impl WgpuCompositor {
 
     /// `scene` with every layer that has a chain in `filters` pointed at a
     /// filtered copy of its source, appended to the sources, as
-    /// [`crate::filters::filter_scene`] does (ADR-0127). The CPU reference
-    /// filters, as it does the CPU sources of the Direct3D 11 compositor,
+    /// [`crate::filters::filter_scene`] does (ADR-0127), and through the
+    /// effects of plugins, on the device (ADR-0455). The CPU reference
+    /// filters the rest, as it does the CPU sources of the Direct3D 11 compositor,
     /// and the copies are kept (ADR-0198): a still image is filtered once,
     /// a capture once for each of its frames. Call it on both scenes of a
     /// transition, the second time on the first call's sources, then
@@ -153,7 +159,29 @@ impl WgpuCompositor {
         filters: &[Vec<SourceFilter>],
         sources: &[VideoFrame],
     ) -> Result<(Scene, Vec<VideoFrame>), CompositorError> {
-        self.filtered.filter_scene(scene, filters, sources)
+        let device = self.engine.device();
+        let effects = &mut self.effects;
+        if let Some(effects) = effects {
+            effects.next_call();
+        }
+        self.filtered
+            .filter_scene_with(scene, filters, sources, |chain, source, originals| {
+                if !has_effect(chain) {
+                    return Ok(None);
+                }
+                match effects {
+                    Some(effects) => effects,
+                    empty => empty.insert(WgpuEffects::new(Arc::clone(device))?),
+                }
+                .chain(chain, source, originals)
+                .map(Some)
+            })
+    }
+
+    /// Textures its effects hold, lent or free, and how many they made.
+    #[must_use]
+    pub fn effect_textures(&self) -> (usize, u64) {
+        self.effects.as_ref().map_or((0, 0), WgpuEffects::textures)
     }
 
     /// [`compose`](Self::compose) of a transition from `from` to `to` of
@@ -225,7 +253,7 @@ pub(crate) fn draw_scene<T>(
 ) -> Result<T, CompositorError> {
     let device = Arc::clone(engine.device());
     let claimed = uploads.claim(&device, sources, &[layers])?;
-    let draws = uploads.draws(sources, &claimed, layers)?;
+    let draws = uploads.draws(&device, sources, &claimed, layers)?;
     let taken = engine
         .compose(size, background, &draws, take)
         .map_err(gpu_error)?;
@@ -249,8 +277,8 @@ pub(crate) fn draw_transition<T>(
     // One claim for both scenes: a second would give a texture the first
     // scene draws to another frame.
     let claimed = uploads.claim(&device, sources, &[from.1, to.1])?;
-    let outgoing = uploads.draws(sources, &claimed, from.1)?;
-    let incoming = uploads.draws(sources, &claimed, to.1)?;
+    let outgoing = uploads.draws(&device, sources, &claimed, from.1)?;
+    let incoming = uploads.draws(&device, sources, &claimed, to.1)?;
     let taken = engine
         .compose_transition(
             size,

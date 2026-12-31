@@ -1,7 +1,7 @@
 //! An effect of a plugin on the graphics card (ADR-0455): its passes, and
 //! what the user sets on each source it is on.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::settings::{is_setting_key, LocalText, SettingOption, SettingValues};
 use super::settings::{MAX_OPTIONS, MAX_SETTINGS};
@@ -11,6 +11,12 @@ pub const MAX_PASSES: usize = 12;
 
 /// A pass draws a picture at most this many times smaller than the source.
 pub const MAX_SHRINK: u32 = 32;
+
+/// Most transparent pixels added on each side of the source.
+pub const MAX_GROW: u32 = 512;
+
+/// Most actions of one effect.
+pub const MAX_ACTIONS: usize = 8;
 
 /// Most presets of one effect.
 pub const MAX_PRESETS: usize = 16;
@@ -22,6 +28,45 @@ pub struct EffectPass {
     pub shader: usize,
     /// How many times smaller than the source its picture is, each way.
     pub shrink: u32,
+    /// Left out unless the choice or the toggle of this key has this value:
+    /// the next pass then reads what came before it.
+    pub only_when: Option<(String, String)>,
+}
+
+/// How many transparent pixels are added on each side of the source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EffectGrow {
+    /// Always as many.
+    Fixed(u32),
+    /// As many as the number of this key says, [`MAX_GROW`] at most.
+    Setting(String),
+}
+
+impl Default for EffectGrow {
+    fn default() -> Self {
+        Self::Fixed(0)
+    }
+}
+
+/// When an effect changes with time.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum EffectMoves {
+    /// Never: it is drawn once for a picture that does not change.
+    #[default]
+    Never,
+    /// Always.
+    Always,
+    /// While the number of this key is not 0, or its toggle is on.
+    Setting(String),
+}
+
+/// Something the user does to an effect, with a shortcut or a button.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EffectAction {
+    /// What its shortcut is kept under.
+    pub id: String,
+    /// What the user reads.
+    pub label: LocalText,
 }
 
 /// What a setting of an effect holds.
@@ -55,6 +100,10 @@ pub enum EffectControl {
         /// The place of the first one chosen.
         default: usize,
     },
+    /// A picture of the user's, by its path; empty when none is chosen.
+    Picture,
+    /// A WGSL file of the user's, by its path; empty when none is chosen.
+    Shader,
 }
 
 /// One thing the user can set on an effect.
@@ -96,6 +145,7 @@ impl EffectSetting {
                 .or_else(|| options.get(*default).map(|option| option.value.as_str()))
                 .unwrap_or_default()
                 .to_owned(),
+            EffectControl::Picture | EffectControl::Shader => chosen.unwrap_or_default().to_owned(),
         }
     }
 
@@ -116,6 +166,7 @@ impl EffectSetting {
                 let place = place.and_then(|place| u8::try_from(place).ok());
                 [f32::from(place.unwrap_or(0)), 0.0, 0.0, 0.0]
             }
+            EffectControl::Picture | EffectControl::Shader => [0.0; 4],
         }
     }
 }
@@ -133,8 +184,11 @@ pub struct EffectPreset {
 /// An effect, as its package describes it.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct EffectDescription {
-    /// How many shaders the package holds.
+    /// How many shaders its passes run, those of the user included.
     pub shaders: usize,
+    /// The shaders the user gives, by place: the key of the setting that
+    /// says which file each is.
+    pub user_shaders: BTreeMap<usize, String>,
     /// Its passes, in order. The first reads the source, the others the
     /// pass before; the last is as large as the source.
     pub passes: Vec<EffectPass>,
@@ -142,9 +196,15 @@ pub struct EffectDescription {
     pub settings: Vec<EffectSetting>,
     /// Its presets.
     pub presets: Vec<EffectPreset>,
-    /// Whether it changes with time. One that does not is drawn once for a
-    /// picture that does not change.
-    pub moves: bool,
+    /// When it changes with time.
+    pub moves: EffectMoves,
+    /// How much room it needs around the source.
+    pub grow: EffectGrow,
+    /// The pass whose last picture its shaders can read, by place. Such an
+    /// effect is drawn at each frame.
+    pub remembers: Option<usize>,
+    /// What the user can do to it, in the order the shader reads.
+    pub actions: Vec<EffectAction>,
 }
 
 /// The first rule an effect breaks.
@@ -166,6 +226,24 @@ pub enum EffectError {
     /// Presets break a rule.
     #[error("the presets are too many or name a setting that does not exist")]
     BadPresets,
+    /// The condition of a pass.
+    #[error("a pass depends on something else than a choice or a toggle, or the last one does")]
+    BadPassCondition,
+    /// A shader of the user's without its setting.
+    #[error("a pass runs the shader of a setting that is not a shader")]
+    BadUserShader,
+    /// Room around the source.
+    #[error("the room around the source is too large or is not given by a number")]
+    BadGrow,
+    /// What it moves by.
+    #[error("the effect moves by a setting that is neither a number nor a toggle")]
+    BadMoves,
+    /// The pass remembered.
+    #[error("the pass remembered does not exist")]
+    BadMemory,
+    /// Actions break a rule.
+    #[error("the actions are too many or share an identifier")]
+    BadActions,
 }
 
 impl EffectDescription {
@@ -204,7 +282,111 @@ impl EffectDescription {
         if self.presets.len() > MAX_PRESETS || !self.presets.iter().all(known) {
             return Err(EffectError::BadPresets);
         }
+        self.validate_references()
+    }
+
+    /// What names a setting or a pass names one that serves.
+    fn validate_references(&self) -> Result<(), EffectError> {
+        let pictures = self.settings.iter().map(|setting| &setting.control);
+        if pictures.filter(|c| **c == EffectControl::Picture).count() > 1 {
+            return Err(EffectError::BadSettings);
+        }
+        let holds = |(key, value): &(String, String)| match self.control(key) {
+            Some(EffectControl::Choice { options, .. }) => {
+                options.iter().any(|option| option.value == *value)
+            }
+            Some(EffectControl::Toggle { .. }) => matches!(value.as_str(), "true" | "false"),
+            _ => false,
+        };
+        let last = self.passes.len().saturating_sub(1);
+        let good = |(place, pass): (usize, &EffectPass)| {
+            pass.only_when
+                .as_ref()
+                .is_none_or(|condition| place != last && holds(condition))
+        };
+        if !self.passes.iter().enumerate().all(good) {
+            return Err(EffectError::BadPassCondition);
+        }
+        let given = |(place, key): (&usize, &String)| {
+            *place < self.shaders && self.control(key) == Some(&EffectControl::Shader)
+        };
+        if !self.user_shaders.iter().all(given) {
+            return Err(EffectError::BadUserShader);
+        }
+        let number = |key: &String| matches!(self.control(key), Some(EffectControl::Number { .. }));
+        let toggle = |key: &String| matches!(self.control(key), Some(EffectControl::Toggle { .. }));
+        match &self.grow {
+            EffectGrow::Fixed(pixels) if *pixels <= MAX_GROW => {}
+            EffectGrow::Setting(key) if number(key) => {}
+            _ => return Err(EffectError::BadGrow),
+        }
+        if matches!(&self.moves, EffectMoves::Setting(key) if !number(key) && !toggle(key)) {
+            return Err(EffectError::BadMoves);
+        }
+        if self.remembers.is_some_and(|pass| pass > last) {
+            return Err(EffectError::BadMemory);
+        }
+        let ids = || self.actions.iter().map(|action| action.id.as_str());
+        let different = ids().collect::<BTreeSet<_>>().len() == self.actions.len();
+        if self.actions.len() > MAX_ACTIONS || !different || !ids().all(is_setting_key) {
+            return Err(EffectError::BadActions);
+        }
         Ok(())
+    }
+
+    fn control(&self, key: &str) -> Option<&EffectControl> {
+        self.setting(key).map(|setting| &setting.control)
+    }
+
+    fn setting(&self, key: &str) -> Option<&EffectSetting> {
+        self.settings.iter().find(|setting| setting.key == key)
+    }
+
+    /// The setting that holds its picture, if it takes one.
+    #[must_use]
+    pub fn picture(&self) -> Option<&EffectSetting> {
+        let picture = |setting: &&EffectSetting| setting.control == EffectControl::Picture;
+        self.settings.iter().find(picture)
+    }
+
+    /// Transparent pixels to add on each side of the source for `values`.
+    #[must_use]
+    pub fn grow_in(&self, values: &SettingValues) -> u32 {
+        match &self.grow {
+            EffectGrow::Fixed(pixels) => (*pixels).min(MAX_GROW),
+            EffectGrow::Setting(key) => {
+                let number = self.setting(key).map_or(0.0, |s| s.numbers_in(values)[0]);
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                // Between 0 and MAX_GROW.
+                let pixels = number.round().clamp(0.0, 512.0) as u32;
+                pixels
+            }
+        }
+    }
+
+    /// Whether it changes with time for `values`.
+    #[must_use]
+    pub fn moves_in(&self, values: &SettingValues) -> bool {
+        match &self.moves {
+            EffectMoves::Never => false,
+            EffectMoves::Always => true,
+            EffectMoves::Setting(key) => self
+                .setting(key)
+                .is_some_and(|setting| setting.numbers_in(values)[0] != 0.0),
+        }
+    }
+
+    /// The passes left out for `values`: bit `n` for pass `n`.
+    #[must_use]
+    pub fn left_out(&self, values: &SettingValues) -> u16 {
+        let holds = |(key, wanted): &(String, String)| {
+            self.setting(key)
+                .is_some_and(|setting| setting.value_in(values) == *wanted)
+        };
+        let passes = self.passes.iter().take(MAX_PASSES).enumerate();
+        passes
+            .filter(|(_, pass)| pass.only_when.as_ref().is_some_and(|when| !holds(when)))
+            .fold(0, |bits, (place, _)| bits | 1 << place)
     }
 
     /// What the shaders are given for `values`.
@@ -250,7 +432,10 @@ fn is_control(control: &EffectControl) -> bool {
                 && *step <= max - min
                 && (min..=max).contains(&default)
         }
-        EffectControl::Color { .. } | EffectControl::Toggle { .. } => true,
+        EffectControl::Color { .. }
+        | EffectControl::Toggle { .. }
+        | EffectControl::Picture
+        | EffectControl::Shader => true,
         EffectControl::Choice { options, default } => {
             let values: BTreeSet<&str> = options.iter().map(|o| o.value.as_str()).collect();
             options.len() <= MAX_OPTIONS
@@ -318,7 +503,11 @@ mod tests {
         EffectDescription {
             shaders: 2,
             passes: [(0, 2), (1, 1)]
-                .map(|(shader, shrink)| EffectPass { shader, shrink })
+                .map(|(shader, shrink)| EffectPass {
+                    shader,
+                    shrink,
+                    only_when: None,
+                })
                 .into(),
             settings: vec![
                 setting("kind", kind),
@@ -336,7 +525,7 @@ mod tests {
                 label: text("Strong"),
                 values: [("strength".into(), "80".into())].into(),
             }],
-            moves: false,
+            ..EffectDescription::default()
         }
     }
 
@@ -412,6 +601,89 @@ mod tests {
         ];
         for (at, (change, error)) in cases.into_iter().enumerate() {
             let mut effect = blur();
+            change(&mut effect);
+            assert_eq!(effect.validate(), Err(error), "case {at}");
+        }
+    }
+
+    fn full() -> EffectDescription {
+        let mut effect = blur();
+        effect.passes[0].only_when = Some(("edges".into(), "true".into()));
+        effect
+            .settings
+            .push(setting("mask", EffectControl::Picture));
+        effect.settings.push(setting("code", EffectControl::Shader));
+        effect.user_shaders = [(1, "code".into())].into();
+        effect.grow = EffectGrow::Setting("strength".into());
+        effect.moves = EffectMoves::Setting("edges".into());
+        effect.remembers = Some(0);
+        effect.actions = vec![EffectAction {
+            id: "hold".into(),
+            label: text("Hold"),
+        }];
+        effect
+    }
+
+    #[test]
+    fn room_time_and_passes_follow_the_settings() {
+        let effect = full();
+        assert_eq!(effect.validate(), Ok(()));
+        let first = SettingValues::new();
+        assert_eq!((effect.grow_in(&first), effect.left_out(&first)), (20, 0));
+        assert!(effect.moves_in(&first));
+        let off: SettingValues = [("edges", "false"), ("strength", "70.6")]
+            .map(|(key, value)| (key.into(), value.into()))
+            .into();
+        assert_eq!((effect.grow_in(&off), effect.left_out(&off)), (71, 1));
+        assert!(!effect.moves_in(&off));
+        let file: SettingValues = [("mask".into(), "C:/a.png".into())].into();
+        let picture = effect.picture().unwrap();
+        assert_eq!(picture.value_in(&file), "C:/a.png");
+        assert_eq!(picture.value_in(&first), "");
+    }
+
+    #[test]
+    fn what_an_effect_names_has_to_serve() {
+        type Break = fn(&mut EffectDescription);
+        let cases: [(Break, EffectError); 11] = [
+            (
+                |e| e.passes[0].only_when = Some(("strength".into(), "20".into())),
+                EffectError::BadPassCondition,
+            ),
+            (
+                |e| e.passes[0].only_when = Some(("kind".into(), "none".into())),
+                EffectError::BadPassCondition,
+            ),
+            (
+                |e| e.passes[1].only_when = Some(("edges".into(), "true".into())),
+                EffectError::BadPassCondition,
+            ),
+            (
+                |e| drop(e.user_shaders.insert(0, "mask".into())),
+                EffectError::BadUserShader,
+            ),
+            (
+                |e| e.settings.push(setting("more", EffectControl::Picture)),
+                EffectError::BadSettings,
+            ),
+            (|e| e.grow = EffectGrow::Fixed(513), EffectError::BadGrow),
+            (
+                |e| e.grow = EffectGrow::Setting("edges".into()),
+                EffectError::BadGrow,
+            ),
+            (
+                |e| e.moves = EffectMoves::Setting("tint".into()),
+                EffectError::BadMoves,
+            ),
+            (|e| e.remembers = Some(2), EffectError::BadMemory),
+            (
+                |e| e.actions.push(e.actions[0].clone()),
+                EffectError::BadActions,
+            ),
+            (|e| e.actions[0].id = "No".into(), EffectError::BadActions),
+        ];
+        for (at, (change, error)) in cases.into_iter().enumerate() {
+            let mut effect = full();
             change(&mut effect);
             assert_eq!(effect.validate(), Err(error), "case {at}");
         }
