@@ -943,6 +943,17 @@ impl Inner {
         true
     }
 
+    /// Whether a fade or a wipe plays now. One that has ended held canvases
+    /// of its own, which nothing needs until the next one: they are let go.
+    fn mixing(&self, was: bool, now: bool) -> bool {
+        if was && !now {
+            if let Some(transitions) = &self.transitions {
+                transitions.rest();
+            }
+        }
+        now
+    }
+
     /// The preview thread: draw what changed, then wait for the next tick
     /// of the frame rate or a change of the scenes, until told to stop.
     /// While a stinger plays, every tick draws.
@@ -999,14 +1010,7 @@ impl Inner {
                 .map_or(0, |program| program.studio.revision());
             let (mut shot, collection) = self.shown(track.as_mut());
             let over = kept.over.follow(&mut shot, &collection, self.config.canvas);
-            if mixing && shot.mix.is_none() {
-                // A fade or a wipe has ended: what drew it holds canvases
-                // of its own, which nothing needs until the next one.
-                if let Some(transitions) = &self.transitions {
-                    transitions.rest();
-                }
-            }
-            mixing = shot.mix.is_some();
+            mixing = self.mixing(mixing, shot.mix.is_some());
             let (size, pictures) = self.next_size();
             let effects = self.card_effects.generation();
             let wanted = self.wanted(&inputs, &parts, &shot, size, (revision, studio, effects));
