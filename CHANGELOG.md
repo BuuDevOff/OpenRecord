@@ -23,7 +23,7 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   larger, such as a display that fills the picture, takes less video
   memory: 191 MiB against 227 MiB at 1080p60 in ten runs on a GeForce RTX
   3090 Ti. The picture is converted for the encoder with no canvas in
-  between, to the same bytes (ADR-0474). The preview of such a scene does
+  between, to the same bytes (ADR-0473). The preview of such a scene does
   the same.
 
 ## [1.0.0-beta.1.1] - 2026-12-31

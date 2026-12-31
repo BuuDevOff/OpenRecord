@@ -1,4 +1,4 @@
-# Open Record before and after ADR-0474, and OBS Studio, 2026-12-31
+# Open Record before and after ADR-0473, and OBS Studio, 2026-12-31
 
 Ten runs of each, one application at a time, each starting a pass in its
 turn. `results.jsonl` holds every run, those left out included (`busy`).
@@ -55,7 +55,7 @@ They place the costs; they are not the ten-run medians above.
   85.1 MiB against 76.2, two runs each. ADR-0439 says a frame that cannot
   be lent is copied; the copies themselves were not seen in these runs.
 - The previews draw on a device of their own, about 13 MiB with their
-  targets, of which ADR-0474 took 1.6.
+  targets, of which ADR-0473 took 1.6.
 - A recording adds its own device, a second capture of the display (four
   more buffers, 33 MiB) and the encoder. One capture cannot serve both: the
   textures of one device are not read by the other (ADR-0355).

@@ -1,4 +1,4 @@
-# ADR-0474: A scene of one layer has no canvas
+# ADR-0473: A scene of one layer has no canvas
 
 - **Status:** Proposed
 - **Date:** 2026-12-31

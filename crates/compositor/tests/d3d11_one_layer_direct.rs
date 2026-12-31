@@ -1,4 +1,4 @@
-//! A scene of one layer is converted with no canvas (ADR-0474), to the bytes
+//! A scene of one layer is converted with no canvas (ADR-0473), to the bytes
 //! the canvas gives: the same scene with a second layer that shows nothing
 //! goes through the canvas, and the two pictures are compared, on WARP and on
 //! the default hardware adapter. The preview does the same at any scale.

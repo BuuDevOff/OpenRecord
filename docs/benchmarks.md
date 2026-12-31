@@ -287,7 +287,7 @@ No OBS figure exists for these. Each line links to its method and tables.
 
 ## Passes of 2026-12-31
 
-Open Record before and after ADR-0474 (a scene of one layer has no canvas),
+Open Record before and after ADR-0473 (a scene of one layer has no canvas),
 and OBS Studio 32.2.2, each in its turn, ten runs each. Median, lowest and
 highest. The builds, the settings and what bounds these figures are in
 [the folder of the runs](benchmarks/obs-2026-12-31/README.md).
