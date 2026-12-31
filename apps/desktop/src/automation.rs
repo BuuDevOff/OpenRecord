@@ -8,7 +8,9 @@
 //! - The channels of the stream are read only while it runs, and then when
 //!   the stream says that one changed, which is looked for at each read of
 //!   the watch, or after [`LINKS_AT_LEAST`] without a word: never at every
-//!   read ([`Links`]).
+//!   read ([`Links`]). The stream is listened to only while it runs: the
+//!   statuses of several canvases are brought together on a thread, which
+//!   is not kept off the air.
 //! - What they do goes through the services, never through the window: it
 //!   may be hidden, or closed to the notification area.
 //! - After a safe start no rule is followed.
@@ -67,8 +69,8 @@ struct LinksNow {
 struct Links {
     streams: Arc<dyn StreamStatusPort>,
     /// Whether the stream said that a channel changed since it was last
-    /// asked. It never waits.
-    told: Box<dyn FnMut() -> bool + Send>,
+    /// asked, while the stream runs. It never waits.
+    told: Option<Box<dyn FnMut() -> bool + Send>>,
     /// When they were last read, while the stream runs.
     read_at: Option<Instant>,
     now: LinksNow,
@@ -76,10 +78,8 @@ struct Links {
 
 impl Links {
     fn new(streams: Arc<dyn StreamStatusPort>) -> Self {
-        let changes = streams.subscribe();
         Self {
-            // What was told is not kept: the statuses read hold the latest.
-            told: Box::new(move || changes.try_iter().count() > 0),
+            told: None,
             streams,
             read_at: None,
             now: LinksNow::default(),
@@ -90,12 +90,21 @@ impl Links {
     /// only when the stream told of one since the last call, or was not
     /// read for [`LINKS_AT_LEAST`].
     fn follow(&mut self, live: bool, at: Instant) -> LinksNow {
-        let told = (self.told)();
         if !live {
+            self.told = None;
             self.read_at = None;
             self.now = LinksNow::default();
             return self.now;
         }
+        let told = if let Some(told) = &mut self.told {
+            told()
+        } else {
+            // Listened to before the first read: no change is missed. What
+            // is told is not kept, the statuses read hold the latest.
+            let changes = self.streams.subscribe();
+            self.told = Some(Box::new(move || changes.try_iter().count() > 0));
+            true
+        };
         let due = self
             .read_at
             .is_none_or(|read| at.saturating_duration_since(read) >= LINKS_AT_LEAST);

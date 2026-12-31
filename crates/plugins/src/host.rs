@@ -833,7 +833,10 @@ impl PackageHost {
     /// now. The file is opened and decoded only when it is not the one read
     /// last: the lists of plugins are asked for every second by what shows
     /// them, and a manifest changes only at an install. A file changed
-    /// from outside has another size or date, and is read again.
+    /// from outside has another size or date, and is read again; one
+    /// written again at the same size within one tick of the file
+    /// system's clock would not be. Turning a plugin on never comes here:
+    /// it checks every file against the signature.
     fn manifest_of(&self, id: &PluginId, installed: &Installed) -> Option<PluginManifest> {
         let path = self.version_folder(id, installed).join(MANIFEST_FILE_NAME);
         let stamp = stamp_of(&path);
@@ -1206,6 +1209,11 @@ impl PluginHostPort for PackageHost {
             return Err(PluginHostError::Storage);
         }
         inner.state = next;
+        // Nothing is kept of a plugin that is gone.
+        self.manifests
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(id);
         let mut folders = vec![self.plugin_folder(id)];
         if delete_data {
             folders.push(self.data_folder(id));

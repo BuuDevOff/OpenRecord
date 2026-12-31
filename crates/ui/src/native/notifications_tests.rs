@@ -347,6 +347,30 @@ fn what_another_thread_posts_reaches_the_window() {
 }
 
 #[test]
+fn an_inbox_nobody_posts_to_wakes_nothing() {
+    let inbox = Arc::new(NotificationInbox::default());
+    let (mut cx, notifications) = open(Some(Arc::clone(&inbox)));
+    cx.executor().run_until_parked();
+    let before = inbox.looks();
+    // A minute in which nothing happens.
+    cx.executor().advance_clock(Duration::from_secs(60));
+    cx.executor().run_until_parked();
+    let looks = inbox.looks() - before;
+    println!("looks in the inbox in a minute with nothing posted: {looks}");
+    assert_eq!(looks, 0);
+    // What is posted is taken at once, in one look.
+    inbox.post(Notification::new(NotificationTone::Done, "Saved."));
+    inbox.post(Notification::new(NotificationTone::Done, "Saved again."));
+    cx.executor().run_until_parked();
+    frame(&mut cx);
+    assert_eq!(inbox.looks() - before, 1);
+    assert_eq!(
+        notifications.read_with(&cx, |n, _| n.centre().all().count()),
+        2
+    );
+}
+
+#[test]
 fn without_the_window_s_notifications_a_post_does_nothing() {
     let app = TestAppContext::single();
     app.update(|cx| post(note("Replay saved"), cx));

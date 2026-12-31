@@ -265,6 +265,7 @@ fn a_clip_of_the_length_asked_for_is_saved() {
 struct Channels {
     now: Mutex<Vec<DestinationStatus>>,
     reads: AtomicUsize,
+    listened: AtomicUsize,
     tell: crossbeam_channel::Sender<DestinationStatus>,
     told: crossbeam_channel::Receiver<DestinationStatus>,
 }
@@ -284,6 +285,7 @@ impl Channels {
         Arc::new(Self {
             now: Mutex::new(now),
             reads: AtomicUsize::new(0),
+            listened: AtomicUsize::new(0),
             tell,
             told,
         })
@@ -308,6 +310,7 @@ impl StreamStatusPort for Channels {
     }
 
     fn subscribe(&self) -> crossbeam_channel::Receiver<DestinationStatus> {
+        self.listened.fetch_add(1, Ordering::SeqCst);
         self.told.clone()
     }
 }
@@ -324,6 +327,7 @@ fn the_rules_see_the_stream_and_its_channels() {
     let now = outputs_now(&recorder.status(), &ready, links.follow(false, at));
     assert!(now.recording && !now.paused && !now.live);
     assert_eq!(channels.reads(), 0, "not live: the channels are not read");
+    assert_eq!(channels.listened.load(Ordering::SeqCst), 0);
     let now = outputs_now(&recorder.status(), &live, links.follow(true, at));
     assert!(now.live && !now.reconnecting && !now.failed);
     // A channel that drops is seen at the next read of the watch.
@@ -372,4 +376,9 @@ fn the_channels_are_read_when_the_stream_tells_and_once_a_second() {
         told(&recorder, &off_air);
     }
     assert_eq!(channels.reads(), 11);
+    // The stream was listened to once, and is again at the next one.
+    assert_eq!(channels.listened.load(Ordering::SeqCst), 1);
+    told(&recorder, &live);
+    assert_eq!(channels.listened.load(Ordering::SeqCst), 2);
+    assert_eq!(channels.reads(), 12);
 }
