@@ -96,7 +96,7 @@
 //!   `"#rrggbb"`, `similarity`, `smoothness`, `spill`) and `image_mask`
 //!   (`file`, `channel` one of `alpha` and `luma`, `invert`), and since
 //!   version 20 `plugin` (`plugin`, its identifier; ADR-0451, and since
-//!   version 22 `settings`, texts by key; ADR-0467), each with
+//!   version 22 `settings`, texts by key, and `hides`; ADR-0467), each with
 //!   `enabled`, `false` for a filter switched off. Every item has both
 //!   fields; a group or a nested scene has `normal` and `[]`.
 //! - Floats are written as `f32` in their shortest exact form, so a value
@@ -1195,6 +1195,10 @@ enum FilterV3 {
         plugin: String,
         /// Since version 22.
         settings: std::collections::BTreeMap<String, String>,
+        /// Since version 22. Files written by builds before it came have
+        /// none.
+        #[serde(default)]
+        hides: bool,
     },
 }
 
@@ -1558,6 +1562,7 @@ impl FilterV3 {
                 enabled,
                 plugin: made.plugin.to_string(),
                 settings: made.settings.clone(),
+                hides: made.hides,
             },
         }
     }
@@ -1907,10 +1912,12 @@ impl FilterV3 {
                 enabled,
                 plugin,
                 settings,
+                hides,
             } => (
                 SourceFilter::Plugin(PluginFilter {
                     plugin: PluginId::parse(&plugin).map_err(|_| DecodeError::Invalid(None))?,
                     settings,
+                    hides,
                 }),
                 enabled,
             ),

@@ -60,6 +60,18 @@ pub enum EffectMoves {
     Setting(String),
 }
 
+/// Whether the source is hidden while the effect cannot be drawn.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum EffectHides {
+    /// Never: the source is shown without the effect.
+    #[default]
+    Never,
+    /// Always: what the effect covers must not be seen.
+    Always,
+    /// While the toggle of this key is on.
+    Setting(String),
+}
+
 /// Something the user does to an effect, with a shortcut or a button.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EffectAction {
@@ -205,6 +217,8 @@ pub struct EffectDescription {
     pub remembers: Option<usize>,
     /// What the user can do to it, in the order the shader reads.
     pub actions: Vec<EffectAction>,
+    /// Whether its source is hidden while it cannot be drawn.
+    pub hides: EffectHides,
 }
 
 /// The first rule an effect breaks.
@@ -238,6 +252,9 @@ pub enum EffectError {
     /// What it moves by.
     #[error("the effect moves by a setting that is neither a number nor a toggle")]
     BadMoves,
+    /// What it hides its source by.
+    #[error("the effect hides its source by a setting that is not a toggle")]
+    BadHides,
     /// The pass remembered.
     #[error("the pass remembered does not exist")]
     BadMemory,
@@ -323,6 +340,9 @@ impl EffectDescription {
         if matches!(&self.moves, EffectMoves::Setting(key) if !number(key) && !toggle(key)) {
             return Err(EffectError::BadMoves);
         }
+        if matches!(&self.hides, EffectHides::Setting(key) if !toggle(key)) {
+            return Err(EffectError::BadHides);
+        }
         if self.remembers.is_some_and(|pass| pass > last) {
             return Err(EffectError::BadMemory);
         }
@@ -373,6 +393,18 @@ impl EffectDescription {
             EffectMoves::Setting(key) => self
                 .setting(key)
                 .is_some_and(|setting| setting.numbers_in(values)[0] != 0.0),
+        }
+    }
+
+    /// Whether its source is hidden for `values` while it cannot be drawn.
+    #[must_use]
+    pub fn hides_in(&self, values: &SettingValues) -> bool {
+        match &self.hides {
+            EffectHides::Never => false,
+            EffectHides::Always => true,
+            EffectHides::Setting(key) => self
+                .setting(key)
+                .is_some_and(|setting| setting.value_in(values) == "true"),
         }
     }
 
@@ -651,6 +683,24 @@ mod tests {
         let picture = effect.picture().unwrap();
         assert_eq!(picture.value_in(&file), "C:/a.png");
         assert_eq!(picture.value_in(&first), "");
+    }
+
+    #[test]
+    fn a_source_is_hidden_by_the_effect_or_by_a_toggle_of_the_user() {
+        let mut effect = full();
+        let first = SettingValues::new();
+        assert!(!effect.hides_in(&first));
+        effect.hides = EffectHides::Always;
+        assert!(effect.hides_in(&first));
+        effect.hides = EffectHides::Setting("edges".into());
+        assert_eq!(effect.validate(), Ok(()));
+        assert!(effect.hides_in(&first), "on at first");
+        let off = [("edges".to_owned(), "false".to_owned())].into();
+        assert!(!effect.hides_in(&off));
+        for wrong in ["strength", "kind", "none"] {
+            effect.hides = EffectHides::Setting(wrong.into());
+            assert_eq!(effect.validate(), Err(EffectError::BadHides), "{wrong}");
+        }
     }
 
     #[test]

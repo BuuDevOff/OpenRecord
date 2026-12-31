@@ -41,6 +41,9 @@ fn an_effect_is_on_without_a_program_and_gone_when_it_is_off() {
     rig.host.install(review, &[Capability::GpuFilter]).unwrap();
     assert!(rig.host.card_effect(&id()).is_none());
 
+    // Off, it still says what it is: it may hide its source.
+    assert_eq!(rig.host.read_effect(&id()).unwrap().shaders.len(), 1);
+
     rig.host.set_enabled(&id(), true).unwrap();
     let effect = rig.host.card_effect(&id()).unwrap();
     assert_eq!(&*effect.shaders[0], "fn effect() {}");

@@ -140,6 +140,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     // Why a source, an item or a widget is not drawn.
     (Key::RefusedItemFlattened, "This item is flattened to nothing."),
     (Key::RefusedItemCut, "Too many nested scenes cut this item."),
+    (Key::RefusedItemHidden, "The source is hidden: its effect cannot run."),
     (Key::RefusedAlertsNotDrawn, "The alert widget could not be drawn."),
     (Key::RefusedAlertsRange, "The alert widget's settings are out of range."),
     (Key::RefusedAlertsNoFont, "No font is installed to draw the alert widget with."),

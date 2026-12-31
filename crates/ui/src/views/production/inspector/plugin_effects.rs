@@ -53,8 +53,8 @@ pub(super) struct EffectRow {
     actions: Vec<(ActionId, SharedString)>,
     /// Whether something is set, to put back.
     set: bool,
-    /// Whether it was turned off for taking too long.
-    slow: bool,
+    /// Whether what keeps it from being drawn can be tried again.
+    pub(super) again: bool,
 }
 
 /// The controls of the effect of one card.
@@ -100,8 +100,33 @@ pub(super) fn offered(cx: &gpui::App) -> Vec<FilterPlugin> {
     effects.into_iter().map(known).collect()
 }
 
-/// What the card says of an effect that stands so.
-fn words(standing: &EffectStanding) -> SharedString {
+/// What the card says of an effect that stands so, `None` for one whose
+/// plugin is not installed, and whose source is `hidden` meanwhile.
+fn words(standing: Option<&EffectStanding>, hidden: bool) -> SharedString {
+    if !hidden {
+        return shown_words(standing);
+    }
+    let why = match standing {
+        None => Key::EffectWhyMissing,
+        Some(EffectStanding::Failed(why)) => {
+            return format!("{} {why}", say(Key::RefusedItemHidden)).into();
+        }
+        Some(EffectStanding::Off) => Key::EffectWhyOff,
+        Some(EffectStanding::Preparing) => Key::EffectWhyPreparing,
+        Some(EffectStanding::NoFile) => Key::EffectWhyNoFile,
+        Some(EffectStanding::FileUnreadable) => Key::EffectWhyFile,
+        Some(EffectStanding::TooSlow) => Key::EffectWhySlow,
+        Some(EffectStanding::NotHere) => Key::EffectWhyNotHere,
+        Some(EffectStanding::Ready | EffectStanding::NotDrawn) => Key::EffectWhyNotDrawn,
+    };
+    format!("{} {}", say(Key::RefusedItemHidden), say(why)).into()
+}
+
+/// The same for a source shown without the effect.
+fn shown_words(standing: Option<&EffectStanding>) -> SharedString {
+    let Some(standing) = standing else {
+        return say(Key::InspectPluginMissing).into();
+    };
     let key = match standing {
         EffectStanding::Ready => Key::EffectReady,
         EffectStanding::Preparing => Key::EffectPreparing,
@@ -113,6 +138,7 @@ fn words(standing: &EffectStanding) -> SharedString {
         EffectStanding::FileUnreadable => Key::EffectFileUnreadable,
         EffectStanding::TooSlow => Key::EffectTooSlow,
         EffectStanding::NotHere => Key::EffectNotHere,
+        EffectStanding::NotDrawn => Key::EffectNotDrawn,
     };
     say(key).into()
 }
@@ -260,15 +286,21 @@ impl SourceInspector {
                 self.effects.cards.remove(&slot);
                 continue;
             };
-            let Some(described) = descriptions.get(&made.plugin) else {
+            let described = descriptions.get(&made.plugin);
+            let hides = effects.hides(made);
+            if described.is_none() && !hides {
                 self.effects.cards.remove(&slot);
                 continue;
-            };
+            }
+            let described = described.and_then(Option::as_ref);
             let standing = self
                 .effect_of(&shown.chain, slot)
                 .and_then(|of| effects.standing(&of, &made.settings));
             let filter = &mut shown.filters[slot];
-            filter.plugin = standing.as_ref().map(words);
+            // Switched off, it is not asked for: the source shows.
+            let undrawn = standing != Some(EffectStanding::Ready);
+            let hidden = hides && filter.enabled && undrawn;
+            filter.plugin = Some(words(standing.as_ref(), hidden));
             let values = &made.settings;
             let language = current().code();
             let mut effect = EffectRow {
@@ -278,7 +310,15 @@ impl SourceInspector {
                 preset: None,
                 actions: Vec::new(),
                 set: !values.is_empty(),
-                slow: standing == Some(EffectStanding::TooSlow),
+                again: hidden
+                    || matches!(
+                        standing,
+                        Some(
+                            EffectStanding::TooSlow
+                                | EffectStanding::Failed(_)
+                                | EffectStanding::NotDrawn
+                        )
+                    ),
             };
             if let Some(described) = described {
                 let rows = described.shown(values).into_iter();
@@ -307,6 +347,13 @@ impl SourceInspector {
         }
         let count = shown.filters.len();
         self.effects.cards.retain(|slot, _| *slot < count);
+    }
+
+    /// A new filter of `plugin`, as the plugin says it is.
+    pub(super) fn new_plugin_filter(plugin: PluginId, cx: &gpui::App) -> SourceFilter {
+        let mut made = PluginFilter::new(plugin);
+        made.hides = cx.global::<UiServices>().card_effects.hides(&made);
+        SourceFilter::Plugin(made)
     }
 
     /// The controls of the card at `slot`, showing `effect`.
@@ -412,6 +459,7 @@ impl SourceInspector {
         change: impl FnOnce(&mut PluginFilter),
         cx: &mut Context<'_, Self>,
     ) {
+        let effects = cx.global::<UiServices>().card_effects.clone();
         self.edit_filter(
             slot,
             gesture,
@@ -419,6 +467,8 @@ impl SourceInspector {
                 SourceFilter::Plugin(made) => {
                     let mut made = made.clone();
                     change(&mut made);
+                    // Kept for when the plugin is gone.
+                    made.hides = effects.hides(&made);
                     Some(SourceFilter::Plugin(made))
                 }
                 _ => None,
@@ -536,7 +586,7 @@ impl SourceInspector {
             .flex_col()
             .flex_none()
             .gap(px(spacing::XS));
-        if effect.slow {
+        if effect.again {
             let label = say(Key::EffectTryAgain).into();
             let press = move |inspector: &mut Self, cx: &mut Context<'_, Self>| {
                 inspector.try_effect_again(slot, cx);
