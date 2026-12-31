@@ -199,7 +199,9 @@ fn every_kind_capability_and_target_has_its_written_name() {
             "video-filter",
             "stream-output",
             "read-viewers",
-            "gpu-filter"
+            "gpu-filter",
+            "media-session",
+            "hotkeys"
         ]
     );
     for os in wire::OSES {

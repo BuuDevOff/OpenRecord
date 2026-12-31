@@ -24,6 +24,7 @@ use openrecord_application::ports::preferences::HotkeyOverrides;
 
 use super::super::page::{error_note, header_with_action, note};
 use super::super::SettingsView;
+use super::plugins::PluginKeys;
 use super::{hotkey_row, key_caps, spoken_keys, ROW_HEIGHT};
 use crate::components::{button, mark, toggle, ButtonKind, SWITCH_RADIUS};
 use crate::locale::{say, say_with, Key, Sentence};
@@ -74,6 +75,8 @@ pub(in crate::views::settings) struct HotkeysPage {
     pub(in crate::views::settings) saving: bool,
     /// Whether the page redraws when the background shortcuts change.
     observing: bool,
+    /// The actions of plugins (ADR-0462).
+    pub(in crate::views::settings) plugins: PluginKeys,
     /// The background shortcuts are held back for the recording.
     holding: bool,
     /// Stops recording when the window goes behind another, while keys are
@@ -86,6 +89,7 @@ impl HotkeysPage {
     pub(in crate::views::settings) fn leave(&mut self) {
         self.recording = None;
         self.said = None;
+        self.plugins = PluginKeys::default();
     }
 }
 
@@ -450,6 +454,7 @@ impl SettingsView {
         cx: &mut Context<'_, Self>,
     ) {
         self.hotkeys.recording = Some(id);
+        self.hotkeys.plugins.recording = None;
         self.hotkeys.said = None;
         self.hotkeys.said_in = shortcut_table(cx).row(id).map(|row| row.part);
         self.hotkeys.holding = true;
@@ -465,7 +470,10 @@ impl SettingsView {
         window: Option<&mut Window>,
         cx: &mut Context<'_, Self>,
     ) {
-        if self.hotkeys.recording.is_none() && !self.delay.is_recording_keys() {
+        if self.hotkeys.recording.is_none()
+            && self.hotkeys.plugins.recording.is_none()
+            && !self.delay.is_recording_keys()
+        {
             self.hotkeys.in_front = None;
             if std::mem::take(&mut self.hotkeys.holding) {
                 BackgroundShortcuts::get(cx)
@@ -479,6 +487,7 @@ impl SettingsView {
                     if !window.is_window_active() {
                         // The shortcuts work in the background again.
                         view.hotkeys.recording = None;
+                        view.hotkeys.plugins.recording = None;
                         view.delay.stop_recording_keys();
                         cx.notify();
                     }

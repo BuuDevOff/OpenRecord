@@ -48,6 +48,7 @@ use crate::services::scene::SceneService;
 mod frozen;
 #[cfg(test)]
 mod frozen_tests;
+mod names;
 mod previews;
 pub mod saved;
 #[cfg(test)]

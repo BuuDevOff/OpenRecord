@@ -1,7 +1,7 @@
 ---@meta openrecord
 
 -- What Open Record offers to a plugin that is a Lua file, for editors with
--- the Lua language server (LuaLS). Host API 0.1.3. Put this file in your
+-- the Lua language server (LuaLS). Host API 0.1.4. Put this file in your
 -- project; it is not needed in the package, and never run.
 --
 -- A script has Lua 5.4 with `string`, `table`, `math`, `utf8`, `coroutine` and
@@ -12,6 +12,7 @@
 ---called one at a time. One call lasts at most 1 second.
 ---@class openrecord.Plugin
 ---@field settings? openrecord.Setting[] What the user can set on each source that shows the plugin. Needs `video-source`.
+---@field actions? openrecord.Action[] What the user can ask for, by a shortcut of theirs or a button. Needs `hotkeys` and host API 0.1.4.
 ---@field start? fun(host: openrecord.Host) Called once, first.
 ---@field tick? fun(host: openrecord.Host) Called about once a second.
 ---@field draw? fun(host: openrecord.Host, ask: openrecord.DrawAsk): (string|openrecord.Picture|nil) Draw a picture. A string is a text of at most 1,024 characters, drawn by Open Record, the same in every source; nil is no change. While a text is shown, called about once a second. Needs `video-source`.
@@ -22,6 +23,9 @@
 ---@field filter? fun(host: openrecord.Host, picture: openrecord.FilterPicture) Change the pixels of `picture` in place. Needs `video-filter`.
 ---@field filter_end? fun(host: openrecord.Host, instance: integer) This source is not filtered any more: forget what you kept of it.
 ---@field viewers? fun(host: openrecord.Host, platforms: openrecord.Audience[]) How many people watch, when it changed. Needs `read-viewers`.
+---@field now_playing? fun(host: openrecord.Host, now: openrecord.NowPlaying) What the computer plays, when it changed. Needs `media-session` and host API 0.1.4.
+---@field action? fun(host: openrecord.Host, id: string) The user asked for one of `actions`, by its `id`. Needs `hotkeys`.
+---@field scenes? fun(host: openrecord.Host, scenes: openrecord.Scenes) The scenes, first and when they changed. Needs `read-scenes` and host API 0.1.4.
 ---@field stream_start? fun(host: openrecord.Host, stream: openrecord.Stream) A stream starts. Needs `stream-output`.
 ---@field packet? fun(host: openrecord.Host, packet: openrecord.Packet) One encoded packet of the stream.
 ---@field stream_end? fun(host: openrecord.Host) The stream ended.
@@ -51,7 +55,7 @@
 ---@field alpha? number[]
 
 ---A permission, as in `plugin.json`.
----@alias openrecord.Capability "notify"|"storage"|"video-source"|"audio-source"|"audio-effect"|"video-filter"|"stream-output"|"read-viewers"
+---@alias openrecord.Capability "notify"|"storage"|"video-source"|"audio-source"|"audio-effect"|"video-filter"|"stream-output"|"read-viewers"|"read-scenes"|"media-session"|"hotkeys"
 
 ---A text, in English, or one for each language, English at least: `{ en = "Side", fr = "Côté" }`.
 ---@alias openrecord.Label string|table<string, string>
@@ -78,6 +82,32 @@
 ---@field [integer] number
 ---@field gain fun(self: openrecord.Samples, factor: number) Multiply every sample.
 ---@operator len: integer
+
+---Something the user can ask for. No shortcut is given by default.
+---@class openrecord.Action
+---@field id string
+---@field label openrecord.Label
+
+---What the computer plays.
+---@class openrecord.NowPlaying
+---@field playing? openrecord.Playing nil when nothing plays.
+---@field art? openrecord.Pixels The bytes of the picture of the album, PNG or JPEG, once for each piece: nil when it is the one given last, or when there is none.
+
+---A piece of music, a video. A text that is not known is empty.
+---@class openrecord.Playing
+---@field player string
+---@field title string
+---@field artist string
+---@field album string
+---@field playing boolean False while it is paused.
+---@field position_ms integer Where it was at `at_us`: count on from there while it plays.
+---@field duration_ms integer 0 when it is not known.
+---@field at_us integer On the clock of `DrawAsk.time_us`; 0 before the first `draw`.
+
+---The scenes, by name.
+---@class openrecord.Scenes
+---@field active? string The one on air, if there is one.
+---@field names string[] All of them, in order.
 
 ---The picture to draw.
 ---@class openrecord.DrawAsk

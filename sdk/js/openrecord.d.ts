@@ -1,6 +1,6 @@
 /**
  * What Open Record offers to a plugin that is a JavaScript file, for editors
- * and for TypeScript. Host API 0.1.3.
+ * and for TypeScript. Host API 0.1.4.
  *
  * Put this file in your project. Nothing is installed: Open Record gives the
  * module "openrecord" when it runs the script.
@@ -20,6 +20,8 @@ declare module "openrecord" {
   export interface Plugin {
     /** What the user can set on each source that shows the plugin. Needs `video-source`. */
     settings?: Setting[];
+    /** What the user can ask for, by a shortcut of theirs or a button. Needs `hotkeys` and host API 0.1.4. */
+    actions?: Action[];
     /** Called once, first. */
     start?(host: Host): void | Promise<void>;
     /** Called about once a second. */
@@ -40,6 +42,12 @@ declare module "openrecord" {
     filterEnd?(host: Host, instance: number): void | Promise<void>;
     /** How many people watch, when it changed. Needs `read-viewers`. */
     viewers?(host: Host, platforms: Audience[]): void | Promise<void>;
+    /** What the computer plays, when it changed. Needs `media-session` and host API 0.1.4. */
+    nowPlaying?(host: Host, now: NowPlaying): void | Promise<void>;
+    /** The user asked for one of `actions`, by its `id`. Needs `hotkeys`. */
+    action?(host: Host, id: string): void | Promise<void>;
+    /** The scenes, first and when they changed. Needs `read-scenes` and host API 0.1.4. */
+    scenes?(host: Host, scenes: Scenes): void | Promise<void>;
     /** A stream starts. Needs `stream-output`. */
     streamStart?(host: Host, stream: Stream): void | Promise<void>;
     /** One encoded packet of the stream. */
@@ -93,7 +101,10 @@ declare module "openrecord" {
     | "audio-effect"
     | "video-filter"
     | "stream-output"
-    | "read-viewers";
+    | "read-viewers"
+    | "read-scenes"
+    | "media-session"
+    | "hotkeys";
 
   /** A text, in English, or one for each language, English at least. */
   export type Label = string | { en: string; [language: string]: string };
@@ -103,6 +114,41 @@ declare module "openrecord" {
     | { type: "choice"; key: string; label: Label; options: { value: string; label: Label }[]; default: string }
     | { type: "toggle"; key: string; label: Label; default: boolean }
     | { type: "picture"; key: string; label: Label };
+
+  /** Something the user can ask for. No shortcut is given by default. */
+  export type Action = { id: string; label: Label };
+
+  /** What the computer plays. */
+  export interface NowPlaying {
+    /** Left out when nothing plays. */
+    playing?: Playing;
+    /** The picture of the album, PNG or JPEG, once for each piece: left out when it is the one given last, or when there is none. */
+    art?: Uint8Array;
+  }
+
+  /** A piece of music, a video. A text that is not known is empty. */
+  export interface Playing {
+    player: string;
+    title: string;
+    artist: string;
+    album: string;
+    /** `false` while it is paused. */
+    playing: boolean;
+    /** Where it was at `atUs`: count on from there while it plays. */
+    positionMs: number;
+    /** 0 when it is not known. */
+    durationMs: number;
+    /** On the clock of `DrawAsk.timeUs`; 0 before the first `draw`. */
+    atUs: number;
+  }
+
+  /** The scenes, by name. */
+  export interface Scenes {
+    /** The one on air, if there is one. */
+    active?: string;
+    /** All of them, in order. */
+    names: string[];
+  }
 
   /** The picture to draw. */
   export interface DrawAsk {

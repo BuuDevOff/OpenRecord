@@ -34,6 +34,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use openrecord_application::ports::encoding::EncodedPacket;
+use openrecord_application::services::plugin_actions::Offering;
 use openrecord_domain::plugin::settings::SourceSetting;
 use openrecord_media_core::{ColorSpace, PixelFormat, Timestamp, VideoFrame};
 use thiserror::Error;
@@ -48,10 +49,12 @@ use crate::protocol::{HostMessage, PluginMessage, ProtocolError};
 mod filters;
 mod pictures;
 mod sound;
+mod told;
 
 use self::filters::Filters;
 use self::pictures::Pictures;
 pub use self::sound::{Sound, MAX_SOUNDS};
+use self::told::Told;
 
 /// Blocks of sound a plugin may have to answer before the next is
 /// refused: each place of the mixer waits for one at a time.
@@ -123,6 +126,13 @@ pub(crate) struct Roles {
     pub places: bool,
     /// Gives sound of its own: holds `audio-source`.
     pub sounds: bool,
+    /// Is told what the computer plays: holds `media-session`, built for
+    /// host API 0.1.4.
+    pub plays: bool,
+    /// Is asked for the actions it offers: holds `hotkeys`, likewise.
+    pub acts: bool,
+    /// Is told the scenes: holds `read-scenes`, likewise.
+    pub reads_scenes: bool,
 }
 
 /// What the writer thread sends to the plugin.
@@ -140,6 +150,7 @@ enum Payload {
     None,
     Samples(Vec<u8>),
     Pixels(Vec<u8>),
+    Art(Arc<[u8]>),
     Packet(EncodedPacket),
 }
 
@@ -149,6 +160,7 @@ impl Outbound {
         match &self.payload {
             Payload::None => &[],
             Payload::Samples(bytes) | Payload::Pixels(bytes) => bytes,
+            Payload::Art(bytes) => bytes,
             Payload::Packet(packet) => &packet.data,
         }
     }
@@ -238,6 +250,8 @@ struct State {
     late_blocks: u64,
     /// A destination hands it a stream, or is about to.
     claimed: bool,
+    /// What plays, the scenes and the actions.
+    told: Told,
 }
 
 /// One plugin's media, shared by its supervisor, its reader thread and
@@ -306,6 +320,7 @@ impl PluginMedia {
         let mut state = self.state();
         let State { pictures, wire, .. } = &mut *state;
         pictures.tidy(wire.as_ref(), now);
+        told::tell(&mut state, now);
     }
 
     /// Whether a process that is told the viewers runs.
@@ -332,13 +347,15 @@ impl PluginMedia {
     /// for in a while are let go.
     pub fn want_picture_in(&self, picture: u32, time: Duration) -> Result<(), MediaError> {
         let mut state = self.state();
+        let now = Instant::now();
+        state.told.asked_at(time, now);
+        told::tell(&mut state, now);
         let State {
             pictures,
             wire,
             seq,
             ..
         } = &mut *state;
-        let now = Instant::now();
         let known = pictures.wanted(picture, now);
         pictures.tidy(wire.as_ref(), now);
         let wire = wire.as_ref().ok_or(MediaError::NotRunning)?;
@@ -592,7 +609,7 @@ impl PluginMedia {
     /// allow. Returns the number to close it with.
     pub(crate) fn open(&self, outbound: SyncSender<Outbound>, roles: Roles) -> u64 {
         let mut state = self.state();
-        clear(&mut state);
+        let gone = clear(&mut state);
         state.runs += 1;
         let run = state.runs;
         state.wire = Some(Wire {
@@ -609,7 +626,9 @@ impl PluginMedia {
         }
         state.viewers_told = state.viewers.is_empty();
         tell_viewers(&mut state);
+        told::tell(&mut state, Instant::now());
         drop(state);
+        drop(gone);
         self.answered.notify_all();
         run
     }
@@ -617,12 +636,14 @@ impl PluginMedia {
     /// The process opened as `run` ended: what it showed goes, and who
     /// waits for it is told.
     pub(crate) fn close(&self, run: u64) {
+        let mut gone = None;
         let mut state = self.state();
         if state.wire.as_ref().is_some_and(|wire| wire.run == run) {
             state.wire = None;
-            clear(&mut state);
+            gone = clear(&mut state);
         }
         drop(state);
+        drop(gone);
         self.answered.notify_all();
     }
 
@@ -736,8 +757,9 @@ impl PluginMedia {
     }
 }
 
-/// Forget what the last process showed and was asked.
-fn clear(state: &mut State) {
+/// Forget what the last process showed and was asked. Its actions are
+/// withdrawn once the lock is let go: whoever has them is given back.
+fn clear(state: &mut State) -> Option<Offering> {
     state.pictures.clear();
     state.filters.clear();
     state.offered = Arc::default();
@@ -745,6 +767,7 @@ fn clear(state: &mut State) {
     state.answered.clear();
     state.sounds.clear();
     state.given.clear();
+    state.told.forget()
 }
 
 /// Tell the process that runs how many people watch, unless it was: what

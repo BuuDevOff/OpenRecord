@@ -334,15 +334,15 @@ impl Engine for LuaScript {
         function.map_or(true, |function| !function.is_nil())
     }
 
-    fn settings(&self) -> Result<Option<serde_json::Value>, Fault> {
-        let read = || match self.plugin.get("settings")? {
+    fn list(&self, name: &'static str) -> Result<Option<serde_json::Value>, Fault> {
+        let read = || match self.plugin.get(name)? {
             Value::Nil => Ok(None),
-            settings => to_json(&settings, MAX_DEPTH, &mut { MOST_TEXT }).map(Some),
+            list => to_json(&list, MAX_DEPTH, &mut { MOST_TEXT }).map(Some),
         };
         self.host
             .clock()
             .time(read)
-            .map_err(|error| Fault::new(&format!("settings: {}", fault(&error))))
+            .map_err(|error| Fault::new(&format!("{name}: {}", fault(&error))))
     }
 
     fn call(&self, event: Event, answer: &mut Answering<'_>) -> Result<(), Fault> {

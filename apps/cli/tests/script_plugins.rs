@@ -370,3 +370,82 @@ fn a_secret_key_among_the_assets_is_never_packed() {
         std::fs::remove_file(copy).unwrap();
     }
 }
+
+/// Shows what it is told, in JavaScript.
+const TOLD_JS: &str = r#"import { definePlugin } from "openrecord";
+let title = "-", art = 0, scenes = "-", asked = 0;
+export default definePlugin({
+  actions: [{ id: "start", label: { en: "Start", fr: "Lancer" } }],
+  nowPlaying(host, now) {
+    title = now.playing ? now.playing.title : "nothing";
+    art += now.art ? now.art.length : 0;
+  },
+  scenes(host, now) { scenes = `${now.active} of ${now.names.length}`; },
+  action(host, id) { if (id === "start") asked += 1; },
+  draw() { return `${title} ${art} | ${scenes} | ${asked}`; },
+});
+"#;
+
+/// The same in Lua.
+const TOLD_LUA: &str = r#"local title, art, scenes, asked = "-", 0, "-", 0
+return {
+  actions = { { id = "start", label = "Start" } },
+  now_playing = function(_, now)
+    title = now.playing and now.playing.title or "nothing"
+    art = art + (now.art and #now.art or 0)
+  end,
+  scenes = function(_, now) scenes = now.active .. " of " .. #now.names end,
+  action = function(_, id) if id == "start" then asked = asked + 1 end end,
+  draw = function() return title .. " " .. art .. " | " .. scenes .. " | " .. asked end,
+}
+"#;
+
+#[test]
+fn a_script_is_told_what_plays_the_scenes_and_its_actions() {
+    use openrecord_application::ports::media_sessions::NowPlaying;
+    use openrecord_application::ports::scene_names::ScenesNow;
+    use openrecord_application::services::plugin_actions::ActionTarget;
+
+    for (language, entry, source) in [("js", "main.js", TOLD_JS), ("lua", "main.lua", TOLD_LUA)] {
+        let rig = Rig::new(&format!("told-{language}"));
+        let folder = rig.start(language, "widget");
+        std::fs::write(folder.join(entry), source).unwrap();
+        let description = folder.join("plugin.json");
+        let text = std::fs::read_to_string(&description).unwrap();
+        let mut json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        json["version"] = 6.into();
+        json["host_api"] = "0.1.4".into();
+        json["capabilities"] =
+            serde_json::json!(["video-source", "read-scenes", "media-session", "hotkeys"]);
+        std::fs::write(&description, json.to_string()).unwrap();
+
+        let playing = NowPlaying {
+            player: "Player".into(),
+            title: "Song".into(),
+            artist: String::new(),
+            album: String::new(),
+            playing: true,
+            position: Duration::ZERO,
+            length: Duration::ZERO,
+            at: Instant::now(),
+            art: Some(vec![1; 70_000].into()),
+        };
+        let scenes = std::sync::Arc::new(ScenesNow {
+            active: Some("Game".into()),
+            names: vec!["Game".into(), "Pause".into()],
+        });
+        let (mut pressed, mut shown) = (false, String::new());
+        rig.run(|media| {
+            media.tell_playing(Some(&playing));
+            media.tell_scenes(&scenes);
+            let _ = media.want_picture(Duration::ZERO);
+            if let Shown::Text(text) = media.shown().1 {
+                shown = text.to_string();
+            }
+            if shown.starts_with("Song 70000 | Game of 2") && !pressed {
+                pressed = media.press("start");
+            }
+            shown == "Song 70000 | Game of 2 | 1"
+        });
+    }
+}

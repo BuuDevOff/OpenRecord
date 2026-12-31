@@ -32,6 +32,11 @@ pub const SETTINGS_HOST_API: PluginVersion = PluginVersion::new(0, 1, 3);
 /// (ADR-0451). A plugin built for an earlier one is offered nowhere.
 pub const FILTER_HOST_API: PluginVersion = PluginVersion::new(0, 1, 3);
 
+/// The host API that first told a plugin what plays and the scenes, and let
+/// it offer actions (ADR-0460, ADR-0462). A plugin built for an earlier one
+/// is told nothing, and its actions are refused.
+pub const TELLING_HOST_API: PluginVersion = PluginVersion::new(0, 1, 4);
+
 /// Why a plugin does not run on this host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Error)]
 pub enum CompatibilityError {

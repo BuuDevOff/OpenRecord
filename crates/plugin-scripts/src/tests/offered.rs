@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use openrecord_plugins::protocol::media::{StreamAudio, StreamVideo};
 use openrecord_plugins::protocol::settings::{Audience, OnAir};
+use openrecord_plugins::protocol::Playing;
 use openrecord_plugins::sdk::Packet;
 
 use crate::clock::Clock;
@@ -102,6 +103,24 @@ fn events() -> Vec<Event> {
             state: OnAir::Live,
             viewers: Some(3),
         }]),
+        Event::NowPlaying {
+            playing: Some(Playing {
+                player: "Player".into(),
+                title: "Title".into(),
+                artist: "Artist".into(),
+                album: "Album".into(),
+                playing: true,
+                position_ms: 1,
+                duration_ms: 2,
+                at_us: 3,
+            }),
+            art: vec![1],
+        },
+        Event::Action("start".into()),
+        Event::Scenes {
+            active: Some("Game".into()),
+            names: vec!["Game".into()],
+        },
         Event::StreamStart {
             video,
             audio: vec![audio],
@@ -164,12 +183,19 @@ import { definePlugin } from "openrecord";
 const say = (host, type, object) => host.log(`${type} ${Object.keys(object).join()}`);
 export default definePlugin({
   settings: [],
+  actions: [],
   start(host) { say(host, "Host", host); },
   draw(host, ask) { say(host, "DrawAsk", ask); },
   audio(host, block) { say(host, "AudioBlock", block); },
   sound(host, ask) { say(host, "SoundAsk", ask); },
   filter(host, picture) { say(host, "FilterPicture", picture); },
   viewers(host, [one]) { say(host, "Audience", one); },
+  nowPlaying(host, now) {
+    say(host, "NowPlaying", now);
+    say(host, "Playing", now.playing);
+  },
+  action(host, id) { if (id !== "start") throw new Error("the action"); },
+  scenes(host, scenes) { say(host, "Scenes", scenes); },
   streamStart(host, stream) {
     say(host, "Stream", stream);
     say(host, "VideoTrack", stream.video);
@@ -209,6 +235,12 @@ return {
   sound = function(host, ask) say(host, "SoundAsk", ask) end,
   filter = function(host, picture) say(host, "FilterPicture", picture) end,
   viewers = function(host, all) say(host, "Audience", all[1]) end,
+  now_playing = function(host, now)
+    say(host, "NowPlaying", now)
+    say(host, "Playing", now.playing)
+  end,
+  action = function(_, id) assert(id == "start") end,
+  scenes = function(host, scenes) say(host, "Scenes", scenes) end,
   stream_start = function(host, stream)
     say(host, "Stream", stream)
     say(host, "VideoTrack", stream.video)
@@ -259,12 +291,13 @@ fn the_types_say_what_javascript_is_given() {
     let seen = given("js", JS, |host| {
         Ok(Box::new(js::Js::load(host, "main", 64 << 20)?))
     });
-    assert_eq!(seen.len(), 10);
+    assert_eq!(seen.len(), 13);
     for (kind, fields) in seen {
         assert_eq!(interface(&kind), fields, "{kind}");
     }
     let mut functions = names(events().iter().map(|event| event.names().0));
     functions.insert("settings".into());
+    functions.insert("actions".into());
     assert_eq!(interface("Plugin"), functions);
 }
 
@@ -273,11 +306,12 @@ fn the_annotations_say_what_lua_is_given() {
     let seen = given("lua", LUA, |host| {
         Ok(Box::new(lua::LuaScript::load(host, "main", 64 << 20)?))
     });
-    assert_eq!(seen.len(), 12);
+    assert_eq!(seen.len(), 15);
     for (kind, fields) in seen {
         assert_eq!(class(&kind), fields, "{kind}");
     }
     let mut functions = names(events().iter().map(|event| event.names().1));
     functions.insert("settings".into());
+    functions.insert("actions".into());
     assert_eq!(class("Plugin"), functions);
 }

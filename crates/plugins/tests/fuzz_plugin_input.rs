@@ -25,8 +25,8 @@ use openrecord_domain::plugin::PluginVersion;
 use openrecord_plugins::manifest::{decode, MAX_MANIFEST_BYTES};
 use openrecord_plugins::protocol::media::{StreamAudio, StreamVideo};
 use openrecord_plugins::protocol::{
-    read_frame, write_frame, Call, HostMessage, Outcome, PluginMessage, Refusal, MAX_FRAME_BYTES,
-    PROTOCOL_VERSION,
+    read_frame, write_frame, Call, HostMessage, OfferedAction, Outcome, Playing, PluginMessage,
+    Refusal, MAX_FRAME_BYTES, PROTOCOL_VERSION,
 };
 use openrecord_plugins::registry::RegistryIndex;
 use openrecord_plugins::signature::{Signed, SigningKey};
@@ -136,6 +136,15 @@ fn plugin_stream() -> Vec<u8> {
             channels: 2,
             bytes: 7_680,
         },
+        PluginMessage::Request {
+            id: 4,
+            call: Call::OfferActions {
+                actions: vec![OfferedAction {
+                    id: "start".into(),
+                    label: [("en".into(), "Start".into())].into(),
+                }],
+            },
+        },
         PluginMessage::Goodbye {},
     ];
     let mut bytes = Vec::new();
@@ -210,6 +219,26 @@ fn host_stream() -> Vec<u8> {
             bytes: 9,
         },
         HostMessage::StreamEnd {},
+        HostMessage::NowPlaying {
+            playing: Some(Playing {
+                player: "Player".into(),
+                title: "Title".into(),
+                artist: "Artist".into(),
+                album: String::new(),
+                playing: true,
+                position_ms: 5,
+                duration_ms: 9,
+                at_us: 7,
+            }),
+            art_bytes: 12,
+        },
+        HostMessage::Action {
+            action: "start".into(),
+        },
+        HostMessage::Scenes {
+            active: Some("Game".into()),
+            names: vec!["Game".into(), "Pause".into()],
+        },
         HostMessage::Shutdown {},
     ];
     let mut bytes = Vec::new();
@@ -267,7 +296,7 @@ fn read_all<M: serde::de::DeserializeOwned>(input: &[u8]) -> Vec<M> {
 #[test]
 fn fuzz_plugin_messages_read_by_the_host() {
     let seed = plugin_stream();
-    assert_eq!(read_all::<PluginMessage>(&seed).len(), 12);
+    assert_eq!(read_all::<PluginMessage>(&seed).len(), 13);
     harness::check_with(
         "plugin messages",
         vec![seed],
@@ -295,7 +324,7 @@ fn fuzz_plugin_messages_read_by_the_host() {
 #[test]
 fn fuzz_host_messages_read_by_a_plugin() {
     let seed = host_stream();
-    assert_eq!(read_all::<HostMessage>(&seed).len(), 14);
+    assert_eq!(read_all::<HostMessage>(&seed).len(), 17);
     harness::check_with(
         "host messages",
         vec![seed],

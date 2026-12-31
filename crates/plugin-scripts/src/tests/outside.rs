@@ -39,7 +39,7 @@ fn run(name: &str, source: &str, times: usize) -> (Vec<String>, Option<String>) 
         height: 1024,
         rgba: vec![7; 4 << 20],
     };
-    let read = engine.settings().map(drop);
+    let read = engine.list("settings").map(drop);
     let ended = read.and_then(|()| (0..times).try_for_each(|_| engine.call(filter(), &mut |_| {})));
     drop(engine);
     std::fs::remove_dir_all(&folder).unwrap();

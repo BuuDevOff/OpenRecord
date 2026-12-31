@@ -291,6 +291,8 @@ pub(crate) fn permissions(manifest: &PluginManifest) -> Vec<String> {
                 Capability::GpuFilter => {
                     "change the picture of a source on your graphics card, without seeing it"
                 }
+                Capability::MediaSession => "see what this computer plays",
+                Capability::Hotkeys => "offer actions you can give shortcuts to",
             }
             .to_owned()
         })

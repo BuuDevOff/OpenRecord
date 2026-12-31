@@ -152,6 +152,7 @@ where
         asked_at: (Instant::now(), 0),
     };
     server.offer_settings()?;
+    server.offer_actions()?;
     server.tell(Event::Start)?;
     while link.over.get().is_none() {
         let event = link.session.borrow_mut().next_event();
@@ -199,6 +200,18 @@ impl<R: Read, W: Write> Server<'_, R, W> {
                 self.tell(Event::Viewers(platforms))?;
                 self.draw_text_again()
             }
+            sdk::Event::NowPlaying { playing, art } => {
+                self.tell(Event::NowPlaying { playing, art })?;
+                self.draw_text_again()
+            }
+            sdk::Event::Action(action) => {
+                self.tell(Event::Action(action))?;
+                self.draw_text_again()
+            }
+            sdk::Event::Scenes { active, names } => {
+                self.tell(Event::Scenes { active, names })?;
+                self.draw_text_again()
+            }
             sdk::Event::Audio(block) => self.audio(block),
             sdk::Event::AudioEnd(instance) => self.tell(Event::AudioEnd(instance)),
             sdk::Event::Filter(picture) => self.filter(picture),
@@ -241,7 +254,7 @@ impl<R: Read, W: Write> Server<'_, R, W> {
     }
 
     fn offer_settings(&self) -> Result<(), Fault> {
-        let Some(written) = self.engine.settings()? else {
+        let Some(written) = self.engine.list("settings")? else {
             return Ok(());
         };
         let settings = settings::read(written)?;
@@ -252,6 +265,23 @@ impl<R: Read, W: Write> Server<'_, R, W> {
         if let Ok(Outcome::Refused(_)) = offered {
             return Err(Fault::new(
                 "settings: they need the permission video-source",
+            ));
+        }
+        self.sent(offered.map(drop), String::new)
+    }
+
+    fn offer_actions(&self) -> Result<(), Fault> {
+        let Some(written) = self.engine.list("actions")? else {
+            return Ok(());
+        };
+        let actions = settings::read_actions(written)?;
+        if actions.is_empty() {
+            return Ok(());
+        }
+        let offered = self.link.session.borrow_mut().offer_actions(actions);
+        if let Ok(Outcome::Refused(_)) = offered {
+            return Err(Fault::new(
+                "actions: they need the permission hotkeys and host API 0.1.4",
             ));
         }
         self.sent(offered.map(drop), String::new)

@@ -31,6 +31,7 @@ use std::sync::Arc;
 use openrecord_application::ports::plugin_host::PluginHostPort;
 use openrecord_application::ports::plugin_registry::PluginRegistryPort;
 use openrecord_application::ports::plugin_showcase::PluginShowcasePort;
+use openrecord_application::ports::scene_names::SceneNames;
 use openrecord_application::services::plugin_catalog::{PluginCatalog, PluginEvents};
 use openrecord_application::services::safe_mode::StartupMode;
 use openrecord_plugins::added::HostAdded;
@@ -38,7 +39,7 @@ use openrecord_plugins::compatibility::HOST_API_VERSION;
 use openrecord_plugins::host::layout::{bring_over, SHOWCASE_DIR};
 use openrecord_plugins::host::{HostConfig, HostRegistry, PackageHost};
 use openrecord_plugins::registry::{RegistryError, RegistryFiles, WebRegistry};
-use openrecord_plugins::runtime::PluginRuntime;
+use openrecord_plugins::runtime::{PluginRuntime, Sources};
 use openrecord_plugins::trust::{TrustStore, OPEN_RECORD_REGISTRY, TRUST_FILE_NAME};
 use openrecord_ui::UiServices;
 use openrecord_updates::{FolderError, HttpsFolder, ReleaseFiles, SiteShowcase};
@@ -120,7 +121,9 @@ pub fn with_plugins(
     )));
     services.plugin_registry = registry.map(|address| browsed(Arc::clone(&host), &address));
     let events = Arc::new(PluginEvents::default());
-    let runtime = Arc::new(PluginRuntime::new(host, Arc::clone(&events)));
+    let runtime =
+        PluginRuntime::new(host, Arc::clone(&events)).with_sources(told_to_plugins(&services));
+    let runtime = Arc::new(runtime);
     let catalog = PluginCatalog::new(
         Arc::clone(&runtime) as Arc<dyn PluginHostPort>,
         HOST_API_VERSION,
@@ -140,6 +143,18 @@ pub fn with_plugins(
             runtime: Some(runtime),
         },
     )
+}
+
+/// What the plugins that may know it are told, and where their actions go
+/// (ADR-0460, ADR-0462). Asks nothing of the system: what plays is watched
+/// only while such a plugin runs.
+fn told_to_plugins(services: &UiServices) -> Sources {
+    let studio = services.studio.shared(&services.scenes.service);
+    Sources {
+        actions: Arc::clone(&services.plugin_actions),
+        sessions: Arc::new(openrecord_platform::SystemMediaSessions),
+        scenes: studio.map(|studio| Arc::clone(studio) as Arc<dyn SceneNames>),
+    }
 }
 
 /// Write `text` as the trust file of the plugins of `config`.

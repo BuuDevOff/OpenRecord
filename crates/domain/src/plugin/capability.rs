@@ -70,6 +70,12 @@ pub enum Capability {
     /// Change the picture of a source on the graphics card, without being
     /// given it (effects only, host API 0.1.4, ADR-0455).
     GpuFilter,
+    /// Be told what the computer plays (host API 0.1.4, media plugins and
+    /// scripts only, ADR-0460).
+    MediaSession,
+    /// Offer actions the user gives shortcuts to (host API 0.1.4, media
+    /// plugins and scripts only, ADR-0462).
+    Hotkeys,
 }
 
 impl Capability {
@@ -81,6 +87,7 @@ impl Capability {
             | Self::ReadOutputState
             | Self::ReadViewers
             | Self::GpuFilter
+            | Self::Hotkeys
             | Self::Notify
             | Self::Storage { .. } => CapabilityRisk::Low,
             Self::SwitchScenes
@@ -91,7 +98,8 @@ impl Capability {
             | Self::AudioSource
             | Self::AudioEffect
             | Self::VideoFilter
-            | Self::StreamOutput => CapabilityRisk::Elevated,
+            | Self::StreamOutput
+            | Self::MediaSession => CapabilityRisk::Elevated,
         }
     }
 
@@ -111,6 +119,8 @@ impl Capability {
                 | Self::VideoFilter
                 | Self::StreamOutput
                 | Self::ReadViewers
+                | Self::MediaSession
+                | Self::Hotkeys
         );
         !media_only || kind != PluginKind::Component
     }
@@ -142,7 +152,7 @@ impl Capability {
 mod tests {
     use super::*;
 
-    const ALL: [Capability; 13] = [
+    const ALL: [Capability; 15] = [
         Capability::ReadScenes,
         Capability::SwitchScenes,
         Capability::ReadOutputState,
@@ -156,6 +166,8 @@ mod tests {
         Capability::AudioEffect,
         Capability::VideoFilter,
         Capability::StreamOutput,
+        Capability::MediaSession,
+        Capability::Hotkeys,
     ];
 
     #[test]
@@ -171,6 +183,7 @@ mod tests {
                 Capability::ReadOutputState,
                 Capability::Notify,
                 Capability::Storage { quota_bytes: 1 },
+                Capability::Hotkeys,
             ]
         );
     }
@@ -208,6 +221,8 @@ mod tests {
                 Capability::AudioEffect,
                 Capability::VideoFilter,
                 Capability::StreamOutput,
+                Capability::MediaSession,
+                Capability::Hotkeys,
             ]
         );
     }
