@@ -559,9 +559,8 @@ impl PackageHost {
         inner.index = Some(index);
         for id in &revoked {
             tracing::warn!(plugin = %id, "plugin disabled: the registry revoked its version");
-            if let Some(mut supervisor) = inner.supervisors.remove(id) {
-                let _ = supervisor.disable();
-            }
+            // Its program, or its effect, which no program runs.
+            Self::stop(&mut inner, id);
         }
         Ok(revoked)
     }

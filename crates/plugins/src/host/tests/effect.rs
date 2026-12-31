@@ -74,3 +74,17 @@ fn an_effect_that_breaks_a_rule_is_not_installed() {
         assert_eq!(review.map(drop), Err(PluginHostError::Invalid), "{name}");
     }
 }
+
+#[test]
+fn an_effect_the_registry_revokes_is_off_at_once() {
+    let rig = Rig::new("host-effect-revoked");
+    let review = rig.host.review(&package(&rig, "blur", EFFECT)).unwrap();
+    rig.host.install(review, &[Capability::GpuFilter]).unwrap();
+    rig.host.set_enabled(&id(), true).unwrap();
+    assert!(rig.host.card_effect(&id()).is_some());
+
+    let revoking = mirror(&rig, 1, &publisher(), true);
+    assert_eq!(rig.host.refresh_registry(&revoking), Ok(vec![id()]));
+    assert!(rig.host.card_effect(&id()).is_none(), "its shaders are gone");
+    assert_eq!(rig.only().status, PluginStatus::Disabled);
+}
