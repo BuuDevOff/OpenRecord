@@ -102,7 +102,7 @@ pub fn start(pulse: Arc<Pulse>, mut each_look: impl FnMut() + Send + 'static) ->
 
 /// Log that the interface did not answer for `length`, with what the
 /// program was doing: fixed words and a number.
-fn tell(length: Duration) {
+pub fn tell(length: Duration) {
     error!(
         target: HANG_TARGET,
         "the interface did not answer for {} s: {}",

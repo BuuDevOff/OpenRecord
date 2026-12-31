@@ -58,6 +58,9 @@ pub struct StartupServices {
     /// What keeps Open Record without its window (ADR-0391). `None` where
     /// the system has no notification area: closing the window ends it.
     pub background: Option<BackgroundServices>,
+    /// Called from the interface's thread about once a second, to say it
+    /// answers (ADR-0470). `None`: nothing watches it.
+    pub pulse: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl StartupServices {
@@ -81,6 +84,7 @@ impl StartupServices {
             welcome: None,
             second_starts: None,
             background: None,
+            pulse: None,
         }
     }
 }

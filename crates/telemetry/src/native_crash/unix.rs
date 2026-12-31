@@ -133,7 +133,7 @@ fn loaded() -> Vec<Module> {
             for at in 0..usize::from(info.dlpi_phnum) {
                 let part = &*info.dlpi_phdr.add(at);
                 if part.p_type == libc::PT_LOAD {
-                    end = end.max(part.p_vaddr as u64 + part.p_memsz as u64);
+                    end = end.max(part.p_vaddr + part.p_memsz);
                 }
             }
             let name = if info.dlpi_name.is_null() {
@@ -149,11 +149,7 @@ fn loaded() -> Vec<Module> {
             } else {
                 name
             };
-            list.push(Module::new(
-                info.dlpi_addr as u64,
-                end,
-                name.iter().copied(),
-            ));
+            list.push(Module::new(info.dlpi_addr, end, name.iter().copied()));
         }
         0
     }

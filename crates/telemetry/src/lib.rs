@@ -6,7 +6,10 @@
 //! values ([`crash_log`], [`redact`]), and the same rules under every log
 //! line ([`log_lines`]); and the files behind safe mode's
 //! start history and the telemetry consent ([`state_files`]); and the last
-//! lines of the log in memory ([`recent_log`]). Nothing here sends
+//! lines of the log in memory ([`recent_log`]). What no panic hook sees
+//! leaves a trace too (ADR-0470): native crashes ([`native_crash`]), runs
+//! that end without closing ([`run_file`], [`last_runs`]) and an interface
+//! that does not answer ([`hang_watch`]). Nothing here sends
 //! anything: the app does, with the user's consents only (ADR-0367,
 //! ADR-0368).
 //! Metrics hold numbers only.

@@ -10,6 +10,7 @@ pub(crate) mod file_dialog;
 pub(crate) mod notifications;
 pub(crate) mod opened_size;
 pub(crate) mod plugin_watch;
+pub(crate) mod pulse;
 pub(crate) mod second_start;
 pub(crate) mod sound_notice;
 pub(crate) mod stream_watch;
