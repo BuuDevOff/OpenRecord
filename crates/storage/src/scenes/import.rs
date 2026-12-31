@@ -10,18 +10,26 @@
 //! A file is untrusted and can be older or newer than what was seen: what
 //! cannot be used is left out and noted, it never refuses the rest. Nothing
 //! read here is logged: names, addresses and paths are the user's.
+//!
+//! Everything met has a line in the report, brought or not ([`lines`],
+//! ADR-0457); what each kind becomes is in one table ([`table`]).
 
 mod filters;
 mod kinds;
+mod lines;
 mod obs;
+#[cfg(test)]
+mod report_tests;
 mod streamlabs;
+mod table;
 #[cfg(test)]
 mod tests;
 
 use std::collections::HashMap;
 
-use openrecord_application::ports::scene_import::{
-    ImportLoss, ImportNote, OtherProgram, OtherProgramDevices, SceneImport,
+use openrecord_application::ports::scene_import::{OtherProgram, OtherProgramDevices, SceneImport};
+use openrecord_application::ports::scene_report::{
+    ImportLine, ImportReason, ImportState, ImportedThing,
 };
 use openrecord_application::ports::scenes::SceneDocument;
 use openrecord_domain::canvas::Size;
@@ -33,7 +41,7 @@ use openrecord_domain::scene::{
     Alignment, BlendMode, Bounds, BoundsFit, Crop, ItemContent, ScaleFilter, Scene,
     SceneCollection, SceneError, SceneItem, Transform, Vec2,
 };
-use openrecord_domain::source::Source;
+use openrecord_domain::source::{Source, SourceKind};
 use openrecord_domain::studio::StudioCanvas;
 use serde_json::Value;
 
@@ -48,6 +56,17 @@ struct RawCollection {
     sources: Vec<RawSource>,
     /// In the order the program lists them.
     scenes: Vec<RawScene>,
+    groups: Vec<RawGroup>,
+    /// What the file holds and is never brought.
+    extras: Vec<RawExtra>,
+}
+
+/// Something that is never brought: only told.
+struct RawExtra {
+    thing: ImportedThing,
+    name: String,
+    /// Its kind, as the program calls it; empty when it has none.
+    id: String,
 }
 
 /// A source, or what a program makes one.
@@ -59,10 +78,13 @@ struct RawSource {
     name: String,
     settings: Value,
     filters: Vec<RawFilter>,
+    /// Whether its sound was changed: its volume, its delay, muted.
+    own_volume: bool,
 }
 
 struct RawFilter {
     id: String,
+    name: String,
     enabled: bool,
     settings: Value,
 }
@@ -74,8 +96,18 @@ struct RawScene {
     canvas: (f64, f64),
     /// Back to front.
     items: Vec<RawItem>,
+    filters: Vec<RawFilter>,
+    /// What its reader already left out of it.
+    lost: Vec<ImportReason>,
 }
 
+struct RawGroup {
+    key: String,
+    name: String,
+    filters: Vec<RawFilter>,
+}
+
+#[allow(clippy::struct_excessive_bools)] // each is a field of the file
 struct RawItem {
     shows: RawContent,
     visible: bool,
@@ -90,18 +122,24 @@ struct RawItem {
     /// Left, top, right, bottom.
     crop: [f64; 4],
     blend: String,
+    /// Whether the blend is computed in a way of its own.
+    blend_method: bool,
     scale_filter: String,
+    /// Whether an effect plays when it appears or goes.
+    animated: bool,
 }
 
 enum RawContent {
     /// The source or the scene of this key.
     Key(String),
-    /// A group, with its size when the program says it.
+    /// The group of this key, with its size when the program says it.
     Group {
-        name: String,
+        key: String,
         size: (f64, f64),
         items: Vec<RawItem>,
     },
+    /// Something of this name, which the file does not hold.
+    Missing(String),
 }
 
 struct RawBounds {
@@ -162,24 +200,30 @@ impl Fit {
     }
 }
 
-/// What a key names.
+/// What a key names. `line` is its place in the report.
 enum Known {
     Source {
         id: SourceId,
-        name: String,
+        line: usize,
         filters: Filters,
     },
-    Scene(SceneId),
-    /// Left out, and noted.
+    Scene {
+        id: SceneId,
+        line: usize,
+    },
+    /// Left out, and told.
     Nothing,
 }
 
 struct Converter<'a> {
     devices: &'a dyn OtherProgramDevices,
     raw_sources: HashMap<String, RawSource>,
+    raw_groups: HashMap<String, RawGroup>,
     known: HashMap<String, Known>,
+    /// The groups met, and their place in the report.
+    groups: HashMap<String, usize>,
     sources: Vec<Source>,
-    notes: Vec<ImportNote>,
+    lines: Vec<ImportLine>,
     next_id: u64,
 }
 
@@ -187,6 +231,12 @@ fn convert(
     raw: RawCollection,
     devices: &dyn OtherProgramDevices,
 ) -> Result<SceneImport, SceneError> {
+    let keys: Vec<String> = raw
+        .sources
+        .iter()
+        .map(|source| source.key.clone())
+        .collect();
+    let groups: Vec<String> = raw.groups.iter().map(|group| group.key.clone()).collect();
     let mut converter = Converter {
         devices,
         raw_sources: raw
@@ -194,38 +244,35 @@ fn convert(
             .into_iter()
             .map(|source| (source.key.clone(), source))
             .collect(),
+        raw_groups: raw
+            .groups
+            .into_iter()
+            .map(|group| (group.key.clone(), group))
+            .collect(),
         known: HashMap::new(),
+        groups: HashMap::new(),
         sources: Vec::new(),
-        notes: Vec::new(),
+        lines: Vec::new(),
         next_id: 1,
     };
     let mut raw_scenes = raw.scenes;
-    raw_scenes.truncate(MAX_SCENES);
-    for scene in &raw_scenes {
-        let id = SceneId::from_raw(converter.id());
-        converter.known.insert(scene.key.clone(), Known::Scene(id));
+    let beyond = raw_scenes.split_off(raw_scenes.len().min(MAX_SCENES));
+    for scene in &beyond {
+        // An item that shows one finds it left out, not missing.
+        converter.known.insert(scene.key.clone(), Known::Nothing);
     }
-    let mut taken: Vec<String> = Vec::new();
-    let mut scenes: Vec<Scene> = Vec::new();
-    for raw_scene in &raw_scenes {
-        let Some(Known::Scene(id)) = converter.known.get(&raw_scene.key) else {
-            continue;
-        };
-        let id = *id;
-        // A key given twice in a broken file names one scene.
-        if scenes.iter().any(|scene| scene.id == id) {
-            continue;
-        }
-        let name = free_name(&clean_name(&raw_scene.name, "Scene"), &taken);
-        taken.push(name.to_lowercase());
-        scenes.push(converter.scene(id, name, raw_scene));
+    let scenes = converter.scenes(&raw_scenes);
+    for scene in &beyond {
+        converter.scene_left_out(scene);
     }
     let active = raw.current.and_then(|key| match converter.known.get(&key) {
-        Some(Known::Scene(id)) => Some(*id),
+        Some(Known::Scene { id, .. }) => Some(*id),
         _ => None,
     });
+    converter.tell_unused(&keys, &groups);
+    converter.tell_extras(&raw.extras);
     let name = clean_name(&raw.name, raw.program.name());
-    let collection = whole(name, &converter.sources, scenes, &mut converter.notes)?;
+    let collection = converter.whole(name, scenes)?;
     Ok(SceneImport {
         document: SceneDocument {
             collection,
@@ -234,33 +281,9 @@ fn convert(
         }
         .repaired(),
         program: Some(raw.program),
-        notes: converter.notes,
+        notes: lines::notes(&converter.lines),
+        lines: converter.lines,
     })
-}
-
-/// The collection, without the scenes shown inside others when those break
-/// a rule: a circle, or too many levels.
-fn whole(
-    name: String,
-    sources: &[Source],
-    mut scenes: Vec<Scene>,
-    notes: &mut Vec<ImportNote>,
-) -> Result<SceneCollection, SceneError> {
-    let first = SceneCollection::from_parts(name.clone(), sources.to_vec(), scenes.clone());
-    if first.is_ok() {
-        return first;
-    }
-    for scene in &mut scenes {
-        let before = scene.item_count();
-        without_scenes(&mut scene.items);
-        if let Some(items) = &mut scene.mobile_items {
-            without_scenes(items);
-        }
-        if scene.item_count() != before {
-            note(notes, &scene.name, ImportLoss::Look);
-        }
-    }
-    SceneCollection::from_parts(name, sources.to_vec(), scenes)
 }
 
 fn without_scenes(items: &mut Vec<SceneItem>) {
@@ -274,15 +297,9 @@ fn without_scenes(items: &mut Vec<SceneItem>) {
     });
 }
 
-fn note(notes: &mut Vec<ImportNote>, name: &str, loss: ImportLoss) {
-    let note = ImportNote {
-        name: name.to_owned(),
-        loss,
-    };
-    if !notes.contains(&note) {
-        notes.push(note);
-    }
-}
+/// What the report calls the kind of a scene and of a group.
+const SCENE_KIND: &str = "scene";
+const GROUP_KIND: &str = "group";
 
 impl Converter<'_> {
     fn id(&mut self) -> u64 {
@@ -291,19 +308,149 @@ impl Converter<'_> {
         id
     }
 
-    fn scene(&mut self, id: SceneId, name: String, raw: &RawScene) -> Scene {
-        let (width, height) = raw.canvas;
-        let canvas = if height > width {
-            StudioCanvas::Mobile
-        } else {
-            StudioCanvas::Pc
-        };
+    /// Add `line` to the report. Returns its place.
+    fn tell(&mut self, line: ImportLine) -> usize {
+        self.lines.push(line);
+        self.lines.len() - 1
+    }
+
+    /// The scenes, which may show each other: each has its identifier before
+    /// the first is made.
+    fn scenes(&mut self, raw_scenes: &[RawScene]) -> Vec<Scene> {
+        let mut taken: Vec<String> = Vec::new();
+        for raw in raw_scenes {
+            // A key given twice in a broken file names one scene.
+            if self.known.contains_key(&raw.key) {
+                continue;
+            }
+            let id = SceneId::from_raw(self.id());
+            let name = free_name(&clean_name(&raw.name, "Scene"), &taken);
+            taken.push(name.to_lowercase());
+            let line = self.scene_line(raw, &name);
+            self.known
+                .insert(raw.key.clone(), Known::Scene { id, line });
+        }
+        let mut scenes: Vec<Scene> = Vec::new();
+        for raw in raw_scenes {
+            let Some(Known::Scene { id, line }) = self.known.get(&raw.key) else {
+                continue;
+            };
+            let (id, line) = (*id, *line);
+            if !scenes.iter().any(|scene| scene.id == id) {
+                scenes.push(self.scene(id, line, raw));
+            }
+        }
+        scenes
+    }
+
+    /// The lines of a scene called `name` here and of its filters. Returns
+    /// the place of the first.
+    fn scene_line(&mut self, raw: &RawScene, name: &str) -> usize {
+        let mut line = lines::line(name, SCENE_KIND, ImportedThing::Scene);
+        if raw.stage() == StudioCanvas::Mobile {
+            line.state = ImportState::Converted;
+        }
+        for reason in &raw.lost {
+            line.lose(*reason);
+        }
+        let at = self.tell(line);
+        let filters = lines::left_out(&raw.filters, name, ImportReason::NotOnSource);
+        self.lines.extend(filters);
+        at
+    }
+
+    /// Tell a scene past the most a collection holds.
+    fn scene_left_out(&mut self, raw: &RawScene) {
+        let name = clean_name(&raw.name, "Scene");
+        let mut line = lines::line(&name, SCENE_KIND, ImportedThing::Scene);
+        lines::leave_out(&mut line, Some(ImportReason::TooMany));
+        self.tell(line);
+        let filters = lines::left_out(&raw.filters, &name, ImportReason::OwnerLeftOut);
+        self.lines.extend(filters);
+    }
+
+    /// Tell the sources and the groups that nothing brought shows.
+    fn tell_unused(&mut self, sources: &[String], groups: &[String]) {
+        for key in groups {
+            let Some(group) = self.raw_groups.remove(key) else {
+                continue;
+            };
+            let name = clean_name(&group.name, "Group");
+            let mut line = lines::line(&name, GROUP_KIND, ImportedThing::Group);
+            lines::leave_out(&mut line, Some(ImportReason::Unused));
+            self.tell(line);
+            let filters = lines::left_out(&group.filters, &name, ImportReason::OwnerLeftOut);
+            self.lines.extend(filters);
+        }
+        for key in sources {
+            let Some(source) = self.raw_sources.remove(key) else {
+                continue;
+            };
+            // Something of a broken file that is no source.
+            if source.id.is_empty() {
+                continue;
+            }
+            let name = clean_name(&source.name, "Source");
+            let mut line = lines::of_source(&source, &name);
+            // A sound is shown by no scene, and says where it is set.
+            if !line.reasons.contains(&ImportReason::Sound) {
+                lines::leave_out(&mut line, Some(ImportReason::Unused));
+            }
+            self.tell(line);
+            let filters = lines::left_out(&source.filters, &name, ImportReason::OwnerLeftOut);
+            self.lines.extend(filters);
+        }
+    }
+
+    /// Tell what is never brought.
+    fn tell_extras(&mut self, extras: &[RawExtra]) {
+        for extra in extras {
+            let name = clean_name(&extra.name, "");
+            let mut line = lines::line(&name, &extra.id, extra.thing);
+            lines::leave_out(&mut line, Some(ImportReason::NeverBrought));
+            self.tell(line);
+        }
+    }
+
+    /// The collection, without the scenes shown inside others when those
+    /// break a rule: a circle, or too many levels.
+    fn whole(
+        &mut self,
+        name: String,
+        mut scenes: Vec<Scene>,
+    ) -> Result<SceneCollection, SceneError> {
+        let first = SceneCollection::from_parts(name.clone(), self.sources.clone(), scenes.clone());
+        if first.is_ok() {
+            return first;
+        }
+        for scene in &mut scenes {
+            let before = scene.item_count();
+            without_scenes(&mut scene.items);
+            if let Some(items) = &mut scene.mobile_items {
+                without_scenes(items);
+            }
+            if scene.item_count() == before {
+                continue;
+            }
+            let line = self.known.values().find_map(|known| match known {
+                Known::Scene { id, line } if *id == scene.id => Some(*line),
+                _ => None,
+            });
+            if let Some(line) = line {
+                self.lines[line].lose(ImportReason::Nested);
+            }
+        }
+        SceneCollection::from_parts(name, self.sources.clone(), scenes)
+    }
+
+    fn scene(&mut self, id: SceneId, line: usize, raw: &RawScene) -> Scene {
+        let canvas = raw.stage();
         let mut left = MAX_ITEMS_PER_SCENE;
         let items = self.items(&raw.items, Fit::new(raw.canvas, canvas.stage()), &mut left);
         if left == 0 {
-            note(&mut self.notes, &name, ImportLoss::Look);
+            self.lines[line].lose(ImportReason::TooMany);
         }
-        let mut scene = Scene::new(id, name);
+        let mut scene = Scene::new(id, self.lines[line].name.clone());
         match canvas {
             StudioCanvas::Pc => scene.items = items,
             // The program had it on a vertical canvas of its own: it has
@@ -330,14 +477,19 @@ impl Converter<'_> {
         *left -= 1;
         let id = SceneItemId::from_raw(self.id());
         let mut item = match &raw.shows {
-            RawContent::Group { name, size, items } => {
+            RawContent::Missing(name) => {
+                self.missing(name);
+                return None;
+            }
+            RawContent::Group { key, size, items } => {
+                let line = self.group(key);
                 let members = self.items(items, fit.inside(), left);
-                let name = clean_name(name, "Group");
                 if raw.bounds.is_some() || raw.crop.iter().any(|edge| *edge > 0.0) {
-                    note(&mut self.notes, &name, ImportLoss::Look);
+                    self.lines[line].lose(ImportReason::GroupBox);
                 }
+                self.whole_only(raw, line);
                 let mut item = SceneItem::new(id, ItemContent::Group(members));
-                item.name = Some(name);
+                item.name = Some(self.lines[line].name.clone());
                 item.transform = group_transform(raw, *size, fit);
                 item
             }
@@ -345,16 +497,18 @@ impl Converter<'_> {
                 self.learn(key);
                 match self.known.get(key)? {
                     Known::Nothing => return None,
-                    Known::Scene(scene) => {
+                    Known::Scene { id: scene, line } => {
                         let mut item = SceneItem::new(id, ItemContent::Scene(*scene));
                         // A scene inside another is drawn on a whole stage,
                         // so its size is already ours.
                         item.transform = transform(raw, fit, 1.0, [0.0; 4]);
+                        let line = *line;
+                        self.whole_only(raw, line);
                         item
                     }
                     Known::Source {
                         id: source,
-                        name,
+                        line,
                         filters,
                     } => {
                         let mut item = SceneItem::new(id, ItemContent::Source(*source));
@@ -364,10 +518,14 @@ impl Converter<'_> {
                         item.scale_filter = scale_filter(&raw.scale_filter);
                         let (blend, exact) = blend(&raw.blend);
                         item.blend = blend;
-                        // "Never larger than the source" has no equal.
-                        if !exact || raw.bounds.as_ref().is_some_and(|bounds| bounds.kind > 5) {
-                            note(&mut self.notes, name, ImportLoss::Look);
+                        let line = &mut self.lines[*line];
+                        if !exact || raw.blend_method {
+                            line.lose(ImportReason::Blend);
                         }
+                        if raw.scale_filter == "lanczos" {
+                            line.lose(ImportReason::Scaling);
+                        }
+                        of_any_item(raw, line);
                         item
                     }
                 }
@@ -378,38 +536,112 @@ impl Converter<'_> {
         Some(item)
     }
 
+    /// What an item that shows a group or a scene cannot keep: only a source
+    /// has a blend mode and a way to be scaled.
+    fn whole_only(&mut self, raw: &RawItem, line: usize) {
+        let line = &mut self.lines[line];
+        if !matches!(raw.blend.as_str(), "" | "normal") || raw.blend_method {
+            line.lose(ImportReason::Blend);
+        }
+        if !matches!(raw.scale_filter.as_str(), "" | "disable") {
+            line.lose(ImportReason::Scaling);
+        }
+        of_any_item(raw, line);
+    }
+
+    /// The place in the report of the group of `key`, told the first time.
+    fn group(&mut self, key: &str) -> usize {
+        if let Some(line) = self.groups.get(key) {
+            return *line;
+        }
+        let (name, filters) = self
+            .raw_groups
+            .remove(key)
+            .map_or_default(|group| (group.name, group.filters));
+        let name = clean_name(&name, "Group");
+        let at = self.tell(lines::line(&name, GROUP_KIND, ImportedThing::Group));
+        let filters = lines::left_out(&filters, &name, ImportReason::NotOnSource);
+        self.lines.extend(filters);
+        self.groups.insert(key.to_owned(), at);
+        at
+    }
+
+    /// Tell, once, that an item shows `name` and the file does not hold it.
+    fn missing(&mut self, name: &str) {
+        let mut line = lines::line(&clean_name(name, "Source"), "", ImportedThing::Source);
+        lines::leave_out(&mut line, Some(ImportReason::Missing));
+        if !self.lines.contains(&line) {
+            self.tell(line);
+        }
+    }
+
     /// Make the source of `key` the first time an item shows it.
     fn learn(&mut self, key: &str) {
         if self.known.contains_key(key) {
             return;
         }
         let Some(raw) = self.raw_sources.remove(key) else {
+            // The key is no name to show.
+            self.missing("");
             self.known.insert(key.to_owned(), Known::Nothing);
             return;
         };
         let name = clean_name(&raw.name, "Source");
-        let mapped = kinds::map(&raw.id, &raw.settings, self.devices);
-        if let Some(loss) = mapped.loss {
-            note(&mut self.notes, &name, loss);
-        }
-        let known = match mapped.kind {
-            None => Known::Nothing,
-            Some(kind) => {
-                let id = SourceId::from_raw(self.id());
-                let mut source = Source::new(id, name.clone(), kind);
-                if !is_valid(&source) {
-                    source.kind = source.kind.tag().default_kind();
-                    note(&mut self.notes, &name, ImportLoss::Content);
-                }
-                self.sources.push(source);
-                let filters = filters::map(&raw.filters);
-                if filters.lost {
-                    note(&mut self.notes, &name, ImportLoss::Filters);
-                }
-                Known::Source { id, name, filters }
-            }
+        let mut line = lines::of_source(&raw, &name);
+        let here = table::row(&raw.id).map_or(table::Here::Nothing, |row| row.here);
+        let mapped = kinds::map(here, &raw.settings, self.devices);
+        let Some(kind) = mapped.kind else {
+            self.tell(line);
+            let filters = lines::left_out(&raw.filters, &name, ImportReason::OwnerLeftOut);
+            self.lines.extend(filters);
+            self.known.insert(key.to_owned(), Known::Nothing);
+            return;
         };
-        self.known.insert(key.to_owned(), known);
+        if matches!(kind, SourceKind::Text { .. }) {
+            line.lose(ImportReason::Font);
+        }
+        if let Some(loss) = mapped.loss {
+            line.lose(loss);
+        }
+        if let Some(setting) = mapped.setting {
+            lines::lose_setting(&mut line, setting);
+        }
+        let id = SourceId::from_raw(self.id());
+        let mut source = Source::new(id, name.clone(), kind);
+        if !is_valid(&source) {
+            source.kind = source.kind.tag().default_kind();
+            line.lose(ImportReason::Content);
+        }
+        self.sources.push(source);
+        let line = self.tell(line);
+        let (filters, told) = filters::map(&raw.filters, &name);
+        self.lines.extend(told);
+        self.known
+            .insert(key.to_owned(), Known::Source { id, line, filters });
+    }
+}
+
+/// What no item keeps, whatever it shows.
+fn of_any_item(raw: &RawItem, line: &mut ImportLine) {
+    // "Never larger than the source" has no equal.
+    let grows = raw.bounds.as_ref().is_some_and(|bounds| bounds.kind > 5);
+    if grows && line.thing != ImportedThing::Group {
+        line.lose(ImportReason::Bounds);
+    }
+    if raw.animated {
+        line.lose(ImportReason::ItemTransition);
+    }
+}
+
+impl RawScene {
+    /// The canvas of ours its own becomes.
+    fn stage(&self) -> StudioCanvas {
+        let (width, height) = self.canvas;
+        if height > width {
+            StudioCanvas::Mobile
+        } else {
+            StudioCanvas::Pc
+        }
     }
 }
 
