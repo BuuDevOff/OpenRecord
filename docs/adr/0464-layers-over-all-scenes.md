@@ -7,7 +7,7 @@
   outputs), ADR-0273 (the Program's own copy in studio mode), ADR-0276 (a pipeline
   for each canvas), ADR-0321 (a stream with an encode of its own), ADR-0364 (the
   game in the clips), ADR-0419 (the items of each canvas), ADR-0429 (a still scene
-  composed once).
+  composed once), ADR-0463 (the Motion transition).
 - **Code:** `crates/domain/src/scene/layers.rs`,
   `crates/application/src/services/scene/layers.rs`,
   `crates/application/src/services/scene_sources/over.rs`,
@@ -44,7 +44,9 @@ everywhere. There was no way to record without them while streaming with them.
 5. **In a fade or a wipe, layers go over both scenes**, filtered once. The four
    blend modes are affine functions of what is under the layer, so the mix of the
    two pictures is the layer over their mix. No compositor changes. A layer that is
-   over one of the scenes only comes or goes with it.
+   over one of the scenes only comes or goes with it. A Motion transition draws one
+   scene: a layer over both stands still, and one over a single scene fades as the
+   motion goes.
 6. **A stinger passes under the layers that are over both scenes.** A layer over
    one of them cuts with that scene, under the stinger.
 7. **Studio mode.** The Program keeps its copy of the layers, with their order,
@@ -62,7 +64,7 @@ everywhere. There was no way to record without them while streaming with them.
 11. **The block of the layers is at the end of the Scenes panel** once there is one.
     Before, it takes no room: the menu of a scene and the one of the panel make the
     first layer.
-12. **Scene file version 23** has `layers`. Older files get none.
+12. **Scene file version 24** has `layers`. Older files get none.
 
 ## Options considered
 
@@ -86,5 +88,7 @@ everywhere. There was no way to record without them while streaming with them.
   picking any scene does. Studio mode avoids it.
 - The sound of a video in a layer is heard while the layer is on, in every output.
   The audio routing says where it goes.
+- An item animation set to play when its scene starts does not play when a layer is
+  switched on. It plays when it is asked for.
 - Imported layers leave out the scenes that were there before.
-- An older build sets a version 23 scene file aside.
+- An older build sets a version 24 scene file aside.
