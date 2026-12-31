@@ -21,10 +21,7 @@ use crate::effect_room::{effect_constants, margin_of, pass_size, steps, within};
 use crate::engine_params::gpu_error;
 use crate::filters::{apply_layer_filter, mask_image, stamped};
 use crate::kept_uploads::FrameKey;
-use crate::stills::{Stills, CALLS_A_FRAME};
-
-/// Calls what no effect uses is kept for, as on Direct3D 11.
-const KEPT_CALLS: u64 = 120;
+use crate::stills::{Calls, Stills, CALLS_A_FRAME};
 
 /// Bytes of free textures no recent call was lent, at most.
 const MAX_IDLE_BYTES: u64 = 64 << 20;
@@ -35,6 +32,7 @@ pub(crate) struct WgpuEffects {
     engine: EffectEngine,
     textures: TextureStore,
     stills: Stills,
+    calls: Calls,
     /// The users' pictures, uploaded once.
     pictures: Vec<Picture>,
     programs: Vec<(Weak<EffectProgram>, Vec<Effect>)>,
@@ -86,6 +84,7 @@ impl WgpuEffects {
             engine: EffectEngine::new(device).map_err(gpu_error)?,
             textures: TextureStore::default(),
             stills: Stills::default(),
+            calls: Calls::default(),
             pictures: Vec::new(),
             programs: Vec::new(),
             pasts: Vec::new(),
@@ -99,17 +98,15 @@ impl WgpuEffects {
     pub(crate) fn next_call(&mut self) {
         self.call += 1;
         let call = self.call;
-        let lately = |used: u64| call - used <= KEPT_CALLS;
+        let oldest = self.calls.next(call);
+        let lately = |used: u64| used >= oldest;
         self.stills.next_call(call);
         self.pictures.retain(|picture| lately(picture.used));
         self.programs.retain(|(kept, _)| kept.strong_count() > 0);
         self.pasts
             .retain(|past| past.program.strong_count() > 0 && lately(past.used));
-        self.textures.let_go(
-            call.saturating_sub(KEPT_CALLS),
-            call.saturating_sub(CALLS_A_FRAME),
-            MAX_IDLE_BYTES,
-        );
+        self.textures
+            .let_go(oldest, call.saturating_sub(CALLS_A_FRAME), MAX_IDLE_BYTES);
         if !lately(self.used) {
             self.engine.stop_timing();
             self.owed = None;

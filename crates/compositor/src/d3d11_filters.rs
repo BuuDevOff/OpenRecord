@@ -28,7 +28,7 @@ use crate::filters::{
     ColorConstants, ColorCorrection, ImageMask, MaskChannel, MaskConstants, BACKDROP_WEIGHTS,
 };
 use crate::kept_uploads::FrameKey;
-use crate::stills::{Stills, CALLS_A_FRAME};
+use crate::stills::{Calls, Stills, CALLS_A_FRAME};
 
 /// Output textures kept per pixel format and size.
 const POOL_CAPACITY: usize = 2;
@@ -39,11 +39,6 @@ const MAX_POOLS: usize = 128;
 /// dragged through a hundred sizes, or the room of an effect drawn wider,
 /// does not fill the card.
 const MAX_IDLE_BYTES: u64 = 64 << 20;
-/// Scenes filtered without a mask image or an output pool before its
-/// textures are released: a second or two, so that a window going between
-/// two sizes does not make them again and again, nor one drawn from its
-/// kept copy (ADR-0429) upload its mask again at each of its frames.
-const KEPT_TEXTURE_CALLS: u64 = 120;
 /// Output textures of one format and size alive at once, in use or free.
 /// A scene holds one per filtered GPU layer (both scenes, in a
 /// transition) plus the one a chain is writing, so this bounds the
@@ -60,6 +55,7 @@ pub struct D3d11SourceFilters {
     pub(crate) masks: MaskUploads,
     /// The CPU sources drawn on the card at the last calls.
     stills: Stills,
+    calls: Calls,
     pub(crate) effects: Effects,
 }
 
@@ -162,6 +158,7 @@ impl D3d11SourceFilters {
             pools: OutputPools::default(),
             masks: MaskUploads::default(),
             stills: Stills::default(),
+            calls: Calls::default(),
             effects: Effects::default(),
         })
     }
@@ -172,14 +169,11 @@ impl D3d11SourceFilters {
     pub(crate) fn next_call(&mut self) {
         self.masks.call += 1;
         let call = self.masks.call;
-        self.masks
-            .kept
-            .retain(|kept| call - kept.used <= KEPT_TEXTURE_CALLS);
-        self.pools
-            .0
-            .retain(|pool| call - pool.used <= KEPT_TEXTURE_CALLS);
+        let oldest = self.calls.next(call);
+        self.masks.kept.retain(|kept| kept.used >= oldest);
+        self.pools.0.retain(|pool| pool.used >= oldest);
         self.stills.next_call(call);
-        self.effects.next_call(call, KEPT_TEXTURE_CALLS);
+        self.effects.next_call(oldest);
     }
 
     /// Scenes filtered so far.
@@ -583,7 +577,7 @@ mod tests {
         let held = filters.color_correct(&bright, &sources[0]).unwrap();
         let before = pixels(&held);
         // Then it stays at the last one.
-        for _ in 0..KEPT_TEXTURE_CALLS {
+        for _ in 0..crate::stills::KEPT_CALLS {
             filters.next_call();
             filters.color_correct(&bright, &sources[9]).unwrap();
         }

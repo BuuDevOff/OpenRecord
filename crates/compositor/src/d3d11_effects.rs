@@ -71,13 +71,13 @@ impl std::fmt::Debug for Effects {
 }
 
 impl Effects {
-    /// Let go of the shaders nobody holds, and of the pasts and the clock no
-    /// call has used for `kept_for`.
-    pub(crate) fn next_call(&mut self, call: u64, kept_for: u64) {
+    /// Let go of the shaders nobody holds, and of the pasts and the clock last
+    /// used before the call `oldest`.
+    pub(crate) fn next_call(&mut self, oldest: u64) {
         self.programs.retain(|(kept, _)| kept.strong_count() > 0);
         self.pasts
-            .retain(|past| past.program.strong_count() > 0 && call - past.used <= kept_for);
-        if call - self.used > kept_for {
+            .retain(|past| past.program.strong_count() > 0 && past.used >= oldest);
+        if self.used < oldest {
             self.clock = None;
         }
     }
