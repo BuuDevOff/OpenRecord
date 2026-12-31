@@ -33,8 +33,8 @@ Linux; nothing here was built or run on macOS.
   and act on scenes, items, sounds, the recording and clips. A page edits them
   and shows their runs and their variables; they are kept with the settings and
   can be shared as files. After a safe start no rule is followed (ADR-0466).
-  The watch of programs was tried on Windows only, and no rule was tried by a
-  person.
+  The watch of programs is written for Windows and has no automated test, and
+  no rule was tried by a person.
 - An import from OBS says what became of every source and filter: compatible,
   converted, partly, plugin needed or not supported, and offers the plugins the
   registry has for what is missing. It installs none by itself (ADR-0457).
@@ -78,7 +78,8 @@ Linux; nothing here was built or run on macOS.
   picture moving.
 - The thread of an audio effect made by a plugin sleeps while its effect is
   bypassed, and the thread of a video filter ends when its plugin stops.
-- The graphics card gets back what an effect held once no scene needs it.
+- The graphics card gets back what an effect held as soon as a scene is drawn
+  without it.
 
 ### Fixed
 

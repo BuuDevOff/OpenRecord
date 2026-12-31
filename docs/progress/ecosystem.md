@@ -4,7 +4,9 @@ What is asked, what exists, what is done. A box is ticked when its tests pass, n
 when its code is written. Audit of 2026-12-31, on `782efa1b`: the tests of the whole
 workspace were run on Windows (10,163 passed; one test of Matroska files fails on
 this computer, on `main` too, and passes on the hosted runners), the lints as for
-Windows and for Linux. Nothing below was seen on screen by a person, and nothing was
+Windows and for Linux, and on Linux in a container the tests of six crates (domain,
+application, audio, gpu, compositor, plugins: 133 programs passed), where the tests
+that need a graphics driver skip themselves. Nothing below was seen on screen by a person, and nothing was
 built for macOS in this audit.
 
 Rules: one repository and one folder for each plugin; the public SDK only; host API
@@ -79,7 +81,8 @@ measured; nothing copied from a plugin of OBS.
   - [x] Rules, conditions and steps; kept, in the settings archive too, and in files
         to share
   - [x] What they act on: scenes, items, sounds, the recording, clips
-  - [x] The program in front and the programs that run, on Windows
+  - [ ] The program in front and the programs that run: written for Windows, with
+        no automated test of its own
   - [x] The page: an editor, the runs, the variables
   - [ ] The thread of the rules ends when the last rule is turned off (it stays,
         asleep, until the app closes)
