@@ -23,6 +23,7 @@ use openrecord_application::services::program_output::{ProgramPlan, ProgramRate}
 use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::source_recordings::CaptureRates;
 use openrecord_domain::canvas::ConfiguredCanvas;
+use openrecord_domain::scene::LayerOutput;
 use openrecord_domain::source_recording::{EncoderPlace, SourceRate, SourceTarget, SourceVideo};
 use openrecord_domain::stream::profile::StreamCodec;
 use openrecord_media_core::{ColorSpace, PixelFormat};
@@ -125,6 +126,9 @@ impl SystemProgram {
         beside.program.clone_from(&self.program);
         beside.canvas_id = canvas_id;
         beside.shared_capture.clone_from(&self.shared_capture);
+        // A recording: the layers over all scenes are those of recordings,
+        // as for the main recording of a canvas (ADR-0464).
+        beside.layers_of = LayerOutput::Recording;
         beside.pictured = Some(Pictured {
             fixed,
             video,
