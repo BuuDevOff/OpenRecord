@@ -4,8 +4,9 @@
 //! [`RecentLog`] is a writer for a subscriber's own layer, under
 //! [`RedactedLog`](crate::RedactedLog) as every log of the app, and a
 //! layer that tells of each error of the app's crates (ADR-0417) to
-//! whoever [watches](RecentLog::watch). Nothing is written to the disk
-//! here and nothing is sent.
+//! whoever [watches](RecentLog::watch). Nothing is sent here, and nothing
+//! is written to the disk unless the run asked to
+//! [keep the last lines there](RecentLog::keep_on_disk) (ADR-0470).
 
 use std::collections::VecDeque;
 use std::fmt::{self, Write as _};
@@ -19,6 +20,7 @@ use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::layer::{Context, Layer};
 
 use crate::redact::Redactor;
+use crate::run_file::TailFile;
 
 /// The most kept, in bytes.
 pub const MAX_RECENT_BYTES: usize = 24 * 1024;
@@ -47,6 +49,9 @@ pub struct RecentLog {
     lines: Arc<Mutex<Lines>>,
     watcher: Arc<Mutex<Option<SyncSender<LoggedFault>>>>,
     redactor: Arc<Redactor>,
+    /// The same lines on the disk, for a run that ends without a word
+    /// (ADR-0470).
+    tail: Arc<Mutex<Option<TailFile>>>,
 }
 
 impl RecentLog {
@@ -81,12 +86,26 @@ impl RecentLog {
         heard
     }
 
+    /// Write the lines kept so far to `tail`, and each line after them.
+    pub fn keep_on_disk(&self, tail: TailFile) {
+        let lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
+        for line in &lines.kept {
+            tail.keep(line);
+        }
+        *self.tail.lock().unwrap_or_else(PoisonError::into_inner) = Some(tail);
+    }
+
     fn keep(&self, line: &str) {
-        let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
         let mut end = line.len().min(MAX_RECENT_BYTES);
         while !line.is_char_boundary(end) {
             end -= 1;
         }
+        // Before the lines are held: a slow disk does not keep a crash
+        // log or a report from reading them.
+        if let Some(tail) = &*self.tail.lock().unwrap_or_else(PoisonError::into_inner) {
+            tail.keep(&line[..end]);
+        }
+        let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
         lines.bytes += end;
         lines.kept.push_back(line[..end].to_owned());
         while lines.bytes > MAX_RECENT_BYTES {

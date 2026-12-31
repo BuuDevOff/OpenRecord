@@ -10,7 +10,8 @@ pub const MAX_TEXT: usize = 32_000;
 /// What happened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FaultKind {
-    /// A thread panicked in a run before this one.
+    /// A run before this one ended by itself: a panic, a native crash, or
+    /// an end without closing (ADR-0470).
     Crash,
     /// Something the app logged as a warning or an error.
     Error,

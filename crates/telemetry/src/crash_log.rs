@@ -25,6 +25,8 @@ use std::panic::PanicHookInfo;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use openrecord_application::services::breadcrumbs::{self, Breadcrumb};
+
 use crate::recent_log::RecentLog;
 use crate::redact::Redactor;
 
@@ -93,6 +95,13 @@ impl CrashReport {
             std::env::consts::ARCH
         );
         let _ = writeln!(text, "time (unix ms): {unix_ms}");
+        let _ = writeln!(text, "doing: {}", breadcrumbs::last());
+        let step = u64::try_from(unix_ms)
+            .ok()
+            .and_then(breadcrumbs::seconds_before);
+        if let Some(seconds) = step {
+            let _ = writeln!(text, "{STEP_BEGAN}{seconds}");
+        }
         let thread = self
             .thread
             .as_deref()
@@ -129,11 +138,36 @@ fn cut(mut text: String, max: usize) -> String {
     text
 }
 
+/// The start of the line that says how long before the end the step of
+/// `doing:` began.
+pub(crate) const STEP_BEGAN: &str = "step began (s before): ";
+
+/// Who wrote a crash log (ADR-0470).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum CrashKind {
+    /// The panic hook.
+    #[default]
+    Panic,
+    /// A handler of [`crate::native_crash`].
+    Native,
+    /// The start that found a run ended without closing
+    /// ([`crate::last_runs`]).
+    Unclosed,
+}
+
 /// What a crash log says, read back.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeptCrash {
     /// When it was written, in milliseconds since the Unix epoch.
     pub unix_ms: u64,
+    /// Who wrote it.
+    pub kind: CrashKind,
+    /// What the run was doing; `None` in the logs of older versions, or
+    /// when the line is not made of a breadcrumb's words.
+    pub doing: Option<Breadcrumb>,
+    /// How many seconds before the end that step began; `None` when the
+    /// log does not say.
+    pub step_began_s: Option<u64>,
     /// The version of Open Record that crashed.
     pub version: String,
     /// `file:line:column` of the panic.
@@ -151,12 +185,21 @@ impl KeptCrash {
     fn read(text: &str, unix_ms: u64) -> Option<Self> {
         let (_, text) = text.split_once("\nversion: ")?;
         let (version, text) = text.split_once('\n')?;
-        let (_, text) = text.split_once("\nlocation: ")?;
+        let (head, text) = text.split_once("\nlocation: ")?;
+        let line = |start: &str| head.lines().find_map(|line| line.strip_prefix(start));
+        let kind = match line("kind: ") {
+            Some(crate::native_crash::NATIVE_KIND) => CrashKind::Native,
+            Some(crate::last_runs::UNCLOSED_KIND) => CrashKind::Unclosed,
+            _ => CrashKind::Panic,
+        };
         let (location, text) = text.split_once("\nmessage: ")?;
         let (said, backtrace) = text.split_once("\nbacktrace:\n")?;
         let (message, log) = said.split_once("\nlog:\n").unwrap_or((said, ""));
         Some(Self {
             unix_ms,
+            kind,
+            doing: line("doing: ").and_then(Breadcrumb::read),
+            step_began_s: line(STEP_BEGAN).and_then(|seconds| seconds.parse().ok()),
             version: version.to_owned(),
             location: location.to_owned(),
             message: message.to_owned(),
@@ -234,6 +277,20 @@ impl CrashLogFolder {
             .filter_map(|path| Some((path, stamp_of(path).filter(|stamp| *stamp > unix_ms)?)))
             .filter_map(|(path, stamp)| KeptCrash::read(&fs::read_to_string(path).ok()?, stamp))
             .collect()
+    }
+
+    /// The crash logs the process `pid` wrote from `unix_ms` on, oldest
+    /// first: those of one run.
+    #[must_use]
+    pub fn of_process(&self, pid: u32, unix_ms: u64) -> Vec<PathBuf> {
+        let mut logs = self.logs().unwrap_or_default();
+        let marked = format!("-{pid}-");
+        logs.retain(|path| {
+            let name = path.file_name().and_then(|name| name.to_str());
+            stamp_of(path).is_some_and(|stamp| stamp >= unix_ms)
+                && name.is_some_and(|name| name[PREFIX.len() + 20..].starts_with(&marked))
+        });
+        logs
     }
 
     /// Write `text` as a new crash log stamped `unix_ms` and `pid`, then

@@ -183,6 +183,7 @@ use openrecord_application::ports::resources::OutputMeters;
 use openrecord_application::ports::updates::UpdateInstaller;
 use openrecord_application::services::adaptive_policy::AdaptiveLoop;
 use openrecord_application::services::audio_routing::AudioRoutingService;
+use openrecord_application::services::breadcrumbs::{leave, Breadcrumb, Step};
 use openrecord_application::services::capabilities::CapabilityService;
 use openrecord_application::services::clip_canvases::ClipsBeside;
 use openrecord_application::services::clip_keeper::ClipKeeper;
@@ -261,6 +262,9 @@ fn main() {
     let Some((run, alone)) = one_instance::begin(&first) else {
         return;
     };
+    // Before anything saved is opened: this run may end where the one
+    // before it did, and what that one left is sent first (ADR-0470).
+    send_reports(&run, &first);
     let (services, routing) = saved_services(run.mode());
     // One clock for the audio engine, the recordings and the previews: the
     // engine's blocks and the captured frames share one timeline
@@ -371,7 +375,6 @@ fn main() {
     list_camera(&services, run.mode());
     services.startup = run.window_opens();
     services.startup.background = background;
-    send_reports(&run, &first);
     run_window(&run, services, &alone, &rules);
     // The threads that only read first, then the followers, in order.
     end_readers(&run, readers);
@@ -392,6 +395,7 @@ fn run_window(
     rules: &automation::RulesSlot,
 ) {
     alone.hand_to(&mut services);
+    leave(Breadcrumb::of(Step::Ready));
     run.window_ran(openrecord_ui::run(services));
     automation::end(rules);
     alone.window_closed();
@@ -854,6 +858,7 @@ fn mixer_services(
 /// was saved, as `mode` lets it be read; the routing too. Adapters replace
 /// the remaining in-memory services as they are wired.
 fn saved_services(mode: StartupMode) -> (UiServices, Option<Arc<AudioRoutingService>>) {
+    leave(Breadcrumb::of(Step::OpeningSavedSources));
     let (services, persistent) = with_persistent_destinations(UiServices::in_memory());
     let (services, routing) = with_saved_routing(services, mode, persistent);
     let services = services.with_destination_service();
@@ -909,14 +914,11 @@ fn send_reports(run: &lifecycle::Run, first: &lifecycle::FirstSteps) {
     use openrecord_application::ports::system_capabilities::PlatformCapabilities as _;
     use openrecord_application::ports::telemetry_consent::TELEMETRY_ENDPOINT;
 
-    if cfg!(debug_assertions) {
-        return;
-    }
-    let os = openrecord_platform::SystemPlatformCapabilities.os_version();
-    run.send_reports(
-        first.recent(),
-        openrecord_updates::HttpsFaultReports::new(TELEMETRY_ENDPOINT, os),
-    );
+    let to = (!cfg!(debug_assertions)).then(|| {
+        let os = openrecord_platform::SystemPlatformCapabilities.os_version();
+        openrecord_updates::HttpsFaultReports::new(TELEMETRY_ENDPOINT, os)
+    });
+    run.send_reports(first.recent(), to);
 }
 
 /// The threads that read what the outputs do: the performance statistics,

@@ -61,7 +61,7 @@ use windows::Win32::Security::{
     GetTokenInformation, TokenUser, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY,
     TOKEN_USER,
 };
-use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PROPVARIANT};
+use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{CoInitializeEx, IClassFactory, COINIT_MULTITHREADED};
 use windows::Win32::System::LibraryLoader::{
     GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
@@ -253,19 +253,17 @@ fn event_kind(event: &IMFMediaEvent) -> i32 {
 
 /// The `VT_UNKNOWN` value of `event`.
 fn unknown_value(event: &IMFMediaEvent) -> windows::core::IUnknown {
-    // SAFETY: `event` is live; the PROPVARIANT returned is owned and cleared below.
-    let mut value: PROPVARIANT = unsafe { event.GetValue() }.unwrap();
+    // SAFETY: `event` is live; the PROPVARIANT returned is owned, and clears
+    // itself once when dropped.
+    let value: PROPVARIANT = unsafe { event.GetValue() }.unwrap();
     // SAFETY: `punkVal` is read only after `vt` is checked to be VT_UNKNOWN; the
-    // clone adds its own reference, and the variant keeps its own until
-    // PropVariantClear.
-    let unknown = unsafe {
+    // clone adds its own reference, and the variant keeps its own until it
+    // is dropped.
+    unsafe {
         let inner = &value.Anonymous.Anonymous;
         assert_eq!(inner.vt, VT_UNKNOWN);
         (*inner.Anonymous.punkVal).clone().unwrap()
-    };
-    // SAFETY: `value` is an initialised PROPVARIANT owned here and cleared once.
-    unsafe { PropVariantClear(&raw mut value) }.unwrap();
-    unknown
+    }
 }
 
 fn expect_event(generator: &IMFMediaEventGenerator, kind: i32) -> IMFMediaEvent {

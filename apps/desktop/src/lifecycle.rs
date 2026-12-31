@@ -52,6 +52,10 @@ use crate::recording::RemuxJobs;
 use crate::reports::{self, WatchedConsent};
 use crate::sound::AppAudio;
 
+mod run_trace;
+
+pub use run_trace::RunTrace;
+
 /// The whole exit, every step together. A design choice, not a measured
 /// figure: long enough for a stream to drain and a recording to finish,
 /// short enough that a hung step does not keep the process alive for
@@ -113,8 +117,12 @@ impl FirstSteps {
             std::env::args_os(),
             self.crash_logs,
         );
+        // The run file and the end of the log are for the reports: none
+        // is written for who did not allow them (ADR-0470).
+        let allowed = run.consent.consent().is_ok_and(TelemetryConsent::may_send);
         Run {
             began: self.began,
+            trace: RunTrace::begin(self.config_dir.as_deref(), &self.recent, allowed),
             ..run
         }
     }
@@ -133,6 +141,13 @@ pub fn install_crash_logs(config_dir: Option<&Path>, recent: &RecentLog) -> bool
         Redactor::from_environment(),
         env!("CARGO_PKG_VERSION"),
         recent.clone(),
+    );
+    // And of what no panic hook sees: an exception of the system, a fatal
+    // signal (ADR-0470).
+    openrecord_telemetry::native_crash::install(
+        &dir.join(CRASH_LOG_DIR),
+        env!("CARGO_PKG_VERSION"),
+        std::process::id(),
     );
     true
 }
@@ -162,6 +177,8 @@ pub struct Run {
     crash_logs: bool,
     held: Mutex<Vec<Held>>,
     began: Instant,
+    /// What this run leaves if it ends without closing (ADR-0470).
+    trace: RunTrace,
 }
 
 impl std::fmt::Debug for Run {
@@ -213,6 +230,7 @@ impl Run {
             crash_logs,
             held: Mutex::new(Vec::new()),
             began: Instant::now(),
+            trace: RunTrace::none(),
         }
     }
 
@@ -275,6 +293,8 @@ impl Run {
             welcome: self.welcome.clone(),
             second_starts: None,
             background: None,
+            pulse: Some(self.trace.beat()),
+            quitting: Some(self.trace.quitting()),
         }
     }
 
@@ -286,9 +306,16 @@ impl Run {
         self.startup_services()
     }
 
-    /// Send the crashes of earlier runs and the errors of this one, logged
-    /// in `recent`, through `to`, while the user allows it (ADR-0367).
-    pub fn send_reports(&self, recent: &RecentLog, to: impl FaultReports + 'static) {
+    /// Make crash logs of the runs that ended without closing, then send
+    /// the crashes of earlier runs, this start if it is a safe one, and
+    /// the errors of this run, logged in `recent`, through `to`, while the
+    /// user allows it (ADR-0367, ADR-0470). Without `to` nothing is sent.
+    ///
+    /// When a run before this one ended without closing, this waits for
+    /// what earlier runs left to be sent, [`reports::BACKLOG_WAIT`] at
+    /// most: the next step of the start may be the one that ends the
+    /// program again.
+    pub fn send_reports(&self, recent: &RecentLog, to: Option<impl FaultReports + 'static>) {
         let Some((consent, crashes)) = &self.reports else {
             return;
         };
@@ -297,8 +324,13 @@ impl Run {
             crashes: crashes.clone(),
             recent: recent.clone(),
             version: env!("CARGO_PKG_VERSION"),
+            last_runs: self.trace.last_runs(),
+            safe: self.mode().safe_mode(),
         };
-        reports::start(sources, to);
+        let backlog = reports::start(sources, to);
+        if self.trace.found_one_left() {
+            backlog.wait(reports::BACKLOG_WAIT);
+        }
     }
 
     /// The statistics and their consents (ADR-0368, ADR-0369).
@@ -327,6 +359,7 @@ impl Run {
     /// other but its start stays counted as one that did not finish, so
     /// that the starts after it end in a safe one.
     pub fn window_ran(&self, opened: bool) {
+        self.trace.window_closed();
         if !opened {
             self.guard.failed();
         }
@@ -596,6 +629,7 @@ impl Run {
                 warn!(?report, "the exit did not finish every step");
             }
         }
+        self.trace.close();
     }
 }
 

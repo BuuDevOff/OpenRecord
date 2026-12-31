@@ -97,6 +97,7 @@ pub(crate) fn begin(cx: &mut App) {
 /// (ADR-0314) is heard.
 pub(crate) fn watch(production: &Entity<ProductionView>, window: &mut Window, cx: &mut App) {
     second_start::watch(window, cx);
+    super::pulse::start(cx);
     let Some(area) = services(cx).map(|services| Arc::clone(&services.area)) else {
         return;
     };

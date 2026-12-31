@@ -28,6 +28,7 @@ use super::sounds::SoundBoard;
 use crate::errors::ApplicationError;
 use crate::in_memory::InMemorySceneRepository;
 use crate::ports::scenes::{CollectionKey, SceneCollectionRepository, SceneDocument};
+use crate::services::breadcrumbs;
 
 /// Whether the latest changes reached the repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -751,6 +752,7 @@ impl SceneService {
         kind: SourceKind,
         name: Option<&str>,
     ) -> Result<(SourceId, SceneItemId), SceneError> {
+        breadcrumbs::leave(breadcrumbs::Breadcrumb::adding_source(kind.tag()));
         self.run(EditLabel::AddSource, None, |collection, ids| {
             let host = scene_of(collection, scene)?;
             let name = new_source_name(collection, &kind, name)?;

@@ -1030,6 +1030,11 @@ impl ProgramPipeline {
         if let Some(audio) = &audio {
             audio.validate()?;
         }
+        crate::services::breadcrumbs::leave(
+            crate::services::breadcrumbs::Breadcrumb::opening_encoder(
+                plan.encoder_backend.as_str(),
+            ),
+        );
         let encoder = encoding_port
             .open_video_encoder(&plan.encoder_backend, plan.encoder.clone())
             .await?;

@@ -377,6 +377,7 @@ supersede an earlier one; we never edit history.
 | [0467](0467-effects-of-plugins-on-the-items-of-a-scene.md) | Effects of plugins on the items of a scene: values for each item, ready before they are drawn, set in the inspector | Proposed |
 | [0468](0468-controls-of-plugin-settings.md) | The controls of what plugins let the user set: numbers, colors, texts, files and sounds | Proposed |
 | [0469](0469-choosing-where-open-record-is-installed.md) | Choosing where Open Record is installed | Proposed |
+| [0470](0470-every-end-of-a-run-leaves-a-trace.md) | Every end of a run leaves a trace: native crashes, runs that end without closing, hangs and safe starts are reported under the consent of ADR-0367 | Proposed |
 
 ## Writing a new ADR
 

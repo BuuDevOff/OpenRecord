@@ -396,6 +396,9 @@ impl LiveService {
     }
 
     fn start_live(&self) -> Result<Started, LiveError> {
+        crate::services::breadcrumbs::leave(crate::services::breadcrumbs::Breadcrumb::of(
+            crate::services::breadcrumbs::Step::StartingStream,
+        ));
         if let Err(reason) = self.setup() {
             return Err(LiveError::Unavailable(reason.clone()));
         }
