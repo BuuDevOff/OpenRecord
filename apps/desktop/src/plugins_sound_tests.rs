@@ -154,6 +154,7 @@ fn app_audio(routing: &Arc<AudioRoutingService>) -> AppAudio {
 
 #[test]
 fn a_plugin_that_makes_sound_is_heard_in_the_mix_while_it_runs() {
+    let _alone = alone();
     let (root, config) = folders();
 
     // The app starts its engine, then opens its plugins.

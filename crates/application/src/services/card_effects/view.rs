@@ -166,6 +166,13 @@ impl EffectsNow {
         effects.plugins().filter(move |plugin| !effect(plugin))
     }
 
+    /// Whether a layer with `effects` has an effect that is ready.
+    pub(crate) fn draws(&self, effects: &LayerEffects) -> bool {
+        effects.filters.iter().any(|filter| {
+            matches!(filter, SourceFilter::Plugin(made) if self.state.program(made).is_some())
+        })
+    }
+
     /// The path of the picture `filter` reads, if the user chose one.
     pub(crate) fn picture_of<'a>(&self, filter: &'a PluginFilter) -> Option<&'a String> {
         let on = self.state.table.get(&filter.plugin)?.on.as_ref()?;
