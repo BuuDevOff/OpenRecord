@@ -260,6 +260,21 @@ or not), or a canvas. Open the **Recordings** panel of Production, or
 - A rule of Advanced Automation on the recording means the main one.
 - If the graphics card refuses one more encoder, choose **Processor**. AV1 on the
   processor is recorded smaller, at 640 x 360 pixels at most.
+- The animation of an item does not play in the recording of a scene, a group or a
+  source: the items stay at their own places. The recording of a canvas shows it.
+- Splitting into parts, automatic conversion and VP9 are for the main recording only.
+- Each recording that runs keeps its own reserve of free space in its folder.
+
+What it costs: nothing while none runs. Each recording that shows another picture
+draws that picture and runs one more encoder; two with the same picture and the
+same picture settings add only a file. Keep their pictures a second at or under
+those of your canvases: a faster one, started by itself, has its displays and
+windows captured a second time.
+
+Measured once, on an RTX 3090 Ti, with still pictures in H.264 at 1920 x 1080 and 60
+pictures a second: one more recording of another picture took about 60 MiB of the
+graphics card's memory and 85 MiB of the computer's; one more of the same picture
+took none on the card. Sources that move were not measured.
 
 Files in a folder outside the recordings folder are not listed in the Library. If
 Open Record is cut short, the recovery report looks in those folders too.

@@ -97,3 +97,55 @@ while the main recording and the stream go on.
 - One that follows the main recording counts in the rate its sources are captured at
   even while nothing records.
 - Splitting into parts, automatic conversion and VP9 stay with the main recording.
+- The animation of an item (ADR-0463) does not play in the picture of a scene, a
+  group or a source recorded alone: its items stay at their own places. A canvas is
+  recorded as its Program is, transitions and animations included.
+- Captures are shared when they are opened at the same rate. A recording faster than
+  every canvas, started by itself after its displays and windows were opened, has
+  them captured a second time at its rate. One that follows the main recording does
+  not: its rate is counted from the start.
+- Each recording that runs holds a reserve of space in its folder (ADR-0084), of the
+  size chosen for the main one.
+
+## What it costs
+
+- **With no recording of a source kept**, nothing runs for them: no thread, no timer,
+  no tap of the mixer, and the captures open at the rate of the canvases alone.
+- **With some kept and none running**, nothing runs either. The panel waits for a
+  change. The only trace is the rate of the captures, raised when one that follows
+  the main recording asks for more pictures a second than every canvas.
+- **While one runs**, one thread reads the states four times a second, and the panel
+  reads them each second. Both end with the last recording.
+- **No picture is copied to share it.** A capture hands every canvas the same
+  texture, or the same block of memory for a picture kept in memory. On an encoder
+  of the graphics card the composed picture stays on the card. On the processor it
+  is read back from the card once a picture, as the main recording's is there.
+- A recording that shares an encoder adds a muxer and a file, no composition and no
+  encoder.
+
+### Measured
+
+On 2026-12-31, three runs of
+`what_one_more_recording_costs_on_the_graphics_card`
+(`apps/desktop/src/recording/sources_tests.rs`, run by hand): an RTX 3090 Ti with
+driver 621.40, 16 logical processors, NVENC H.264 at 1920 x 1080 and 60 pictures a
+second, no sound, no window, 8 seconds read for each line. The sources are plain
+colours, so the pictures are still: a moving source costs more to draw. The build is
+a test build, not optimized, and other programs were compiling on the computer.
+
+| Recordings running | Processor, % of all 16 | Memory of the process | Memory on the card |
+|---|---|---|---|
+| none | 0.00 | 16 to 19 MiB | 0 MiB |
+| one, a source | 0.10 to 0.21 | 187 to 188 MiB | 94 MiB |
+| one more, another picture (a scene) | 0.22 to 0.41 | 269 to 272 MiB | 154 MiB |
+| one more, the same picture as the first | 0.43 to 0.49 | 270 to 273 MiB | 154 MiB |
+| all stopped | 0.00 to 0.04 | 82 MiB | 9 MiB |
+
+So one more recording of another picture took about 60 MiB on the card and 81 to 85
+MiB of memory, and one that shares an encoder took no memory on the card and 1 MiB
+of memory at most. The processor figures are too close to the noise of the computer
+to give a cost for each. What stays after the last stop is the device and the
+scenes of the program, which the main recording uses too.
+
+Not measured: sources that move, a camera or a display, HEVC and AV1, the encoder on
+the processor, and the cost beside a main recording that runs.
