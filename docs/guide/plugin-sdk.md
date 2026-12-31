@@ -204,11 +204,13 @@ files to what the engines give. Names are written `likeThis` in JavaScript and
 | `sound` | for the next milliseconds of the plugin's own sound | `audio-source` |
 | `filter` | with a picture of a source, changed in place | `video-filter` |
 | `viewers` | when the number of viewers changed | `read-viewers` |
+| `spectrum` | with what was heard of a sound asked for with `host.listen` | `audio-analysis` |
 | `streamStart`, `packet`, `streamEnd` | with the encoded stream | `stream-output` |
 | `pictureEnd`, `audioEnd`, `filterEnd` | when a picture, a place of the mixer or a source is gone | |
 
 `settings` lists what the user can set on each source. `host` has `notify`,
-`store`, `load`, `log`, `holds`, `readText` and `readBytes`.
+`store`, `load`, `log`, `holds`, `readText`, `readBytes`, `listen` and
+`stopListening`.
 
 **What a script has, and has not.** Its language and the files of its package.
 No network, file, process, environment or timer: no `fetch`, `setTimeout` or
@@ -370,6 +372,7 @@ outside the frame's length.
 | host to plugin | `filter-frame` | `seq`, `instance`, `time_us`, `width`, `height`, `bytes` | the picture, laid out as in `video-frame`; its long side is at most 1920 pixels and its short side 1080; host API 0.1.3 |
 | plugin to host | `filtered-frame` | `seq`, `bytes` | as many as came: a picture of the same size |
 | host to plugin | `end-filter` | `instance` | none; host API 0.1.3, never answered |
+| host to plugin | `spectrum` | `listener`, `time_us`, `peak`, `rms`, `bands`, `wave` | none; host API 0.1.4 and `audio-analysis`, never answered |
 | host to plugin | `stream-start` | `video`: `codec`, `width`, `height`, `fps_num`, `fps_den`, `framing` (`annex-b`, `length-prefixed-4` or `obu`), `config` (hex); `audio`: a list of `codec`, `sample_rate`, `channels`, `config` | none |
 | host to plugin | `packet` | `audio_track` (left out for the video), `pts_us`, `dts_us`, `keyframe`, `bytes` | the packet, at most 8 MiB |
 | host to plugin | `stream-end` | none | none |
@@ -398,6 +401,31 @@ manifest. It is told how many people watch on each platform the user has a
 channel on: Twitch, YouTube and Kick with a linked account, while the user
 streams with Open Record. Everything else is `unknown` or `offline`: show no
 number then.
+
+**Listening to a sound.** A plugin that holds `audio-analysis` says
+`"version": 6` and `"host_api": "0.1.4"` in its manifest
+([ADR-0459](../adr/0459-plugins-that-listen-to-a-sound.md)). The request
+`{"op":"listen","listener":0,"sound":"","bands":64,"wave":0,"per_second":60}`
+starts listener 0 (there are 8, 0 to 7) or changes it, and
+`{"op":"stop-listening","listener":0}` stops it. In Rust, call `listen` and take
+`Event::Spectrum`; in a script, call `host.listen` and give a function
+`spectrum`.
+
+- `sound` is the value of a setting of the type `sound`, or empty for the whole
+  mix. Do not make one up, and do not show it: it is not a name.
+- `bands`, 0 to 128 for each side, go from 20 Hz to 20 kHz, each as many times
+  wider than the one before. The left comes first. 0 is -90 dBFS or less, 65535
+  full scale, and each step is the same in decibels. Smooth the fall yourself.
+- `wave`, 0 to 512 points, is the last 43 ms with both sides mixed; 32768 is
+  silence.
+- `peak` and `rms` are the left and the right, 65535 for full scale.
+- `time_us` is on the clock of `draw-frame`.
+
+Nothing is sent while the sound is silent, but one message of zeros as it falls
+silent. A muted sound is silent, and so is one that is gone. A plugin that is
+behind misses messages and never gets old ones: draw the last you were told. The
+same listener asked again gives the new numbers from the reply on. Ask for no
+more than you draw.
 
 **An audio effect.** Say `"host_api": "0.1.3"`: the mixer offers no plugin
 that says less. The user puts the plugin on a source, a bus or a track, in
@@ -543,7 +571,8 @@ The manifest, format 1 (`docs/architecture/plugins.md` section 2):
 
 A manifest that asks for `stream-output` says `"version": 2`, a
 component's that asks for `audio-source` `"version": 3`, one that asks for
-`read-viewers` `"version": 4`, and a script's `"version": 5`; every other one
+`read-viewers` `"version": 4`, a script's `"version": 5`, and one that asks for
+`audio-analysis` `"version": 6`; every other one
 stays in format 1, which older versions of Open Record read too.
 
 The host refuses a package with a file or folder the manifest does not
