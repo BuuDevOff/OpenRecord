@@ -4,6 +4,11 @@
 //! one complex transform, the left as its real part and the right as its
 //! imaginary part, which their symmetry takes apart again.
 
+#![allow(
+    clippy::cast_precision_loss,
+    reason = "counts of samples, far below 2^52"
+)]
+
 use std::f64::consts::PI;
 
 use crate::config::BLOCK_FRAMES;
