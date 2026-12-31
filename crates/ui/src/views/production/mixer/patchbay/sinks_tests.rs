@@ -140,6 +140,23 @@ fn the_recording_and_each_channel_are_boxes_wired_from_what_they_carry() {
 }
 
 #[gpui::test]
+fn the_line_under_the_graph_names_a_box_and_what_it_carries() {
+    let (mut rig, first, _, main) = rig();
+    // The Recording box selected: what feeds it, and its name.
+    let at = centre(&rig, Item::Sink(Sink::Recording));
+    rig.click(at);
+    assert_eq!(words(&rig), "Desktop Audio → Track 1 → Recording");
+    // The channel pointed at: the stream mix it carries.
+    let at = centre(&rig, Item::Sink(main));
+    hover(&mut rig, at);
+    assert_eq!(words(&rig), "Desktop Audio → Master → Main");
+    // A track pointed at: where its sound ends.
+    let at = centre(&rig, Item::Node(first));
+    hover(&mut rig, at);
+    assert_eq!(words(&rig), "Desktop Audio → Track 1 → Recording");
+}
+
+#[gpui::test]
 fn a_second_track_wired_to_the_recording_is_a_second_track_of_the_file() {
     let (mut rig, first, second, _) = rig();
     assert_eq!(recorded(&rig), [first]);

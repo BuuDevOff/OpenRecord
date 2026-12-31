@@ -193,7 +193,7 @@ box and one box per stream channel you saved, with the channel's name.
 - Choose a wired box again to take the wire away, or open the menu of the
   box (right click, or Shift+F10 with the box selected), which lists its
   wires.
-- Wires cannot change while a recording or a stream runs.
+- No wire is made or taken away while a recording or a stream runs.
 
 These are the same choices as **Recorded tracks** and **Channels and
 VOD** on the Audio page.

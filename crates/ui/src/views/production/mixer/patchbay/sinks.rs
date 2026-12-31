@@ -197,6 +197,16 @@ impl PatchbayView {
         self
     }
 
+    /// Name the Recording box in the interface's language of now.
+    pub(super) fn follow_language(&mut self, cx: &mut Context<'_, Self>) {
+        let language = crate::locale::language(cx);
+        if self.language != language {
+            self.language = language;
+            self.rebuild();
+            cx.notify();
+        }
+    }
+
     /// The channels the patchbay knows.
     pub(super) fn channels(&self) -> &[Channel] {
         self.sinks.as_ref().map_or(&[], |sinks| &sinks.channels)

@@ -324,6 +324,7 @@ impl PatchbayView {
 
     /// Read the routing's draft again (after an edit elsewhere).
     pub(crate) fn reload(&mut self, cx: &mut Context<'_, Self>) {
+        self.follow_language(cx);
         self.read_channels(cx);
         self.request(Request::Read, false, cx);
     }

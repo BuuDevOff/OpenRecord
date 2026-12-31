@@ -113,11 +113,15 @@ destinations in the patchbay, with tracks wired to them.
   says "its own mix".
 - These are the same routes the Audio page edits (`routes.recording`,
   `routes.destination_mixes`). One undo step each.
-- **No wire changes while a recording or a stream runs**, as on the Audio
-  page: each keeps the tracks and the mix it started with. The statuses
-  are read with the edit, off the UI thread.
+- **No wire is made or taken away while a recording or a stream runs**,
+  as on the Audio page: each keeps the tracks and the mix it started
+  with. The statuses are read with the edit, off the UI thread. Undo and
+  redo are not held back by this, here as on the Audio page; a recording
+  that runs keeps the tracks it started with either way.
 - The choice of tracks of the Recording page (ADR-0191) is unchanged and
-  applies over the tracks wired to Recording.
+  applies over the tracks wired to Recording. The one track of the
+  starting routing has the identifier the first of the six had, so a
+  choice that named it still does.
 - The boxes are reached with the arrows like any box. The line under the
   graph, which is the graph's status for a screen reader, names them and
   says what a click or Enter would do and why something is refused, in

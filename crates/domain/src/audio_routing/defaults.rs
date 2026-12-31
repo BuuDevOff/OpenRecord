@@ -234,6 +234,10 @@ mod tests {
     #[test]
     fn the_two_documents_differ_by_their_tracks_only() {
         let (one, six) = (single_track_document(), default_document());
+        // The same track: a choice of tracks kept by its identifier, as
+        // the Recording page and the clips keep theirs (ADR-0191), still
+        // names it.
+        assert_eq!(one.tracks[0].id, six.tracks[0].id);
         assert_eq!(one.tracks[0].name, six.tracks[0].name);
         assert_eq!(one.tracks[0].color, six.tracks[0].color);
         assert_eq!(one.inputs[0].name, six.inputs[0].name);
