@@ -17,6 +17,7 @@ use openrecord_application::services::scene::SceneService;
 use openrecord_capture::ImageFileLoader;
 use openrecord_compositor::{D3d11Compositor, ReadBackPreviewRenderer, SharedDeviceFilterer};
 use openrecord_domain::canvas::Size;
+use openrecord_domain::ids::{SceneId, SceneItemId};
 use openrecord_domain::plugin::{Capability, PluginId};
 use openrecord_domain::scene::{PluginFilter, SourceFilter, Transform, Vec2};
 use openrecord_domain::source::SourceKind;
@@ -112,26 +113,20 @@ fn luma(frame: &VideoFrame, device: &Arc<D3d11Device>) -> [u8; 2] {
     [row[16], row[48]]
 }
 
-#[test]
-fn an_effect_goes_from_its_package_to_the_pixels_of_every_view() {
-    let root = std::env::temp_dir().join(format!("openrecord-effect-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    let config = root.join("config");
-    std::fs::create_dir_all(&config).unwrap();
+/// Trust the key of the test in `config`.
+fn trusted(config: &Path) {
     let publisher = Publisher {
         name: "Test key".into(),
         key: key().public_key(),
         id_prefix: Some("org.example.".into()),
     };
     let trust = TrustStore::new(None, vec![publisher]).unwrap();
-    write_trust(&config, trust.encode());
-    let scenes = Arc::new(SceneService::in_memory());
-    let (services, running) = with_plugins(UiServices::in_memory(), Some(&config), false);
-    show_and_hear(&running, &services);
-    let host = running.runtime().unwrap();
+    write_trust(config, trust.encode());
+}
 
-    // White on the left, lit by half; the same source on the right, lit by
-    // a quarter.
+/// White on the left, lit by half; the same source on the right, lit by a
+/// quarter. The scene and the item on the right.
+fn two_items(scenes: &SceneService) -> (SceneId, SceneItemId) {
     let scene = scenes.add_scene(Some("Main")).unwrap();
     scenes.set_active(scene).unwrap();
     let white = SourceKind::Color {
@@ -151,7 +146,23 @@ fn an_effect_goes_from_its_package_to_the_pixels_of_every_view() {
     scenes
         .set_item_transforms(scene, &[(left, placed(0.0)), (right, placed(960.0))], None)
         .unwrap();
+    (scene, right)
+}
 
+#[test]
+fn an_effect_goes_from_its_package_to_the_pixels_of_every_view() {
+    let _alone = alone();
+    let root = std::env::temp_dir().join(format!("openrecord-effect-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let config = root.join("config");
+    std::fs::create_dir_all(&config).unwrap();
+    trusted(&config);
+    let scenes = Arc::new(SceneService::in_memory());
+    let (services, running) = with_plugins(UiServices::in_memory(), Some(&config), false);
+    show_and_hear(&running, &services);
+    let host = running.runtime().unwrap();
+
+    let (scene, right) = two_items(&scenes);
     let warp = AdapterPreference::Warp;
     let device = D3d11Device::shared(warp).expect("WARP ships with Windows");
     let composing = Arc::clone(&device);
