@@ -18,7 +18,7 @@ measured; nothing copied from a plugin of OBS.
 | Advanced Automation | Nothing; most actions can be called | Rules, watch of programs and windows, history, editor |
 | Effects on the card | Filters over a pipe, sources in memory only | See ADR-0455 |
 | Settings of plugins | Choice, switch, picture, for sources only | Number, color, text, condition, preset, for filters and sound |
-| Import from OBS | Scenes, layout, 4 filters, part of the profile | Plugins, shortcuts, transitions, report in five states |
+| Import from OBS | Scenes, layout, 4 filters, part of the profile, report in five states (ADR-0457) | Plugins, shortcuts, transitions |
 
 ## 1. SDK (host API 0.1.4)
 
@@ -66,11 +66,13 @@ Each: own repository, tests, icon, English and French, README, package, listing.
 
 ## 4. The way from OBS
 
-- [ ] Unknown sources and filters keep their identifier
-- [ ] Table of identifiers and what stands for them here
-- [ ] Report: compatible, converted, partly, plugin needed, not supported
+- [x] Unknown sources and filters keep their identifier
+- [x] Table of identifiers and what stands for them here (from public logs; no
+      identifier found for freeze, gradient, countdown, now-playing and mascot)
+- [x] Report: compatible, converted, partly, plugin needed, not supported
 - [ ] Shortcuts, transitions and settings of filters
-- [ ] Offer the plugins that are missing; never install one silently
+- [x] Offer the plugins that are missing, once the registry has them; never
+      install one silently
 
 ## Blocked, or waiting for the owner
 
