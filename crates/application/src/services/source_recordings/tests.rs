@@ -372,6 +372,47 @@ fn one_that_starts_while_it_is_removed_does_not_run_without_its_row() {
 }
 
 #[test]
+fn one_that_follows_starts_again_when_the_main_recording_does_before_its_file_is_finished() {
+    let rig = rig();
+    let follows = rig.add_with("slow camera", |new| new.with_main = true);
+    let main = Fake::new(false, Duration::ZERO);
+    let control = rig.recordings.followed(Arc::clone(&main) as _);
+    control.start().expect("it starts");
+    wait_for("the one that follows", || rig.records(follows));
+    control.stop().expect("it stops");
+    wait_for("the end of its file to begin", || {
+        rig.state(follows) == SourceRecordingState::Stopping
+    });
+    control.start().expect("it starts again");
+    wait_for("its second file", || {
+        rig.made.lock().unwrap().len() == 2 && rig.records(follows)
+    });
+    // And it stops with the second take as with the first.
+    control.stop().expect("it stops");
+    wait_for("the end", || !rig.recordings.any_runs());
+}
+
+#[test]
+fn one_that_was_to_start_again_does_not_once_the_main_recording_ended() {
+    let rig = rig();
+    let follows = rig.add_with("slow camera", |new| new.with_main = true);
+    let main = Fake::new(false, Duration::ZERO);
+    let control = rig.recordings.followed(Arc::clone(&main) as _);
+    control.start().expect("it starts");
+    wait_for("the one that follows", || rig.records(follows));
+    control.stop().expect("it stops");
+    wait_for("the end of its file to begin", || {
+        rig.state(follows) == SourceRecordingState::Stopping
+    });
+    control.start().expect("it starts again");
+    control.stop().expect("and stops at once");
+    wait_for("the end", || !rig.recordings.any_runs());
+    thread::sleep(WATCH_EVERY * 3);
+    assert_eq!(rig.made.lock().unwrap().len(), 1, "no second file");
+    assert!(!rig.recordings.lock().watching, "nothing is waited for");
+}
+
+#[test]
 fn there_are_never_more_than_the_limit() {
     let rig = rig();
     for n in 0..MAX_SOURCE_RECORDINGS {

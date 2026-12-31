@@ -174,6 +174,9 @@ struct State {
     runs: HashMap<SourceRecordingId, Run>,
     /// The highest identifier one ran under, never given again.
     ran: Option<u64>,
+    /// Those the main recording started again while they finished a file:
+    /// the watch starts them once it is finished.
+    awaited: Vec<SourceRecordingId>,
     /// The watch's thread runs.
     watching: bool,
     /// No start is taken any more.
@@ -225,6 +228,7 @@ impl SourceRecordings {
                 saved,
                 runs: HashMap::new(),
                 ran: None,
+                awaited: Vec::new(),
                 watching: false,
                 closing: false,
             }),
@@ -573,7 +577,8 @@ impl SourceRecordings {
         self.rates.set(wanted.collect());
     }
 
-    /// Read the states on a thread of its own until none runs.
+    /// Read the states on a thread of its own until none runs and none is
+    /// awaited.
     fn watch(self: &Arc<Self>) {
         let mut state = self.lock();
         if state.watching {
@@ -590,7 +595,26 @@ impl SourceRecordings {
         }
     }
 
-    fn watch_until_none_runs(&self) {
+    /// Those awaited whose file is finished, to start now, while the main
+    /// recording still records. One whose main recording ended, or that
+    /// follows it no more, is awaited no longer.
+    fn awaited_now(state: &mut State, main_ended: bool) -> Vec<SourceRecordingId> {
+        let mut now = Vec::new();
+        for id in std::mem::take(&mut state.awaited) {
+            let kept = state.saved.recordings.iter().find(|kept| kept.id == id);
+            if main_ended || state.closing || !kept.is_some_and(|kept| kept.with_main) {
+                continue;
+            }
+            if state.runs.get(&id).is_some_and(|run| run.state().runs()) {
+                state.awaited.push(id);
+            } else {
+                now.push(id);
+            }
+        }
+        now
+    }
+
+    fn watch_until_none_runs(self: &Arc<Self>) {
         let mut asked = Vec::new();
         let mut told = Vec::new();
         loop {
@@ -618,6 +642,10 @@ impl SourceRecordings {
                 }
             }
             let mut state = self.lock();
+            let starts = Self::awaited_now(&mut state, main_ended);
+            for id in &starts {
+                self.start_apart(*id, true);
+            }
             let mut left = running(&state);
             left.sort_unstable();
             self.tell_rates(&state, &left);
@@ -625,7 +653,7 @@ impl SourceRecordings {
                 told.clone_from(&left);
                 self.watchers.tell();
             }
-            if left.is_empty() {
+            if left.is_empty() && state.awaited.is_empty() && starts.is_empty() {
                 state.watching = false;
                 return;
             }

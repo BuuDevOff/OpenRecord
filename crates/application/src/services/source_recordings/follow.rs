@@ -37,12 +37,27 @@ impl SourceRecordings {
             .is_none_or(|main| !matches!(main.status(), RecorderStatus::Recording { .. }))
     }
 
+    /// Start those that follow the main recording, which just started. One
+    /// it started before may still finish the file of that take: it is
+    /// awaited, and starts once that file is finished.
     fn main_started(self: &Arc<Self>) {
-        for recording in self.recordings() {
-            if recording.with_main && !self.is_running(recording.id) {
-                self.start_apart(recording.id, true);
+        let mut awaited = Vec::new();
+        for recording in self.recordings().iter().filter(|kept| kept.with_main) {
+            match self.run_of(recording.id).filter(|run| run.state().runs()) {
+                None => self.start_apart(recording.id, true),
+                Some(run) if run.by_main => awaited.push(recording.id),
+                // Started by itself: it goes on.
+                Some(_) => {}
             }
         }
+        if awaited.is_empty() {
+            return;
+        }
+        let mut state = self.lock();
+        awaited.retain(|id| !state.awaited.contains(id));
+        state.awaited.append(&mut awaited);
+        drop(state);
+        self.watch();
     }
 }
 
