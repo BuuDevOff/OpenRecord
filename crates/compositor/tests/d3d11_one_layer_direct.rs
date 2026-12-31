@@ -9,11 +9,16 @@ use std::sync::Arc;
 
 use openrecord_application::ports::compositor::{BlendMode, CanvasFormat};
 use openrecord_application::ports::program::PreviewRenderer;
-use openrecord_compositor::{D3d11Compositor, D3d11PreviewRenderer, Layer, Rect, Scene};
+use openrecord_compositor::{
+    ClipEdge, Crop, D3d11Compositor, D3d11PreviewRenderer, Layer, LayerClip, Rect, Scene,
+};
+use openrecord_domain::scene::ScaleFilter;
 use openrecord_gpu::d3d11::{
     read_texture, upload_image, AdapterPreference, D3d11Device, PooledTexture,
 };
-use openrecord_media_core::{ColorSpace, PixelFormat, Timestamp, VideoFrame};
+use openrecord_media_core::{
+    ColorRange, ColorSpace, MatrixCoefficients, PixelFormat, Timestamp, VideoFrame,
+};
 
 const PTS: Timestamp = Timestamp::from_nanos(0);
 
@@ -97,16 +102,83 @@ fn direct_layers() -> Vec<(&'static str, Layer)> {
                 ..at(5.0, 4.0, 18.0, 9.0)
             },
         ),
+        (
+            "a part of it",
+            Layer {
+                crop: Some(Crop {
+                    x: 3,
+                    y: 1,
+                    width: 9,
+                    height: 5,
+                }),
+                ..at(4.0, 3.0, 18.0, 10.0)
+            },
+        ),
+        (
+            "cut along two lines",
+            Layer {
+                clip: cut(),
+                ..at(2.0, 1.0, 24.0, 12.0)
+            },
+        ),
+        (
+            "nearest texel",
+            Layer {
+                scale_filter: ScaleFilter::Nearest,
+                rotation_degrees: -8.0,
+                ..at(3.0, 2.0, 22.0, 11.0)
+            },
+        ),
+        (
+            "bicubic",
+            Layer {
+                scale_filter: ScaleFilter::Bicubic,
+                opacity: 0.8,
+                ..at(1.5, 2.5, 27.0, 13.0)
+            },
+        ),
     ]
+}
+
+/// What is right of x = 9 and above a line falling to the right.
+fn cut() -> LayerClip {
+    let (sin, cos) = 20.0_f32.to_radians().sin_cos();
+    let mut clip = LayerClip::default();
+    for edge in [
+        ClipEdge {
+            normal: [1.0, 0.0],
+            offset: 9.0,
+        },
+        ClipEdge {
+            normal: [sin, -cos],
+            offset: -cos * 9.0,
+        },
+    ] {
+        assert!(clip.push(edge));
+    }
+    clip
 }
 
 #[test]
 fn one_layer_alone_gives_the_bytes_of_the_canvas() {
+    for color_space in [
+        ColorSpace::BT709_SDR,
+        ColorSpace {
+            matrix: MatrixCoefficients::Bt601,
+            range: ColorRange::Full,
+            ..ColorSpace::BT709_SDR
+        },
+    ] {
+        one_layer_alone_in(color_space);
+    }
+}
+
+fn one_layer_alone_in(color_space: ColorSpace) {
     let canvas = CanvasFormat {
         width: 32,
         height: 18,
         pixel_format: PixelFormat::Nv12,
-        color_space: ColorSpace::BT709_SDR,
+        color_space,
     };
     for device in devices() {
         let adapter = device.adapter().description.clone();
