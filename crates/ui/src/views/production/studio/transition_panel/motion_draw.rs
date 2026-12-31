@@ -229,7 +229,7 @@ impl TransitionPanel {
             id: "studio-motion-turn",
             name: Key::MotionTurn,
             labels: labels(&Turn::ALL, turn_key, language),
-            selected: place(&Turn::ALL, motion.turn),
+            selected: place(&Turn::ALL, &motion.turn),
             focus: &focus.turn,
             pick: |panel, index, cx| {
                 if let Some(turn) = Turn::ALL.get(index) {
@@ -241,7 +241,7 @@ impl TransitionPanel {
             id: "studio-motion-enter",
             name: Key::MotionEnter,
             labels: labels(&Passage::ALL, passage_key, language),
-            selected: place(&Passage::ALL, motion.enter),
+            selected: place(&Passage::ALL, &motion.enter),
             focus: &focus.enter,
             pick: |panel, index, cx| {
                 if let Some(passage) = Passage::ALL.get(index) {
@@ -253,7 +253,7 @@ impl TransitionPanel {
             id: "studio-motion-leave",
             name: Key::MotionLeave,
             labels: labels(&Passage::ALL, passage_key, language),
-            selected: place(&Passage::ALL, motion.leave),
+            selected: place(&Passage::ALL, &motion.leave),
             focus: &focus.leave,
             pick: |panel, index, cx| {
                 if let Some(passage) = Passage::ALL.get(index) {
@@ -282,6 +282,6 @@ impl TransitionPanel {
 }
 
 /// The place of `one` in `all`.
-fn place<T: PartialEq>(all: &[T], one: T) -> usize {
-    all.iter().position(|other| *other == one).unwrap_or(0)
+fn place<T: PartialEq>(all: &[T], one: &T) -> usize {
+    all.iter().position(|other| other == one).unwrap_or(0)
 }

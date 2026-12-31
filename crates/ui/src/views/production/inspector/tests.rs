@@ -95,6 +95,12 @@ fn press(rig: &mut Rig, key: &'static str) {
     frames(&mut rig.cx, 1);
 }
 
+fn press_times(rig: &mut Rig, key: &'static str, times: usize) {
+    for _ in 0..times {
+        press(rig, key);
+    }
+}
+
 /// The inspector over a fresh scene, open on the color source's item.
 fn open() -> Rig {
     open_on(Arc::new(SceneService::in_memory()))
@@ -475,9 +481,7 @@ fn every_control_is_reached_with_tab_and_works_from_the_keyboard() {
 
     // Space picks Screen; Enter adds a chroma key, whose switch takes the
     // focus.
-    for _ in 0..6 {
-        press(&mut rig, "shift-tab");
-    }
+    press_times(&mut rig, "shift-tab", 6);
     assert_eq!(focused(&mut rig), Some(Stop::Blend(BlendMode::Screen)));
     press(&mut rig, "space");
     assert_eq!(item(&rig).blend, BlendMode::Screen);
