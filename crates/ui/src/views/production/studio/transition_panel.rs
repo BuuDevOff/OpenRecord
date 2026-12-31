@@ -15,11 +15,16 @@
 //! is closed, a line says that a stinger is drawn as a cut, and why.
 //! A press outside the panel closes it.
 //!
+//! With two scenes chosen, the settings are those of the change from one to
+//! the other (ADR-0463, [`motion`]).
+//!
 //! The controls are Tab stops: the arrow keys move in a choice and step a
 //! number, Enter takes a typed number and so does leaving its field,
 //! Escape puts the number back or closes the panel.
 
 mod draw;
+mod motion;
+mod motion_draw;
 
 use std::sync::Arc;
 
@@ -30,9 +35,11 @@ use gpui::{
 use openrecord_application::services::studio::stingers::{StingerError, StudioStingers};
 use openrecord_application::services::studio::StudioService;
 use openrecord_domain::studio::{
-    CanvasTarget, StingerSettings, StudioCanvas, StudioError, Transition, TransitionKind,
-    WipeDirection,
+    Bezier, CanvasTarget, Easing, Motion, StingerSettings, StudioCanvas, StudioError, Transition,
+    TransitionKind, WipeDirection,
 };
+
+use self::motion::{MotionPart, CURVE_BYTES};
 
 use super::canvas_index;
 use super::transition_model::{
@@ -59,19 +66,22 @@ const NUMBER_BYTES: usize = 12;
 /// A number of the panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Number {
-    /// How long a fade or a wipe lasts.
+    /// How long a fade, a wipe or a motion lasts.
     Duration,
     /// When a stinger cuts to the new scene.
     CutPoint,
+    /// How long a motion waits before it moves.
+    Delay,
 }
 
 impl Number {
-    const ALL: [Self; 2] = [Self::Duration, Self::CutPoint];
+    const ALL: [Self; 3] = [Self::Duration, Self::CutPoint, Self::Delay];
 
     const fn index(self) -> usize {
         match self {
             Self::Duration => 0,
             Self::CutPoint => 1,
+            Self::Delay => 2,
         }
     }
 
@@ -79,6 +89,7 @@ impl Number {
         match self {
             Self::Duration => Key::StudioDuration,
             Self::CutPoint => Key::StudioStingerCut,
+            Self::Delay => Key::MotionDelay,
         }
     }
 }
@@ -97,6 +108,9 @@ struct NumberField {
 struct Remembered {
     ms: u32,
     direction: WipeDirection,
+    motion: Motion,
+    /// The last curve, which another speed forgets.
+    curve: Bezier,
 }
 
 /// The panel's Tab stops beside its fields.
@@ -139,7 +153,8 @@ pub(super) struct TransitionPanel {
     reading: bool,
     refused: Option<Number>,
     notice: Option<SharedString>,
-    fields: [NumberField; 2],
+    fields: [NumberField; 3],
+    pub(super) motion: MotionPart,
     pub(super) focus: PanelFocus,
     /// The focus leaving the fields, watched from the first render on,
     /// which has the window.
@@ -179,6 +194,17 @@ impl TransitionPanel {
                 written: None,
             }
         });
+        let name = text(Key::MotionCurve, language);
+        let curve = cx.new(|cx| TextInput::plain("", name, CURVE_BYTES, cx));
+        subscriptions.push(cx.subscribe(
+            &curve,
+            |panel, _, event: &TextInputEvent, cx| match event {
+                TextInputEvent::Submitted => panel.commit_curve(cx),
+                TextInputEvent::Changed => panel.accept_curve(cx),
+                TextInputEvent::Cancelled => {}
+            },
+        ));
+        let motion = MotionPart::new(curve, cx);
         let stop = || cx.focus_handle().tab_stop(true);
         let focus = PanelFocus {
             opener: stop(),
@@ -197,6 +223,8 @@ impl TransitionPanel {
             remembered: [Remembered {
                 ms: Transition::DEFAULT.duration_ms(),
                 direction: WipeDirection::default(),
+                motion: Motion::default(),
+                curve: Bezier::DEFAULT,
             }; 2],
             wants_stinger: false,
             rate: FIRST_RATE,
@@ -204,6 +232,7 @@ impl TransitionPanel {
             refused: None,
             notice: None,
             fields,
+            motion,
             focus,
             leaving: Vec::new(),
             _subscriptions: subscriptions,
@@ -244,6 +273,11 @@ impl TransitionPanel {
     /// A press outside the panel, at `position`: take the numbers typed,
     /// as leaving their fields does, and close it.
     fn dismiss(&mut self, position: Point<Pixels>, cx: &mut Context<'_, Self>) {
+        if self.motion.listing.get() {
+            // On the list of a drop-down, or beside it: it closes alone.
+            return;
+        }
+        self.leave_curve(cx);
         for number in Number::ALL {
             self.leave(number, cx);
         }
@@ -258,6 +292,7 @@ impl TransitionPanel {
         self.notice = None;
         self.refused = None;
         self.wants_stinger = false;
+        self.motion.start_over();
         self.fill_again();
     }
 
@@ -279,7 +314,7 @@ impl TransitionPanel {
     }
 
     fn current(&self) -> Transition {
-        self.service.transition_for(self.first())
+        self.transition_on(self.first())
     }
 
     /// The kind the panel shows: the canvas's, or Stinger while it asks
@@ -293,7 +328,7 @@ impl TransitionPanel {
     }
 
     fn kinds(&self) -> &'static [TransitionKind] {
-        if self.stingers.is_some() {
+        if self.stingers.is_some() && self.pair().is_none() {
             &KINDS
         } else {
             &KINDS[..KINDS.len() - 1]
@@ -309,16 +344,22 @@ impl TransitionPanel {
     /// the fields the user is not typing in.
     pub(super) fn sync(&mut self, cx: &mut Context<'_, Self>) {
         for canvas in StudioCanvas::ALL {
-            let transition = self.service.transition_for(canvas);
+            let transition = self.transition_on(canvas);
             let remembered = &mut self.remembered[canvas_index(canvas)];
             if matches!(
                 transition.kind(),
-                TransitionKind::Fade | TransitionKind::Wipe
+                TransitionKind::Fade | TransitionKind::Wipe | TransitionKind::Motion
             ) {
                 remembered.ms = transition.duration_ms();
             }
             if let Some(direction) = transition.wipe_direction() {
                 remembered.direction = direction;
+            }
+            if let Some(motion) = transition.motion_settings() {
+                remembered.motion = motion;
+                if let Easing::Curve(curve) = motion.easing {
+                    remembered.curve = curve;
+                }
             }
         }
         for number in Number::ALL {
@@ -345,6 +386,7 @@ impl TransitionPanel {
                 field.written = Some(fresh);
             }
         }
+        self.sync_motion(cx);
         cx.notify();
     }
 
@@ -355,6 +397,10 @@ impl TransitionPanel {
             self.input(number)
                 .update(cx, |input, cx| input.set_labels("", name, cx));
         }
+        let name = text(Key::MotionCurve, language);
+        self.motion
+            .curve
+            .update(cx, |input, cx| input.set_labels("", name, cx));
         self.sync(cx);
     }
 
@@ -363,6 +409,7 @@ impl TransitionPanel {
         match number {
             Number::Duration => Some(self.remembered[canvas_index(self.first())].ms),
             Number::CutPoint => self.stinger().map(|stinger| stinger.cut_ms()),
+            Number::Delay => Some(self.motion_shown().delay_ms),
         }
     }
 
@@ -371,6 +418,7 @@ impl TransitionPanel {
         match number {
             Number::Duration => (Transition::MIN_MS, Transition::MAX_MS),
             Number::CutPoint => (0, self.last_cut()),
+            Number::Delay => (0, Motion::MAX_DELAY_MS),
         }
     }
 
@@ -427,13 +475,13 @@ impl TransitionPanel {
                 return;
             }
         } else {
-            let Remembered { ms, direction } = self.remembered[canvas_index(self.first())];
+            let Remembered { ms, direction, .. } = self.remembered[canvas_index(self.first())];
             self.use_timed(kind, ms, direction, cx);
         }
         self.sync(cx);
     }
 
-    /// Give the chosen canvases a cut, a fade or a wipe.
+    /// Give the chosen canvases a cut, a fade, a wipe or a motion.
     fn use_timed(
         &mut self,
         kind: TransitionKind,
@@ -443,12 +491,11 @@ impl TransitionPanel {
     ) {
         let made = match kind {
             TransitionKind::Wipe => Transition::wipe_toward(direction, ms),
+            TransitionKind::Motion => Transition::motion(ms, self.motion_shown()),
             _ => Transition::new(kind, ms),
         };
         match made {
-            Ok(transition) => {
-                self.service.set_canvas_transition(self.target, transition);
-            }
+            Ok(transition) => self.use_transition(transition, cx),
             Err(error) => self.notice = Some(refusal(error, locale::language(cx)).into()),
         }
     }
@@ -494,6 +541,7 @@ impl TransitionPanel {
                 self.use_timed(self.kind(), ms, direction, cx);
                 self.sync(cx);
             }
+            Number::Delay => self.set_motion(|motion| motion.delay_ms = ms, cx),
             Number::CutPoint => {
                 let service = Arc::clone(&self.service);
                 self.read_again(
@@ -563,6 +611,11 @@ impl TransitionPanel {
         });
         if let Some(number) = typing {
             self.put_back(number, cx);
+            return;
+        }
+        if self.is_curve_typed(cx) && self.motion.curve.focus_handle(cx).is_focused(window) {
+            self.motion.start_over();
+            self.sync(cx);
             return;
         }
         self.shown = Shown::Closed;
@@ -714,6 +767,9 @@ impl TransitionPanel {
             });
             self.leaving.push(left);
         }
+        let focus = self.motion.curve.focus_handle(cx);
+        let left = cx.on_focus_out(&focus, window, |panel, _, _, cx| panel.leave_curve(cx));
+        self.leaving.push(left);
     }
 
     /// What the panel says under its controls, and whether it is a
@@ -728,7 +784,7 @@ impl TransitionPanel {
         if let Some(said) = self.drawn_as_a_cut(self.target, language) {
             return Some((said, true));
         }
-        if self.kind() != TransitionKind::Stinger {
+        if !self.shows_stinger() {
             return None;
         }
         self.stingers.as_ref()?;

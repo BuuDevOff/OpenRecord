@@ -9,6 +9,7 @@
 
 use std::fmt;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::SceneId;
@@ -17,6 +18,7 @@ use openrecord_domain::source_recording::SourceTarget;
 
 use super::lock;
 use super::program::{FollowedProgram, Shot};
+use crate::services::scene::playback::PlayClock;
 use crate::services::scene::SceneService;
 use crate::services::scene_sources::stage::Layout;
 use crate::services::studio::{CollectionOnAir, StudioService};
@@ -55,6 +57,7 @@ impl FixedPicture {
                 CollectionOnAir {
                     scenes,
                     opened,
+                    clock: at_rest(),
                     copy: 0,
                 },
             )
@@ -80,6 +83,7 @@ impl FixedPicture {
                 let on_air = CollectionOnAir {
                     scenes,
                     opened,
+                    clock: at_rest(),
                     copy: 0,
                 };
                 (Some((scene, alone)), on_air)
@@ -93,6 +97,12 @@ impl FixedPicture {
         let (picture, on_air) = self.now();
         (Shot::of(picture.map(|(scene, _)| scene)), on_air)
     }
+}
+
+/// A clock on which no timeline plays: the items of a picture recorded alone
+/// stay at their own places, whatever plays on air (ADR-0463).
+fn at_rest() -> PlayClock {
+    PlayClock::new(Instant::now(), Vec::new(), Arc::default())
 }
 
 impl FollowedProgram {

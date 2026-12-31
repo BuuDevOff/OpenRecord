@@ -43,6 +43,8 @@ use std::time::Duration;
 
 use thiserror::Error;
 
+pub use self::motion::{Bezier, Easing, Motion, MotionPreset, Passage, Side, Turn};
+pub use self::pairs::{PairTransition, PairTransitions};
 pub use self::stinger::{CanvasStingers, StingerSettings};
 pub use self::wipe::WipeDirection;
 use crate::canvas::{CanvasMode, Size};
@@ -171,6 +173,9 @@ pub enum TransitionKind {
     /// A sequence of frames with alpha plays over the change; the new
     /// Program replaces the old one at the stinger's cut point.
     Stinger,
+    /// The sources both Programs show move from their place in the old one
+    /// to their place in the new one (ADR-0463).
+    Motion,
 }
 
 impl fmt::Display for TransitionKind {
@@ -180,6 +185,7 @@ impl fmt::Display for TransitionKind {
             Self::Fade => "fade",
             Self::Wipe => "wipe",
             Self::Stinger => "stinger",
+            Self::Motion => "motion",
         })
     }
 }
@@ -188,7 +194,8 @@ impl fmt::Display for TransitionKind {
 /// in whole milliseconds between [`Transition::MIN_MS`] and
 /// [`Transition::MAX_MS`]. A cut lasts zero milliseconds. A stinger also
 /// has a cut point, in milliseconds from its start, within its duration;
-/// a wipe has the [direction](WipeDirection) its edge travels.
+/// a wipe has the [direction](WipeDirection) its edge travels, and a motion
+/// says how the sources [move](Motion).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Transition {
     kind: TransitionKind,
@@ -197,7 +204,18 @@ pub struct Transition {
     cut_ms: u32,
     /// Where a wipe's edge travels; the default for the other kinds.
     direction: WipeDirection,
+    /// How the sources move; the default for the other kinds.
+    motion: Motion,
 }
+
+/// [`Motion::default`], for the constants.
+const STILL: Motion = Motion {
+    easing: Easing::InOut,
+    turn: Turn::Shortest,
+    enter: Passage::Fade,
+    leave: Passage::Fade,
+    delay_ms: 0,
+};
 
 impl Transition {
     /// The shortest fade or wipe, in milliseconds.
@@ -210,6 +228,7 @@ impl Transition {
         duration_ms: 0,
         cut_ms: 0,
         direction: WipeDirection::Left,
+        motion: STILL,
     };
     /// The transition a new studio starts with: a 300 ms fade.
     pub const DEFAULT: Self = Self {
@@ -217,6 +236,7 @@ impl Transition {
         duration_ms: 300,
         cut_ms: 0,
         direction: WipeDirection::Left,
+        motion: STILL,
     };
 
     /// A transition of `kind` lasting `duration_ms`. A cut ignores the
@@ -228,13 +248,14 @@ impl Transition {
         match kind {
             TransitionKind::Cut => Ok(Self::CUT),
             TransitionKind::Stinger => Self::stinger(duration_ms, duration_ms / 2),
-            TransitionKind::Fade | TransitionKind::Wipe => {
+            TransitionKind::Fade | TransitionKind::Wipe | TransitionKind::Motion => {
                 if (Self::MIN_MS..=Self::MAX_MS).contains(&duration_ms) {
                     Ok(Self {
                         kind,
                         duration_ms,
                         cut_ms: 0,
                         direction: WipeDirection::Left,
+                        motion: STILL,
                     })
                 } else {
                     Err(StudioError::TransitionDuration(kind))
@@ -258,6 +279,7 @@ impl Transition {
             duration_ms,
             cut_ms,
             direction: WipeDirection::Left,
+            motion: STILL,
         })
     }
 
@@ -276,12 +298,47 @@ impl Transition {
         Self::wipe(duration_ms).map(|wipe| Self { direction, ..wipe })
     }
 
+    /// A motion whose sources move as `motion` says, for `duration_ms`
+    /// once its delay has passed.
+    pub fn motion(duration_ms: u32, motion: Motion) -> Result<Self, StudioError> {
+        if motion.delay_ms > Motion::MAX_DELAY_MS {
+            return Err(StudioError::MotionDelay);
+        }
+        Self::new(TransitionKind::Motion, duration_ms).map(|made| Self { motion, ..made })
+    }
+
+    /// How the sources of a motion move; `None` for the other kinds.
+    #[must_use]
+    pub const fn motion_settings(self) -> Option<Motion> {
+        match self.kind {
+            TransitionKind::Motion => Some(self.motion),
+            _ => None,
+        }
+    }
+
+    /// How long it lasts in milliseconds, the delay of a motion included.
+    #[must_use]
+    pub const fn total_ms(self) -> u32 {
+        self.duration_ms + self.motion.delay_ms
+    }
+
+    /// The same without the delay of a motion: for sources that are moving
+    /// already, which would stop for it.
+    #[must_use]
+    pub const fn at_once(mut self) -> Self {
+        self.motion.delay_ms = 0;
+        self
+    }
+
     /// Where a wipe's edge travels; `None` for the other kinds.
     #[must_use]
     pub const fn wipe_direction(self) -> Option<WipeDirection> {
         match self.kind {
             TransitionKind::Wipe => Some(self.direction),
-            TransitionKind::Cut | TransitionKind::Fade | TransitionKind::Stinger => None,
+            TransitionKind::Cut
+            | TransitionKind::Fade
+            | TransitionKind::Stinger
+            | TransitionKind::Motion => None,
         }
     }
 
@@ -309,7 +366,10 @@ impl Transition {
     pub const fn cut_point_ms(self) -> Option<u32> {
         match self.kind {
             TransitionKind::Stinger => Some(self.cut_ms),
-            TransitionKind::Cut | TransitionKind::Fade | TransitionKind::Wipe => None,
+            TransitionKind::Cut
+            | TransitionKind::Fade
+            | TransitionKind::Wipe
+            | TransitionKind::Motion => None,
         }
     }
 
@@ -357,6 +417,18 @@ pub enum StudioError {
     /// A stinger with no folder named.
     #[error("choose the folder of the stinger's frames")]
     StingerFolder,
+    /// A point of a curve outside its range.
+    #[error("a point of the curve is out of its range")]
+    MotionCurve,
+    /// A delay longer than [`Motion::MAX_DELAY_MS`].
+    #[error("a motion waits at most {max} milliseconds", max = Motion::MAX_DELAY_MS)]
+    MotionDelay,
+    /// A stinger asked for one pair of scenes.
+    #[error("a stinger is chosen for a whole canvas, not for two scenes")]
+    PairStinger,
+    /// More pairs of scenes than [`PairTransitions::MAX`].
+    #[error("at most {max} pairs of scenes have a transition of their own", max = PairTransitions::MAX)]
+    TooManyPairs,
     /// The scene is not in the collection.
     #[error("scene {} does not exist", .0.get())]
     UnknownScene(SceneId),
@@ -372,7 +444,11 @@ impl From<StudioError> for DomainError {
             StudioError::TransitionDuration(_)
             | StudioError::StingerCutPoint
             | StudioError::StingerFrameRate
-            | StudioError::StingerFolder => Self::InvariantViolated(error.to_string()),
+            | StudioError::StingerFolder
+            | StudioError::MotionCurve
+            | StudioError::MotionDelay
+            | StudioError::PairStinger
+            | StudioError::TooManyPairs => Self::InvariantViolated(error.to_string()),
         }
     }
 }
@@ -703,6 +779,8 @@ const fn canvas_index(canvas: StudioCanvas) -> usize {
     }
 }
 
+mod motion;
+mod pairs;
 mod stinger;
 #[cfg(test)]
 mod tests;

@@ -25,23 +25,23 @@ use crate::tokens::{font_size, icon_size, px, radius, spacing};
 /// Width of a number field.
 const NUMBER_WIDTH: f32 = 120.0;
 /// Width of the settings: the longest choice fits on one line.
-const PANEL_WIDTH: f32 = 380.0;
+const PANEL_WIDTH: f32 = 460.0;
 /// Space kept between the settings and the window's edges.
 const WINDOW_MARGIN: f32 = 8.0;
 
 /// A choice of the panel, drawn as a segmented control.
-struct Choice<'a> {
-    id: &'static str,
-    name: Key,
-    labels: Vec<SharedString>,
-    /// The place of the option in use.
-    selected: usize,
-    focus: &'a FocusHandle,
+pub(super) struct Choice<'a> {
+    pub(super) id: &'static str,
+    pub(super) name: Key,
+    pub(super) labels: Vec<SharedString>,
+    /// The place of the option in use, past the last for none.
+    pub(super) selected: usize,
+    pub(super) focus: &'a FocusHandle,
     /// Called with the place picked.
-    pick: fn(&mut TransitionPanel, usize, &mut Context<'_, TransitionPanel>),
+    pub(super) pick: fn(&mut TransitionPanel, usize, &mut Context<'_, TransitionPanel>),
 }
 
-fn caption(said: impl Into<SharedString>, palette: &Palette) -> Div {
+pub(super) fn caption(said: impl Into<SharedString>, palette: &Palette) -> Div {
     div()
         .text_size(px(font_size::CAPTION))
         .text_color(palette.text_muted)
@@ -49,7 +49,7 @@ fn caption(said: impl Into<SharedString>, palette: &Palette) -> Div {
 }
 
 impl TransitionPanel {
-    fn choice(
+    pub(super) fn choice(
         choice: Choice<'_>,
         palette: &Palette,
         window: &Window,
@@ -79,11 +79,16 @@ impl TransitionPanel {
     }
 
     /// The field of `number` with its range under it.
-    fn number(&self, number: Number, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
+    pub(super) fn number(
+        &self,
+        number: Number,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
         let language = locale::language(cx);
         let (min, max) = self.range(number);
         let help = match number {
-            Number::Duration => Key::StudioRange,
+            Number::Duration | Number::Delay => Key::StudioRange,
             Number::CutPoint => Key::StudioStingerCutHelp,
         };
         let message = if self.refused == Some(number) {
@@ -94,6 +99,7 @@ impl TransitionPanel {
         let id = match number {
             Number::Duration => "studio-duration",
             Number::CutPoint => "studio-cut-point",
+            Number::Delay => "studio-motion-delay",
         };
         let control = div()
             .id(id)
@@ -210,7 +216,7 @@ impl TransitionPanel {
             selected: KINDS
                 .iter()
                 .position(|offered| *offered == kind)
-                .unwrap_or_default(),
+                .unwrap_or(KINDS.len()),
             focus: &self.focus.kind,
             pick: |panel, index, cx| {
                 if let Some(kind) = KINDS.get(index) {
@@ -271,6 +277,8 @@ impl Render for TransitionPanel {
         let palette = cx.global::<Appearance>().settings.palette();
         let language = locale::language(cx);
         self.wire_window(window, cx);
+        // An open list says so again while it is drawn.
+        self.motion.listing.set(false);
         if self.shown == Shown::Opening {
             self.shown = Shown::Open;
             let focus = self.focus.kind.clone();
@@ -291,7 +299,10 @@ impl Render for TransitionPanel {
         if kind == TransitionKind::Wipe {
             controls = controls.child(self.directions(&palette, window, cx));
         }
-        if kind == TransitionKind::Stinger {
+        if kind == TransitionKind::Motion {
+            controls = controls.children(self.motion_controls(&palette, window, cx));
+        }
+        if self.shows_stinger() {
             controls = controls.children(self.stinger_controls(&palette, window, cx));
         }
         // One line per canvas, where they differ.
@@ -334,8 +345,10 @@ impl Render for TransitionPanel {
                     .text_color(palette.text)
                     .child(text(Key::StudioSettings, language)),
             )
+            .child(self.scene_choices(&palette, window, cx))
             .child(controls)
-            .children(lines);
+            .children(lines)
+            .children(self.pair_list(&palette, cx));
         if let Some((said, problem)) = self.said(language) {
             let (color, role) = if problem {
                 (palette.error_text, Role::Alert)

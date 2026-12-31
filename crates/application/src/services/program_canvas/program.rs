@@ -10,7 +10,8 @@
 //! the frames' media timestamps alone. A fade or a wipe mixes both scenes
 //! when the canvas composes with a
 //! [`TransitionComposer`](crate::ports::compositor::TransitionComposer)
-//! (ADR-0260), and is drawn as a cut to the incoming scene without one.
+//! (ADR-0260), and is drawn as a cut to the incoming scene without one. A motion gives one
+//! scene, its sources between two places (ADR-0463), whatever composes it.
 
 use std::fmt;
 use std::sync::{Arc, Mutex};
@@ -24,6 +25,7 @@ use tracing::warn;
 use super::fixed::FixedPicture;
 use super::lock;
 use crate::ports::compositor::StingerOverlay;
+use crate::services::studio::motion::Playing;
 use crate::services::studio::{CollectionOnAir, ProgramFrame, ProgramTrack, StudioService};
 
 /// The Program of one studio canvas, for a program canvas to compose
@@ -169,6 +171,22 @@ impl FollowedProgram {
                 transition,
                 start,
             } => {
+                let playing = Some(Playing {
+                    from,
+                    to,
+                    transition,
+                    start,
+                    now,
+                });
+                if transition.kind() == TransitionKind::Motion {
+                    // One scene to compose: nothing is mixed.
+                    return Shot {
+                        scene: Some(to),
+                        other: Some(from),
+                        playing,
+                        ..Shot::default()
+                    };
+                }
                 if mixes
                     && matches!(
                         transition.kind(),
@@ -180,6 +198,7 @@ impl FollowedProgram {
                         other: Some(from),
                         overlay: None,
                         mix: Some(Mix { transition, start }),
+                        playing,
                     };
                 }
                 // A cut to the incoming scene unless a stinger plays.
@@ -201,6 +220,7 @@ impl FollowedProgram {
                             other: Some(other),
                             overlay: moment.overlay,
                             mix: None,
+                            playing,
                         }
                     }
                     Err(error) => {
@@ -216,16 +236,19 @@ impl FollowedProgram {
 /// What one canvas frame shows.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Shot {
-    /// The scene drawn, if any: the incoming one of a fade or a wipe.
+    /// The scene drawn, if any: the incoming one of a fade, a wipe or a
+    /// motion.
     pub scene: Option<SceneId>,
     /// The other scene of a stinger playing, whose sources stay open so
     /// the incoming ones have a picture at the cut point; the outgoing
-    /// scene of a fade or a wipe.
+    /// scene of a fade, a wipe or a motion.
     pub other: Option<SceneId>,
     /// A stinger frame drawn over the whole canvas.
     pub overlay: Option<VideoFrame>,
     /// The fade or wipe that mixes `other` into `scene`.
     pub mix: Option<Mix>,
+    /// The transition drawn, unless it is drawn as a cut.
+    pub playing: Option<Playing>,
 }
 
 /// A fade or a wipe playing, from the outgoing scene to the incoming one

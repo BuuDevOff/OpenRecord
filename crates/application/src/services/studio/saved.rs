@@ -19,7 +19,7 @@ use openrecord_domain::studio::{CanvasStingers, CanvasTarget, StudioCanvas, Tran
 use tracing::warn;
 
 use super::stingers::{ChosenStingers, StudioStingers};
-use super::{index, StudioService};
+use super::{index, CollectionPairs, StudioService};
 use crate::errors::ApplicationError;
 use crate::ports::scenes::CollectionKey;
 
@@ -48,6 +48,9 @@ pub struct SavedStudio {
     pub stingers: CanvasStingers,
     /// Whether each canvas's previews are drawn, PC first.
     pub previews: [bool; 2],
+    /// The pairs of scenes that have a transition of their own, by
+    /// collection (ADR-0463).
+    pub pairs: Vec<CollectionPairs>,
 }
 
 impl SavedStudio {
@@ -106,11 +109,12 @@ impl StudioService {
             canvases: [canvas(StudioCanvas::Pc), canvas(StudioCanvas::Mobile)],
             stingers: CanvasStingers::default(),
             previews: StudioCanvas::ALL.map(|canvas| self.is_preview_on(canvas)),
+            pairs: self.kept_pairs(),
         }
     }
 
     /// Put back `saved` with the collection `open` open: each canvas's
-    /// transition and preview switch, studio mode, and when `saved` names the open
+    /// transition and preview switch, the pairs of scenes, studio mode, and when `saved` names the open
     /// collection, each canvas's Program and Preview. A scene no longer
     /// in the collection is skipped: that canvas keeps the active scene.
     /// Call it at startup, before any canvas follows the studio: the
@@ -121,6 +125,7 @@ impl StudioService {
             self.set_canvas_transition(CanvasTarget::One(canvas), saved.canvas(canvas).transition);
             self.set_preview_on(canvas, saved.previews[index(canvas)]);
         }
+        self.put_back_pairs(&saved.pairs);
         if !saved.enabled {
             return restored;
         }

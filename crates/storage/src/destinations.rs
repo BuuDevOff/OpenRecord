@@ -127,6 +127,9 @@ impl fmt::Debug for JsonDestinationRepository {
     }
 }
 
+/// The largest file read, in bytes.
+const MAX_BYTES: u64 = 8 * 1024 * 1024;
+
 impl JsonDestinationRepository {
     /// Open the destination list at `path`. See the module documentation
     /// for what happens to a missing, corrupt or newer file.
@@ -139,7 +142,7 @@ impl JsonDestinationRepository {
         let claim = PathClaim::acquire(&path)
             .map_err(|_| DestinationFileError::AlreadyOpen { path: path.clone() })?;
         let mut original = Original::none();
-        let (contents, set_aside) = match fs::read(&path) {
+        let (contents, set_aside) = match read_capped(&path) {
             Ok(bytes) => match schema::decode(&bytes) {
                 Ok(contents) => {
                     original = Original::read(&bytes);
@@ -355,6 +358,19 @@ fn new_profile_id() -> String {
     format!("{:016x}", hasher.finish())
 }
 
+/// The bytes of the file, or none past [`MAX_BYTES`]: no list of channels is
+/// that long, and it is then set aside like any other that cannot be read.
+fn read_capped(path: &Path) -> io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    let file = fs::File::open(path)?;
+    file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_BYTES {
+        bytes.clear();
+    }
+    Ok(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -381,6 +397,17 @@ mod tests {
         let opened = JsonDestinationRepository::open(path).unwrap();
         assert_eq!(opened.set_aside, None);
         opened.repository
+    }
+
+    #[test]
+    fn a_file_no_list_of_channels_fills_is_set_aside_and_not_read() {
+        let dir = TempDir::new("repo-too-large");
+        let path = dir.path().join("destinations.json");
+        let size = usize::try_from(MAX_BYTES).unwrap() + 1;
+        fs::write(&path, vec![b' '; size]).unwrap();
+        let opened = JsonDestinationRepository::open(&path).unwrap();
+        assert!(opened.set_aside.is_some());
+        assert_eq!(opened.repository.list().unwrap(), []);
     }
 
     fn channels(repository: &JsonDestinationRepository) -> Vec<String> {

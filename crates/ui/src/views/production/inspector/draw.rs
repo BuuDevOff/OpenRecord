@@ -216,6 +216,17 @@ impl SourceInspector {
         }
     }
 
+    /// The controls of the animation, the child `row` of the panel, are the
+    /// next Tab stops.
+    fn reach_animation(&mut self, row: usize, order: &mut Vec<Stop>, cx: &Context<'_, Self>) {
+        self.animation_row = row;
+        for (index, focus) in self.animation.read(cx).stops(cx).into_iter().enumerate() {
+            let stop = Stop::Animation(index);
+            self.stops.insert(stop, focus);
+            order.push(stop);
+        }
+    }
+
     /// When the control that had the focus is gone (its filter was
     /// removed or undone), give the focus to the first Add button, or to
     /// Close, so that the keys keep working in the panel.
@@ -970,6 +981,13 @@ impl Render for SourceInspector {
         } else {
             panel = panel.child(caption(say(Key::InspectNoSource), palette.text_muted));
         }
+        // After the filters, or the line that says there is none.
+        let filters = shown
+            .source
+            .then_some(self.first_card + shown.filters.len().max(1));
+        let row = filters.unwrap_or(2 + status_rows + instance_rows);
+        self.reach_animation(row, &mut order, cx);
+        panel = panel.child(self.animation.clone());
         if let Some(notice) = self.notice.as_ref().map(Sentence::said) {
             panel = panel.child(
                 caption(notice, palette.error_text)

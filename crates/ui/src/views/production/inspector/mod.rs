@@ -24,6 +24,7 @@
 //!
 //! [`SceneService`]: openrecord_application::services::scene::SceneService
 
+mod animation;
 mod draw;
 mod model;
 mod plugin_effects;
@@ -48,8 +49,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    actions, div, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    KeyBinding, Keystroke, ParentElement as _, Pixels, ScrollHandle, Styled as _, Task, Window,
+    actions, div, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, IntoElement, KeyBinding, Keystroke, ParentElement as _, Pixels, ScrollHandle,
+    Styled as _, Task, Window,
 };
 use openrecord_application::services::scene::{renamed_ids, GestureId, SceneService};
 use openrecord_domain::ids::{SceneId, SceneItemId};
@@ -58,6 +60,7 @@ use openrecord_domain::scene::{
 };
 use openrecord_domain::studio::StudioCanvas;
 
+use self::animation::AnimationEditor;
 use self::model::{FilterKind, Knob, Shown};
 use super::hotkeys::{follow_part_shortcuts, is_part_shortcut, INSPECT};
 use super::scenes::keys::{REDO_KEYS, UNDO_KEYS};
@@ -202,6 +205,8 @@ enum Stop {
     EffectReset(usize),
     /// One part of the settings of a plugin source, by its place.
     Setting(usize),
+    /// A control of the animation, by its place (ADR-0463).
+    Animation(usize),
 }
 
 impl Stop {
@@ -213,7 +218,8 @@ impl Stop {
             | Self::Add(_)
             | Self::AddPlugin(_)
             | Self::Reconnect
-            | Self::Setting(_) => None,
+            | Self::Setting(_)
+            | Self::Animation(_) => None,
             Self::Switch(slot)
             | Self::Up(slot)
             | Self::Down(slot)
@@ -278,12 +284,16 @@ pub struct SourceInspector {
     scroll: ScrollHandle,
     /// Where the first filter's card is among the panel's children.
     first_card: usize,
+    /// Where the animation is among them.
+    animation_row: usize,
     /// The stop that had the focus when the panel was last drawn.
     focused: Option<Stop>,
     /// The stop the focus moves to once this frame is drawn.
     moving_focus: Option<Stop>,
     /// What the inspected source is doing, as last read (ADR-0197).
     status: Option<status::Inspected>,
+    /// The animation of the item (ADR-0463).
+    animation: Entity<AnimationEditor>,
     /// The installed plugins that filter pictures, once read.
     plugins: Option<Vec<plugin_filters::FilterPlugin>>,
     /// Reads them while the inspector is open.
@@ -332,7 +342,9 @@ impl SourceInspector {
                 }
             }
         });
+        let animation = cx.new(AnimationEditor::new);
         Self {
+            animation,
             target: None,
             canvas: StudioCanvas::Pc,
             read: service.snapshot(),
@@ -349,6 +361,7 @@ impl SourceInspector {
             order: Vec::new(),
             scroll: ScrollHandle::new(),
             first_card: 0,
+            animation_row: 0,
             focused: None,
             moving_focus: None,
             status: None,
@@ -436,6 +449,9 @@ impl SourceInspector {
             self.close(cx);
             return;
         };
+        let canvas = self.canvas;
+        self.animation
+            .update(cx, |editor, cx| editor.show(scene, canvas, found, cx));
         let mut shown = model::shown(&snapshot, found, self.plugins.as_deref());
         self.show_effects(&mut shown, cx);
         let count = shown.filters.len();
@@ -480,15 +496,18 @@ impl SourceInspector {
             .clone()
     }
 
-    /// Scroll the panel so that the card holding `stop` shows, or to the
+    /// Scroll the panel so that the card or the animation holding `stop` shows, or to the
     /// top for a stop outside the cards.
     fn reveal(&self, stop: Stop) {
         if matches!(stop, Stop::Setting(_) | Stop::EffectSetting(..)) {
             // Its section does it, which knows where it is.
             return;
         }
-        self.scroll
-            .scroll_to_item(stop.slot().map_or(0, |slot| self.first_card + slot));
+        let row = match stop {
+            Stop::Animation(_) => self.animation_row,
+            stop => stop.slot().map_or(0, |slot| self.first_card + slot),
+        };
+        self.scroll.scroll_to_item(row);
     }
 
     /// Where the slider of `control` is laid out.
