@@ -86,10 +86,14 @@ those sources, at their full size.
 
 - A pass gives its texture back as soon as the next has read it. Free textures are
   shared by all effects of a view, by size.
-- Free textures no recent frame used hold 64 MiB at most, and go after two seconds.
+- Free textures no recent frame used hold 64 MiB at most. They go, as do the pasts,
+  after two seconds or 120 scenes filtered, whichever comes first; a view
+  that filters nothing more keeps them until it is told to rest.
   When no layer has a filter, everything goes.
 - A CPU picture that stands still under an effect that moves is uploaded once, after
   the same frame was met eight times.
+- No texture is made at each frame. Small objects are: a counter for each pass on
+  Direct3D, the bindings of each pass on Vulkan and Metal.
 
 ## Measured
 
@@ -98,9 +102,12 @@ on an RTX 3090 Ti, Windows 11, 2026-12-31, median of 60 passes, time on the card
 
 | Pass | 1920 x 1080 | 2560 x 1440 | 3840 x 2160 |
 |---|---|---|---|
-| copy | 0.03 ms | 0.04 ms | 0.07 ms |
-| blur of 17 texels | 0.05 ms | 0.07 ms | 0.14 ms |
-| loop without end | 2.35 ms | 3.94 ms | 9.77 ms |
+| copy | 0.03 ms | 0.05 ms | 0.09 ms |
+| blur of 17 texels | 0.07 ms | 0.11 ms | 0.23 ms |
+| loop without end | 2.54 ms | 4.39 ms | 10.56 ms |
+
+Before decisions 6 to 15 the blur took 0.05, 0.07 and 0.14 ms. The two runs were not
+made under the same load, so what the margin costs in each read is not known.
 
 Reading and compiling took 8 to 37 ms, on the processor, once per shader; the
 longest while other programs were being built. It is never done on the thread that

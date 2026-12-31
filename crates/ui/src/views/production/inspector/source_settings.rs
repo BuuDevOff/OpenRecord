@@ -233,11 +233,11 @@ impl SourceInspector {
         };
         let routing = services.audio.routing.clone();
         self.settings.reading = cx.spawn(async move |this, cx| loop {
-            let shows = this.read_with(cx, |inspector, _| inspector.shows_plugin(&inspector.read));
-            let Ok(shows) = shows else {
+            let found = this.read_with(cx, |inspector, _| inspector.shows_plugin(&inspector.read));
+            let Ok(found) = found else {
                 return;
             };
-            if let Some(Shows { plugin, values, .. }) = shows {
+            if let Some(Shows { plugin, values, .. }) = found {
                 let (pictures, routing) = (Arc::clone(&pictures), routing.clone());
                 let look =
                     async move { read(&*pictures, routing.as_deref(), &plugin.key, &values) };

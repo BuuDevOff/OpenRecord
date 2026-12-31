@@ -37,6 +37,13 @@ const CANVAS: CanvasFormat = CanvasFormat {
     color_space: ColorSpace::BT709_SDR,
 };
 
+const MANIFEST: &str = r#"{
+    "format": "openrecord.plugin", "version": 6, "id": "org.example.light",
+    "name": "Light", "plugin_version": "1.0.0", "publisher": "Example",
+    "license": "MIT", "kind": "effect", "host_api": "0.1.4",
+    "capabilities": ["gpu-filter"]
+}"#;
+
 const EFFECT: &str = r#"{
     "passes": [{"shader": "light.wgsl"}],
     "settings": [{"key": "light", "label": {"en": "Light", "fr": "Lumière"},
@@ -58,20 +65,8 @@ fn light() -> PluginId {
 
 /// The package of the effect in one file, signed.
 fn package(root: &Path) -> std::path::PathBuf {
-    let manifest = serde_json::json!({
-        "format": "openrecord.plugin",
-        "version": 6,
-        "id": light().as_str(),
-        "name": "Light",
-        "plugin_version": "1.0.0",
-        "publisher": "Example",
-        "license": "MIT",
-        "kind": "effect",
-        "host_api": "0.1.4",
-        "capabilities": ["gpu-filter"],
-    });
     let description = root.join("plugin.json");
-    std::fs::write(&description, manifest.to_string()).unwrap();
+    std::fs::write(&description, MANIFEST).unwrap();
     let files = [("effect.json", EFFECT), ("light.wgsl", SHADER)]
         .map(|(path, text)| (path.to_owned(), text.as_bytes().to_vec()));
     let draft = Draft::of_effect(&description, "effect.json", files.into()).unwrap();

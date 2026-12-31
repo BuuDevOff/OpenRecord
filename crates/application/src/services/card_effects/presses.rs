@@ -14,7 +14,8 @@ use crate::services::plugin_actions::ActionTarget;
 /// The actions of one effect.
 pub(super) struct Presses {
     ids: Vec<String>,
-    presses: Mutex<Vec<Press>>,
+    /// By the place of each.
+    each: Mutex<Vec<Press>>,
     shared: Weak<Shared>,
 }
 
@@ -37,7 +38,7 @@ impl Presses {
     pub(super) fn new(actions: &[EffectAction], shared: Weak<Shared>) -> Self {
         Self {
             ids: actions.iter().map(|action| action.id.clone()).collect(),
-            presses: Mutex::new(vec![Press::default(); actions.len()]),
+            each: Mutex::new(vec![Press::default(); actions.len()]),
             shared,
         }
     }
@@ -48,7 +49,7 @@ impl Presses {
         if self.ids.is_empty() {
             return given;
         }
-        for (slot, press) in given.iter_mut().zip(lock(&self.presses).iter()) {
+        for (slot, press) in given.iter_mut().zip(lock(&self.each).iter()) {
             if let Some(last) = press.last {
                 *slot = pressed(press.on, now.saturating_duration_since(last), press.count);
             }
@@ -63,7 +64,7 @@ impl ActionTarget for Presses {
             return false;
         };
         {
-            let mut presses = lock(&self.presses);
+            let mut presses = lock(&self.each);
             let press = &mut presses[place];
             press.on = !press.on;
             press.last = Some(Instant::now());
