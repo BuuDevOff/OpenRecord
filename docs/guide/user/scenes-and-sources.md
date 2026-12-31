@@ -458,3 +458,24 @@ virtual camera and the clips show what the stream shows.
 
 In studio mode, the eye acts on air at once. Every other change waits for the next
 transition.
+
+During a transition between two scenes:
+
+- A layer that is over both scenes does not move, whatever the transition. A stinger
+  passes under it.
+- A layer that is over one of the two only comes or goes with that scene. In a
+  Motion transition it fades as the motion goes.
+
+Limits:
+
+- There are 16 layers at most, and a scene is a layer once. Shortcuts exist for the
+  first nine of the list.
+- A layer is not drawn over its own scene, and the preview of a single scene shows
+  that scene alone.
+- An item animation set to **Play when the scene starts** does not play when you
+  show a layer. **Play now** plays it in the layer.
+- Changing **Recording** or **Stream** of a layer while you record applies to the
+  next recording.
+- An older version of OpenRecord does not open a scene file saved by this one.
+- Not checked by hand: layers have only been tested without a window, on the
+  pictures the program composes.

@@ -90,5 +90,10 @@ everywhere. There was no way to record without them while streaming with them.
   The audio routing says where it goes.
 - An item animation set to play when its scene starts does not play when a layer is
   switched on. It plays when it is asked for.
+- A frame without layers asks for no memory. With layers, each frame lays their
+  scenes out as it does the scene on air, which fills new lists.
+- During a fade, a wipe or a stinger, a plugin effect of a layer whose filters fail
+  is not listed as not drawn in the inspector. One that hides its source stays
+  hidden.
 - Imported layers leave out the scenes that were there before.
 - An older build sets a version 24 scene file aside.
