@@ -22,6 +22,7 @@ use openrecord_application::ports::plugin_pictures::PluginPictures;
 use openrecord_application::ports::program::{ImageFolderReader, VideoFileReader};
 use openrecord_application::ports::text::TextRasterizer;
 use openrecord_application::services::browser_pages::BrowserPages;
+use openrecord_application::services::card_effects::CardEffects;
 use openrecord_application::services::filtered_sources::FilteredSources;
 use openrecord_application::services::program_canvas::ProgramCanvas;
 use openrecord_application::services::program_preview::ProgramPreviewService;
@@ -63,6 +64,8 @@ pub(crate) struct SceneInputs {
     pub(crate) plugins: Arc<dyn PluginPictures>,
     /// The sources filtered by plugins (ADR-0451).
     pub(crate) filtered: FilteredSources,
+    /// The effects of plugins on the graphics card (ADR-0467).
+    pub(crate) effects: CardEffects,
 }
 
 impl SceneInputs {
@@ -88,6 +91,7 @@ impl SceneInputs {
             network: network_videos(),
             plugins: crate::plugin_pictures::shared(),
             filtered: crate::plugin_filters::shared(),
+            effects: crate::card_effects::shared(),
         }
     }
 
@@ -105,13 +109,15 @@ impl SceneInputs {
             network,
             plugins,
             filtered,
+            effects,
         } = self;
         let view = view
             .text(text)
             .folders(folders)
             .pages(pages)
             .plugins(plugins)
-            .filtered(filtered);
+            .filtered(filtered)
+            .effects(effects);
         let view = given(view, videos, V::videos);
         let view = given(view, network, V::network);
         let view = given(view, regions, V::regions);
@@ -143,6 +149,7 @@ pub(crate) trait SceneView: Sized {
     fn network(self, network: Arc<dyn NetworkVideoReader>) -> Self;
     fn plugins(self, plugins: Arc<dyn PluginPictures>) -> Self;
     fn filtered(self, filtered: FilteredSources) -> Self;
+    fn effects(self, effects: CardEffects) -> Self;
 }
 
 /// The preview and the program canvas name their builders alike, and
@@ -192,6 +199,10 @@ macro_rules! scene_view {
 
             fn filtered(self, filtered: FilteredSources) -> Self {
                 self.with_filtered_sources(filtered)
+            }
+
+            fn effects(self, effects: CardEffects) -> Self {
+                self.with_card_effects(effects)
             }
         }
     };

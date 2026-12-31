@@ -97,7 +97,8 @@
 //!   `saturation`, `gamma`, `hue_shift_deg`, `opacity`), `chroma_key` (`key` as
 //!   `"#rrggbb"`, `similarity`, `smoothness`, `spill`) and `image_mask`
 //!   (`file`, `channel` one of `alpha` and `luma`, `invert`), and since
-//!   version 20 `plugin` (`plugin`, its identifier; ADR-0451), each with
+//!   version 20 `plugin` (`plugin`, its identifier; ADR-0451, and since
+//!   version 22 `settings`, texts by key; ADR-0467), each with
 //!   `enabled`, `false` for a filter switched off. Every item has both
 //!   fields; a group or a nested scene has `normal` and `[]`.
 //! - Floats are written as `f32` in their shortest exact form, so a value
@@ -139,7 +140,9 @@
 //! (ADR-0446); version 19 plugin sources had no `settings`, and its step
 //! gives them none (ADR-0450), and had no `plugin` filter, which changes
 //! nothing in a file (ADR-0451); version 20 items had no `opacity` and no
-//! `stands_for`, and its step gives them 1 and `null` (ADR-0458); version 22
+//! `stands_for`, and its step gives them 1 and `null` (ADR-0458); version 21
+//! filters of plugins had no `settings`, and its step gives them none
+//! (ADR-0467); version 22
 //! collections had no `layers`, and its step gives them none (ADR-0464). The types
 //! keep the suffix of the version that introduced them. They are private so that the domain stays free of
 //! serde.
@@ -154,8 +157,8 @@ use openrecord_domain::plugin::settings::SettingValues;
 use openrecord_domain::plugin::PluginId;
 use openrecord_domain::scene::{
     Alignment, BlendMode, Bounds, BoundsFit, ChromaKey, ColorCorrection, Crop, DisabledFilters,
-    ImageMask, ItemContent, MaskChannel, Scene, SceneCollection, SceneError, SceneItem, SceneLayer,
-    SourceFilter, Transform, Vec2,
+    ImageMask, ItemContent, MaskChannel, PluginFilter, Scene, SceneCollection, SceneError,
+    SceneItem, SceneLayer, SourceFilter, Transform, Vec2,
 };
 use openrecord_domain::source::{
     AlertAnimation, AlertWidget, AudioFile, BrowserPage, BrowserSource, CaptureTarget,
@@ -166,6 +169,7 @@ use openrecord_domain::source::{
 use serde::{Deserialize, Serialize};
 
 pub(super) use self::background::V18_TO_V19;
+pub(super) use self::filter_settings::V21_TO_V22;
 pub(super) use self::instances::V20_TO_V21;
 use self::layers::SceneLayerFile;
 pub(super) use self::layers::TO_LAYERS;
@@ -175,6 +179,7 @@ use self::scale_filter::ScaleFilterV14;
 pub(super) use self::scale_filter::V13_TO_V14;
 
 mod background;
+mod filter_settings;
 mod instances;
 mod layers;
 mod mobile_items;
@@ -211,13 +216,6 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     V10_TO_V11, V11_TO_V12, V12_TO_V13, V13_TO_V14, V14_TO_V15, V15_TO_V16, V16_TO_V17, V17_TO_V18,
     V18_TO_V19, V19_TO_V20, V20_TO_V21, V21_TO_V22, TO_LAYERS,
 ];
-
-/// Version 21 to 22: the number is that of another change, brought by its
-/// own branch, whose step takes the place of this one.
-pub(super) const V21_TO_V22: Migration = Migration {
-    from: 21,
-    apply: v4_to_v5,
-};
 
 /// Version 1 to 2: every item, group members included, gets the blend
 /// mode `normal` and no filter (ADR-0127).
@@ -1202,7 +1200,12 @@ enum FilterV3 {
         invert: bool,
     },
     /// Since version 20.
-    Plugin { enabled: bool, plugin: String },
+    Plugin {
+        enabled: bool,
+        plugin: String,
+        /// Since version 22.
+        settings: std::collections::BTreeMap<String, String>,
+    },
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -1566,9 +1569,10 @@ impl FilterV3 {
                 },
                 invert: m.invert,
             },
-            SourceFilter::Plugin(plugin) => Self::Plugin {
+            SourceFilter::Plugin(made) => Self::Plugin {
                 enabled,
-                plugin: plugin.to_string(),
+                plugin: made.plugin.to_string(),
+                settings: made.settings.clone(),
             },
         }
     }
@@ -1906,10 +1910,15 @@ impl FilterV3 {
                 }),
                 enabled,
             ),
-            Self::Plugin { enabled, plugin } => (
-                SourceFilter::Plugin(
-                    PluginId::parse(&plugin).map_err(|_| DecodeError::Invalid(None))?,
-                ),
+            Self::Plugin {
+                enabled,
+                plugin,
+                settings,
+            } => (
+                SourceFilter::Plugin(PluginFilter {
+                    plugin: PluginId::parse(&plugin).map_err(|_| DecodeError::Invalid(None))?,
+                    settings,
+                }),
                 enabled,
             ),
         })

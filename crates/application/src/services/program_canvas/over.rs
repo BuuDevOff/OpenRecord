@@ -20,6 +20,7 @@ use openrecord_domain::studio::StudioCanvas;
 
 use super::program::Shot;
 use super::{effects, Laid, OnAir, ProgramCanvas, Runner};
+use crate::services::card_effects::EffectsNow;
 use crate::services::scene_sources::inputs::Inputs;
 use crate::services::scene_sources::layers::{FrameInfo, Skipped};
 use crate::services::scene_sources::over::{LaidOver, Over, Take, Under};
@@ -60,12 +61,13 @@ impl Runner {
     }
 
     /// What is drawn of `over`, the frames and masks of its sources found
-    /// by `frame_of` and `mask_of`; what is not is added to `skipped`.
+    /// by `frame_of` and `mask_of`, the effects of plugins held by `card`; what is not is added to `skipped`.
     pub(super) fn drawn_over(
         &self,
         over: &[LaidOver],
         frame_of: &dyn Fn(SourceId, &LayerEffects) -> Option<FrameInfo>,
         mask_of: &dyn Fn(&str) -> Option<usize>,
+        card: &EffectsNow,
         skipped: &mut Vec<(SourceId, Skipped)>,
     ) -> Over {
         let canvas = self.config.canvas;
@@ -73,13 +75,14 @@ impl Runner {
         let size = (canvas.width as f32, canvas.height as f32);
         let mut drawn = Over::default();
         for layer in over {
-            let mut built = effects::effect_scene(
+            let mut built = effects::effect_scene_with(
                 &layer.list,
                 &layer.effects,
                 self.layout.scale,
                 self.config.background,
                 frame_of,
                 mask_of,
+                card,
             );
             skipped.append(&mut built.skipped);
             drawn.push(layer, built.scene, built.chains, size);

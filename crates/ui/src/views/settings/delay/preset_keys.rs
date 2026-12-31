@@ -57,6 +57,11 @@ fn refusal_text(refusal: &Refusal, keys: &str, language: Language) -> String {
             language,
             &[("keys", keys), ("name", name)],
         ),
+        Refusal::TakenByPlugin { plugin, action } => fill(
+            Key::HotkeysTakenByPlugin,
+            language,
+            &[("keys", keys), ("name", plugin), ("action", action)],
+        ),
         Refusal::Mixer => fill(Key::HotkeysHeldByMixer, language, &[("keys", keys)]),
         Refusal::Notifications => fill(Key::HotkeyOpensNotifications, language, &[("keys", keys)]),
         Refusal::Unreadable

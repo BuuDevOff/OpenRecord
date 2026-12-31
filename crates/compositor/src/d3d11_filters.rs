@@ -9,37 +9,36 @@
 //! several sizes each keep their own); a frame returns its texture to the
 //! pool when its last clone drops.
 
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
-use openrecord_application::ports::compositor::{
-    CompositorError, Crop, EffectProgram, EffectRun, LayerFilter,
-};
+use openrecord_application::ports::compositor::{CompositorError, Crop, LayerFilter};
 use openrecord_gpu::d3d11::{
     dxgi_format, filter_output_bind_flags, write_texture, BackdropParams, ChromaKeyParams,
-    ColorFilterParams, ContextGuard, D3d11Device, Effect, EffectParams, MaskParams, PooledTexture,
-    SourceFilterEngine, TexturePool, TexturePoolConfig, UploadSlot,
+    ColorFilterParams, ContextGuard, D3d11Device, MaskParams, PooledTexture, SourceFilterEngine,
+    TexturePool, TexturePoolConfig, UploadSlot, BACKEND,
 };
-use openrecord_media_core::{PixelFormat, VideoFrame};
+use openrecord_media_core::{GpuTextureHandle, PixelFormat, VideoFrame};
 
 use crate::cpu_scene::RgbaImage;
 use crate::d3d11::{gpu_source, upload};
+use crate::d3d11_effects::Effects;
 use crate::engine_params::gpu_error;
 use crate::filters::{
     image_mask_params, mask_image, BackdropConstants, ChromaKey, ChromaKeyConstants,
     ColorConstants, ColorCorrection, ImageMask, MaskChannel, MaskConstants, BACKDROP_WEIGHTS,
 };
 use crate::kept_uploads::FrameKey;
+use crate::stills::{Calls, Stills, CALLS_A_FRAME};
 
 /// Output textures kept per pixel format and size.
 const POOL_CAPACITY: usize = 2;
-/// Pools kept, one per pixel format and size; the least recently used
-/// goes past this.
-const MAX_POOLS: usize = 16;
-/// Scenes filtered without a mask image or an output pool before its
-/// textures are released: a second or two, so that a window going between
-/// two sizes does not make them again and again, nor one drawn from its
-/// kept copy (ADR-0429) upload its mask again at each of its frames.
-const KEPT_TEXTURE_CALLS: u64 = 120;
+/// Pools kept, one per pixel format and size. Past this the one used longest
+/// ago goes.
+const MAX_POOLS: usize = 128;
+/// Bytes of the output textures no recent call used, at most: a window
+/// dragged through a hundred sizes, or the room of an effect drawn wider,
+/// does not fill the card.
+const MAX_IDLE_BYTES: u64 = 64 << 20;
 /// Output textures of one format and size alive at once, in use or free.
 /// A scene holds one per filtered GPU layer (both scenes, in a
 /// transition) plus the one a chain is writing, so this bounds the
@@ -50,14 +49,30 @@ pub const MAX_FILTER_OUTPUTS: usize = 64;
 /// Color correction, chroma key and image mask on the Direct3D 11 device.
 #[derive(Debug)]
 pub struct D3d11SourceFilters {
-    engine: SourceFilterEngine,
-    /// Output pools, created on first use, the most recently used last.
-    pools: Vec<OutputPool>,
+    pub(crate) engine: SourceFilterEngine,
+    pub(crate) pools: OutputPools,
     /// The CPU mask images on the device.
-    masks: MaskUploads,
-    /// The shaders of the effects drawn, one for each of their programs.
-    effects: Vec<(Weak<EffectProgram>, Vec<Effect>)>,
+    pub(crate) masks: MaskUploads,
+    /// The CPU sources drawn on the card at the last calls.
+    stills: Stills,
+    calls: Calls,
+    pub(crate) effects: Effects,
 }
+
+/// The textures the filters hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FilterTextures {
+    /// How many there are, lent or free, and pictures uploaded.
+    pub count: usize,
+    /// Their bytes.
+    pub bytes: u64,
+    /// How many were made so far for sizes still in use.
+    pub made: u64,
+}
+
+/// Output pools, created on first use, the most recently used last.
+#[derive(Debug, Default)]
+pub(crate) struct OutputPools(Vec<OutputPool>);
 
 /// The output textures of one pixel format and size.
 #[derive(Debug)]
@@ -74,7 +89,7 @@ const MAX_KEPT_MASKS: usize = 16;
 
 /// CPU mask images on the device: one drawn again is not uploaded again.
 #[derive(Default)]
-struct MaskUploads {
+pub(crate) struct MaskUploads {
     /// Scenes filtered so far ([`D3d11SourceFilters::next_call`]).
     call: u64,
     /// The least recently used first.
@@ -101,7 +116,7 @@ impl std::fmt::Debug for MaskUploads {
 
 impl MaskUploads {
     /// The texture holding `mask`, a CPU frame, uploaded unless it is kept.
-    fn texture(
+    pub(crate) fn texture(
         &mut self,
         guard: &ContextGuard<'_>,
         mask: &VideoFrame,
@@ -140,9 +155,11 @@ impl D3d11SourceFilters {
     pub fn new(device: Arc<D3d11Device>) -> Result<Self, CompositorError> {
         Ok(Self {
             engine: SourceFilterEngine::new(device).map_err(gpu_error)?,
-            pools: Vec::new(),
+            pools: OutputPools::default(),
             masks: MaskUploads::default(),
-            effects: Vec::new(),
+            stills: Stills::default(),
+            calls: Calls::default(),
+            effects: Effects::default(),
         })
     }
 
@@ -152,11 +169,35 @@ impl D3d11SourceFilters {
     pub(crate) fn next_call(&mut self) {
         self.masks.call += 1;
         let call = self.masks.call;
-        self.masks
-            .kept
-            .retain(|kept| call - kept.used <= KEPT_TEXTURE_CALLS);
-        self.pools
-            .retain(|pool| call - pool.used <= KEPT_TEXTURE_CALLS);
+        let oldest = self.calls.next(call);
+        self.masks.kept.retain(|kept| kept.used >= oldest);
+        self.pools.0.retain(|pool| pool.used >= oldest);
+        self.stills.next_call(call);
+        self.effects.next_call(oldest);
+    }
+
+    /// Scenes filtered so far.
+    pub(crate) fn call(&self) -> u64 {
+        self.masks.call
+    }
+
+    /// The textures held now, those of frames given and not dropped
+    /// included.
+    #[must_use]
+    pub fn textures(&self) -> FilterTextures {
+        let mut all = FilterTextures::default();
+        for pool in &self.pools.0 {
+            let stats = pool.textures.stats();
+            all.count += stats.free + stats.in_use;
+            all.bytes += pool.bytes(stats.free + stats.in_use);
+            all.made += stats.created;
+        }
+        for kept in &self.masks.kept {
+            let size = kept.slot.texture().map_or((0, 0), PooledTexture::size);
+            all.count += 1;
+            all.bytes += bytes_of(size);
+        }
+        all
     }
 
     /// The device the filters run on.
@@ -244,7 +285,7 @@ impl D3d11SourceFilters {
                 mask_image(sources, mask)?,
             ),
             LayerFilter::Backdrop { crop } => self.backdrop(crop, source),
-            LayerFilter::Effect(ref effect) => self.effect(effect, source),
+            LayerFilter::Effect(ref effect) => self.effect(effect, source, sources),
         }
     }
 
@@ -256,69 +297,17 @@ impl D3d11SourceFilters {
         if let VideoFrame::Gpu { .. } = source {
             return Ok(source.clone());
         }
-        let image = RgbaImage::of(source)?;
-        let size = (image.width, image.height);
-        let output = self.output(image.format, size)?;
-        let guard = self.engine.device().lock_context();
-        write_texture(&guard, output.texture(), image.data, image.stride).map_err(gpu_error)?;
-        drop(guard);
-        Ok(filtered_frame(source, image.format, size, output))
-    }
-
-    /// `source` through every pass of a plugin's effect (ADR-0455).
-    fn effect(
-        &mut self,
-        run: &EffectRun,
-        source: &VideoFrame,
-    ) -> Result<VideoFrame, CompositorError> {
-        let device = Arc::clone(self.engine.device());
-        let original = gpu_source(source, &device)?;
-        let format = filtered_format(source)?;
-        let shaders = self.ready(&run.program)?;
-        let mut last: Option<PooledTexture> = None;
-        for (index, pass) in (0_u32..).zip(&run.program.passes) {
-            let (width, height) = source.size();
-            let shrunk = |side: u32| side.div_ceil(pass.shrink.max(1));
-            let output = self.output(format, (shrunk(width), shrunk(height)))?;
-            let shader = self.effects[shaders].1.get(pass.shader).ok_or_else(|| {
-                CompositorError::Unsupported("an effect names a shader it does not have".into())
-            })?;
-            #[allow(clippy::cast_precision_loss)] // A texture has 16384 pixels a side at most.
-            let params = EffectParams {
-                size: [output.size().0 as f32, output.size().1 as f32],
-                time: run.time,
-                pass_index: index,
-                params: run.params,
-            };
+        let call = self.call();
+        let device = self.engine.device();
+        let pools = &mut self.pools;
+        self.stills.texture(source, call, || {
+            let image = RgbaImage::of(source)?;
+            let size = (image.width, image.height);
+            let output = pools.acquire(device, call, image.format, size)?;
             let guard = device.lock_context();
-            let input = last.as_ref().unwrap_or(original);
-            self.engine
-                .run_effect(&guard, shader, &params, input, original, &output)
-                .map_err(gpu_error)?;
-            drop(guard);
-            last = Some(output);
-        }
-        Ok(match last {
-            Some(output) => filtered_frame(source, format, source.size(), output),
-            None => source.clone(),
+            write_texture(&guard, output.texture(), image.data, image.stride).map_err(gpu_error)?;
+            Ok(filtered_frame(source, image.format, Arc::new(output)))
         })
-    }
-
-    /// Where the shaders of `program` are, made on the device the first
-    /// time. Those of effects nobody holds any more go.
-    fn ready(&mut self, program: &Arc<EffectProgram>) -> Result<usize, CompositorError> {
-        let held = Arc::downgrade(program);
-        if let Some(at) = self.effects.iter().position(|(kept, _)| kept.ptr_eq(&held)) {
-            return Ok(at);
-        }
-        self.effects.retain(|(kept, _)| kept.strong_count() > 0);
-        let shaders = program
-            .code
-            .iter()
-            .map(|code| self.engine.effect(code).map_err(gpu_error))
-            .collect::<Result<_, _>>()?;
-        self.effects.push((held, shaders));
-        Ok(self.effects.len() - 1)
     }
 
     /// The blurred background of `crop` of `source`, as
@@ -348,7 +337,7 @@ impl D3d11SourceFilters {
                     .map_err(gpu_error)?;
             }
         }
-        Ok(filtered_frame(source, format, size, output))
+        Ok(filtered_frame(source, format, Arc::new(output)))
     }
 
     /// Run `pass` from the texture of `source` into a pooled texture and
@@ -373,7 +362,7 @@ impl D3d11SourceFilters {
             let guard = device.lock_context();
             pass(&self.engine, &guard, input, &output, &mut self.masks)?;
         }
-        Ok(filtered_frame(source, format, source.size(), output))
+        Ok(filtered_frame(source, format, Arc::new(output)))
     }
 
     /// A free output texture of `format` and `size`, from their pool.
@@ -382,10 +371,35 @@ impl D3d11SourceFilters {
         format: PixelFormat,
         size: (u32, u32),
     ) -> Result<PooledTexture, CompositorError> {
+        let call = self.call();
+        self.pools.acquire(self.engine.device(), call, format, size)
+    }
+}
+
+fn bytes_of((width, height): (u32, u32)) -> u64 {
+    u64::from(width) * u64::from(height) * 4
+}
+
+impl OutputPool {
+    /// The bytes of `count` of its textures.
+    fn bytes(&self, count: usize) -> u64 {
+        bytes_of(self.key.1) * count as u64
+    }
+}
+
+impl OutputPools {
+    /// A free texture of `format` and `size` for `call`, from their pool.
+    pub(crate) fn acquire(
+        &mut self,
+        device: &Arc<D3d11Device>,
+        call: u64,
+        format: PixelFormat,
+        size: (u32, u32),
+    ) -> Result<PooledTexture, CompositorError> {
         let key = (format, size);
-        if let Some(found) = self.pools.iter().position(|pool| pool.key == key) {
-            let entry = self.pools.remove(found);
-            self.pools.push(entry);
+        if let Some(found) = self.0.iter().position(|pool| pool.key == key) {
+            // Moved to the end: the first is the one used longest ago.
+            self.0[found..].rotate_left(1);
         } else {
             let config = TexturePoolConfig {
                 format: dxgi_format(format).ok_or_else(|| {
@@ -396,27 +410,45 @@ impl D3d11SourceFilters {
                 capacity: POOL_CAPACITY,
                 max_textures: MAX_FILTER_OUTPUTS,
             };
-            let pool =
-                TexturePool::new(Arc::clone(self.engine.device()), config).map_err(gpu_error)?;
-            if self.pools.len() >= MAX_POOLS {
-                self.pools.remove(0);
-            }
-            self.pools.push(OutputPool {
+            let pool = TexturePool::new(Arc::clone(device), config).map_err(gpu_error)?;
+            self.make_place(call);
+            self.0.push(OutputPool {
                 key,
                 textures: pool,
                 used: 0,
             });
         }
-        let Some(pool) = self.pools.last_mut() else {
+        let Some(pool) = self.0.last_mut() else {
             unreachable!("pushed above");
         };
-        pool.used = self.masks.call;
+        pool.used = call;
         pool.textures.acquire(size.0, size.1).map_err(gpu_error)
+    }
+
+    /// Let go of the pools no recent call used, the oldest first, while they
+    /// hold more than [`MAX_IDLE_BYTES`]. Those of the frame being drawn
+    /// stay, however many sizes its effects have.
+    fn make_place(&mut self, call: u64) {
+        let idle = |pool: &OutputPool| pool.used + CALLS_A_FRAME < call;
+        let mut bytes: u64 = self
+            .0
+            .iter()
+            .filter(|pool| idle(pool))
+            .map(|pool| pool.bytes(pool.textures.stats().free))
+            .sum();
+        while let Some(oldest) = self.0.first() {
+            let too_many = self.0.len() >= MAX_POOLS;
+            if !too_many && (bytes <= MAX_IDLE_BYTES || !idle(oldest)) {
+                break;
+            }
+            bytes = bytes.saturating_sub(oldest.bytes(oldest.textures.stats().free));
+            self.0.remove(0);
+        }
     }
 }
 
 /// The pixel format of `source`, if the filters take it.
-fn filtered_format(source: &VideoFrame) -> Result<PixelFormat, CompositorError> {
+pub(crate) fn filtered_format(source: &VideoFrame) -> Result<PixelFormat, CompositorError> {
     match source.format() {
         format @ (PixelFormat::Bgra8 | PixelFormat::Rgba8) => Ok(format),
         format => Err(CompositorError::Unsupported(format!(
@@ -425,18 +457,18 @@ fn filtered_format(source: &VideoFrame) -> Result<PixelFormat, CompositorError> 
     }
 }
 
-/// `output`, of `format` and `size`, as a frame of `source`'s moment.
-fn filtered_frame(
+/// `output`, of `format`, as a frame of `source`'s moment.
+pub(crate) fn filtered_frame(
     source: &VideoFrame,
     format: PixelFormat,
-    (width, height): (u32, u32),
-    output: PooledTexture,
+    output: Arc<PooledTexture>,
 ) -> VideoFrame {
+    let (width, height) = output.size();
     VideoFrame::Gpu {
         format,
         width,
         height,
-        handle: output.into_handle(),
+        handle: GpuTextureHandle::new(BACKEND, output),
         color_space: source.color_space(),
         pts: source.pts(),
     }
@@ -541,18 +573,18 @@ mod tests {
             filters.next_call();
             filters.color_correct(&bright, source).unwrap();
         }
-        assert_eq!(filters.pools.len(), 10);
+        assert_eq!(filters.pools.0.len(), 10);
         let held = filters.color_correct(&bright, &sources[0]).unwrap();
         let before = pixels(&held);
         // Then it stays at the last one.
-        for _ in 0..KEPT_TEXTURE_CALLS {
+        for _ in 0..crate::stills::KEPT_CALLS {
             filters.next_call();
             filters.color_correct(&bright, &sources[9]).unwrap();
         }
-        assert!(filters.pools.len() > 1, "not before a while");
+        assert!(filters.pools.0.len() > 1, "not before a while");
         filters.next_call();
         filters.color_correct(&bright, &sources[9]).unwrap();
-        assert_eq!(filters.pools.len(), 1);
+        assert_eq!(filters.pools.0.len(), 1);
         // A frame still held keeps its picture, and its size comes back.
         assert_eq!(pixels(&held), before);
         let again = filters.color_correct(&bright, &sources[0]).unwrap();

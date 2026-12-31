@@ -7,13 +7,14 @@ use std::rc::Rc;
 
 use openrecord_plugins::protocol::media::{StreamAudio, StreamVideo};
 use openrecord_plugins::protocol::settings::{Audience, OnAir};
-use openrecord_plugins::sdk::Packet;
+use openrecord_plugins::protocol::{Call, OfferedAction, Playing};
+use openrecord_plugins::sdk::{Packet, Spectrum};
 
 use crate::clock::Clock;
 use crate::event::{Engine, Event};
 use crate::files::Files;
 use crate::host::Host;
-use crate::{js, lua};
+use crate::{asked, js, lua};
 
 const TYPES: &str = include_str!("../../../../sdk/js/openrecord.d.ts");
 const ANNOTATIONS: &str = include_str!("../../../../sdk/lua/openrecord.lua");
@@ -23,6 +24,8 @@ pub(super) struct Heard {
     pub(super) files: Rc<Files>,
     pub(super) clock: Clock,
     pub(super) logs: RefCell<Vec<String>>,
+    /// The requests made with an object.
+    pub(super) asked: RefCell<Vec<Call>>,
 }
 
 impl Host for Heard {
@@ -31,6 +34,16 @@ impl Host for Heard {
     }
     fn store(&self, _: &str, _: &str) -> Result<bool, String> {
         Ok(true)
+    }
+    fn request(&self, name: &str, asked: serde_json::Value) -> Result<bool, String> {
+        let call = asked::read(name, asked).ok();
+        let taken = call.is_some();
+        self.asked.borrow_mut().extend(call);
+        Ok(taken)
+    }
+    fn listen(&self, call: Option<Call>) -> Result<bool, String> {
+        let well_formed = call.is_some_and(|call| call.is_well_formed());
+        Ok(well_formed)
     }
     fn load(&self, _: &str) -> Option<String> {
         None
@@ -56,7 +69,7 @@ impl Host for Heard {
 }
 
 /// One of each event, with every field there is.
-fn events() -> Vec<Event> {
+pub(super) fn events() -> Vec<Event> {
     let audio = StreamAudio {
         codec: "aac".into(),
         sample_rate: 48_000,
@@ -114,8 +127,38 @@ fn events() -> Vec<Event> {
             data: vec![1],
         }),
         Event::StreamEnd,
+        Event::NowPlaying {
+            playing: Some(playing()),
+            art: vec![7],
+        },
+        Event::Action("start".into()),
+        Event::Scenes {
+            active: Some("Game".into()),
+            names: vec!["Game".into(), "Break".into()],
+        },
         Event::Stop,
+        Event::Spectrum(Spectrum {
+            listener: 1,
+            time_us: 2,
+            peak: vec![3, 4],
+            rms: vec![5, 6],
+            bands: vec![7, 8],
+            wave: vec![32_768],
+        }),
     ]
+}
+
+fn playing() -> Playing {
+    Playing {
+        player: "Player".into(),
+        title: "Song".into(),
+        artist: "Band".into(),
+        album: "Record".into(),
+        playing: true,
+        position_ms: 1,
+        duration_ms: 2,
+        at_us: 3,
+    }
 }
 
 type Names = BTreeSet<String>;
@@ -164,6 +207,7 @@ import { definePlugin } from "openrecord";
 const say = (host, type, object) => host.log(`${type} ${Object.keys(object).join()}`);
 export default definePlugin({
   settings: [],
+  actions: [],
   start(host) { say(host, "Host", host); },
   draw(host, ask) { say(host, "DrawAsk", ask); },
   audio(host, block) { say(host, "AudioBlock", block); },
@@ -178,6 +222,28 @@ export default definePlugin({
   packet(host, packet) {
     say(host, "Packet", packet);
     if (packet.ptsUs !== -5 || packet.dtsUs !== -6) throw new Error("the times");
+  },
+  spectrum(host, heard) {
+    say(host, "Spectrum", heard);
+    if (heard.bands.join() !== "7,8" || heard.wave[0] !== 32768) throw new Error("the numbers");
+    const most = { sound: "input-3", bands: 128, wave: 512, perSecond: 60 };
+    if (!host.listen(1) || !host.listen(7, most) || !host.stopListening(1)) throw new Error("refused");
+    for (const wrong of [{ bands: 129 }, { bands: 1.5 }, { wave: -1 }, { perSecond: 0 }, { bands: "x" }]) {
+      if (host.listen(1, wrong)) throw new Error(`taken: ${JSON.stringify(wrong)}`);
+    }
+    if (host.listen(8) || host.stopListening(NaN)) throw new Error("a ninth listener");
+  },
+  nowPlaying(host, now) {
+    say(host, "NowPlaying", now);
+    say(host, "Playing", now.playing);
+    if (now.art[0] !== 7) throw new Error("the picture");
+  },
+  action(host, id) { if (id !== "start") throw new Error("the action"); },
+  scenes(host, scenes) {
+    say(host, "Scenes", scenes);
+    if (scenes.names[1] !== "Break") throw new Error("the names");
+    host.offerActions([{ id: "start", label: { en: "Start", fr: "Lancer" } }]);
+    if (host.offerActions([{ id: "A", label: "A" }])) throw new Error("a wrong id");
   },
 });
 "#;
@@ -218,8 +284,41 @@ return {
     say(host, "Packet", packet)
     assert(packet.pts_us == -5 and packet.dts_us == -6 and packet.data:read() == "\1")
   end,
+  spectrum = function(host, heard)
+    say(host, "Spectrum", heard)
+    assert(heard.bands[2] == 8 and heard.wave[1] == 32768)
+    assert(host.listen(1) and host.listen(7, { sound = "bus-2", bands = 128, wave = 512, per_second = 60 }))
+    assert(host.stop_listening(1))
+    for _, wrong in ipairs({ { bands = 129 }, { bands = 1.5 }, { wave = -1 }, { per_second = 0 } }) do
+      assert(not host.listen(1, wrong))
+    end
+    assert(not host.listen(8))
+  end,
+  now_playing = function(host, now)
+    say(host, "NowPlaying", now)
+    say(host, "Playing", now.playing)
+    assert(now.art:read() == "\7")
+  end,
+  action = function(host, id) assert(id == "start") end,
+  scenes = function(host, scenes)
+    say(host, "Scenes", scenes)
+    assert(scenes.names[2] == "Break")
+    host.offer_actions({ { id = "start", label = { en = "Start", fr = "Lancer" } } })
+    assert(not host.offer_actions({ { id = "A", label = "A" } }))
+  end,
 }
 "#;
+
+/// The requests both scripts make.
+fn requests() -> Vec<Call> {
+    let label = [("en", "Start"), ("fr", "Lancer")];
+    vec![Call::OfferActions {
+        actions: vec![OfferedAction {
+            id: "start".into(),
+            label: label.map(|(to, text)| (to.into(), text.into())).into(),
+        }],
+    }]
+}
 
 /// Call the script `source` for every event, and give the names it saw by
 /// type.
@@ -236,6 +335,7 @@ fn given(
         files: Rc::new(Files::of_one(&folder, "main", source.len())),
         clock: Clock::default(),
         logs: RefCell::default(),
+        asked: RefCell::default(),
     });
     let engine = load(Rc::clone(&host) as Rc<dyn Host>).unwrap();
     for event in events() {
@@ -245,6 +345,7 @@ fn given(
     }
     drop(engine);
     std::fs::remove_dir_all(&folder).unwrap();
+    assert_eq!(host.asked.take(), requests());
     let logs = host.logs.take();
     logs.iter()
         .map(|line| {
@@ -259,12 +360,13 @@ fn the_types_say_what_javascript_is_given() {
     let seen = given("js", JS, |host| {
         Ok(Box::new(js::Js::load(host, "main", 64 << 20)?))
     });
-    assert_eq!(seen.len(), 10);
+    assert_eq!(seen.len(), 14);
     for (kind, fields) in seen {
         assert_eq!(interface(&kind), fields, "{kind}");
     }
     let mut functions = names(events().iter().map(|event| event.names().0));
     functions.insert("settings".into());
+    functions.insert("actions".into());
     assert_eq!(interface("Plugin"), functions);
 }
 
@@ -273,11 +375,12 @@ fn the_annotations_say_what_lua_is_given() {
     let seen = given("lua", LUA, |host| {
         Ok(Box::new(lua::LuaScript::load(host, "main", 64 << 20)?))
     });
-    assert_eq!(seen.len(), 12);
+    assert_eq!(seen.len(), 16);
     for (kind, fields) in seen {
         assert_eq!(class(&kind), fields, "{kind}");
     }
     let mut functions = names(events().iter().map(|event| event.names().1));
     functions.insert("settings".into());
+    functions.insert("actions".into());
     assert_eq!(class("Plugin"), functions);
 }

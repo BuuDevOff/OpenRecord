@@ -96,6 +96,10 @@ pub(super) enum Command {
     DuplicateScene(SceneId),
     MoveScene(SceneId, bool),
     RemoveScene(SceneId),
+    /// Show a scene over all the others, or no more (ADR-0464).
+    ShowOverAll(SceneId, bool),
+    /// List the scenes that can be shown over all the others.
+    AddLayer,
     Import,
     Export,
     Undo,
@@ -145,6 +149,9 @@ pub(super) enum Command {
     /// options: of a toggle, off then on; of a picture, choose one then none
     /// (ADR-0450).
     PluginSetting(SourceId, (usize, usize)),
+    /// Ask the plugin of a source for one of its actions, by its number
+    /// (ADR-0462).
+    AskPlugin(SourceId, usize),
     SetColor(SourceId, u32),
     /// Change a setting of a text source (ADR-0139).
     Text(SourceId, TextEdit),
@@ -210,6 +217,8 @@ pub(super) enum Command {
     Reconnect(SourceId),
     /// Open the transform editor on the selection (ADR-0272).
     EditTransform,
+    /// Open the source inspector on the item, for the settings of its plugin.
+    InspectItem,
     /// Show the scene of the menu, or the Preview, fullscreen on display
     /// number `usize` of the list shown (ADR-0334).
     Project(usize),
@@ -328,6 +337,7 @@ pub(super) fn hinted(line: MenuLine, hint: Option<&'static str>) -> MenuLine {
 
 /// The context menu of `scene`.
 pub(super) fn scene_menu(collection: &SceneCollection, scene: SceneId) -> Vec<MenuLine> {
+    let over = collection.layer(scene).is_some();
     let index = collection.scene_index(scene).unwrap_or(0);
     let len = collection.scenes().len();
     let up = model::scene_step_index(index, len, true);
@@ -354,6 +364,16 @@ pub(super) fn scene_menu(collection: &SceneCollection, scene: SceneId) -> Vec<Me
             keys::MOVE_DOWN_KEYS,
             Command::MoveScene(scene, false),
             down.is_none().then(|| say(Key::RailAlreadyLast).to_owned()),
+        ),
+        MenuLine::Separator,
+        entry(
+            say(if over {
+                Key::LayersRemove
+            } else {
+                Key::LayersShowOverAll
+            }),
+            &[],
+            Command::ShowOverAll(scene, !over),
         ),
         MenuLine::Separator,
         entry(
@@ -789,7 +809,18 @@ impl ScenesRail {
                         .is_empty()
                         .then(|| say(Key::CollectionNoScenes).to_owned())
                 });
-                more_menu(self.undo, self.redo, unavailable, export)
+                let no_scene = self.snapshot.scenes().is_empty();
+                let mut lines = vec![
+                    entry_unless(
+                        say(Key::LayersAddName),
+                        &[],
+                        Command::AddLayer,
+                        no_scene.then(|| say(Key::CollectionNoScenes).to_owned()),
+                    ),
+                    MenuLine::Separator,
+                ];
+                lines.extend(more_menu(self.undo, self.redo, unavailable, export));
+                lines
             }
             MenuKind::Collections => self.collection_lines(),
             MenuKind::Canvas(_) => {

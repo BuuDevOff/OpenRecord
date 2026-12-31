@@ -20,6 +20,7 @@
 
 use std::fmt;
 
+use crate::plugin::settings::{SettingValues, MAX_SETTINGS};
 use crate::plugin::PluginId;
 
 /// How an item is mixed with the items under it (ADR-0103).
@@ -127,6 +128,37 @@ pub struct ImageMask {
     pub invert: bool,
 }
 
+/// The filter a plugin makes, as one item has it: two items with the same
+/// plugin each keep their own values (ADR-0467).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginFilter {
+    /// The plugin that makes it.
+    pub plugin: PluginId,
+    /// What the user set, by key. One that is not set has its first value.
+    pub settings: SettingValues,
+}
+
+impl PluginFilter {
+    /// The filter of `plugin` with nothing set.
+    #[must_use]
+    pub const fn new(plugin: PluginId) -> Self {
+        Self {
+            plugin,
+            settings: SettingValues::new(),
+        }
+    }
+
+    /// Set `key` to `value`. When they become too many, those `known` does
+    /// not say its plugin has go: a plugin that changed its settings does
+    /// not keep the user from setting the new ones.
+    pub fn set(&mut self, key: String, value: String, known: impl Fn(&str) -> bool) {
+        self.settings.insert(key, value);
+        if self.settings.len() > MAX_SETTINGS {
+            self.settings.retain(|key, _| known(key));
+        }
+    }
+}
+
 /// One filter of an item's chain.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SourceFilter {
@@ -136,9 +168,10 @@ pub enum SourceFilter {
     ChromaKey(ChromaKey),
     /// Image mask.
     ImageMask(ImageMask),
-    /// The filter this plugin makes (ADR-0451). It keeps its place when the
-    /// plugin is not installed, and does nothing then.
-    Plugin(PluginId),
+    /// The filter a plugin makes: a program's (ADR-0451) or an effect on the
+    /// graphics card (ADR-0455). It keeps its place when the plugin is not
+    /// installed, and does nothing then.
+    Plugin(PluginFilter),
 }
 
 /// Which filters of an item's chain are switched off: one bit per
@@ -282,6 +315,9 @@ pub enum EffectProblem {
     MaskPathControlCharacter,
     /// A filter past the end of the chain is switched off (ADR-0144).
     SwitchPastChain,
+    /// The settings of a plugin's filter are too many, or one is not a key
+    /// or a value a plugin can have (ADR-0467).
+    PluginSettings,
 }
 
 impl fmt::Display for EffectProblem {
@@ -306,6 +342,7 @@ impl fmt::Display for EffectProblem {
             Self::MaskPathTooLong => "the mask path is longer than 4096 bytes",
             Self::MaskPathControlCharacter => "the mask path contains a control character",
             Self::SwitchPastChain => "a filter past the end of the chain is switched off",
+            Self::PluginSettings => "the settings of a plugin's filter are not valid",
         })
     }
 }
@@ -344,7 +381,7 @@ impl LayerEffects {
     /// The plugins that filter the layer's source, in order.
     pub fn plugins(&self) -> impl Iterator<Item = &PluginId> {
         self.filters.iter().filter_map(|filter| match filter {
-            SourceFilter::Plugin(plugin) => Some(plugin),
+            SourceFilter::Plugin(filter) => Some(&filter.plugin),
             _ => None,
         })
     }

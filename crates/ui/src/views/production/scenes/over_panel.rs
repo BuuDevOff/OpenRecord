@@ -3,6 +3,9 @@
 //! with its switch, and under the one opened how it comes and goes, where it
 //! shows and the scenes it leaves out.
 //!
+//! Without a layer the block takes no room: the menu of a scene and the one
+//! of the panel make the first layer.
+//!
 //! Every change goes to the scene service, so it lands in the undo history
 //! and the rail saves it. On a layer, the shortcuts of the rail that move,
 //! remove and open the menu act on that layer.
@@ -196,7 +199,18 @@ impl LayersPanel {
         }
     }
 
-    fn add(&mut self, scene: Option<SceneId>, cx: &mut Context<'_, Self>) {
+    /// List the scenes that can become a layer.
+    pub(super) fn offer(&mut self, cx: &mut Context<'_, Self>) {
+        self.adding = true;
+        cx.notify();
+    }
+
+    /// Whether there is nothing to show: no layer, and none being added.
+    pub(super) fn is_empty(&self) -> bool {
+        self.snapshot.layers().is_empty() && !self.adding && self.notice.is_none()
+    }
+
+    pub(super) fn add(&mut self, scene: Option<SceneId>, cx: &mut Context<'_, Self>) {
         let result = match scene {
             Some(scene) => self.service.add_layer(scene).map(|()| scene),
             None => self.service.add_layer_scene(say(Key::LayersNewName)),
@@ -207,7 +221,7 @@ impl LayersPanel {
         }
     }
 
-    fn remove(&mut self, scene: SceneId, cx: &mut Context<'_, Self>) {
+    pub(super) fn remove(&mut self, scene: SceneId, cx: &mut Context<'_, Self>) {
         let result = self.service.remove_layer(scene);
         self.done(result, cx);
     }
@@ -762,9 +776,6 @@ impl Render for LayersPanel {
         }
         if let Some(notice) = &self.notice {
             panel = panel.child(error_line(notice.clone(), &palette));
-        }
-        if layers.is_empty() && !self.adding {
-            return panel;
         }
         panel.child(list)
     }

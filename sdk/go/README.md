@@ -62,6 +62,11 @@ some a `host_api`.
 | `FilterEnd(host, instance)` | when that source is not filtered any more | `video-filter` | 0.1.3 |
 | `Viewers(host, platforms)` | with how many people watch, when it changes | `read-viewers` | 0.1.3 |
 | `StreamStart(host, stream)`, `Packet(host, packet)`, `StreamEnd(host)` | with the encoded stream | `stream-output` | 0.1.1 |
+| `Spectrum(host, heard)` | with what was heard of a sound asked for with `Listen` | `audio-analysis` | 0.1.4 |
+| `NowPlaying(host, playing, art)` | with what the computer plays, when it changes | `media-session` | 0.1.4 |
+| `Inputs(host, at, inputs)`, `InputsPaused(host, paused)` | with what the user does with the keyboard, the mouse and the gamepads | `input-events` | 0.1.4 |
+| `Action(host, id)` | for an action offered with `OfferActions` | `hotkeys` | 0.1.4 |
+| `Scenes(host, active, names)` | with the scenes, first and when they change | `read-scenes` | 0.1.4 |
 | `Stop(host)` | last; about a tenth of a second to end | none | |
 
 They run one at a time, in order, so what they share needs no lock.
@@ -88,6 +93,9 @@ Record starts it again.
 | `Store(key, value)` | keeps a value in the plugin's storage | `storage` |
 | `ShowText(text)` | shows a text that Open Record draws in place of the plugin's pictures; an empty one brings them back | `video-source` |
 | `OfferSettings(settings)` | replaces what `Plugin.Settings` offers | `video-source` |
+| `Listen(listener, wanted)`, `StopListening(listener)` | listens to a sound of the mixer | `audio-analysis` |
+| `WatchInputs(keyboard, mouse, gamepads)` | asks to be told what the user does | `input-events` |
+| `OfferActions(actions)` | lets the user give each action a shortcut | `hotkeys` |
 | `Log(text)` | writes a line, kept in developer mode only, 60 a minute at most | none |
 | `Holds(name)`, `Granted()` | tell the permissions the user gave | none |
 
@@ -111,8 +119,12 @@ Draw: func(host *openrecord.Host, ask openrecord.Ask) (*openrecord.Picture, erro
 },
 ```
 
-`Choice` and `Image` are the two other kinds. Sources with other values ask for
-another `ask.Picture`.
+`Choice` and `Image` need host API 0.1.3 too. `Slider`, `Color`, `Text`, `File`
+and `SoundPick` need 0.1.4; the first four take an `OnlyWhen`. Read them with
+`ask.Settings.Number(key)` and `ask.Settings.Color(key)`, the others as they are.
+
+Sources with other values ask for another `ask.Picture`. For a plugin that says
+0.1.4, a source keeps its number while the user changes its settings.
 
 ## Printing
 

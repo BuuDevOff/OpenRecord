@@ -156,7 +156,8 @@ impl ScenesRail {
                 list = list.child(self.removal_strip(question, palette, cx));
             }
         }
-        panel.child(list).child(self.over.clone())
+        let over = (!self.over.read(cx).is_empty()).then(|| self.over.clone());
+        panel.child(list).children(over)
     }
 
     fn no_scenes(palette: &Palette, window: &mut Window, cx: &mut Context<'_, Self>) -> Div {

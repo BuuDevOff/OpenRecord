@@ -1,0 +1,24 @@
+{
+  "passes": [{ "shader": "main.wgsl" }],
+  "settings": [
+    {
+      "key": "amount",
+      "label": { "en": "Amount", "fr": "Intensité" },
+      "control": { "type": "number", "min": 0, "max": 100, "step": 1, "default": 60 }
+    },
+    {
+      "key": "tint",
+      "label": { "en": "Color", "fr": "Couleur" },
+      "control": { "type": "color", "default": "#7c3aedff" }
+    },
+    {
+      "key": "light",
+      "label": { "en": "Keep light and shade", "fr": "Garder les lumières et les ombres" },
+      "control": { "type": "toggle", "default": true }
+    }
+  ],
+  "presets": [
+    { "label": { "en": "Soft", "fr": "Doux" }, "values": { "amount": "25" } },
+    { "label": { "en": "Flat color", "fr": "Couleur unie" }, "values": { "amount": "100", "light": "false" } }
+  ]
+}

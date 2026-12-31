@@ -116,7 +116,10 @@ pub fn segmented(
         .role(Role::RadioGroup)
         .relative()
         .self_start()
+        // Without room for one row, the options go on on the next.
+        .max_w_full()
         .flex()
+        .flex_wrap()
         .gap(px(2.0))
         .p(px(INSET))
         .rounded(px(radius::MD))
@@ -177,6 +180,7 @@ fn option(
         .aria_label(label.clone())
         .aria_toggled(if chosen { Toggled::True } else { Toggled::False })
         .flex()
+        .flex_none()
         .items_center()
         .justify_center()
         .h(px(OPTION_HEIGHT))

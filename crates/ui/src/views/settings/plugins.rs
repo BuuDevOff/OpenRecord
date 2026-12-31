@@ -593,6 +593,10 @@ pub(super) const fn consent_key(capability: Capability) -> Key {
         Capability::StreamOutput => Key::PluginsConsentStreamOutput,
         Capability::ReadViewers => Key::PluginsConsentReadViewers,
         Capability::GpuFilter => Key::PluginsConsentGpuFilter,
+        Capability::AudioAnalysis => Key::PluginsConsentAudioAnalysis,
+        Capability::MediaSession => Key::PluginsConsentMediaSession,
+        Capability::Hotkeys => Key::PluginsConsentHotkeys,
+        Capability::InputEvents => Key::PluginsConsentInputEvents,
     }
 }
 

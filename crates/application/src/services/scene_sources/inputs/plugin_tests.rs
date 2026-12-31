@@ -14,7 +14,7 @@ use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat, Timestamp, Video
 
 use super::{InputPorts, Inputs};
 use crate::ports::plugin_pictures::{
-    PluginPicture, PluginPictures, PluginSourceProblem, PluginView,
+    PluginPicture, PluginPictures, PluginPlace, PluginSourceProblem, PluginView,
 };
 use crate::ports::program::StillImageLoader;
 use crate::ports::text::{TextLayout, TextRasterizer};
@@ -60,6 +60,7 @@ impl TextRasterizer for FakeText {
 struct FakePlugin {
     shown: Mutex<(u64, PluginPicture)>,
     asked: Mutex<Vec<Duration>>,
+    places: Mutex<Vec<Option<PluginPlace>>>,
 }
 
 impl FakePlugin {
@@ -67,6 +68,7 @@ impl FakePlugin {
         Arc::new(Self {
             shown: Mutex::new((0, PluginPicture::NotRunning)),
             asked: Mutex::default(),
+            places: Mutex::default(),
         })
     }
 
@@ -89,6 +91,7 @@ impl PluginPictures for FakePlugin {
     fn want(&self, view: &PluginView, time: Duration) {
         assert_eq!(view.plugin.as_str(), CLOCK);
         self.asked().push(time);
+        self.places.lock().unwrap().push(view.place);
     }
 
     fn settings(&self, _: &PluginId) -> Vec<SourceSetting> {
@@ -260,4 +263,24 @@ fn a_reason_is_read_back_as_its_problem() {
         );
     }
     assert_eq!(PluginSourceProblem::of_reason("No font."), None);
+}
+
+#[test]
+fn each_view_says_where_a_plugin_is_shown() {
+    let fake = FakePlugin::new();
+    let (scenes, source) = plugin_scene(Some(CLOCK));
+    let place = |inputs: &mut Inputs| {
+        inputs.reconcile(&scenes.snapshot(), &HashSet::from([source]));
+        inputs.poll();
+        let last = fake.places.lock().unwrap().last().copied();
+        last.flatten().expect("a source has a place")
+    };
+    let (mut one, mut other) = (inputs(Some(&fake)), inputs(Some(&fake)));
+    let (first, second) = (place(&mut one), place(&mut other));
+    assert_eq!((first.source, first.copy), (source, 0));
+    assert_ne!(first.view, second.view);
+    assert_eq!(first.collection, second.collection);
+    // The Program of a canvas in studio mode.
+    one.follow_copy(1);
+    assert_eq!(place(&mut one), PluginPlace { copy: 1, ..first });
 }

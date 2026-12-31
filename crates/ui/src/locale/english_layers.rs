@@ -17,6 +17,7 @@ pub(super) const FRAGMENTS: &[Key] = &[
 pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::LayersTitle, "Layers over all scenes"),
     (Key::LayersNone, "A logo, a webcam or alerts that stay when the scene changes."),
+    (Key::LayersShowOverAll, "Show over all scenes"),
     (Key::LayersAddName, "Add a layer over all scenes"),
     (Key::LayersAddScene, "Add {name} as a layer"),
     (Key::LayersNewScene, "New empty scene"),

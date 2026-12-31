@@ -80,7 +80,7 @@ fn timeless(filter: &LayerFilter) -> bool {
         | LayerFilter::ChromaKey(_)
         | LayerFilter::ImageMask { .. }
         | LayerFilter::Backdrop { .. } => true,
-        LayerFilter::Effect(effect) => !effect.program.moves,
+        LayerFilter::Effect(effect) => effect.timeless(),
     }
 }
 

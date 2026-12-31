@@ -59,7 +59,10 @@ everywhere. There was no way to record without them while streaming with them.
    The preview of a single scene shows that scene alone.
 10. **Shortcuts** switch the first nine layers of the list, by their place, in the
     window and in the background. They have no keys until the user gives some.
-11. **Scene file version 23** has `layers`. Older files get none.
+11. **The block of the layers is at the end of the Scenes panel** once there is one.
+    Before, it takes no room: the menu of a scene and the one of the panel make the
+    first layer.
+12. **Scene file version 23** has `layers`. Older files get none.
 
 ## Options considered
 

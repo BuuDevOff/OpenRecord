@@ -74,6 +74,7 @@ impl TransitionPanel {
             segmented(id, &labels, selected, focus, ringed, palette, &on_select).aria_label(name);
         field(name, control, FieldMessage::None, palette)
             .flex_none()
+            .max_w_full()
             .debug_selector(move || id.to_owned())
     }
 

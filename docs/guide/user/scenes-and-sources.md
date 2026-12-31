@@ -409,8 +409,9 @@ Not checked by hand: projectors have only been tested without a display.
 A layer shows one of your scenes in front of all the others: a logo, a webcam, a
 chat, alerts. It stays there when the scene changes.
 
-- In the Scenes panel, under **Layers over all scenes**, choose **Add**, then a
-  scene or **New empty scene**. The first layer of the list is the front one.
+- In the menu of a scene, choose **Show over all scenes**. Or in the **⋯** menu of the
+  Scenes panel, choose **Add a layer over all scenes**, then a scene or **New empty
+  scene**. The layers are then listed under the scenes, the front one first.
 - The eye shows or hides a layer. It comes and goes by its own cut, fade or slide.
 - The arrow opens its settings: transition, PC and Mobile canvas, recording, stream,
   and the scenes it is not drawn over.

@@ -6,11 +6,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{px, size, Modifiers, TestAppContext, VisualTestContext, Window};
+use gpui::{px, size, Entity, Modifiers, TestAppContext, VisualTestContext, Window};
 use openrecord_application::services::scene::SceneService;
 use openrecord_domain::ids::SceneId;
 use openrecord_domain::scene::{LayerTransitionKind, SceneLayer};
 
+use super::menus::Command;
+use super::ScenesRail;
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 use crate::views::production::ProductionView;
@@ -20,6 +22,7 @@ const FRAME: Duration = Duration::from_micros(16_667);
 struct Opened {
     cx: VisualTestContext,
     service: Arc<SceneService>,
+    rail: Entity<ScenesRail>,
     game: SceneId,
     logo: SceneId,
 }
@@ -70,11 +73,14 @@ fn open() -> Opened {
     let window = app.open_window(size(px(1440.0), px(2_400.0)), |_, cx| {
         ProductionView::new(cx)
     });
+    let view = window.root(&mut app).expect("the view");
     let mut cx = VisualTestContext::from_window(window.into(), &app);
     cx.update(|_, cx| cx.set_reduce_motion(true));
+    let rail = view.read_with(&cx, |view, _| view.scenes.clone());
     let mut opened = Opened {
         cx,
         service,
+        rail,
         game,
         logo,
     };
@@ -86,8 +92,14 @@ fn open() -> Opened {
 fn a_scene_becomes_a_layer_is_switched_and_is_taken_away() {
     let mut opened = open();
     let (game, logo) = (opened.game, opened.logo);
+    // Without a layer the block takes no room; the menu of the panel opens it.
+    assert!(!opened.is_drawn("layers-panel"));
+    let rail = opened.rail.clone();
+    rail.update_in(&mut opened.cx, |rail, window, cx| {
+        rail.run_command(Command::AddLayer, window, cx);
+    });
+    opened.frames(3);
     assert!(opened.is_drawn("layers-panel"));
-    opened.click("layers-add");
     opened.click(&format!("layers-choice-{}", logo.get()));
     assert_eq!(opened.layers(), [SceneLayer::new(logo)]);
     // Its settings open, the list of scenes closes, and the scene on air
@@ -164,4 +176,19 @@ fn a_slide_asks_for_its_edge() {
     opened.frames(3);
     assert!(opened.is_drawn("layer-edge"));
     assert!(opened.is_drawn("layer-duration"));
+}
+
+#[test]
+fn the_menu_of_a_scene_shows_it_over_the_others_and_no_more() {
+    let mut opened = open();
+    let logo = opened.logo;
+    for over in [true, false] {
+        let rail = opened.rail.clone();
+        rail.update_in(&mut opened.cx, |rail, window, cx| {
+            rail.run_command(Command::ShowOverAll(logo, over), window, cx);
+        });
+        opened.frames(3);
+        assert_eq!(opened.layers().len(), usize::from(over));
+        assert_eq!(opened.is_drawn("layers-panel"), over);
+    }
 }

@@ -52,6 +52,8 @@
 //! composed frame delivered with it (ADR-0240).
 
 #[cfg(test)]
+mod card_effect_tests;
+#[cfg(test)]
 mod device_tests;
 #[cfg(test)]
 mod edit_tests;
@@ -118,6 +120,7 @@ use crate::ports::resources::{NoRenderMetrics, RenderMetrics};
 use crate::ports::text::TextRasterizer;
 use crate::services::alerts::AlertService;
 use crate::services::browser_pages::BrowserPages;
+use crate::services::card_effects::CardEffects;
 use crate::services::chat::ChatService;
 use crate::services::filtered_sources::FilteredSources;
 use crate::services::game_picture::{GamePicture, GAME_FRAME};
@@ -133,6 +136,7 @@ use crate::services::scene_sources::stage::Layout;
 use crate::services::scene_sources::{frame_interval, reasons, LATE_WAKE};
 use crate::services::studio::CollectionOnAir;
 
+use self::effects::FilterParts;
 use self::game::GameView;
 use self::masks::Masks;
 pub use self::mix::TransitionComposerFactory;
@@ -247,6 +251,8 @@ pub struct ProgramCanvas {
     /// The sources filtered by plugins (ADR-0451); without them such a
     /// source is shown as it is.
     filtered: Option<FilteredSources>,
+    /// The effects of plugins on the graphics card (ADR-0467).
+    card_effects: CardEffects,
     /// The pages of browser sources (ADR-0313); without them they are not
     /// drawn.
     browsers: Option<Arc<BrowserPages>>,
@@ -318,6 +324,7 @@ impl ProgramCanvas {
             network: None,
             plugins: None,
             filtered: None,
+            card_effects: CardEffects::default(),
             browsers: None,
             metrics: Arc::new(NoRenderMetrics),
             shown: Arc::default(),
@@ -461,6 +468,14 @@ impl ProgramCanvas {
         self
     }
 
+    /// The same canvas, drawing the effects of plugins that `effects` makes
+    /// ready, shared with the other views (ADR-0467).
+    #[must_use]
+    pub fn with_card_effects(mut self, effects: CardEffects) -> Self {
+        self.card_effects = effects;
+        self
+    }
+
     /// The same canvas, showing sources filtered by plugins through
     /// `filtered`, shared with the other views (ADR-0451).
     #[must_use]
@@ -579,6 +594,7 @@ impl VideoCapturePort for ProgramCanvas {
             network: self.network.clone(),
             plugins: self.plugins.clone(),
             filtered: self.filtered.clone(),
+            card_effects: self.card_effects.clone(),
             browsers: self.browsers.clone(),
             metrics: Arc::clone(&self.metrics),
             composer,
@@ -635,6 +651,8 @@ struct Runner {
     network: Option<Arc<dyn NetworkVideoReader>>,
     plugins: Option<Arc<dyn PluginPictures>>,
     filtered: Option<FilteredSources>,
+    /// The effects of plugins on the graphics card (ADR-0467).
+    card_effects: CardEffects,
     program: Option<FollowedProgram>,
     metrics: Arc<dyn RenderMetrics>,
     composer: Composer,
@@ -741,6 +759,16 @@ impl Runner {
         .with_clock(Arc::clone(&self.clock))
     }
 
+    /// What the filters of the scenes composed need, nothing loaded yet.
+    fn filter_parts(&self) -> FilterParts {
+        let mut effects = self.card_effects.view();
+        effects.paced_at(frame_interval(self.frame_rate));
+        FilterParts {
+            masks: Masks::new(Arc::clone(&self.ports.images), self.filterer.is_some()),
+            effects,
+        }
+    }
+
     /// What draws the full-screen game, when this canvas may.
     fn game_view(&self) -> Option<GameView> {
         let inputs = Inputs::new(InputPorts {
@@ -757,7 +785,7 @@ impl Runner {
     /// Compose on every slot until told to stop or nobody reads.
     fn run(mut self, stop: &Receiver<()>) {
         let mut inputs = self.inputs();
-        let mut masks = Masks::new(Arc::clone(&self.ports.images), self.filterer.is_some());
+        let mut parts = self.filter_parts();
         let mut game = self.game_view();
         let game_frame = CaptureSourceId::new(GAME_FRAME);
         let interval = frame_interval(self.frame_rate);
@@ -772,7 +800,7 @@ impl Runner {
         loop {
             let began = Instant::now();
             inputs.poll();
-            masks.poll();
+            parts.masks.poll();
             // The grid begins with the first frame, and is taken up again
             // after a stop too long to catch up.
             let at = Instant::now();
@@ -791,14 +819,14 @@ impl Runner {
                     let (active, collection) = CollectionOnAir::live(&self.scenes);
                     (Shot::of(active), collection)
                 };
-            inputs.follow_collection(collection.opened);
+            follow(&mut inputs, &mut parts, &collection);
             let on_air = OnAir {
                 shot: &showing,
                 collection: &collection,
                 now: pts,
             };
             let (mut laid, waiting) =
-                self.lay_out(&mut inputs, &mut masks, holding.is_some(), on_air);
+                self.lay_out(&mut inputs, &mut parts, holding.is_some(), on_air);
             if let Some(until) = holding {
                 if waiting > 0 && Instant::now() < until {
                     // The first frame waits for the sources still opening.
@@ -813,7 +841,7 @@ impl Runner {
                     warn!(waiting, "the program canvas starts without every source");
                     // Laid out again, so the missing sources are said not
                     // drawn from the first frame on.
-                    (laid, _) = self.lay_out(&mut inputs, &mut masks, false, on_air);
+                    (laid, _) = self.lay_out(&mut inputs, &mut parts, false, on_air);
                 }
             }
             // Drawn over nothing of the scene, its transition included.
@@ -948,7 +976,7 @@ impl Runner {
 
     /// The scene of `shot`, one of `collection`, laid out on the canvas
     /// with its sources' frames and its layers' filters, the mask images
-    /// `masks` holds appended to the sources, and how many of its sources
+    /// `parts` holds appended to the sources, and how many of its sources
     /// are still opening. While `holding`, such sources are said to be
     /// waiting; after, not drawn. The sources of the other scene of a
     /// stinger playing stay open; the outgoing scene of a fade or a wipe is
@@ -959,7 +987,7 @@ impl Runner {
     fn lay_out(
         &mut self,
         inputs: &mut Inputs,
-        masks: &mut Masks,
+        parts: &mut FilterParts,
         holding: bool,
         on_air: OnAir<'_>,
     ) -> (Laid, usize) {
@@ -1008,27 +1036,31 @@ impl Runner {
             lock(reconnects).close_asked(inputs, collection, &needed);
         }
         inputs.reconcile(collection, &needed);
+        // One moment for every layer, those of an outgoing scene included.
+        let all = over::masked(Other::masked(other.as_ref(), &layer_effects), &over);
+        let card = parts.begin(&all);
         let drawn = Other::drawn(other.as_ref(), (&list, &layer_effects));
-        let (mut sources, placed) = inputs.frames_for(drawn.chain(LaidOver::drawn(&over)));
-        let masked = Other::masked(other.as_ref(), &layer_effects);
-        masks.want(&over::masked(masked, &over));
-        let mask_indices = masks.append(&mut sources);
+        let over_drawn = LaidOver::drawn(&over);
+        let (mut sources, placed) = inputs.frames_for(drawn.chain(over_drawn), &card);
+        let mask_indices = parts.masks.append(&mut sources);
         let effects::EffectScene {
             scene,
             chains,
             mut skipped,
-        } = effects::effect_scene(
+        } = effects::effect_scene_with(
             &list,
             &layer_effects,
             scale,
             self.config.background,
             &|source, effects| placed.of(source, effects),
             &|path| mask_indices.get(path).copied(),
+            &card,
         );
         let drawn_over = self.drawn_over(
             &over,
             &|source, effects| placed.of(source, effects),
             &|path| mask_indices.get(path).copied(),
+            &card,
             &mut skipped,
         );
         let outgoing = other.and_then(|other| {
@@ -1037,6 +1069,7 @@ impl Runner {
                 self.config.background,
                 &|source, effects| placed.of(source, effects),
                 &|path| mask_indices.get(path).copied(),
+                &card,
             )
         });
         let not_sized = over.iter().map(|layer| &layer.list);
@@ -1106,6 +1139,12 @@ struct OnAir<'a> {
     collection: &'a CollectionOnAir,
     /// The time of the frame, which transitions follow.
     now: Timestamp,
+}
+
+/// `inputs` and `parts` are of the scenes of `collection` from now on.
+fn follow(inputs: &mut Inputs, parts: &mut FilterParts, collection: &CollectionOnAir) {
+    inputs.follow_on_air(collection);
+    parts.effects.follow_collection(collection.opened);
 }
 
 /// Whether `source` is an audio file, heard and never drawn: the canvas

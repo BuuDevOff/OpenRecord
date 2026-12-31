@@ -522,3 +522,24 @@ fn the_last_change_is_stamped_with_the_revision_that_made_it() {
     assert_eq!(again.change, first.change);
     assert!(again.revision > first.revision);
 }
+
+#[test]
+fn the_names_of_the_scenes_follow_every_change_of_them() {
+    use crate::ports::scene_names::SceneNames;
+
+    let show = show();
+    let studio = &show.studio;
+    let now = SceneNames::now(studio);
+    assert_eq!(now.active.as_deref(), Some("Live"));
+    assert_eq!(now.names, ["Live", "Next", "Other"]);
+    let before = SceneNames::revision(studio);
+    studio.enter();
+    studio.set_preview(PC.into(), show.next).unwrap();
+    studio.transition(PC.into()).unwrap();
+    assert_ne!(SceneNames::revision(studio), before);
+    assert_eq!(SceneNames::now(studio).active.as_deref(), Some("Next"));
+    let before = SceneNames::revision(studio);
+    show.scenes.rename_scene(show.next, "Break").unwrap();
+    assert_ne!(SceneNames::revision(studio), before);
+    assert_eq!(SceneNames::now(studio).active.as_deref(), Some("Break"));
+}
