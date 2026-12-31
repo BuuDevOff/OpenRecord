@@ -370,13 +370,13 @@ supersede an earlier one; we never edit history.
 | [0460](0460-what-the-computer-plays-for-plugins.md) | What the computer plays, told to the plugins that may know it | Proposed |
 | [0461](0461-inputs-shown-by-plugins.md) | Inputs shown by plugins: who is told, when, and how the user stops it | Proposed |
 | [0462](0462-actions-and-scenes-for-plugins.md) | Actions of plugins the user gives shortcuts to, and the scenes told to plugins | Proposed |
+| [0463](0463-the-motion-transition-and-the-animation-of-an-item.md) | The Motion transition: sources go from one scene to the next, two scenes may have their own; the animation of an item | Proposed |
+| [0464](0464-layers-over-all-scenes.md) | Layers over all scenes: scenes that stay in front, by canvas and by output | Proposed |
+| [0465](0465-recordings-of-sources.md) | Recordings of sources: several at once, each of its own target and settings | Proposed |
 | [0466](0466-advanced-automation.md) | Advanced Automation: rules that say IF, THEN and ELSE | Proposed |
 | [0467](0467-effects-of-plugins-on-the-items-of-a-scene.md) | Effects of plugins on the items of a scene: values for each item, ready before they are drawn, set in the inspector | Proposed |
 | [0468](0468-controls-of-plugin-settings.md) | The controls of what plugins let the user set: numbers, colors, texts, files and sounds | Proposed |
-| [0465](0465-recordings-of-sources.md) | Recordings of sources: several at once, each of its own target and settings | Proposed |
-| [0461](0461-inputs-shown-by-plugins.md) | Inputs shown by plugins: who is told, when, and how the user stops it | Proposed |
-| [0463](0463-the-motion-transition-and-the-animation-of-an-item.md) | The Motion transition: sources go from one scene to the next, two scenes may have their own; the animation of an item | Proposed |
-| [0464](0464-layers-over-all-scenes.md) | Layers over all scenes: scenes that stay in front, by canvas and by output | Proposed |
+| [0469](0469-choosing-where-open-record-is-installed.md) | Choosing where Open Record is installed | Proposed |
 
 ## Writing a new ADR
 

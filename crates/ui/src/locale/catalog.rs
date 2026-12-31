@@ -5834,6 +5834,42 @@ keys! {
     SetupNextTour = "setup.next.tour",
     /// The third.
     SetupNextChannels = "setup.next.channels",
+    /// The folder Open Record is installed in: the name of the field (ADR-0469).
+    SetupPlace = "setup.place",
+    /// What the empty field shows.
+    SetupPlaceHint = "setup.place.hint",
+    /// The button that opens the system's folder window.
+    SetupPlaceBrowse = "setup.place.browse",
+    /// The button of that window that takes the folder.
+    SetupPlaceChoose = "setup.place.choose",
+    /// Where the program will be; `{folder}`.
+    SetupPlaceFinal = "setup.place.final",
+    /// The room it takes and the room left; `{needs}`, `{free}`, `{disk}`.
+    SetupPlaceRoom = "setup.place.room",
+    /// The room it takes, when the room left is not known; `{needs}`.
+    SetupPlaceNeeds = "setup.place.needs",
+    /// The disk has too little room; `{needs}`, `{free}`, `{disk}`.
+    SetupPlaceShort = "setup.place.short",
+    /// The system's folder window did not open.
+    SetupPlaceNoWindow = "setup.place.no_window",
+    /// The folder is not a whole path on a disk.
+    SetupPlaceWritten = "setup.place.written",
+    /// The path is too long.
+    SetupPlaceTooLong = "setup.place.too_long",
+    /// A network, removable or substituted drive.
+    SetupPlaceDisk = "setup.place.disk",
+    /// The disk is not NTFS.
+    SetupPlaceFileSystem = "setup.place.file_system",
+    /// Windows' folder or the folder of the accounts.
+    SetupPlaceProtected = "setup.place.protected",
+    /// A link or a short name in the path.
+    SetupPlaceLink = "setup.place.link",
+    /// A program without administrator rights can change the folder.
+    SetupPlaceOpen = "setup.place.open",
+    /// The folder holds something else.
+    SetupPlaceTaken = "setup.place.taken",
+    /// The button that goes back to the choices after a folder was refused.
+    SetupActionChoose = "setup.action.choose",
 
     // The first steps (ADR-0373).
     /// What the first steps are called, in Settings and to a screen reader (ADR-0373).

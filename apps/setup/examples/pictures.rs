@@ -25,10 +25,11 @@ mod windows_only {
 
     use openrecord_application::ports::preferences::{AppearancePreferences, AppearanceTheme};
     use openrecord_application::ports::program_setup::{
-        Found, ProgramSetup, SetupChoices, SetupDone, SetupProblem,
+        FolderLook, Found, ProgramSetup, SetupChoices, SetupDone, SetupProblem,
     };
     use openrecord_application::ports::system_languages::FixedLanguages;
     use openrecord_platform::{SystemAnimations, SystemHighContrast, SystemWindowBackdrop};
+    use openrecord_setup::place;
     use openrecord_ui::{run, run_setup, SetupSystem, SetupTask, ThemeSettings, UiServices};
 
     /// A computer where it takes `takes` to install.
@@ -50,6 +51,18 @@ mod windows_only {
                 installed: None,
                 camera: Some(false),
                 desktop: false,
+                folder: format!("C:\\Program Files\\{}", place::FOLDER),
+                needs: 180 * 1024 * 1024,
+            }
+        }
+        /// As the installer completes and reads a folder, on a disk with
+        /// room; no disk is looked at.
+        fn look(&self, folder: &str) -> FolderLook {
+            let folder = place::completed(folder);
+            FolderLook {
+                problem: place::check(&folder).err(),
+                free: Some(200 * 1024 * 1024 * 1024),
+                folder,
             }
         }
         fn install(&self, _: SetupChoices) -> Result<SetupDone, SetupProblem> {

@@ -4,30 +4,46 @@ use std::sync::Mutex;
 
 use gpui::{Entity, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext};
 
+use openrecord_application::ports::program_setup::PlaceProblem;
+
 use super::*;
 
+/// Where the computer of the tests has Open Record, or would put it.
+pub(super) const DEFAULT: &str = "C:\\Program Files\\Open Record";
+
 /// What was asked of a computer that answers `answer`.
-struct Fake {
-    found: Found,
-    answer: Mutex<SetupResult>,
+pub(super) struct Fake {
+    pub(super) found: Found,
+    pub(super) answer: Mutex<SetupResult>,
     asked: Mutex<Vec<String>>,
+    /// The folders it was asked to install in.
+    pub(super) folders: Mutex<Vec<String>>,
+    /// Folders that are refused, by a part of their path.
+    pub(super) refused: Mutex<Vec<(&'static str, PlaceProblem)>>,
+    /// The room left on every disk.
+    pub(super) free: Mutex<Option<u64>>,
 }
 
 impl Fake {
-    fn new(installed: Option<&str>, camera: Option<bool>) -> Arc<Self> {
+    pub(super) fn new(installed: Option<&str>, camera: Option<bool>) -> Arc<Self> {
         Arc::new(Self {
             found: Found {
                 version: "2.0.0".into(),
                 installed: installed.map(Into::into),
                 camera,
                 desktop: false,
+                folder: DEFAULT.into(),
+                needs: 120 * 1024 * 1024,
             },
             answer: Mutex::new(Ok(SetupDone { camera: true })),
             asked: Mutex::default(),
+            folders: Mutex::default(),
+            refused: Mutex::default(),
+            free: Mutex::new(Some(50 * 1024 * 1024 * 1024)),
         })
     }
 
-    fn answers(self: Arc<Self>, answer: SetupResult) -> Arc<Self> {
+    pub(super) fn answers(self: Arc<Self>, answer: SetupResult) -> Arc<Self> {
         *self.answer.lock().unwrap() = answer;
         self
     }
@@ -37,7 +53,7 @@ impl Fake {
         *self.answer.lock().unwrap()
     }
 
-    fn asked(&self) -> Vec<String> {
+    pub(super) fn asked(&self) -> Vec<String> {
         self.asked.lock().unwrap().clone()
     }
 }
@@ -46,7 +62,25 @@ impl ProgramSetup for Fake {
     fn find(&self) -> Found {
         self.found.clone()
     }
+    fn look(&self, folder: &str) -> FolderLook {
+        let above = folder.trim().trim_end_matches('\\');
+        let folder = if above.ends_with("\\Open Record") {
+            above.to_owned()
+        } else {
+            format!("{above}\\Open Record")
+        };
+        let refused = self.refused.lock().unwrap();
+        FolderLook {
+            problem: refused
+                .iter()
+                .find(|(part, _)| folder.contains(part))
+                .map(|(_, problem)| *problem),
+            free: *self.free.lock().unwrap(),
+            folder,
+        }
+    }
     fn install(&self, choices: SetupChoices) -> SetupResult {
+        self.folders.lock().unwrap().push(choices.folder);
         self.note(format!(
             "install camera={} desktop={}",
             choices.camera, choices.desktop
@@ -63,14 +97,14 @@ impl ProgramSetup for Fake {
     }
 }
 
-struct Opened {
-    cx: VisualTestContext,
-    view: Entity<SetupView>,
-    ended: Rc<Cell<Option<SetupResult>>>,
+pub(super) struct Opened {
+    pub(super) cx: VisualTestContext,
+    pub(super) view: Entity<SetupView>,
+    pub(super) ended: Rc<Cell<Option<SetupResult>>>,
 }
 
 impl Opened {
-    fn new(fake: &Arc<Fake>, task: SetupTask, language: &str) -> Self {
+    pub(super) fn new(fake: &Arc<Fake>, task: SetupTask, language: &str) -> Self {
         let mut app = TestAppContext::single();
         app.set_global(Locale::from_system_tags([language]));
         let ended = Rc::new(Cell::new(None));
@@ -94,7 +128,7 @@ impl Opened {
     }
 
     /// The installer past its terms.
-    fn agreed(fake: &Arc<Fake>, language: &str) -> Self {
+    pub(super) fn agreed(fake: &Arc<Fake>, language: &str) -> Self {
         let mut opened = Self::new(fake, SetupTask::Install, language);
         opened.settle();
         assert_eq!(opened.stage(), Stage::Terms);
@@ -103,7 +137,7 @@ impl Opened {
         opened
     }
 
-    fn settle(&mut self) {
+    pub(super) fn settle(&mut self) {
         self.cx.run_until_parked();
         if self.cx.windows().is_empty() {
             return;
@@ -112,7 +146,7 @@ impl Opened {
         self.cx.run_until_parked();
     }
 
-    fn click(&mut self, selector: &'static str) {
+    pub(super) fn click(&mut self, selector: &'static str) {
         let at = self
             .cx
             .debug_bounds(selector)
@@ -122,14 +156,14 @@ impl Opened {
         self.settle();
     }
 
-    fn tree(&mut self) -> String {
+    pub(super) fn tree(&mut self) -> String {
         self.settle();
         self.cx
             .update(|window, _| window.debug_a11y_tree_json())
             .expect("a screen reader is attached")
     }
 
-    fn stage(&mut self) -> Stage {
+    pub(super) fn stage(&mut self) -> Stage {
         self.view.read_with(&self.cx, |view, _| view.stage)
     }
 }
@@ -145,6 +179,7 @@ fn it_installs_with_the_camera_and_the_shortcut_unless_told_otherwise() {
     assert!(fake.asked().is_empty(), "nothing before the button");
     opened.click("setup-act");
     assert_eq!(fake.asked(), ["install camera=true desktop=true"]);
+    assert_eq!(*fake.folders.lock().unwrap(), [DEFAULT]);
     assert_eq!(opened.ended.get(), Some(Ok(SetupDone { camera: true })));
     assert!(opened.tree().contains("Open Record is installed"));
     opened.click("setup-act");

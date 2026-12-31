@@ -6,6 +6,7 @@
 use std::time::Duration;
 
 use crate::arguments::{Choice, Step};
+use crate::place;
 use crate::step::Outcome;
 
 /// How long an update waits for the Open Record that started it. It may
@@ -45,19 +46,23 @@ pub struct OwnCopy {
 }
 
 /// What the person or the update chose.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Choices {
     /// The virtual camera.
     pub camera: Choice,
     /// The desktop shortcut.
     pub desktop: Choice,
+    /// The folder, as it was written in the window or after `/DIR=`.
+    /// `None` keeps the program where it is.
+    pub folder: Option<String>,
 }
 
 impl Choices {
-    /// An update changes neither.
+    /// An update changes nothing, and never moves the program.
     pub const UPDATE: Self = Self {
         camera: Choice::Keep,
         desktop: Choice::Keep,
+        folder: None,
     };
 }
 
@@ -77,7 +82,12 @@ fn closed(desk: &dyn Desk, wait: Duration) -> bool {
 
 /// Install, waiting up to `wait` for a running Open Record to close.
 /// What is done after the program is in place cannot make it fail.
-pub fn install(desk: &dyn Desk, choices: Choices, wait: Duration) -> Outcome {
+pub fn install(desk: &dyn Desk, choices: &Choices, wait: Duration) -> Outcome {
+    // Before the prompt: the step checks it again, and much more.
+    let place = choices.folder.as_deref().map(place::completed);
+    if let Some(Err(problem)) = place.as_deref().map(place::check) {
+        return Outcome::Place(problem);
+    }
     if !closed(desk, wait) {
         return Outcome::Running;
     }
@@ -99,6 +109,7 @@ pub fn install(desk: &dyn Desk, choices: Choices, wait: Duration) -> Outcome {
         user,
         camera: choices.camera,
         desktop,
+        place,
     });
     if outcome.is_done() && own_copy.is_some() {
         desk.remove_own_copy();
@@ -178,7 +189,7 @@ mod tests {
     #[test]
     fn cameras_leave_the_list_before_their_component_goes() {
         let desk = Fake::answering(Outcome::Done);
-        install(&desk, Choices::UPDATE, UPDATE_WAIT);
+        install(&desk, &Choices::UPDATE, UPDATE_WAIT);
         assert_eq!(desk.forgotten.get(), None, "an update keeps them");
 
         let without = Choices {
@@ -186,7 +197,7 @@ mod tests {
             ..Choices::UPDATE
         };
         let desk = Fake::answering(Outcome::Done);
-        install(&desk, without, UPDATE_WAIT);
+        install(&desk, &without, UPDATE_WAIT);
         assert_eq!(desk.forgotten.get(), Some(0));
 
         let desk = Fake::answering(Outcome::Done);
@@ -199,7 +210,7 @@ mod tests {
         let desk = Fake::answering(Outcome::Done);
         desk.running.set(5);
         desk.own_copy.set(Some(OwnCopy { on_desktop: true }));
-        let outcome = install(&desk, Choices::UPDATE, UPDATE_WAIT);
+        let outcome = install(&desk, &Choices::UPDATE, UPDATE_WAIT);
         assert_eq!(outcome, Outcome::Done);
         assert!(desk.own_copy.get().is_none());
         assert_eq!(
@@ -208,8 +219,50 @@ mod tests {
                 user: "S-1-5-21-1-2-3-1001".into(),
                 camera: Choice::Keep,
                 desktop: Choice::On,
+                place: None,
             }]
         );
+    }
+
+    #[test]
+    fn a_folder_is_completed_and_checked_before_windows_asks() {
+        let choosing = |folder: &str| Choices {
+            folder: Some(folder.to_owned()),
+            ..Choices::UPDATE
+        };
+        let desk = Fake::answering(Outcome::Done);
+        let outcome = install(&desk, &choosing(" D:/Apps/ "), UPDATE_WAIT);
+        assert_eq!(outcome, Outcome::Done);
+        let steps = desk.steps.borrow();
+        let [Step::Install { place, .. }] = steps.as_slice() else {
+            panic!("{steps:?}");
+        };
+        assert_eq!(place.as_deref(), Some("D:\\Apps\\Open Record"));
+        // What the step is given is what it reads back.
+        let words = steps[0].arguments();
+        assert_eq!(place::decode(&words[4]).as_deref(), place.as_deref());
+
+        for (folder, problem) in [
+            ("", place::PlaceProblem::Written),
+            ("Apps", place::PlaceProblem::Written),
+            ("\\\\server\\share", place::PlaceProblem::Written),
+            ("C:foo", place::PlaceProblem::Written),
+            ("D:\\Apps\\NUL", place::PlaceProblem::Written),
+        ] {
+            let desk = Fake::answering(Outcome::Done);
+            desk.running.set(u32::MAX);
+            let outcome = install(&desk, &choosing(folder), UPDATE_WAIT);
+            assert_eq!(outcome, Outcome::Place(problem), "{folder}");
+            assert!(desk.steps.borrow().is_empty(), "{folder}");
+            assert_eq!(desk.waited.get(), Duration::ZERO, "{folder}");
+        }
+    }
+
+    #[test]
+    fn an_update_names_no_folder() {
+        let desk = Fake::answering(Outcome::Done);
+        install(&desk, &Choices::UPDATE, UPDATE_WAIT);
+        assert_eq!(desk.steps.borrow()[0].arguments().len(), 4);
     }
 
     #[test]
@@ -217,7 +270,7 @@ mod tests {
         for answer in [Outcome::Declined, Outcome::Failed, Outcome::NoSpace] {
             let desk = Fake::answering(answer);
             desk.own_copy.set(Some(OwnCopy { on_desktop: false }));
-            let outcome = install(&desk, Choices::UPDATE, UPDATE_WAIT);
+            let outcome = install(&desk, &Choices::UPDATE, UPDATE_WAIT);
             assert_eq!(outcome, answer);
             assert_ne!(outcome.exit_code(), 0);
             assert!(desk.own_copy.get().is_some());
@@ -229,7 +282,7 @@ mod tests {
         let desk = Fake::answering(Outcome::Done);
         desk.running.set(u32::MAX);
         assert_eq!(
-            install(&desk, Choices::UPDATE, UPDATE_WAIT),
+            install(&desk, &Choices::UPDATE, UPDATE_WAIT),
             Outcome::Running
         );
         assert_eq!(desk.waited.get(), UPDATE_WAIT);

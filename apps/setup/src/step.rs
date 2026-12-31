@@ -4,11 +4,15 @@
 //! The files change all together or not at all ([`crate::files`]). Once
 //! they are in place and Windows lists the program, it is installed:
 //! a shortcut or a camera that fails after that is said, never undone.
+//!
+//! The folder is the one Windows' list of programs names, or the one a
+//! person chose, or Program Files, and the [`Host`] checks and holds it
+//! before anything is written (ADR-0469).
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use openrecord_application::ports::program_setup::{SetupDone, SetupProblem};
+use openrecord_application::ports::program_setup::{PlaceProblem, SetupDone, SetupProblem};
 
 use crate::arguments::Choice;
 use crate::files::{self, LIST};
@@ -41,10 +45,15 @@ pub enum Outcome {
     Declined,
     /// Something else failed; nothing was installed.
     Failed,
+    /// The folder is refused; nothing was installed.
+    Place(PlaceProblem),
 }
 
+/// The exit code of the first [`PlaceProblem`]; the others follow.
+const PLACE_CODE: u8 = 70;
+
 impl Outcome {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 16] = [
         Self::Done,
         Self::DoneWithoutCamera,
         Self::BadArguments,
@@ -53,6 +62,14 @@ impl Outcome {
         Self::NoSpace,
         Self::Declined,
         Self::Failed,
+        Self::Place(PlaceProblem::Written),
+        Self::Place(PlaceProblem::TooLong),
+        Self::Place(PlaceProblem::Disk),
+        Self::Place(PlaceProblem::FileSystem),
+        Self::Place(PlaceProblem::Protected),
+        Self::Place(PlaceProblem::Link),
+        Self::Place(PlaceProblem::Open),
+        Self::Place(PlaceProblem::Taken),
     ];
 
     /// The exit code of the step.
@@ -67,6 +84,7 @@ impl Outcome {
             Self::NoSpace => 64,
             Self::Declined => 65,
             Self::Failed => 66,
+            Self::Place(problem) => PLACE_CODE + problem as u8,
         }
     }
 
@@ -109,6 +127,7 @@ impl From<Outcome> for Result<SetupDone, SetupProblem> {
             Outcome::CameraInUse => SetupProblem::CameraInUse,
             Outcome::NoSpace => SetupProblem::NoSpace,
             Outcome::Declined => SetupProblem::Declined,
+            Outcome::Place(problem) => SetupProblem::Place(problem),
             Outcome::BadArguments | Outcome::Failed => SetupProblem::Failed,
         })
     }
@@ -124,6 +143,7 @@ impl From<Result<SetupDone, SetupProblem>> for Outcome {
             Err(SetupProblem::NoSpace) => Self::NoSpace,
             Err(SetupProblem::Declined) => Self::Declined,
             Err(SetupProblem::Failed) => Self::Failed,
+            Err(SetupProblem::Place(problem)) => Self::Place(problem),
         }
     }
 }
@@ -146,8 +166,35 @@ pub struct Entry {
     pub kibibytes: u32,
 }
 
+/// What a folder is held for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Need {
+    /// To install in it: it is made when it is missing, and one that is
+    /// there holds nothing, or an installation.
+    Room,
+    /// It is there, and holds an installation.
+    Installed,
+}
+
 /// The parts of Windows the step works on, with administrator rights.
 pub trait Host {
+    /// The folder Windows' list of programs names for the program, when
+    /// it is written as an installation folder. Only administrators write
+    /// that list; an account's own list is never read.
+    fn registered(&self) -> Option<PathBuf>;
+    /// Check that only administrators can change `dir` or put another
+    /// folder in its place, and hold it and every folder above it so that
+    /// none can be renamed until [`Host::release`].
+    ///
+    /// # Errors
+    ///
+    /// Why the folder is refused; nothing was made.
+    fn hold(&mut self, dir: &Path, need: Need) -> Result<(), PlaceProblem>;
+    /// Let go of `dir`. A folder [`Host::hold`] made goes away if nothing
+    /// was put in it.
+    fn release(&mut self, dir: &Path);
+    /// Whether only administrators can change the files now in `dir`.
+    fn is_sealed(&self, dir: &Path) -> bool;
     /// Whether the program at `path` runs, in any session.
     fn runs(&self, path: &Path) -> bool;
     /// List the program installed in `dir`.
@@ -220,6 +267,8 @@ pub struct Install<'a> {
     pub camera: Choice,
     /// The desktop shortcut.
     pub desktop: Choice,
+    /// The folder a person chose; `None` keeps the program where it is.
+    pub place: Option<&'a Path>,
 }
 
 fn outcome_of(error: &io::Error) -> Outcome {
@@ -230,22 +279,82 @@ fn outcome_of(error: &io::Error) -> Outcome {
     }
 }
 
-/// Install in `dir`, over any version already there.
-pub fn install(host: &mut dyn Host, dir: &Path, asked: &Install<'_>) -> Outcome {
-    let program = dir.join(PROGRAM);
+/// Whether two folders are one, whatever the case.
+fn is_one(one: &Path, other: &Path) -> bool {
+    one.to_string_lossy().to_lowercase() == other.to_string_lossy().to_lowercase()
+}
+
+/// The folder of the installation Windows lists, held, when it still is
+/// one only administrators can change.
+fn installed_in(host: &mut dyn Host) -> Option<PathBuf> {
+    host.registered()
+        .filter(|dir| host.hold(dir, Need::Installed).is_ok())
+}
+
+/// Take the folder Windows lists off the PATH when the program is not
+/// used from it any more: `kept` is where it is now, if anywhere. A folder
+/// that was listed and is no longer trusted must not stay where every
+/// account's commands are looked for. Its files are left as they are.
+fn forget_listed(host: &mut dyn Host, listed: Option<&Path>, kept: Option<&Path>) {
+    if let Some(listed) = listed.filter(|listed| kept.is_none_or(|kept| !is_one(listed, kept))) {
+        let _ = host.set_on_path(listed, false);
+    }
+}
+
+/// Install over any version already there: in the folder asked for, or
+/// where the program is, or in `default`. With another folder than the
+/// program's, the program moves: the new installation is whole and listed
+/// before anything of the old one goes.
+pub fn install(host: &mut dyn Host, default: &Path, asked: &Install<'_>) -> Outcome {
     let whole = [PROGRAM, UNINSTALLER]
         .iter()
         .all(|name| asked.files.iter().any(|file| file.name == *name));
     if !whole {
         return Outcome::Failed;
     }
-    if host.runs(&program) {
+    let listed = host.registered();
+    let old = installed_in(host);
+    let dir = match (&old, asked.place) {
+        // Written as the list has it.
+        (Some(old), Some(place)) if is_one(old, place) => old.clone(),
+        (_, Some(place)) => place.to_owned(),
+        (Some(old), None) => old.clone(),
+        (None, None) => default.to_owned(),
+    };
+    let from = old.as_deref().filter(|old| *old != dir);
+    let held = match &old {
+        Some(_) if from.is_none() => Ok(()),
+        _ => host.hold(&dir, Need::Room),
+    };
+    let outcome = match held {
+        Ok(()) => put(host, &dir, from, asked),
+        Err(problem) => Outcome::Place(problem),
+    };
+    host.release(&dir);
+    if let Some(old) = &old {
+        host.release(old);
+    }
+    if outcome.is_done() {
+        forget_listed(host, listed.as_deref(), Some(&dir));
+    }
+    outcome
+}
+
+/// Put the files in `dir`, held, and have Windows list and open them
+/// there; then remove the installation in `from`.
+fn put(host: &mut dyn Host, dir: &Path, from: Option<&Path>, asked: &Install<'_>) -> Outcome {
+    let program = dir.join(PROGRAM);
+    if host.runs(&program) || from.is_some_and(|old| host.runs(&old.join(PROGRAM))) {
         return Outcome::Running;
     }
     let replaced = match files::replace(dir, asked.files) {
         Ok(replaced) => replaced,
         Err(error) => return outcome_of(&error),
     };
+    if !host.is_sealed(dir) {
+        replaced.undo();
+        return Outcome::Place(PlaceProblem::FileSystem);
+    }
     let bytes: u64 = asked.files.iter().map(|file| file.bytes.len() as u64).sum();
     let entry = Entry {
         version: asked.version.to_owned(),
@@ -267,6 +376,9 @@ pub fn install(host: &mut dyn Host, dir: &Path, asked: &Install<'_>) -> Outcome 
     };
 
     // `or` can still be started by its whole path.
+    if let Some(old) = from {
+        let _ = host.set_on_path(old, false);
+    }
     let command = asked.files.iter().any(|file| file.name == COMMAND);
     let _ = host.set_on_path(dir, command);
 
@@ -276,6 +388,13 @@ pub fn install(host: &mut dyn Host, dir: &Path, asked: &Install<'_>) -> Outcome 
         (Choice::Off, true) => host.camera(&program, None),
         (Choice::Keep | Choice::Off, false) => Camera::Done,
     };
+    if let Some(old) = from {
+        // The program is in its new folder and listed there: what cannot
+        // be removed of the old one stays, and nothing opens it.
+        let _ = remove_files(old, None);
+        host.release(old);
+        let _ = std::fs::remove_dir(old);
+    }
     if camera == Camera::Done {
         Outcome::Done
     } else {
@@ -283,11 +402,46 @@ pub fn install(host: &mut dyn Host, dir: &Path, asked: &Install<'_>) -> Outcome 
     }
 }
 
-/// Remove what is installed in `dir`: its files, its shortcuts, the camera,
-/// its place on the PATH and in Windows' list. Settings and recordings are elsewhere
-/// and stay. The entry of the list goes last, so that a removal that fails
-/// can be started again.
-pub fn uninstall(host: &mut dyn Host, dir: &Path) -> Outcome {
+/// Remove the files the installation in `dir` lists, but `kept`. The
+/// list goes last, as it says what is left to remove.
+fn remove_files(dir: &Path, kept: Option<&str>) -> io::Result<()> {
+    let mut names = files::listed(dir);
+    names.remove(LIST);
+    if let Some(kept) = kept {
+        names.remove(kept);
+    }
+    for name in names.iter().map(String::as_str).chain([LIST]) {
+        match files::patiently(|| std::fs::remove_file(dir.join(name))) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Remove what is installed, from the folder Windows' list of programs
+/// names, or from `default`: its files, its shortcuts, the camera, its
+/// place on the PATH and in Windows' list. Settings and recordings are
+/// elsewhere and stay. The entry of the list goes last, so that a removal
+/// that fails can be started again.
+pub fn uninstall(host: &mut dyn Host, default: &Path) -> Outcome {
+    let listed = host.registered();
+    let dir = match installed_in(host) {
+        Some(dir) => dir,
+        None => match host.hold(default, Need::Installed) {
+            Ok(()) => default.to_owned(),
+            Err(problem) => return Outcome::Place(problem),
+        },
+    };
+    let outcome = remove(host, &dir);
+    host.release(&dir);
+    if outcome.is_done() {
+        forget_listed(host, listed.as_deref(), None);
+    }
+    outcome
+}
+
+fn remove(host: &mut dyn Host, dir: &Path) -> Outcome {
     let program = dir.join(PROGRAM);
     if host.runs(&program) {
         return Outcome::Running;
@@ -308,16 +462,11 @@ pub fn uninstall(host: &mut dyn Host, dir: &Path) -> Outcome {
     }
     // An entry left behind leads nowhere: not worth stopping a removal.
     let _ = host.set_on_path(dir, false);
-    let mut names = files::listed(dir);
-    names.remove(UNINSTALLER);
-    // Last, as it says what is left to remove.
-    names.remove(LIST);
-    for name in names.iter().map(String::as_str).chain([LIST]) {
-        match files::patiently(|| std::fs::remove_file(dir.join(name))) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Outcome::Failed,
-            _ => {}
-        }
+    // The uninstaller runs: it goes another way, below.
+    if remove_files(dir, Some(UNINSTALLER)).is_err() {
+        return Outcome::Failed;
     }
+    host.release(dir);
     if host.unregister().is_err() || host.delete_running(&dir.join(UNINSTALLER)).is_err() {
         return Outcome::Failed;
     }
@@ -339,30 +488,75 @@ mod tests {
 
     /// A computer in memory, but for the installation folder.
     #[derive(Default)]
-    struct Pc {
-        running: bool,
-        registry_fails: bool,
-        camera_answers: Option<Camera>,
-        camera: Option<String>,
-        listed: Option<Entry>,
-        shortcuts: Vec<Place>,
-        path: Vec<PathBuf>,
-        path_fails: bool,
+    #[allow(clippy::struct_excessive_bools)] // each what a test scripts
+    pub(super) struct Pc {
+        pub(super) running: bool,
+        pub(super) registry_fails: bool,
+        pub(super) camera_answers: Option<Camera>,
+        pub(super) camera: Option<String>,
+        pub(super) listed: Option<Entry>,
+        pub(super) shortcuts: Vec<Place>,
+        pub(super) path: Vec<PathBuf>,
+        pub(super) path_fails: bool,
+        /// Where Windows lists the program.
+        pub(super) registered: Option<PathBuf>,
+        /// Folders that are refused, and why.
+        pub(super) refused: Vec<(PathBuf, PlaceProblem)>,
+        /// Folders held now, and those this computer made for it.
+        pub(super) held: Vec<PathBuf>,
+        pub(super) made: Vec<PathBuf>,
+        /// Whether accounts can write the files that were installed.
+        pub(super) unsealed: bool,
+        /// Programs that run.
+        pub(super) open: Vec<PathBuf>,
     }
 
     impl Host for Pc {
-        fn runs(&self, _: &Path) -> bool {
-            self.running
+        fn registered(&self) -> Option<PathBuf> {
+            self.registered.clone()
         }
-        fn register(&mut self, _: &Path, entry: &Entry) -> io::Result<()> {
+        fn hold(&mut self, dir: &Path, need: Need) -> Result<(), PlaceProblem> {
+            if let Some((_, problem)) = self.refused.iter().find(|(refused, _)| refused == dir) {
+                return Err(*problem);
+            }
+            let installed = dir.join(UNINSTALLER).is_file();
+            let empty = fs::read_dir(dir).map_or(true, |mut inside| inside.next().is_none());
+            match need {
+                Need::Installed if !installed => return Err(PlaceProblem::Taken),
+                Need::Room if !installed && !empty => return Err(PlaceProblem::Taken),
+                Need::Room if !dir.exists() => {
+                    fs::create_dir_all(dir).unwrap();
+                    self.made.push(dir.to_owned());
+                }
+                Need::Room | Need::Installed => {}
+            }
+            self.held.push(dir.to_owned());
+            Ok(())
+        }
+        fn release(&mut self, dir: &Path) {
+            self.held.retain(|held| held != dir);
+            if self.made.iter().any(|made| made == dir) {
+                let _ = fs::remove_dir(dir);
+            }
+        }
+        fn is_sealed(&self, dir: &Path) -> bool {
+            assert!(self.held.iter().any(|held| held == dir), "written unheld");
+            !self.unsealed
+        }
+        fn runs(&self, program: &Path) -> bool {
+            self.running || self.open.iter().any(|open| open == program)
+        }
+        fn register(&mut self, dir: &Path, entry: &Entry) -> io::Result<()> {
             if self.registry_fails {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
             self.listed = Some(entry.clone());
+            self.registered = Some(dir.to_owned());
             Ok(())
         }
         fn unregister(&mut self) -> io::Result<()> {
             self.listed = None;
+            self.registered = None;
             Ok(())
         }
         fn has_shortcut(&self, place: Place) -> bool {
@@ -403,16 +597,16 @@ mod tests {
         }
     }
 
-    struct Folder(PathBuf);
+    pub(super) struct Folder(pub(super) PathBuf);
 
     impl Folder {
-        fn new(test: &str) -> Self {
+        pub(super) fn new(test: &str) -> Self {
             let path =
                 std::env::temp_dir().join(format!("openrecord-step-{test}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&path);
             Self(path)
         }
-        fn program(&self) -> Option<String> {
+        pub(super) fn program(&self) -> Option<String> {
             fs::read_to_string(self.0.join(PROGRAM)).ok()
         }
     }
@@ -423,7 +617,7 @@ mod tests {
         }
     }
 
-    fn version(text: &str) -> Vec<File> {
+    pub(super) fn version(text: &str) -> Vec<File> {
         [PROGRAM, UNINSTALLER, COMMAND, "LICENSE"]
             .map(|name| File {
                 name: name.into(),
@@ -432,7 +626,7 @@ mod tests {
             .into()
     }
 
-    fn asking<'a>(
+    pub(super) fn asking<'a>(
         files: &'a [File],
         version: &'a str,
         camera: Choice,
@@ -444,6 +638,7 @@ mod tests {
             user: "S-1-5-21-1-2-3-1001",
             camera,
             desktop,
+            place: None,
         }
     }
 
@@ -624,5 +819,15 @@ mod tests {
             assert_eq!(outcome.exit_code() == 0, outcome.is_done());
         }
         assert_eq!(Outcome::from_code(0xC000_0005), Outcome::Failed);
+        assert_eq!(Outcome::ALL.len(), 8 + PlaceProblem::ALL.len());
+        for problem in PlaceProblem::ALL {
+            assert!(Outcome::ALL.contains(&Outcome::Place(problem)));
+            let said: Result<SetupDone, SetupProblem> = Outcome::Place(problem).into();
+            assert_eq!(said, Err(SetupProblem::Place(problem)));
+            assert_eq!(Outcome::from(said), Outcome::Place(problem));
+        }
     }
+
+    #[path = "../../step_place_tests.rs"]
+    mod place;
 }

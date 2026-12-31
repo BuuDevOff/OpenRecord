@@ -17,6 +17,13 @@
 #    the files it gives alone, keeps the settings and opens, and the new one
 #    then updates it again. Only from a version that installs in the same
 #    folder (0.1.0-alpha.3 and later).
+# 4. Another folder (ADR-0469): `/DIR=` installs in a folder only
+#    administrators can change, with the permissions of Program Files; an
+#    update stays there; another `/DIR=` moves the whole installation; the
+#    uninstaller removes it from where Windows' list says it is. Folders an
+#    account can change, links, Windows' own folders and a path written in
+#    another way are refused by the window's side and by the step itself,
+#    and nothing is installed.
 #
 # The runner's account is an administrator without prompts, so Windows'
 # permission question itself is not seen here.
@@ -131,7 +138,11 @@ Assert ($code -eq 0) "without the camera, the step exited with $code"
 Assert-Installed $false $false
 'Camera and desktop shortcut on, kept by an install over it, off: passed.'
 
-foreach ($refused in @('--setup-install'), @('--setup-uninstall', 'C:\Windows'), @('--setup-install', 'Everyone', 'on', 'on')) {
+$refusals = @('--setup-install'), @('--setup-uninstall', 'C:\Windows'), @('--setup-install', 'Everyone', 'on', 'on'),
+    # A folder is never taken as it is written, only as the installer writes it (ADR-0469).
+    @('--setup-install', $sid, 'on', 'on', 'C:\Windows'), @('--setup-install', $sid, 'on', 'on', 'in=zz'),
+    @('--setup-uninstall', 'in=433a5c78')
+foreach ($refused in $refusals) {
     $code = Invoke-Program $Setup $refused
     Assert ($code -eq 61) "'$refused' exited with $code"
 }
@@ -266,5 +277,149 @@ while (-not ($open = Get-Process openrecord -ErrorAction SilentlyContinue | Wher
 $open | Stop-Process -Force
 $open | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue
 Uninstall-Program
-Remove-Item -Recurse -Force -ErrorAction SilentlyContinue (Split-Path $settings)
 'Update with the command of the app, while it ran: passed, opened again.'
+
+# --- 4 ----------------------------------------------------------------------
+
+$default = $dir
+# A folder only administrators can change, as an administrator would set one up.
+$top = Join-Path $env:SystemDrive 'or-check'
+Assert (-not (Test-Path $top)) "$top is already there"
+# A folder that belongs to the administrators, whoever this account is.
+function New-Folder([string]$path) {
+    New-Item -ItemType Directory $path | Out-Null
+    $null = icacls $path /setowner '*S-1-5-32-544'
+    Assert ($LASTEXITCODE -eq 0) "icacls could not give $path to the administrators"
+}
+New-Folder $top
+$null = icacls $top /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX'
+Assert ($LASTEXITCODE -eq 0) "icacls could not set $top up"
+$chosen = Join-Path $top 'Open Record'
+$atTop = Join-Path "$env:SystemDrive\" 'Open Record'
+Assert (-not (Test-Path $atTop)) "$atTop is already there"
+
+# The folder as the installer writes it for its step: the bytes of its name.
+function Get-Word([string]$folder) {
+    'in=' + (([Text.Encoding]::UTF8.GetBytes($folder) | ForEach-Object { $_.ToString('x2') }) -join '')
+}
+function Assert-NothingInstalled([string]$when) {
+    foreach ($path in $default, $chosen, $atTop, $link, $entry) {
+        Assert (-not (Test-Path $path)) "$when, there is $path"
+    }
+    $path = Get-MachinePath
+    Assert ($path.TrimEnd(';') -ceq $pathBefore.TrimEnd(';')) "$when, the PATH is '$path'"
+}
+
+# What an account can change, what is a link, and what is Windows' own.
+$open = Join-Path $top 'open'
+New-Folder $open
+$null = icacls $open /grant '*S-1-5-32-545:(OI)(CI)M'
+$real = Join-Path $top 'real'
+New-Folder $real
+$junction = Join-Path $top 'link'
+New-Item -ItemType Junction -Path $junction -Target $real | Out-Null
+$taken = Join-Path $top 'taken'
+New-Folder $taken
+New-Folder (Join-Path $taken 'Open Record')
+[IO.File]::WriteAllText((Join-Path $taken 'Open Record\kept.txt'), 'not ours')
+$short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:ProgramFiles).ShortPath
+$wrong = [ordered]@{
+    "$open"                         = 76
+    "$junction"                     = 75
+    "$taken"                        = 77
+    "$env:SystemRoot\Installed"     = 74
+    "$env:PUBLIC"                   = 74
+    "\\localhost\c`$\or-check"      = 70
+    "\\?\$top"                      = 70
+    'or-check'                      = 70
+    "$($env:SystemDrive)or-check"   = 70
+    "$top\nul"                      = 70
+    "$top\a."                       = 70
+    "$top\a:b"                      = 70
+    "$top\$('a' * 200)"             = 71
+}
+# A short name is a name of the folder only where the disk keeps them.
+if ($short -ne $env:ProgramFiles) { $wrong[(Join-Path $short 'or-check')] = 75 }
+foreach ($folder in $wrong.Keys) {
+    $code = Invoke-Program $Setup '/VERYSILENT', '/SUPPRESSMSGBOXES', "/DIR=`"$folder`""
+    Assert ($code -eq $wrong[$folder]) "/DIR=$folder exited with $code, not $($wrong[$folder])"
+    Assert-NothingInstalled "after /DIR=$folder"
+}
+# The step with administrator rights, asked without the window's own check.
+foreach ($folder in $open, $junction, $taken, "$env:SystemRoot\Installed") {
+    $asked = Join-Path $folder 'Open Record'
+    $code = Invoke-Program $Setup '--setup-install', $sid, 'keep', 'keep', (Get-Word $asked)
+    Assert ($code -eq $wrong[$folder]) "the step asked for $asked exited with $code, not $($wrong[$folder])"
+    Assert-NothingInstalled "after the step asked for $asked"
+}
+# A folder that does not end with the program's own is not one of its words.
+$code = Invoke-Program $Setup '--setup-install', $sid, 'keep', 'keep', (Get-Word $top)
+Assert ($code -eq 61) "the step asked for $top exited with $code"
+Assert ((Get-Content (Join-Path $taken 'Open Record\kept.txt')) -eq 'not ours') 'a file of another folder changed'
+Assert (-not (Get-ChildItem $real)) 'something went through the link'
+'Folders that are refused: nothing installed.'
+
+function Assert-Place {
+    Assert ((Get-ItemProperty $entry).InstallLocation -eq "$dir\") "listed in $((Get-ItemProperty $entry).InstallLocation)"
+    $sddl = (Get-Acl $dir).Sddl
+    Assert ($sddl -like 'O:BAG:*D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)') "the folder's permissions are $sddl"
+    foreach ($file in Get-ChildItem $dir -File) {
+        $rules = (Get-Acl $file.FullName).Access
+        Assert ((Get-Acl $file.FullName).Owner -match 'Administrat|SYSTEM|S-1-5-32-544|S-1-5-18') "$($file.Name) belongs to $((Get-Acl $file.FullName).Owner)"
+        $writers = $rules | Where-Object {
+            $_.AccessControlType -eq 'Allow' -and
+            $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin 'S-1-5-18', 'S-1-5-32-544' -and
+            ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]'Write, Delete, ChangePermissions, TakeOwnership')
+        }
+        Assert (-not $writers) "$($file.Name) can be changed by $($writers.IdentityReference)"
+    }
+}
+
+$dir = $chosen
+$code = Invoke-Program $Setup '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$top`""
+Assert ($code -eq 0) "with /DIR=$top, setup exited with $code"
+Assert-Installed $false $false
+Assert-Place
+Assert (-not (Test-Path $default)) 'it is in Program Files too'
+"Installed in $dir with the permissions of Program Files: passed."
+
+# An update names no folder, and stays.
+$code = Invoke-Program $Setup '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+Assert ($code -eq 0) "the update in $dir exited with $code"
+Assert-Installed $false $false
+Assert-Place
+Assert (-not (Test-Path $default)) 'the update put it in Program Files'
+$code = Install-With 'on' 'on'
+Assert ($code -eq 0) "in $dir with the camera, the step exited with $code"
+Assert-Installed $true $true
+'An update stays where it is: passed.'
+
+# Another folder moves all of it: here the top of the disk, which is made.
+$dir = $atTop
+$code = Invoke-Program $Setup '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$env:SystemDrive\"
+Assert ($code -eq 0) "moving to $dir, setup exited with $code"
+Assert-Installed $true $true
+Assert-Place
+Assert (-not (Test-Path $chosen)) "the old folder $chosen is left"
+# And back to Program Files, whose permissions are Windows' own.
+$dir = $default
+$code = Invoke-Program $Setup '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$env:ProgramFiles`""
+Assert ($code -eq 0) "moving to $dir, setup exited with $code"
+Assert-Installed $true $true
+Assert (-not (Test-Path $atTop)) "the old folder $atTop is left"
+'Moved to the top of the disk, then to Program Files: passed.'
+
+# Uninstalled from where the list says it is.
+$dir = $chosen
+$code = Invoke-Program $Setup '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$chosen`""
+Assert ($code -eq 0) "moving back to $dir, setup exited with $code"
+Assert-Installed $true $true
+Assert (-not (Test-Path $default)) "the old folder $default is left"
+[IO.File]::WriteAllText((Join-Path $top 'beside.txt'), 'not ours')
+Uninstall-Program
+Assert (Test-Path (Join-Path $top 'beside.txt')) 'the uninstaller removed a file beside its folder'
+Assert (-not (Test-Path $default)) 'the uninstaller left something in Program Files'
+cmd /D /C rmdir "$junction"
+Remove-Item -Recurse -Force $top
+Remove-Item -Recurse -Force -ErrorAction SilentlyContinue (Split-Path $settings)
+'Uninstalled from the folder it was moved to: passed.'

@@ -13,11 +13,11 @@ use std::io;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use openrecord_application::ports::program_setup::{
-    Found, ProgramSetup, SetupChoices, SetupDone, SetupProblem,
+    FolderLook, Found, PlaceProblem, ProgramSetup, SetupChoices, SetupDone, SetupProblem,
 };
 use openrecord_application::ports::virtual_camera::VirtualCameraPort;
 use openrecord_platform::{
@@ -67,15 +67,18 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_SETTINGCHANGE,
 };
 
+use crate::access::{self, Trusted};
 use crate::arguments::{parse, Choice, CommandLine, Start, Step};
 use crate::files;
 use crate::pack;
 use crate::path_list;
+use crate::place::{self, FOLDER};
 use crate::start::{self, Choices, Desk, OwnCopy, UPDATE_WAIT};
-use crate::step::{self, Camera, Entry, Host, Install, Outcome, Place, PROGRAM, UNINSTALLER};
+use crate::step::{self, Camera, Entry, Host, Install, Need, Outcome, Place, PROGRAM, UNINSTALLER};
+use crate::windows_place::{self, Held, Mode};
 
-/// The installation folder, under Program Files.
-const FOLDER: &str = "Open Record";
+/// The folder asked for with `/DIR=`, as it was written.
+static ASKED_DIR: OnceLock<Option<String>> = OnceLock::new();
 /// The shortcuts' file name, in every place.
 const SHORTCUT: &str = "Open Record.lnk";
 /// The id Windows knows the running program by (`APP_USER_MODEL_ID` in
@@ -120,7 +123,17 @@ pub fn run() -> i32 {
     i32::from(outcome.exit_code())
 }
 
+/// What an installation without a question asks for: nothing changes, and
+/// the program moves only for who wrote `/DIR=`.
+fn silent_choices() -> Choices {
+    Choices {
+        folder: ASKED_DIR.get().cloned().flatten(),
+        ..Choices::UPDATE
+    }
+}
+
 fn begin(asked: Start) -> Outcome {
+    let _ = ASKED_DIR.set(asked.dir);
     let uninstalls = crate::PACK.is_empty();
     let task = match (uninstalls, asked.silent) {
         (true, false) => Some(SetupTask::Uninstall),
@@ -142,7 +155,7 @@ fn begin(asked: Start) -> Outcome {
         // An update goes on without a window that could not open.
         None if !asked.silent => Outcome::Failed,
         None if uninstalls => start::uninstall(&System),
-        None => start::install(&System, Choices::UPDATE, UPDATE_WAIT),
+        None => start::install(&System, &silent_choices(), UPDATE_WAIT),
     };
     if outcome.is_done() && asked.silent && asked.relaunch {
         System.open_program();
@@ -158,9 +171,28 @@ impl ProgramSetup for System {
             installed: [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER]
                 .into_iter()
                 .find_map(|root| listed(root, "DisplayVersion")),
-            camera: runs_cameras().then(|| self.has_camera()),
-            desktop: self.has_shortcut(Place::Desktop)
+            camera: runs_cameras().then(has_camera),
+            desktop: has_shortcut(Place::Desktop)
                 || self.own_copy().is_some_and(|copy| copy.on_desktop),
+            folder: ASKED_DIR
+                .get()
+                .cloned()
+                .flatten()
+                .map(|dir| place::completed(&dir))
+                .or_else(installed_dir)
+                .or_else(|| install_dir().and_then(|dir| dir.to_str().map(str::to_owned)))
+                .unwrap_or_default(),
+            needs: crate::NEEDS,
+        }
+    }
+
+    fn look(&self, folder: &str) -> FolderLook {
+        let folder = place::completed(folder);
+        let problem = place::check(&folder).and_then(|()| look_at(&folder)).err();
+        FolderLook {
+            free: windows_place::free_bytes(&folder),
+            folder,
+            problem,
         }
     }
 
@@ -173,12 +205,13 @@ impl ProgramSetup for System {
         let choices = Choices {
             camera,
             desktop: choices.desktop.into(),
+            folder: Some(choices.folder),
         };
-        start::install(self, choices, Duration::ZERO).into()
+        start::install(self, &choices, Duration::ZERO).into()
     }
 
     fn update(&self) -> Result<SetupDone, SetupProblem> {
-        start::install(self, Choices::UPDATE, UPDATE_WAIT).into()
+        start::install(self, &silent_choices(), UPDATE_WAIT).into()
     }
 
     fn uninstall(&self) -> Result<SetupDone, SetupProblem> {
@@ -195,12 +228,17 @@ fn run_step(asked: &Step) -> Outcome {
     let Some(dir) = install_dir() else {
         return Outcome::Failed;
     };
+    // Whatever account was given the rights: a failure shows when the
+    // files are read back.
+    let _ = windows_place::own_as(access::ADMINISTRATORS);
+    let mut admin = Admin::default();
     match asked {
-        Step::Uninstall => step::uninstall(&mut System, &dir),
+        Step::Uninstall => step::uninstall(&mut admin, &dir),
         Step::Install {
             user,
             camera,
             desktop,
+            place,
         } => {
             let Ok(files) = pack::read(crate::PACK) else {
                 return Outcome::Failed;
@@ -211,8 +249,9 @@ fn run_step(asked: &Step) -> Outcome {
                 user,
                 camera: *camera,
                 desktop: *desktop,
+                place: place.as_deref().map(Path::new),
             };
-            step::install(&mut System, &dir, &asked)
+            step::install(&mut admin, &dir, &asked)
         }
     }
 }
@@ -236,12 +275,49 @@ fn known_folder(id: &GUID) -> Option<PathBuf> {
     Some(OsString::from_wide(&units).into())
 }
 
-/// Where Open Record is installed for every account.
-fn install_dir() -> Option<PathBuf> {
+/// Where Open Record is installed for every account unless a person
+/// chose another folder (ADR-0469).
+pub(crate) fn install_dir() -> Option<PathBuf> {
     Some(known_folder(&FOLDERID_ProgramFiles)?.join(FOLDER))
 }
 
-fn windows_dir() -> Option<PathBuf> {
+/// Whether `dir` is the folder in Program Files.
+fn is_default(dir: &str) -> bool {
+    install_dir()
+        .as_deref()
+        .and_then(Path::to_str)
+        .is_some_and(|default| place::is_one(default, dir))
+}
+
+/// The folder Windows' list of programs names for every account, when it
+/// is written as an installation folder. Only administrators write there;
+/// the list of one account is never read for this.
+fn listed_dir() -> Option<String> {
+    place::listed(&listed(HKEY_LOCAL_MACHINE, "InstallLocation")?)
+}
+
+/// Check the folder `dir`, a checked text, with this process's rights, and
+/// hold it.
+fn hold_dir(dir: &str, mode: Mode) -> Result<Held, PlaceProblem> {
+    if is_default(dir) {
+        return windows_place::hold(dir, mode, None);
+    }
+    place::reserved(dir, &windows_place::reserved())?;
+    windows_place::hold(dir, mode, Some(Trusted::ADMINISTRATORS))
+}
+
+/// What the window can say of a folder before Windows is asked.
+fn look_at(dir: &str) -> Result<(), PlaceProblem> {
+    hold_dir(dir, Mode::Look).map(Held::release)
+}
+
+/// Where the program is installed, when that folder is still one only
+/// administrators can change.
+fn installed_dir() -> Option<String> {
+    listed_dir().filter(|dir| look_at(dir).is_ok() && Path::new(dir).join(PROGRAM).is_file())
+}
+
+pub(crate) fn windows_dir() -> Option<PathBuf> {
     let mut buffer = [0; 512];
     // SAFETY: the buffer is writable for the length the call is given.
     let length = unsafe { GetSystemWindowsDirectoryW(Some(&mut buffer)) };
@@ -403,7 +479,49 @@ fn tell_environment_changed() {
     }
 }
 
-impl Host for System {
+fn has_shortcut(place: Place) -> bool {
+    shortcut(place).is_some_and(|path| path.is_file())
+}
+
+fn has_camera() -> bool {
+    known_folder(&FOLDERID_ProgramFiles)
+        .is_some_and(|folder| camera::installed_component(&folder).is_file())
+}
+
+/// This computer for the step with administrator rights, and the folders
+/// it holds.
+#[derive(Debug, Default)]
+struct Admin {
+    held: Vec<(PathBuf, Held)>,
+}
+
+impl Host for Admin {
+    fn registered(&self) -> Option<PathBuf> {
+        listed_dir().map(PathBuf::from)
+    }
+
+    fn hold(&mut self, dir: &Path, need: Need) -> Result<(), PlaceProblem> {
+        let mode = match need {
+            Need::Room => Mode::Room,
+            Need::Installed => Mode::Installed,
+        };
+        let held = hold_dir(dir.to_str().ok_or(PlaceProblem::Written)?, mode)?;
+        self.held.push((dir.to_owned(), held));
+        Ok(())
+    }
+
+    fn release(&mut self, dir: &Path) {
+        while let Some(at) = self.held.iter().position(|(held, _)| held == dir) {
+            self.held.swap_remove(at).1.release();
+        }
+    }
+
+    fn is_sealed(&self, dir: &Path) -> bool {
+        // Program Files gives its own permissions, as it always did.
+        dir.to_str().is_some_and(is_default)
+            || windows_place::is_sealed(dir, Trusted::ADMINISTRATORS)
+    }
+
     fn runs(&self, path: &Path) -> bool {
         let start = Instant::now();
         while is_open(path) {
@@ -454,7 +572,7 @@ impl Host for System {
     }
 
     fn has_shortcut(&self, place: Place) -> bool {
-        shortcut(place).is_some_and(|path| path.is_file())
+        has_shortcut(place)
     }
 
     fn add_shortcut(&mut self, place: Place, program: &Path) -> io::Result<()> {
@@ -490,8 +608,7 @@ impl Host for System {
     }
 
     fn has_camera(&self) -> bool {
-        known_folder(&FOLDERID_ProgramFiles)
-            .is_some_and(|folder| camera::installed_component(&folder).is_file())
+        has_camera()
     }
 
     /// Started by this process, the program has administrator rights too.
@@ -682,7 +799,9 @@ impl Desk for System {
         let launcher = ShellLauncher {
             timeout: STEP_TIMEOUT,
         };
-        match launcher.run_elevated(&step.arguments()) {
+        let arguments = step.arguments();
+        let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
+        match launcher.run_elevated(&words) {
             Ok(code) => Outcome::from_code(code),
             Err(LaunchError::Declined) => Outcome::Declined,
             Err(LaunchError::Failed) => Outcome::Failed,
@@ -727,7 +846,10 @@ impl Desk for System {
     }
 
     fn open_program(&self) -> bool {
-        install_dir().is_some_and(|dir| quiet(&dir.join(PROGRAM)).current_dir(&dir).spawn().is_ok())
+        installed_dir()
+            .map(PathBuf::from)
+            .or_else(install_dir)
+            .is_some_and(|dir| quiet(&dir.join(PROGRAM)).current_dir(&dir).spawn().is_ok())
     }
 }
 

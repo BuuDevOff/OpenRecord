@@ -13,6 +13,28 @@ what has not been tried.
 2. Windows warns about an unknown publisher, as the app is not code-signed
    yet. Choose **More info**, then **Run anyway**.
 
+Open Record goes in `Program Files\Open Record` unless you choose another
+folder under **Install in**: write it, or press **Browse**. The folder
+always ends with `Open Record`, so `D:\Apps` installs in `D:\Apps\Open
+Record`; the page shows the folder before you install, with the room it
+takes and the room free on that disk.
+
+Some folders are refused, and the page says why. The installer runs with
+administrator rights, so it only installs where other programs of your
+account cannot change the files: a disk fixed in the computer and in NTFS,
+not a network or removable drive, not a link, not Windows' folder or the
+folders of the accounts (`C:\Users`), and not under a folder your account
+made and can rename. The top of a disk, such as `D:\`, works; so does a
+folder an administrator keeps for programs. The folder it makes gets the
+permissions of `Program Files`, and so does a folder above it that it had
+to make: afterwards only an administrator can add files there.
+
+An update keeps the folder. To move Open Record, run the installer again
+and choose another folder: the new installation is finished first, then
+the old one is removed. Without a window, `/DIR="D:\Apps"` chooses the
+folder. Not tried by hand yet: an installation in a chosen folder on a
+real computer. Automated tests cover the checks and the page.
+
 To build it yourself, see the [README](../../README.md#build).
 
 ## First recording

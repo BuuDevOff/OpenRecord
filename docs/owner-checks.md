@@ -327,3 +327,70 @@ How it should behave:
   canvas by default; only Instagram gets the Mobile one. Right?
 - [ ] The rest of the audio specification stops inside its section 6. If
   there is more, send it: it becomes new tasks.
+
+## 7. The installer in another folder (ADR-0469)
+
+No development session ran the installer with administrator rights: the
+checks of the folder ran on real folders with the rights of an account,
+and the page ran without a window. The release workflow runs part 4 of
+`tools/release/windows/check-installer.ps1` on its runner. By hand, with
+the `setup.exe` of a build of this branch, on a computer where Open Record
+may be installed and removed (`D:` stands for a second disk in NTFS; use
+`C:` if there is none):
+
+- [ ] Run the setup and accept the terms. **Install in** shows
+  `C:\Program Files\Open Record`, the room the program takes and the room
+  free on `C:`. Tab reaches the field and **Browse**; a screen reader
+  names both.
+- [ ] **Browse**, pick `D:\`. The field and the line under it show
+  `D:\Open Record`, and the room is that of `D:`.
+- [ ] Write a folder of your documents, then `\\server\share`, then
+  `D:\Apps` after making `D:\Apps` in the Explorer. Each is refused with a
+  sentence that says what to choose, and **Install** is off.
+- [ ] As an administrator, make a link and choose it; it is refused as a
+  link:
+
+  ```powershell
+  New-Item -ItemType Directory D:\or-real
+  New-Item -ItemType Junction -Path D:\or-link -Target D:\or-real
+  ```
+
+- [ ] Install in `D:\Open Record`. Then, in a PowerShell that is not an
+  administrator's:
+
+  ```powershell
+  $dir = 'D:\Open Record'
+  $entry = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{76FCCBDD-5E3B-4559-A0E8-1D5934B2F15A}_is1'
+  (Get-ItemProperty $entry).InstallLocation   # D:\Open Record\
+  (Get-Acl $dir).Sddl   # O:BAG:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)
+  'x' > "$dir\try.txt"                        # refused
+  Rename-Item $dir 'Other'                    # refused
+  Test-Path 'C:\Program Files\Open Record'    # False
+  ```
+
+- [ ] The Start menu opens the program from `D:\Open Record`. A new
+  terminal answers `or --version`. In the app, the virtual camera installs
+  and another app shows it.
+- [ ] `setup.exe /SILENT /SUPPRESSMSGBOXES /NORESTART /RELAUNCH=1`, the
+  command of an update: the program is still in `D:\Open Record`, and
+  opens.
+- [ ] Run the setup again and choose `C:\Program Files`. The program is in
+  `C:\Program Files\Open Record`, `D:\Open Record` is gone, the shortcut
+  and `or` open the new one.
+- [ ] `setup.exe /VERYSILENT /DIR=D:\` moves it back without a window
+  (no quotes around a folder that ends with `\`).
+- [ ] Once from the built-in Administrator account, or on a computer
+  where Windows does not ask for permission: install in `D:\Open Record`.
+  The installer gives what it writes to the administrators and reads it
+  back. If it ends with "This disk does not keep who may change a file",
+  say so: the files belonged to the account.
+- [ ] Uninstall from Windows' settings: `D:\Open Record` is gone, and the
+  entry of the list too. Remove `D:\or-link` and `D:\or-real`.
+
+To decide:
+
+- [ ] The folder ends with `Open Record`, the name the published versions
+  install under, not `OpenRecord` as the request said. Keep it?
+- [ ] `D:\Apps` made by your account is refused, because your account can
+  rename it. The other way is for the installer to take such a folder over
+  (give it to the administrators). Wanted?

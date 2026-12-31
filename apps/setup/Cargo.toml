@@ -27,10 +27,13 @@ openrecord-ui.workspace = true
 # those of the camera setup (ADR-0033).
 openrecord-virtual-camera.workspace = true
 # Shortcuts, known folders, the running programs and the removal of the
-# uninstaller at the next start of Windows.
+# uninstaller at the next start of Windows. `Win32_Security`: who may
+# change the installation folder (ADR-0469).
 windows = { workspace = true, features = [
     "std",
     "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
     "Win32_Storage_EnhancedStorage",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
