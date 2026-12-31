@@ -1006,6 +1006,7 @@ impl Inner {
                     collection: &collection.scenes,
                 };
                 inputs.follow_collection(collection.opened);
+                inputs.follow_copy(collection.copy);
                 // A frame put off is asked again at the next tick.
                 if self.draw(&mut inputs, &mut masks, &frame, shot, &mut laid) {
                     drawn = Some(Drawn {

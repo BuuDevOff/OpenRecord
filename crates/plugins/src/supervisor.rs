@@ -29,12 +29,13 @@ use std::time::{Duration, Instant};
 
 use openrecord_application::ports::audio::{NoRealtimeThreads, RealtimeThreads};
 use openrecord_application::ports::plugin_process::{LimitHit, PluginLauncher, ProcessLimits};
+use openrecord_domain::plugin::settings::SourceSetting;
 use openrecord_domain::plugin::{Capability, PluginId, PluginKind, PluginManifest};
 use thiserror::Error;
 
 use crate::compatibility::{
-    check_host_api, CompatibilityError, EFFECT_HOST_API, FILTER_HOST_API, HOST_API_VERSION,
-    MEDIA_HOST_API, SETTINGS_HOST_API, SOUND_HOST_API,
+    check_host_api, CompatibilityError, CONTROLS_HOST_API, EFFECT_HOST_API, FILTER_HOST_API,
+    HOST_API_VERSION, MEDIA_HOST_API, SETTINGS_HOST_API, SOUND_HOST_API,
 };
 use crate::component::{self, ComponentLauncher};
 use crate::gate::{CapabilityGate, GateError};
@@ -222,6 +223,7 @@ impl Supervisor {
             receives: known && self.gate.permits(Capability::StreamOutput),
             sounds: self.manifest.host_api.min() >= SOUND_HOST_API
                 && self.gate.permits(Capability::AudioSource),
+            sets_again: self.manifest.host_api.min() >= CONTROLS_HOST_API,
         }
     }
 
@@ -560,6 +562,11 @@ impl Supervisor {
                 let Some(settings) = read_settings(settings).filter(|_| self.roles().sets) else {
                     return Outcome::Refused(Refusal::Invalid);
                 };
+                // One that says an earlier host API would not run on it.
+                let newer = settings.iter().any(SourceSetting::is_of_0_1_4);
+                if newer && self.manifest.host_api.min() < CONTROLS_HOST_API {
+                    return Outcome::Refused(Refusal::Invalid);
+                }
                 if meter.admit_offer(now).is_err() {
                     return Outcome::Refused(Refusal::OverQuota);
                 }

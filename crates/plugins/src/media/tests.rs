@@ -16,6 +16,7 @@ const ALL: Roles = Roles {
     places: true,
     receives: true,
     sounds: true,
+    sets_again: false,
 };
 
 const LONG: Duration = Duration::from_secs(30);

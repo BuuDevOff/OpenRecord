@@ -782,6 +782,7 @@ impl Runner {
                     (Shot::of(active), collection)
                 };
             inputs.follow_collection(collection.opened);
+            inputs.follow_copy(collection.copy);
             let shown = (&showing, &*collection.scenes);
             let (mut laid, waiting) =
                 self.lay_out(&mut inputs, &mut masks, holding.is_some(), shown);

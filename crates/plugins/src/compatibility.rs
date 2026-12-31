@@ -28,6 +28,11 @@ pub const EFFECT_HOST_API: PluginVersion = PluginVersion::new(0, 1, 3);
 /// own, and told the viewers (ADR-0450).
 pub const SETTINGS_HOST_API: PluginVersion = PluginVersion::new(0, 1, 3);
 
+/// The host API that first offered numbers, colors, texts, files, sounds and
+/// conditions among the settings of a source, and that tells the settings of
+/// a picture again when they change (ADR-0468).
+pub const CONTROLS_HOST_API: PluginVersion = PluginVersion::new(0, 1, 4);
+
 /// The host API that first handed over the pictures of a source to filter
 /// (ADR-0451). A plugin built for an earlier one is offered nowhere.
 pub const FILTER_HOST_API: PluginVersion = PluginVersion::new(0, 1, 3);

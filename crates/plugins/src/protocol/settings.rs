@@ -1,8 +1,9 @@
 //! The settings of a source and the viewers of the streams: the kit's
 //! ([`openrecord_plugin_kit::protocol::settings`]), and what they are in the
-//! domain (ADR-0450).
+//! domain (ADR-0450, ADR-0468).
 
 use openrecord_application::ports::viewers::{PlatformViewers, Viewers};
+use openrecord_domain::plugin::effect::color_of;
 use openrecord_domain::plugin::settings::{
     may_be_offered, LocalText, SettingKind, SettingOption, SourceSetting,
 };
@@ -10,6 +11,7 @@ use openrecord_domain::plugin::settings::{
 pub use openrecord_plugin_kit::protocol::settings::{Audience, Choice, Label, OnAir, Setting};
 
 fn read(setting: Setting) -> Option<SourceSetting> {
+    let only_when = setting.only_when().cloned();
     let (key, label, kind) = match setting {
         Setting::Choice {
             key,
@@ -32,6 +34,46 @@ fn read(setting: Setting) -> Option<SourceSetting> {
             default,
         } => (key, label, SettingKind::Toggle { default }),
         Setting::Picture { key, label } => (key, label, SettingKind::Picture),
+        Setting::Number {
+            key,
+            label,
+            min,
+            max,
+            step,
+            default,
+            ..
+        } => {
+            let kind = SettingKind::Number {
+                min,
+                max,
+                step,
+                default,
+            };
+            (key, label, kind)
+        }
+        Setting::Color {
+            key,
+            label,
+            default,
+            ..
+        } => {
+            let default = color_of(&default)?;
+            (key, label, SettingKind::Color { default })
+        }
+        Setting::Text {
+            key,
+            label,
+            default,
+            max_chars,
+            ..
+        } => (key, label, SettingKind::Text { default, max_chars }),
+        Setting::File {
+            key,
+            label,
+            extensions,
+            ..
+        } => (key, label, SettingKind::File { extensions }),
+        Setting::Sound { key, label } => (key, label, SettingKind::Sound),
         // A kind the host does not know yet.
         _ => return None,
     };
@@ -39,6 +81,7 @@ fn read(setting: Setting) -> Option<SourceSetting> {
         key,
         label: LocalText::new(label)?,
         kind,
+        only_when,
     })
 }
 
@@ -63,3 +106,7 @@ pub(crate) fn audience(of: &PlatformViewers) -> Audience {
         viewers,
     }
 }
+
+#[cfg(test)]
+#[path = "setting_kinds_tests.rs"]
+mod tests;

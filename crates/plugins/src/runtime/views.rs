@@ -6,7 +6,8 @@
 //! there, and learns no path of the user's. It is copied on a thread of its
 //! own; until then the setting is as if none was chosen. One that cannot be
 //! copied, on a drive not there yet say, is tried again every
-//! [`LOOK_EVERY`], and a copy that went is made again.
+//! [`LOOK_EVERY`], and a copy that went is made again. Another file the user
+//! chose is given the same way, `files/<hash>.<extension>` (ADR-0468).
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -33,7 +34,10 @@ use crate::signature::{hex, sha256};
 /// The folder of those copies in a plugin's data folder.
 const PICTURES_FOLDER: &str = "pictures";
 
-/// The largest picture copied.
+/// The folder of the copies of other files.
+const FILES_FOLDER: &str = "files";
+
+/// The largest picture or file copied.
 const MAX_PICTURE_BYTES: u64 = 16 * 1024 * 1024;
 
 /// How long after a picture was copied, or could not be, it is looked at
@@ -53,7 +57,18 @@ struct Copied {
     said: bool,
 }
 
-type AllCopied = HashMap<(PluginId, String), Copied>;
+/// What a plugin is given a copy of.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Wanted {
+    Picture,
+    /// A file whose name has one of these ends.
+    File(Vec<String>),
+}
+
+/// For whom, the path the user chose, and as what.
+type Key = (PluginId, String, Wanted);
+
+type AllCopied = HashMap<Key, Copied>;
 
 /// The pictures copied for each plugin, by the path the user chose.
 #[derive(Debug, Clone, Default)]
@@ -66,21 +81,20 @@ impl Copies {
 
     /// What `plugin` is given for the picture at `path`, copied into
     /// `folder` the first time; empty for none yet. Returns at once.
-    fn given(&self, plugin: &PluginId, path: &str, folder: impl FnOnce() -> PathBuf) -> String {
-        self.given_at(plugin, path, folder, Instant::now())
+    fn given(&self, of: (&PluginId, &str, Wanted), folder: impl FnOnce() -> PathBuf) -> String {
+        self.given_at(of, folder, Instant::now())
     }
 
     fn given_at(
         &self,
-        plugin: &PluginId,
-        path: &str,
+        (plugin, path, wanted): (&PluginId, &str, Wanted),
         folder: impl FnOnce() -> PathBuf,
         now: Instant,
     ) -> String {
         if path.is_empty() {
             return String::new();
         }
-        let key = (plugin.clone(), path.to_owned());
+        let key = (plugin.clone(), path.to_owned(), wanted);
         let mut all = self.all();
         let copied = all.entry(key.clone()).or_default();
         let name = copied.name.clone();
@@ -92,12 +106,13 @@ impl Copies {
         copied.looked = Some(now);
         drop(all);
         let (shared, known, folder) = (self.clone(), name.clone(), folder());
+        let looked = key.clone();
         let started = thread::Builder::new()
             .name("plugin-picture".into())
-            .spawn(move || shared.look(&key, known, &folder));
+            .spawn(move || shared.look(&looked, known, &folder));
         if let Err(error) = started {
             tracing::warn!(%error, "a picture of a plugin was not copied: no thread");
-            if let Some(copied) = self.all().get_mut(&(plugin.clone(), path.to_owned())) {
+            if let Some(copied) = self.all().get_mut(&key) {
                 copied.busy = false;
             }
         }
@@ -106,9 +121,9 @@ impl Copies {
 
     /// Copy the picture of `key` into `folder`, unless its copy `known` is
     /// there.
-    fn look(&self, key: &(PluginId, String), known: Option<String>, folder: &Path) {
+    fn look(&self, key: &Key, known: Option<String>, folder: &Path) {
         let known = known.filter(|name| folder.join(name).is_file());
-        let name = known.or_else(|| copy(Path::new(&key.1), folder));
+        let name = known.or_else(|| copy(Path::new(&key.1), &key.2, folder));
         let mut all = self.all();
         // Forgotten meanwhile, with the plugin.
         let Some(copied) = all.get_mut(key) else {
@@ -125,7 +140,7 @@ impl Copies {
 
     /// Forget the copies of `plugin`, whose data folder may be gone.
     pub(super) fn forget(&self, plugin: &PluginId) {
-        self.all().retain(|(of, _), _| of != plugin);
+        self.all().retain(|(of, ..), _| of != plugin);
     }
 }
 
@@ -160,19 +175,39 @@ fn open_picture(path: &Path) -> Result<(File, String), PictureProblem> {
     }
 }
 
-/// Copy the picture at `path` into the plugin's `folder`; its name there.
-fn copy(path: &Path, folder: &Path) -> Option<String> {
-    let (file, extension) = open_picture(path).ok()?;
+/// The file at `path`, whose name has one of the ends `extensions`, open, and
+/// that end.
+fn open_file(path: &Path, extensions: &[String]) -> Result<(File, String), PictureProblem> {
+    let about = fs::metadata(path).map_err(|_| PictureProblem::NotFound)?;
+    let extension = path.extension().and_then(OsStr::to_str);
+    let extension = extension.unwrap_or_default().to_ascii_lowercase();
+    if !about.is_file() || !extensions.contains(&extension) {
+        return Err(PictureProblem::NotThatKind);
+    }
+    if about.len() > MAX_PICTURE_BYTES {
+        return Err(PictureProblem::TooLarge);
+    }
+    let file = File::open(path).map_err(|_| PictureProblem::NotFound)?;
+    Ok((file, extension))
+}
+
+/// Copy the picture or the file at `path` into the plugin's `folder`; its
+/// name there.
+fn copy(path: &Path, wanted: &Wanted, folder: &Path) -> Option<String> {
+    let (into, (file, extension)) = match wanted {
+        Wanted::Picture => (PICTURES_FOLDER, open_picture(path).ok()?),
+        Wanted::File(ends) => (FILES_FOLDER, open_file(path, ends).ok()?),
+    };
     let mut bytes = Vec::new();
     file.take(MAX_PICTURE_BYTES).read_to_end(&mut bytes).ok()?;
     let name = format!("{}.{extension}", &hex(&sha256(&bytes))[..32]);
-    let pictures = folder.join(PICTURES_FOLDER);
+    let pictures = folder.join(into);
     let target = pictures.join(&name);
     if !target.is_file() {
         fs::create_dir_all(&pictures).ok()?;
         durable::replace(&target, &pictures.join(format!(".{name}.new")), &bytes).ok()?;
     }
-    Some(format!("{PICTURES_FOLDER}/{name}"))
+    Some(format!("{into}/{name}"))
 }
 
 impl PluginRuntime {
@@ -183,14 +218,16 @@ impl PluginRuntime {
         let offered = media.offered();
         let value = |setting: &SourceSetting| {
             let value = setting.value_in(&view.settings);
-            if setting.kind == SettingKind::Picture {
-                let folder = || self.host.data_folder(&view.plugin);
-                return self.copies.given(&view.plugin, &value, folder);
-            }
-            value
+            let wanted = match &setting.kind {
+                SettingKind::Picture => Wanted::Picture,
+                SettingKind::File { extensions } => Wanted::File(extensions.clone()),
+                _ => return value,
+            };
+            let folder = || self.host.data_folder(&view.plugin);
+            self.copies.given((&view.plugin, &value, wanted), folder)
         };
         let settings = offered.iter().map(|one| (one.key.clone(), value(one)));
-        media.picture(&settings.collect::<SettingValues>())
+        media.picture_at(view.place, &settings.collect::<SettingValues>())
     }
 }
 
@@ -220,6 +257,10 @@ impl PluginPictures for PluginRuntime {
     fn picture_problem(&self, file: &Path) -> Option<PictureProblem> {
         open_picture(file).err()
     }
+
+    fn file_problem(&self, file: &Path, extensions: &[String]) -> Option<PictureProblem> {
+        open_file(file, extensions).err()
+    }
 }
 
 #[cfg(test)]
@@ -234,7 +275,7 @@ mod tests {
     fn settled(copies: &Copies, path: &Path, data: &Path, now: Instant) -> String {
         let plugin = PluginId::parse("org.example.logo").unwrap();
         let path = path.to_str().unwrap();
-        let ask = || copies.given_at(&plugin, path, || data.to_owned(), now);
+        let ask = || copies.given_at((&plugin, path, Wanted::Picture), || data.to_owned(), now);
         ask();
         for _ in 0..1_000 {
             if !copies.all().values().any(|copied| copied.busy) {
@@ -251,13 +292,17 @@ mod tests {
         let mine = scratch.path().join("My Logo.PNG");
         fs::write(&mine, PNG).unwrap();
         let data = scratch.path().join("data");
-        let name = copy(&mine, &data).unwrap();
+        let name = copy(&mine, &Wanted::Picture, &data).unwrap();
         assert!(
             name.starts_with("pictures/") && name.contains(".png"),
             "{name}"
         );
         assert_eq!(fs::read(data.join(&name)).unwrap(), PNG);
-        assert_eq!(copy(&mine, &data), Some(name), "the same picture is one");
+        assert_eq!(
+            copy(&mine, &Wanted::Picture, &data),
+            Some(name),
+            "the same picture is one"
+        );
     }
 
     #[test]
@@ -280,7 +325,29 @@ mod tests {
         let sized = File::options().write(true).open(&large).unwrap();
         sized.set_len(MAX_PICTURE_BYTES + 1).unwrap();
         assert_eq!(problem(&large), Some(PictureProblem::TooLarge));
-        assert_eq!(copy(&large, scratch.path()), None);
+        assert_eq!(copy(&large, &Wanted::Picture, scratch.path()), None);
+    }
+
+    #[test]
+    fn a_file_is_copied_when_its_name_ends_as_the_plugin_asks() {
+        let scratch = Scratch::new("views-file");
+        let mine = scratch.path().join("My Font.TTF");
+        fs::write(&mine, b"letters").unwrap();
+        let ends = |end: &str| vec!["otf".to_owned(), end.to_owned()];
+        let name = copy(&mine, &Wanted::File(ends("ttf")), scratch.path()).unwrap();
+        assert!(
+            name.starts_with("files/") && name.contains(".ttf"),
+            "{name}"
+        );
+        assert_eq!(fs::read(scratch.path().join(name)).unwrap(), b"letters");
+        let problem = |path: &Path, end: &str| open_file(path, &ends(end)).err();
+        assert_eq!(problem(&mine, "ttf"), None);
+        assert_eq!(problem(&mine, "txt"), Some(PictureProblem::NotThatKind));
+        let gone = scratch.path().join("gone.ttf");
+        assert_eq!(problem(&gone, "ttf"), Some(PictureProblem::NotFound));
+        let sized = File::options().write(true).open(&mine).unwrap();
+        sized.set_len(MAX_PICTURE_BYTES + 1).unwrap();
+        assert_eq!(problem(&mine, "ttf"), Some(PictureProblem::TooLarge));
     }
 
     #[test]
@@ -306,7 +373,10 @@ mod tests {
         copies.forget(&plugin);
         let path = mine.to_str().unwrap();
         let now = start + LOOK_EVERY * 2;
-        assert_eq!(copies.given_at(&plugin, path, || data.clone(), now), "");
+        assert_eq!(
+            copies.given_at((&plugin, path, Wanted::Picture), || data.clone(), now),
+            ""
+        );
         assert_eq!(settled(&copies, &mine, &data, now), name);
         assert!(data.join(&name).is_file());
     }
