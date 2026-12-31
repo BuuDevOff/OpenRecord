@@ -19,6 +19,8 @@ doc = false
 
 [dependencies]
 openrecord-application.workspace = true
+# The name rules give a program (ADR-0466).
+openrecord-domain.workspace = true
 async-trait.workspace = true
 tracing.workspace = true
 
@@ -40,7 +42,8 @@ tracing.workspace = true
 # processes' limits (ADR-0269). The composition visual a browser source's
 # page is drawn into, its Windows.Graphics.Capture pictures and the
 # Direct3D 11 device that reads them back (ADR-0313). The sound of a saved
-# clip (ADR-0364).
+# clip (ADR-0364). The list of processes, for the rules that wait for a
+# program (ADR-0466).
 windows = { version = "0.101", features = [
     "Data_Xml_Dom",
     "Foundation",
@@ -64,6 +67,7 @@ windows = { version = "0.101", features = [
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_IO",
     "Win32_System_JobObjects",
     "Win32_System_LibraryLoader",

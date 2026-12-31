@@ -40,7 +40,8 @@
 //! (`hotkeys/win32.rs`, `hotkeys/macos.rs` with its `carbon.rs` and
 //! `keys.rs`), of the keep-awake power request
 //! (`keep_awake/win32.rs`, `keep_awake/macos.rs`), of the instance guard
-//! (`single_instance/win32.rs`) and of the plugin launcher
+//! (`single_instance/win32.rs`), of the programs the rules wait for
+//! (`programs/win32.rs`, ADR-0466) and of the plugin launcher
 //! (`plugin_launcher/win32.rs`) allow it, and outside Windows those of the
 //! clock (`clock/unix.rs`), of NVIDIA's library (`resources/nvml.rs`), of
 //! the exposure tracker, the recycle bin and the computer
@@ -76,6 +77,7 @@ pub mod permissions;
 #[cfg(windows)]
 pub mod plugin_launcher;
 pub mod processor;
+pub mod programs;
 pub mod recycle_bin;
 pub mod resources;
 pub mod single_instance;
@@ -99,6 +101,7 @@ pub use permissions::SystemPermissionsAdapter;
 #[cfg(windows)]
 pub use plugin_launcher::SystemPluginLauncher;
 pub use processor::processor_name;
+pub use programs::SystemPrograms;
 pub use recycle_bin::SystemRecycleBin;
 pub use resources::SystemResourceMonitor;
 pub use system_start::SystemStartup;
