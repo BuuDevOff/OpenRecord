@@ -72,7 +72,7 @@ pub mod sends;
 pub mod validate;
 
 pub use commands::{CommandError, RoutingCommand};
-pub use defaults::default_document;
+pub use defaults::{default_document, single_track_document};
 pub use effect_params::{Parameter, ParameterId, Scale, Unit};
 pub use effect_preset::{factory_effect_presets, EffectPreset, FactoryEffectPreset};
 pub use effects::{

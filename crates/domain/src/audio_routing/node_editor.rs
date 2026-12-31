@@ -19,6 +19,8 @@
 //! - [`edit`]: the routing commands the editor sends (move, connect,
 //!   delete, link gain, mute and tap, groups), each one undo step;
 //! - [`taps`]: where a link reads its source, and a copy of a link alone;
+//! - [`sinks`]: the Recording box and the stream channels' boxes, and
+//!   the wires into them (ADR-0471);
 //! - [`clipboard`]: copy, cut, paste and duplicate;
 //! - [`catalog`]: the searchable node creation menu and node search;
 //! - [`minimap`]: the overview's transform;
@@ -42,6 +44,7 @@ pub mod minimap;
 pub mod path;
 pub mod scene;
 pub mod selection;
+pub mod sinks;
 pub mod snap;
 pub mod taps;
 
@@ -56,5 +59,8 @@ pub use minimap::Minimap;
 pub use path::{signal_path, SignalPath};
 pub use scene::{GroupFrame, Hit, Item, NodeCategory, PortSide, Scene, SceneLink, SceneNode};
 pub use selection::Selection;
+pub use sinks::{
+    check_wire, sink_links, unwire_command, wire_command, Sink, SinkError, SinkLink, Wiring,
+};
 pub use snap::{align, distribute, snap_point, Alignment, Axis, NodeDrag, GRID};
 pub use taps::{copy_tap, duplicate_links_command, links_tap_command, next_tap, taps_of, twin_at};

@@ -13,7 +13,7 @@
 //! *and* endpoint, and the undo history restores whole documents for
 //! replacements). The identifier counter never goes back.
 
-use super::defaults::default_document;
+use super::defaults::{default_document, single_track_document};
 use super::effect_preset::EffectPreset;
 use super::ids::PresetId;
 use super::model::RoutingDocument;
@@ -88,6 +88,21 @@ pub struct AudioRoutingState {
     pub effect_presets: Vec<EffectPreset>,
 }
 
+impl AudioRoutingState {
+    /// What a profile without a stored routing starts with (ADR-0471):
+    /// the [one-track document](single_track_document) and no preset.
+    #[must_use]
+    pub fn first_run() -> Self {
+        Self {
+            document: single_track_document(),
+            presets: Vec::new(),
+            effect_presets: Vec::new(),
+        }
+    }
+}
+
+/// The six-track document and no preset: the state tests and tools build
+/// on. A profile starts with [`AudioRoutingState::first_run`].
 impl Default for AudioRoutingState {
     fn default() -> Self {
         Self {
