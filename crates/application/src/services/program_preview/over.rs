@@ -95,9 +95,10 @@ impl Inner {
         if over.chains.is_empty() {
             return (over, sources);
         }
+        let (scene, chains) = over.to_filter();
         let built = EffectScene {
-            scene: std::mem::take(&mut over.scene),
-            chains: std::mem::take(&mut over.chains),
+            scene,
+            chains,
             skipped: Vec::new(),
         };
         let (scene, sources) = self.filtered(built, sources, problem);

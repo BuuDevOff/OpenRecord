@@ -221,10 +221,7 @@ impl Runner {
         if over.chains.is_empty() {
             return (over, sources);
         }
-        let drawn = (
-            std::mem::take(&mut over.scene),
-            std::mem::take(&mut over.chains),
-        );
+        let drawn = over.to_filter();
         let (scene, sources) = self.filtered(drawn, sources, failed);
         (over.filtered(scene), sources)
     }

@@ -42,7 +42,7 @@ use openrecord_domain::plugin::PluginId;
 use openrecord_domain::scene::PluginFilter;
 use tracing::warn;
 
-pub(crate) use self::hiding::filtered;
+pub(crate) use self::hiding::{filtered, hides};
 use self::presses::Presses;
 pub(crate) use self::view::{any_moves, EffectsNow, EffectsView};
 use crate::ports::card_effects::{CardEffectPlugins, EffectSource, FileStamp, InstalledEffect};

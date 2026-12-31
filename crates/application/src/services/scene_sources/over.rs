@@ -29,6 +29,7 @@ use openrecord_domain::studio::{StudioCanvas, TransitionKind};
 use tracing::warn;
 
 use crate::ports::compositor::{ClipEdge, Layer, LayerClip, LayerFilter, Scene};
+use crate::services::card_effects::hides;
 use crate::services::studio::motion::{LaidOut, Playing};
 
 /// How long a layer that comes waits for the pictures of its sources.
@@ -326,6 +327,8 @@ pub(crate) struct Over {
     pub chains: Vec<Vec<LayerFilter>>,
     /// Whether each is over the scene drawn and over the other one.
     on: Vec<(bool, bool)>,
+    /// Whether an effect hides each, once they are taken to be filtered.
+    hidden: Vec<bool>,
 }
 
 impl Over {
@@ -395,13 +398,29 @@ impl Over {
         );
     }
 
-    /// The same layers drawn as `scene`, what filtering them gave.
-    pub(crate) fn filtered(self, scene: Scene) -> Self {
+    /// What is drawn and its chains, taken to be filtered.
+    pub(crate) fn to_filter(&mut self) -> (Scene, Vec<Vec<LayerFilter>>) {
+        self.hidden = self.chains.iter().map(|chain| hides(chain)).collect();
+        (
+            std::mem::take(&mut self.scene),
+            std::mem::take(&mut self.chains),
+        )
+    }
+
+    /// The same layers drawn as `scene`, what filtering them gave. When the
+    /// filters failed, those an effect hides are not in it.
+    pub(crate) fn filtered(mut self, scene: Scene) -> Self {
+        if scene.layers.len() != self.on.len() {
+            let mut hidden = self.hidden.iter();
+            self.on
+                .retain(|_| !hidden.next().copied().unwrap_or_default());
+        }
         debug_assert_eq!(scene.layers.len(), self.on.len());
         Self {
             scene,
             chains: Vec::new(),
             on: self.on,
+            hidden: Vec::new(),
         }
     }
 }

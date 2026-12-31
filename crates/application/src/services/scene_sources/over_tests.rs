@@ -317,3 +317,76 @@ fn a_motion_keeps_a_layer_of_both_scenes_and_fades_one_of_a_single_scene() {
     assert_eq!(opacities(1, 2, 0.25), [0.5, 0.375]);
     assert_eq!(opacities(1, 2, 1.0), [0.5]);
 }
+
+#[test]
+fn without_a_layer_nothing_is_kept_laid_out_or_drawn() {
+    let collection = collection(Vec::new());
+    let mut track = OverTrack::new(LayerOutput::Stream);
+    let sized = lay(&collection, Some(Size::new(10, 10)));
+    for frame in 0..3 {
+        let shown = track.follow((&collection, 0), PC, UNDER, ms(frame * 16));
+        // No memory is asked for: a frame without layers costs nothing.
+        assert_eq!((shown.len(), shown.capacity()), (0, 0));
+        let laid = track.lay_out(shown, ms(frame * 16), &sized);
+        assert_eq!((laid.len(), laid.capacity()), (0, 0));
+        assert_eq!(track.switches.capacity(), 0);
+        assert!(!track.moving());
+        let over = Over::default();
+        assert!(over.is_empty());
+        let (mut scene, mut chains) = (Scene::default(), Vec::new());
+        over.draw_over(Take::Scene, &mut scene, &mut chains);
+        over.draw_filtered_over(Take::Both, &mut scene);
+        assert_eq!((scene.layers.capacity(), chains.capacity()), (0, 0));
+    }
+}
+
+#[test]
+fn a_layer_an_effect_hides_keeps_the_others_where_they_go_when_filters_fail() {
+    use crate::ports::compositor::{EffectProgram, EffectRun};
+    let laid = |on_scene, on_other| LaidOver {
+        shown: Shown {
+            scene: id(3),
+            kind: LayerTransitionKind::Cut,
+            level: 1.0,
+            share: 1.0,
+            on_scene,
+            on_other,
+        },
+        list: RenderList {
+            canvas: STAGE,
+            layers: Vec::new(),
+            unsized_sources: Vec::new(),
+            undrawn_sources: Vec::new(),
+            truncated: false,
+        },
+        effects: Vec::new(),
+    };
+    let scene = || Scene {
+        background: [0; 3],
+        layers: drawn(),
+    };
+    let program = EffectProgram {
+        passes: Vec::new(),
+        remembers: None,
+        code: Vec::new(),
+    };
+    let run = EffectRun::new(std::sync::Arc::new(program), [[0.0; 4]; 16]);
+    let hiding = LayerFilter::Effect(Box::new(EffectRun { hides: true, ..run }));
+    let mut over = Over::default();
+    over.push(&laid(true, false), scene(), vec![vec![hiding]], (1.0, 1.0));
+    over.push(&laid(false, true), scene(), Vec::new(), (1.0, 1.0));
+    let (drawn, chains) = over.to_filter();
+    assert_eq!((drawn.layers.len(), chains.len()), (2, 2));
+    // The filters failed: the first layer was left out.
+    let left = Scene {
+        background: [0; 3],
+        layers: drawn.layers[1..].to_vec(),
+    };
+    let over = over.filtered(left);
+    let count = |take| {
+        let mut under = Scene::default();
+        over.draw_filtered_over(take, &mut under);
+        under.layers.len()
+    };
+    assert_eq!((count(Take::Scene), count(Take::Other)), (0, 1));
+}
