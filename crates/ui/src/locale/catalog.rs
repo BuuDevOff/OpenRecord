@@ -761,6 +761,17 @@ keys! {
     EffectOwnValues = "production.inspector.effect.own_values",
     /// The button that puts its first values back.
     EffectReset = "production.inspector.effect.reset",
+    /// A view failed to draw it.
+    EffectNotDrawn = "production.inspector.effect.not_drawn",
+    /// After "The source is hidden": why, here and below.
+    EffectWhyMissing = "production.inspector.effect.why_missing",
+    EffectWhyOff = "production.inspector.effect.why_off",
+    EffectWhyPreparing = "production.inspector.effect.why_preparing",
+    EffectWhyNoFile = "production.inspector.effect.why_no_file",
+    EffectWhyFile = "production.inspector.effect.why_file",
+    EffectWhySlow = "production.inspector.effect.why_slow",
+    EffectWhyNotHere = "production.inspector.effect.why_not_here",
+    EffectWhyNotDrawn = "production.inspector.effect.why_not_drawn",
     // The settings of plugins (ADR-0468).
     SettingValueOf = "setting.value_of",
     SettingPartOf = "setting.part_of",
@@ -916,6 +927,8 @@ keys! {
     // What the services word as they refuse (ADR-0294).
     RefusedItemFlattened = "service.refused.item_flattened",
     RefusedItemCut = "service.refused.item_cut",
+    /// An effect that hides its source cannot run (ADR-0467).
+    RefusedItemHidden = "service.refused.item_hidden",
     RefusedAlertsNotDrawn = "service.refused.alerts_not_drawn",
     RefusedAlertsRange = "service.refused.alerts_range",
     RefusedAlertsNoFont = "service.refused.alerts_no_font",

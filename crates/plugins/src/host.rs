@@ -261,6 +261,9 @@ pub struct PackageHost {
     media: Mutex<HashMap<PluginId, Arc<PluginMedia>>>,
     /// How many people watch, as last told.
     viewers: Mutex<Vec<Audience>>,
+    /// The effects last read of the plugins that are off, with the folder of
+    /// the version each is of.
+    read: Mutex<HashMap<PluginId, (String, Arc<CardEffect>)>>,
 }
 
 /// The version of `id` installed in `plugins`, the folder of the plugins,
@@ -321,6 +324,7 @@ impl PackageHost {
             }),
             media: Mutex::default(),
             viewers: Mutex::default(),
+            read: Mutex::default(),
         })
     }
 
@@ -680,6 +684,29 @@ impl PackageHost {
     /// The effects turned on.
     pub(crate) fn card_effects_on(&self) -> HashMap<PluginId, Arc<CardEffect>> {
         self.lock().effects.clone()
+    }
+
+    /// The effect of `id`, turned on or not; `None` when it is none, or its
+    /// files are not those that were signed. They are checked once for each
+    /// version.
+    pub(crate) fn read_effect(&self, id: &PluginId) -> Option<Arc<CardEffect>> {
+        let inner = self.lock();
+        if let Some(on) = inner.effects.get(id) {
+            return Some(Arc::clone(on));
+        }
+        let installed = &inner.state.entry(id)?.active;
+        let mut read = self
+            .read
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, known)) = read.get(id).filter(|(of, _)| *of == installed.folder) {
+            return Some(Arc::clone(known));
+        }
+        let checked = self.check_installed(&inner, id, installed).ok()?;
+        let folder = self.version_folder(id, installed);
+        let effect = Arc::new(CardEffect::of_package(&folder, &checked).ok()?);
+        read.insert(id.clone(), (installed.folder.clone(), Arc::clone(&effect)));
+        Some(effect)
     }
 
     /// The effect of the plugin `id` while it is turned on.

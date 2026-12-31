@@ -17,7 +17,8 @@ use openrecord_application::services::card_effects::CardEffects;
 use openrecord_application::services::scene::SceneService;
 use openrecord_domain::ids::{SceneId, SceneItemId};
 use openrecord_domain::plugin::effect::{
-    EffectAction, EffectControl, EffectDescription, EffectPass, EffectPreset, EffectSetting,
+    EffectAction, EffectControl, EffectDescription, EffectHides, EffectPass, EffectPreset,
+    EffectSetting,
 };
 use openrecord_domain::plugin::settings::{LocalText, SettingOption, SettingValues};
 use openrecord_domain::plugin::PluginId;
@@ -40,7 +41,7 @@ fn text(english: &str, french: &str) -> LocalText {
 }
 
 /// A kind, a strength, and an angle for one of the kinds.
-fn described() -> EffectDescription {
+fn described(hides: bool) -> EffectDescription {
     let option = |value: &str| SettingOption {
         value: value.into(),
         label: text(value, value),
@@ -87,23 +88,29 @@ fn described() -> EffectDescription {
             id: "hold".into(),
             label: text("Hold", "Figer"),
         }],
+        hides: if hides {
+            EffectHides::Always
+        } else {
+            EffectHides::Never
+        },
         ..EffectDescription::default()
     }
 }
 
 /// The one installed effect, on with the shader it holds, or off.
 #[derive(Debug)]
-struct Plugins(Mutex<Option<&'static str>>);
+struct Plugins(Mutex<Option<&'static str>>, bool);
 
 impl CardEffectPlugins for Plugins {
     fn card_effects(&self) -> Vec<InstalledEffect> {
         let on = self.0.lock().unwrap().map(|shader| EffectSource {
-            description: described(),
+            description: described(self.1),
             shaders: vec![shader.into()],
         });
         vec![InstalledEffect {
             plugin: blur(),
             name: "Blur".into(),
+            described: Some(described(self.1)),
             on,
         }]
     }
@@ -150,6 +157,11 @@ struct Rig {
 impl Rig {
     /// The inspector on an item, with the effect added to it.
     fn open(shader: Option<&'static str>, compiler: bool) -> Self {
+        Self::with(shader, compiler, false)
+    }
+
+    /// The same with an effect that `hides` its source.
+    fn with(shader: Option<&'static str>, compiler: bool, hides: bool) -> Self {
         let mut app = TestAppContext::single();
         // The effects are compiled on a thread of their own.
         app.executor().allow_parking();
@@ -159,7 +171,7 @@ impl Rig {
         let (_, item) = service.add_source(scene, color, None).unwrap();
         let filter = SourceFilter::Plugin(PluginFilter::new(blur()));
         service.add_item_filter(scene, item, filter).unwrap();
-        let plugins = Arc::new(Plugins(Mutex::new(shader)));
+        let plugins = Arc::new(Plugins(Mutex::new(shader), hides));
         let made = compiler.then(|| Arc::new(Compiler) as Arc<dyn EffectCompiler>);
         let effects = CardEffects::new(Arc::clone(&plugins) as _, made);
         let mut services = UiServices::in_memory();
@@ -352,8 +364,8 @@ fn the_card_says_why_an_effect_is_not_drawn_and_keeps_its_values() {
     let failed = say(Key::EffectFailed).replace("{error}", "line 3: no such name");
     rig.wait_for(&failed);
     let kept = SourceFilter::Plugin(PluginFilter {
-        plugin: blur(),
         settings: values(&[("strength", "7")]),
+        ..PluginFilter::new(blur())
     });
     rig.service
         .set_item_filter(rig.scene, rig.item, 0, kept, None)
@@ -366,4 +378,42 @@ fn the_card_says_why_an_effect_is_not_drawn_and_keeps_its_values() {
 
     let mut none = Rig::open(Some("good"), false);
     none.wait_for(say(Key::EffectNotHere));
+}
+
+#[test]
+fn the_card_says_that_the_source_is_hidden_why_and_offers_to_try_again() {
+    let mut rig = Rig::with(Some("bad"), true, true);
+    let hidden = say(Key::RefusedItemHidden);
+    rig.wait_for(&format!("{hidden} line 3: no such name"));
+    // Kept with the filter as soon as it is set, for when the plugin goes.
+    let event = crate::components::SettingEvent::Set {
+        key: "strength".into(),
+        value: "7".into(),
+        held: false,
+    };
+    rig.change(|inspector, cx| inspector.on_effect_setting(0, event, cx));
+    let scenes = rig.service.snapshot();
+    let filters = &scenes.item(rig.scene, rig.item).unwrap().filters;
+    assert!(matches!(&filters[0], SourceFilter::Plugin(made) if made.hides));
+
+    *rig.plugins.0.lock().unwrap() = Some("good");
+    rig.effects.refresh();
+    rig.wait_for(say(Key::EffectReady));
+    assert!(rig.cx.debug_bounds("inspector-effect-again-0").is_none());
+    *rig.plugins.0.lock().unwrap() = None;
+    rig.effects.refresh();
+    let off = format!("{hidden} {}", say(Key::EffectWhyOff));
+    rig.wait_for(&off);
+    *rig.plugins.0.lock().unwrap() = Some("good");
+    rig.click("inspector-effect-again-0");
+    rig.wait_for(say(Key::EffectReady));
+
+    // Switched off by hand, nothing is hidden.
+    *rig.plugins.0.lock().unwrap() = None;
+    rig.effects.refresh();
+    rig.wait_for(&off);
+    rig.service
+        .set_item_filter_enabled(rig.scene, rig.item, 0, false)
+        .unwrap();
+    rig.wait_for(say(Key::InspectPluginOff));
 }

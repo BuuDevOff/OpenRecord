@@ -4,7 +4,7 @@
 use super::Migration;
 
 /// Version 21 to 22: no filter of a plugin, on either canvas, group members
-/// included, has a setting.
+/// included, has a setting, nor hides its source.
 pub(in crate::scenes) const V21_TO_V22: Migration = Migration {
     from: 21,
     apply: v21_to_v22,
@@ -19,6 +19,7 @@ fn v21_to_v22(value: &mut serde_json::Value) -> Result<(), ()> {
                 if filter.get("type").and_then(serde_json::Value::as_str) == Some("plugin") {
                     let filter = filter.as_object_mut().ok_or(())?;
                     filter.insert("settings".into(), serde_json::Map::new().into());
+                    filter.insert("hides".into(), false.into());
                 }
             }
             if let Some(members) = item
@@ -61,7 +62,11 @@ mod tests {
         let plugin = PluginId::parse("org.example.blur").unwrap();
         let settings = [("strength".to_owned(), strength.to_owned())].into();
         SceneItem {
-            filters: vec![SourceFilter::Plugin(PluginFilter { plugin, settings })],
+            filters: vec![SourceFilter::Plugin(PluginFilter {
+                plugin,
+                settings,
+                hides: strength == "30",
+            })],
             ..source_item(id, 2)
         }
     }
