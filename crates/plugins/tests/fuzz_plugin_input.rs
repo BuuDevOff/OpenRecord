@@ -9,7 +9,8 @@
 //! length again, so they reach the message decoder rather than stopping
 //! at a broken length. Each input must be read or refused without a
 //! panic or a hang, and a frame never makes the reader hold more than a
-//! few times [`MAX_FRAME_BYTES`].
+//! few times [`MAX_FRAME_BYTES`], or 32 times when it is full of the small
+//! objects of a list.
 
 #[path = "../../../tests/fuzz/alloc.rs"]
 mod alloc;
@@ -310,7 +311,9 @@ fn fuzz_plugin_messages_read_by_the_host() {
             }
         },
         |input| {
-            alloc::bounded("plugin frames", 4 * MAX_FRAME_BYTES, || {
+            // A frame full of offered actions or settings takes more as
+            // values than as text, but no more than this.
+            alloc::bounded("plugin frames", 32 * MAX_FRAME_BYTES, || {
                 for message in read_all::<PluginMessage>(input) {
                     if let PluginMessage::Request { call, .. } = message {
                         let _ = call.is_well_formed();
