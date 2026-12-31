@@ -7,12 +7,14 @@
 //! each frame, so every view shows an item at the same place at the same
 //! time, whenever it was opened. Nothing here is saved, nor in the history.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, PoisonError};
 use std::time::Instant;
 
 use openrecord_domain::ids::{SceneId, SceneItemId};
-use openrecord_domain::scene::{ItemContent, SceneCollection, SceneError, SceneItem, Timeline};
+use openrecord_domain::scene::{
+    ItemContent, Scene, SceneCollection, SceneError, SceneItem, Timeline,
+};
 use openrecord_domain::studio::StudioCanvas;
 
 use super::edit::Edit;
@@ -99,20 +101,25 @@ impl PlayClock {
     }
 
     /// Whether an item of `root`, nested ones included, is on its way.
+    /// Asked at each round of a view: nothing is allocated for a scene
+    /// that nests none.
     pub(crate) fn moves(&self, collection: &SceneCollection, root: SceneId) -> bool {
-        let mut seen = HashSet::from([root]);
-        let mut waiting = vec![root];
-        while let Some(scene) = waiting.pop().and_then(|scene| collection.scene(scene)) {
-            for item in scene.walk().filter(|item| item.visible) {
+        let mut seen: Vec<SceneId> = Vec::new();
+        let mut waiting: Vec<SceneId> = Vec::new();
+        let mut next = Some(root);
+        while let Some(scene) = next {
+            for item in collection.scene(scene).into_iter().flat_map(shown) {
                 if self.item_moves(root, item) {
                     return true;
                 }
                 if let ItemContent::Scene(nested) = item.content {
-                    if seen.insert(nested) {
+                    if nested != root && !seen.contains(&nested) {
+                        seen.push(nested);
                         waiting.push(nested);
                     }
                 }
             }
+            next = waiting.pop();
         }
         false
     }
@@ -123,6 +130,25 @@ impl PlayClock {
         line.zip(elapsed)
             .is_some_and(|(line, elapsed)| line.plays_at(elapsed))
     }
+}
+
+/// The items of `scene` a canvas draws: neither a hidden one nor a member
+/// of a hidden group, whose timeline would keep a still picture drawn
+/// again.
+fn shown(scene: &Scene) -> impl Iterator<Item = &SceneItem> + '_ {
+    let pc = scene.items_on(StudioCanvas::Pc);
+    let mobile = scene.items_on(StudioCanvas::Mobile);
+    // While the Mobile canvas follows, both are one list.
+    let mobile = if scene.has_own_mobile_items() {
+        mobile
+    } else {
+        &[]
+    };
+    let visible = |item: &&SceneItem| item.visible;
+    pc.iter()
+        .chain(mobile)
+        .filter(visible)
+        .flat_map(move |item| std::iter::once(item).chain(item.members().iter().filter(visible)))
 }
 
 impl SceneService {
