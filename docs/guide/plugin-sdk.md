@@ -416,7 +416,7 @@ texture, sampler, buffer nor entry point: it calls these.
 |---|---|
 | `picture(uv: vec2f) -> vec4f` | the picture this pass reads, between its pixels. `uv` goes from 0 to 1, right and down |
 | `original(uv: vec2f) -> vec4f` | the source, before the first pass |
-| `pixel(at: vec2i) -> vec4f` | one pixel of the picture this pass reads |
+| `pixel(at: vec2i) -> vec4f`, `original_pixel(at: vec2i) -> vec4f` | one pixel of the picture this pass reads, or of the source |
 | `size() -> vec2f` | the size in pixels of the picture this pass draws, the room of `grow` included |
 | `picture_size() -> vec2f`, `original_size() -> vec2f` | those of what `picture` and `original` read |
 | `time() -> f32` | seconds, for an effect that `moves` |

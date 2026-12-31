@@ -98,11 +98,7 @@ impl Sliders {
 }
 
 /// `part` of 255, to the nearest.
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "clamped to a byte"
-)]
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped to a byte
 fn byte(part: f64) -> u8 {
     (part.clamp(0.0, 1.0) * 255.0).round() as u8
 }

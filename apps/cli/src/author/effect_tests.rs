@@ -121,7 +121,7 @@ fn the_effects_of_the_guide_are_taken() {
 fn a_shader_may_call_everything_that_is_offered() {
     let all = "fn effect(uv: vec2f) -> vec4f {
   let sizes = size() + picture_size() + original_size() + image_size() + edge();
-  let seen = picture(uv) + original(uv) + pixel(vec2i(1, 2)) + image(uv) + before(uv) + before_pixel(vec2i(0));
+  let seen = picture(uv) + original(uv) + pixel(vec2i(1, 2)) + original_pixel(vec2i(3)) + image(uv) + before(uv) + before_pixel(vec2i(0));
   return seen + param(1u) + action(0u) + vec4f(sizes, time(), f32(pass_index()));
 }";
     check("all", all).unwrap();

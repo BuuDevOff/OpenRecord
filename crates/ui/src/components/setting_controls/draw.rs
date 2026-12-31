@@ -77,7 +77,7 @@ fn side_by_side(options: &[SettingChoice]) -> bool {
 
 /// The rail, its lit part and the knob, at `position` from 0 to 1.
 fn slider_parts(position: f64, palette: &Palette) -> Div {
-    #[expect(clippy::cast_possible_truncation, reason = "from 0 to 1")]
+    #[allow(clippy::cast_possible_truncation)] // from 0 to 1
     let position = relative(position as f32);
     let top = px((SLIDER - RAIL) / 2.0);
     let rail = div()
@@ -120,6 +120,17 @@ fn slider_parts(position: f64, palette: &Palette) -> Div {
                 .border_1()
                 .border_color(palette.lit_edge),
         )
+}
+
+/// A quiet button of `row`, without what it does.
+fn button(row: &SettingRow, part: Part, selected: bool, palette: &Palette) -> Stateful<Div> {
+    let id = SharedString::from(format!("setting-{}-{part:?}", row.key));
+    let selector = id.clone();
+    ghost_button(id, selected, false, palette)
+        .debug_selector(move || selector.to_string())
+        .role(Role::Button)
+        .aria_label(part_name(&row.label, part))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
 impl SettingControls {
@@ -261,8 +272,7 @@ impl SettingControls {
         let open = self.open.contains(&key);
         let shown = gpui::rgba(u32::from_be_bytes([red, green, blue, alpha]));
         let opens = key.clone();
-        let button = self
-            .button(row, Part::Swatch, open, palette)
+        let button = button(row, Part::Swatch, open, palette)
             .aria_expanded(open)
             .on_click(cx.listener(move |controls, _: &ClickEvent, _, cx| {
                 controls.open_color(&opens, cx);
@@ -313,24 +323,6 @@ impl SettingControls {
         column
     }
 
-    /// A quiet button of `row`, without what it does.
-    #[expect(clippy::unused_self, reason = "read beside the other parts of a row")]
-    fn button(
-        &self,
-        row: &SettingRow,
-        part: Part,
-        selected: bool,
-        palette: &Palette,
-    ) -> Stateful<Div> {
-        let id = SharedString::from(format!("setting-{}-{part:?}", row.key));
-        let selector = id.clone();
-        ghost_button(id, selected, false, palette)
-            .debug_selector(move || selector.to_string())
-            .role(Role::Button)
-            .aria_label(part_name(&row.label, part))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-    }
-
     fn file_row(
         &mut self,
         row: &SettingRow,
@@ -343,8 +335,7 @@ impl SettingControls {
         let key = row.key.clone();
         let chosen = name.is_some();
         let asked = key.clone();
-        let choose = self
-            .button(row, Part::ChooseFile, false, palette)
+        let choose = button(row, Part::ChooseFile, false, palette)
             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                 let key = asked.clone();
                 cx.emit(SettingEvent::ChooseFile { key });
@@ -367,8 +358,7 @@ impl SettingControls {
         let mut buttons = line_of(caption(name, color).flex_1().truncate(), choose);
         if chosen {
             let cleared = key.clone();
-            let clear = self
-                .button(row, Part::ClearFile, false, palette)
+            let clear = button(row, Part::ClearFile, false, palette)
                 .on_click(cx.listener(move |controls, _: &ClickEvent, _, cx| {
                     controls.set(&cleared, String::new(), false, cx);
                 }))
