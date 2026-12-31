@@ -403,3 +403,21 @@ fn a_build_without_plugins_says_so_in_the_menu() {
     let said = "(Plugins are not available in this build.)".to_owned();
     assert!(opened.lines().contains(&said));
 }
+
+#[test]
+fn a_plugin_with_more_than_a_menu_holds_has_one_entry() {
+    let mut offered = offered();
+    offered.push(SourceSetting {
+        key: "tint".into(),
+        label: text("Tint", "Teinte"),
+        kind: SettingKind::Color { default: [255; 4] },
+        only_when: None,
+    });
+    let lines = setting_lines(
+        SOURCE,
+        &offered,
+        &SettingValues::new(),
+        &PictureProblems::new(),
+    );
+    assert_eq!(labels(&lines), ["---", "Plugin settings…"]);
+}

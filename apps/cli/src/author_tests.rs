@@ -155,6 +155,16 @@ fn an_effect_goes_from_the_template_to_a_file_open_record_reads() {
     assert_eq!(package.file.manifest().kind, PluginKind::Effect);
     assert_eq!(package.entry.as_str(), "effect.json");
 
+    // The entry may be written: an effect has no other. Another is refused.
+    let path = rig.0.join("My Glow/plugin.json");
+    let description = fs::read_to_string(&path).unwrap();
+    for (entry, taken) in [("effect.json", true), ("main.wgsl", false)] {
+        let entry = format!("{{\"entry\": {{\"any\": \"{entry}\"}},");
+        fs::write(&path, description.replacen('{', &entry, 1)).unwrap();
+        assert_eq!(said(|out| check(&project, out)).is_ok(), taken, "{entry}");
+    }
+    fs::write(&path, description).unwrap();
+
     let shader = fs::read_to_string(rig.0.join("My Glow/main.wgsl")).unwrap();
     rig.write(
         "My Glow/main.wgsl",
