@@ -30,6 +30,7 @@ use crate::ports::compositor::{
     CanvasFormat, CompositorError, LayerFilter, ProgramTransition, Scene, SceneComposer,
     TransitionComposer,
 };
+use crate::services::card_effects::EffectsNow;
 use crate::services::scene_sources::layers::FrameInfo;
 
 /// Makes the transition composer of a canvas, or says why it cannot.
@@ -161,17 +162,19 @@ impl Other {
         background: [u8; 3],
         frame_of: &dyn Fn(SourceId, &LayerEffects) -> Option<FrameInfo>,
         mask_of: &dyn Fn(&str) -> Option<usize>,
+        card: &EffectsNow,
     ) -> Option<Outgoing> {
         if !self.mixed {
             return None;
         }
-        let laid = effects::effect_scene(
+        let laid = effects::effect_scene_with(
             &self.list,
             &self.effects,
             scale,
             background,
             frame_of,
             mask_of,
+            card,
         );
         Some(Outgoing {
             scene: laid.scene,

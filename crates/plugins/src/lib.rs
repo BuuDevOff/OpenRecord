@@ -55,6 +55,7 @@ pub mod component;
 pub mod destinations;
 mod durable;
 mod effects;
+mod effects_offered;
 pub mod gate;
 pub mod host;
 pub mod lifecycle;

@@ -13,6 +13,7 @@ pub mod browser_pages;
 pub mod canvas_loop;
 pub mod canvas_previews;
 pub mod capabilities;
+pub mod card_effects;
 pub mod chat;
 pub mod clip_canvases;
 pub mod clip_games;

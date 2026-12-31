@@ -627,6 +627,11 @@ impl PackageHost {
         Ok(checked)
     }
 
+    /// The effects turned on.
+    pub(crate) fn card_effects_on(&self) -> HashMap<PluginId, Arc<CardEffect>> {
+        self.lock().effects.clone()
+    }
+
     /// The effect of the plugin `id` while it is turned on.
     #[must_use]
     pub fn card_effect(&self, id: &PluginId) -> Option<Arc<CardEffect>> {

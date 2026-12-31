@@ -10,6 +10,7 @@ pub mod audio_meters;
 pub mod audio_routing;
 pub mod browser_page;
 pub mod capture;
+pub mod card_effects;
 pub mod chat;
 pub mod clip_book;
 pub mod clip_import;

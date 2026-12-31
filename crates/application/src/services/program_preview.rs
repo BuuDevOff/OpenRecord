@@ -52,7 +52,7 @@ use openrecord_domain::studio::StudioCanvas;
 use openrecord_media_core::{FrameRate, MediaClock, VideoFrame};
 use tracing::warn;
 
-use self::effects::{effect_scene, EffectScene};
+use self::effects::{effect_scene_with, EffectScene};
 use self::masks::Masks;
 use self::only::Only;
 use self::program::{Mix, ProgramSource, Shot};
@@ -74,6 +74,7 @@ use crate::ports::resources::RenderMetrics;
 use crate::ports::text::TextRasterizer;
 use crate::services::alerts::AlertService;
 use crate::services::browser_pages::BrowserPages;
+use crate::services::card_effects::{any_moves, CardEffects};
 use crate::services::chat::ChatService;
 use crate::services::filtered_sources::FilteredSources;
 use crate::services::scene::sounds::{SoundBoard, SoundRank};
@@ -230,6 +231,10 @@ struct Inner {
     /// The sources filtered by plugins (ADR-0451); without them such a
     /// source is shown as it is.
     filtered: Option<FilteredSources>,
+    /// The effects of plugins on the graphics card (ADR-0467).
+    card_effects: CardEffects,
+    /// Whether the last frame drawn has an effect that moves.
+    moving_effects: AtomicBool,
     /// The pages of browser sources (ADR-0313); without them they are not
     /// drawn.
     browsers: Option<Arc<BrowserPages>>,
@@ -293,6 +298,8 @@ impl ProgramPreviewService {
                 network: None,
                 plugins: None,
                 filtered: None,
+                card_effects: CardEffects::default(),
+                moving_effects: AtomicBool::new(false),
                 browsers: None,
                 reconnects: None,
                 program: None,
@@ -458,6 +465,14 @@ impl ProgramPreviewService {
     #[must_use]
     pub fn with_network_videos(mut self, network: Arc<dyn NetworkVideoReader>) -> Self {
         self.inner_mut().network = Some(network);
+        self
+    }
+
+    /// The same preview, drawing the effects of plugins that `effects` makes
+    /// ready, shared with the other views (ADR-0467).
+    #[must_use]
+    pub fn with_card_effects(mut self, effects: CardEffects) -> Self {
+        self.inner_mut().card_effects = effects;
         self
     }
 
@@ -725,6 +740,8 @@ struct Drawn {
     /// scene already on air takes the Preview's edits without changing
     /// the scene (ADR-0273).
     studio: u64,
+    /// The generation of the effects of plugins.
+    effects: u64,
 }
 
 impl Inner {
@@ -938,6 +955,7 @@ impl Inner {
             self.filters.is_some(),
         );
         let mut changes = scene_changes(&self.scenes);
+        let mut effect_changes = self.card_effects.changes();
         let mut studio_changes = self
             .program
             .as_ref()
@@ -952,6 +970,7 @@ impl Inner {
         loop {
             // Take the changes so far; the next one wakes this thread.
             while let Poll::Ready(Some(())) = changes.poll_next_unpin(&mut context) {}
+            while let Poll::Ready(Some(())) = effect_changes.poll_next_unpin(&mut context) {}
             if let Some(studio_changes) = &mut studio_changes {
                 while let Poll::Ready(Some(())) = studio_changes.poll_next_unpin(&mut context) {}
             }
@@ -985,9 +1004,11 @@ impl Inner {
                 scene: shot.scene,
                 moving: shot.moving,
                 studio,
+                effects: self.card_effects.generation(),
             };
             idle = idle.saturating_add(1);
-            if shot.moving || !asked.is_empty() || drawn != Some(wanted) {
+            let moving = shot.moving || self.moving_effects.load(Ordering::Relaxed);
+            if moving || !asked.is_empty() || drawn != Some(wanted) {
                 idle = 0;
                 // Anything but new pictures of the sources, which alone
                 // may wait for a renderer under load.
@@ -1097,6 +1118,8 @@ impl Inner {
             scale,
             &mut problem,
         );
+        let moves = self.filters.is_some() && built.iter().any(|(_, one)| any_moves(&one.chains));
+        self.moving_effects.store(moves, Ordering::Relaxed);
         let plain = scenes_of(&built);
         // A fade or a wipe has a renderer of its own, which is not asked.
         if shot.mix.is_none() && !self.renderer.admits(at_once || *laid != plain) {
@@ -1223,7 +1246,9 @@ impl Inner {
             let sources = list.layers.iter().map(|layer| layer.source);
             sources.zip(effects)
         });
-        let (mut sources, placed) = inputs.frames_for(layers);
+        // One moment for every layer of both scenes of a transition.
+        let card = self.card_effects.now();
+        let (mut sources, placed) = inputs.frames_for(layers, &card);
         let mask_indices = masks.append(&mut sources);
         let mut skipped = Vec::new();
         for (id, (list, effects)) in &laid {
@@ -1238,13 +1263,14 @@ impl Inner {
                     .iter()
                     .filter_map(|&source| Some((source, inputs.size_of(source)?))),
             );
-            let mut built = effect_scene(
+            let mut built = effect_scene_with(
                 list,
                 effects,
                 scale,
                 self.config.background,
                 &|source, effects| placed.of(source, effects),
                 &|path| mask_indices.get(path).copied(),
+                &card,
             );
             skipped.append(&mut built.skipped);
             prepared.scenes.push((*id, built));

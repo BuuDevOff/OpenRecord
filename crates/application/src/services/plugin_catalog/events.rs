@@ -10,8 +10,9 @@
 //! here logs what an event says: a plugin's text may hold user content.
 
 use std::collections::VecDeque;
+use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use openrecord_domain::plugin::PluginId;
 
@@ -60,6 +61,17 @@ pub struct PluginEvent {
 pub struct PluginEvents {
     waiting: Mutex<VecDeque<PluginEvent>>,
     revision: AtomicU64,
+    /// Told of every change.
+    follower: OnceLock<Follower>,
+}
+
+/// What is called at every change.
+struct Follower(Box<dyn Fn() + Send + Sync>);
+
+impl fmt::Debug for Follower {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Follower")
+    }
 }
 
 impl PluginEvents {
@@ -80,6 +92,15 @@ impl PluginEvents {
     /// its own, such as a plugin that started.
     pub fn changed(&self) {
         self.revision.fetch_add(1, Ordering::Release);
+        if let Some(Follower(told)) = self.follower.get() {
+            told();
+        }
+    }
+
+    /// Call `told` at every change from now on, on the thread it comes
+    /// from: it returns at once. The first follower only.
+    pub fn follow(&self, told: impl Fn() + Send + Sync + 'static) {
+        let _ = self.follower.set(Follower(Box::new(told)));
     }
 
     /// A number that grows each time a plugin's state changes.

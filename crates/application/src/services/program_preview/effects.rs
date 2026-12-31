@@ -10,6 +10,7 @@ use openrecord_domain::ids::SourceId;
 use openrecord_domain::scene::{LayerEffects, RenderList, SourceFilter};
 
 use crate::ports::compositor::{LayerFilter, Scene};
+use crate::services::card_effects::EffectsNow;
 use crate::services::scene_sources::layers::{preview_scene, FrameInfo, Skipped};
 
 /// A preview scene with its layers' effects.
@@ -29,14 +30,16 @@ pub(super) struct EffectScene {
 /// `effects`, one per render layer of `list` in order. `frame_of` finds a
 /// source's frame for a layer with those effects, and `mask_of` the index among the sources of a mask
 /// image by its path; a mask without one is left out and the layer drawn
-/// unmasked, as when its file is missing.
-pub(super) fn effect_scene(
+/// unmasked, as when its file is missing. `card` holds the effects of plugins:
+/// one that is not ready is left out too.
+pub(super) fn effect_scene_with(
     list: &RenderList,
     effects: &[LayerEffects],
     scale: f64,
     background: [u8; 3],
     frame_of: &dyn Fn(SourceId, &LayerEffects) -> Option<FrameInfo>,
     mask_of: &dyn Fn(&str) -> Option<usize>,
+    card: &EffectsNow,
 ) -> EffectScene {
     let mut scene = Scene {
         background,
@@ -68,7 +71,7 @@ pub(super) fn effect_scene(
             let mut chain = effects
                 .filters
                 .iter()
-                .filter_map(|filter| LayerFilter::from_scene(filter, mask_index(filter, mask_of)))
+                .filter_map(|filter| card.filter(filter, mask_index(filter, mask_of)))
                 .collect::<Vec<_>>();
             if layer.background {
                 chain.push(LayerFilter::Backdrop {
@@ -87,6 +90,20 @@ pub(super) fn effect_scene(
         chains,
         skipped,
     }
+}
+
+/// [`effect_scene_with`] without an effect of a plugin.
+#[cfg(test)]
+pub(super) fn effect_scene(
+    list: &RenderList,
+    effects: &[LayerEffects],
+    scale: f64,
+    background: [u8; 3],
+    frame_of: &dyn Fn(SourceId, &LayerEffects) -> Option<FrameInfo>,
+    mask_of: &dyn Fn(&str) -> Option<usize>,
+) -> EffectScene {
+    let card = EffectsNow::none();
+    effect_scene_with(list, effects, scale, background, frame_of, mask_of, &card)
 }
 
 /// The index of `filter`'s mask image, if it is an image mask whose image

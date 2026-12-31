@@ -115,6 +115,7 @@ use crate::ports::resources::{NoRenderMetrics, RenderMetrics};
 use crate::ports::text::TextRasterizer;
 use crate::services::alerts::AlertService;
 use crate::services::browser_pages::BrowserPages;
+use crate::services::card_effects::CardEffects;
 use crate::services::chat::ChatService;
 use crate::services::filtered_sources::FilteredSources;
 use crate::services::game_picture::{GamePicture, GAME_FRAME};
@@ -243,6 +244,8 @@ pub struct ProgramCanvas {
     /// The sources filtered by plugins (ADR-0451); without them such a
     /// source is shown as it is.
     filtered: Option<FilteredSources>,
+    /// The effects of plugins on the graphics card (ADR-0467).
+    card_effects: CardEffects,
     /// The pages of browser sources (ADR-0313); without them they are not
     /// drawn.
     browsers: Option<Arc<BrowserPages>>,
@@ -312,6 +315,7 @@ impl ProgramCanvas {
             network: None,
             plugins: None,
             filtered: None,
+            card_effects: CardEffects::default(),
             browsers: None,
             metrics: Arc::new(NoRenderMetrics),
             shown: Arc::default(),
@@ -454,6 +458,14 @@ impl ProgramCanvas {
         self
     }
 
+    /// The same canvas, drawing the effects of plugins that `effects` makes
+    /// ready, shared with the other views (ADR-0467).
+    #[must_use]
+    pub fn with_card_effects(mut self, effects: CardEffects) -> Self {
+        self.card_effects = effects;
+        self
+    }
+
     /// The same canvas, showing sources filtered by plugins through
     /// `filtered`, shared with the other views (ADR-0451).
     #[must_use]
@@ -572,6 +584,7 @@ impl VideoCapturePort for ProgramCanvas {
             network: self.network.clone(),
             plugins: self.plugins.clone(),
             filtered: self.filtered.clone(),
+            card_effects: self.card_effects.clone(),
             browsers: self.browsers.clone(),
             metrics: Arc::clone(&self.metrics),
             composer,
@@ -627,6 +640,8 @@ struct Runner {
     network: Option<Arc<dyn NetworkVideoReader>>,
     plugins: Option<Arc<dyn PluginPictures>>,
     filtered: Option<FilteredSources>,
+    /// The effects of plugins on the graphics card (ADR-0467).
+    card_effects: CardEffects,
     program: Option<FollowedProgram>,
     metrics: Arc<dyn RenderMetrics>,
     composer: Composer,
@@ -988,20 +1003,23 @@ impl Runner {
         }
         inputs.reconcile(collection, &needed);
         let drawn = Other::drawn(other.as_ref(), (&list, &layer_effects));
-        let (mut sources, placed) = inputs.frames_for(drawn);
+        // One moment for every layer, those of an outgoing scene included.
+        let card = self.card_effects.now();
+        let (mut sources, placed) = inputs.frames_for(drawn, &card);
         masks.want(&Other::masked(other.as_ref(), &layer_effects));
         let mask_indices = masks.append(&mut sources);
         let effects::EffectScene {
             scene,
             chains,
             skipped,
-        } = effects::effect_scene(
+        } = effects::effect_scene_with(
             &list,
             &layer_effects,
             scale,
             self.config.background,
             &|source, effects| placed.of(source, effects),
             &|path| mask_indices.get(path).copied(),
+            &card,
         );
         let outgoing = other.and_then(|other| {
             other.outgoing(
@@ -1009,6 +1027,7 @@ impl Runner {
                 self.config.background,
                 &|source, effects| placed.of(source, effects),
                 &|path| mask_indices.get(path).copied(),
+                &card,
             )
         });
         let mut not_drawn = reasons(inputs, &skipped);
