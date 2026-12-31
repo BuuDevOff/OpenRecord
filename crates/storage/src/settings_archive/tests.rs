@@ -31,6 +31,7 @@ use crate::automation::AUTOMATION_FILE;
 use crate::browser_switch::{JsonBrowserSwitch, BROWSER_SWITCH_FILE};
 use crate::paths::{DESTINATIONS_FILE, PREFERENCES_FILE, SCENES_FILE, SCENE_COLLECTIONS_DIR};
 use crate::scenes::JsonSceneLibrary;
+use crate::source_recordings::SOURCE_RECORDINGS_FILE;
 use crate::studio_state::STUDIO_STATE_FILE;
 use crate::test_support::TempDir;
 use crate::upload_settings::UPLOAD_SETTINGS_FILE;
@@ -298,10 +299,10 @@ fn archives_that_cannot_be_imported_are_refused_with_a_clear_message() {
         "This file is not an Open Record settings archive."
     );
 
-    let newer = edited(&to, |value| value["version"] = 4.into());
+    let newer = edited(&to, |value| value["version"] = 5.into());
     assert_eq!(
         refused(&newer).to_string(),
-        "This archive was made by a newer Open Record (format 4; this build reads format 3). \
+        "This archive was made by a newer Open Record (format 5; this build reads format 4). \
          Update Open Record to import it."
     );
 
@@ -791,6 +792,7 @@ fn seed_companions(dir: &Path, relay: &str) {
     )
     .unwrap();
     fs::write(dir.join(AUTOMATION_FILE), AUTOMATION_FIXTURE).unwrap();
+    fs::write(dir.join(SOURCE_RECORDINGS_FILE), SOURCES_FIXTURE).unwrap();
     let sizes = ChosenBufferSizes::from([(
         SourceKey(3),
         BufferSize {
@@ -828,10 +830,25 @@ const AUTOMATION_FIXTURE: &str = r#"{
   "rules": [{ "id": 1, "name": "Pause", "then": [{ "type": "wait", "ms": 5 }] }]
 }"#;
 
-const COMPANION_FILES: [&str; 5] = [
+/// The format documented in `source_recordings.rs`.
+const SOURCES_FIXTURE: &str = r#"{
+  "format": "openrecord.source-recordings", "version": 1,
+  "recordings": [{
+    "id": 1, "name": "Camera", "collection": "collection-000001",
+    "target": { "kind": "scene", "scene": 3 },
+    "video": {
+      "width": 1920, "height": 1080, "fps_num": 60, "fps_den": 1,
+      "codec": "h264", "encoder": "automatic"
+    },
+    "container": "mkv", "file_name": "Camera {date} {time}", "with_main": true
+  }]
+}"#;
+
+const COMPANION_FILES: [&str; 6] = [
     BROWSER_SWITCH_FILE,
     STUDIO_STATE_FILE,
     AUTOMATION_FILE,
+    SOURCE_RECORDINGS_FILE,
     AUDIO_BUFFERS_FILE,
     UPLOAD_SETTINGS_FILE,
 ];
@@ -846,11 +863,11 @@ fn the_files_kept_with_a_kind_travel_with_it() {
     let report = source.archive().export(&to).unwrap();
     assert_eq!(report.files, SettingsFile::ALL);
     let archive: serde_json::Value = serde_json::from_slice(&fs::read(&to).unwrap()).unwrap();
-    assert_eq!(archive["version"], 3, "older builds do not know the files");
+    assert_eq!(archive["version"], 4, "older builds do not know the files");
 
     let rig = Rig::new("archive-companions");
     let archive = rig.archive();
-    assert_eq!(archive.check_import(&to).unwrap().version, 3);
+    assert_eq!(archive.check_import(&to).unwrap().version, 4);
     archive
         .schedule(&PendingSettings::Import { from: to })
         .unwrap();
@@ -879,6 +896,25 @@ fn an_archive_without_them_is_one_older_builds_read() {
     let archive: serde_json::Value = serde_json::from_slice(&fs::read(&to).unwrap()).unwrap();
     assert_eq!(archive["version"], 1);
     assert_eq!(rig.archive().check_import(&to).unwrap().version, 1);
+}
+
+/// Each version names the files it brought, so that a build that does not
+/// know one says it is too old, not that the archive is damaged.
+#[test]
+fn an_archive_has_the_version_of_the_newest_file_in_it() {
+    for (name, text, version) in [
+        (AUTOMATION_FILE, AUTOMATION_FIXTURE, 3),
+        (SOURCE_RECORDINGS_FILE, SOURCES_FIXTURE, 4),
+    ] {
+        let rig = Rig::new("archive-version-of-files");
+        seed(&rig.config);
+        fs::write(rig.config.join(name), text).unwrap();
+        let to = rig.out.join("settings.json");
+        rig.archive().export(&to).unwrap();
+        let archive: serde_json::Value = serde_json::from_slice(&fs::read(&to).unwrap()).unwrap();
+        assert_eq!(archive["version"], version, "{name}");
+        assert_eq!(archive["files"][name], text);
+    }
 }
 
 #[test]

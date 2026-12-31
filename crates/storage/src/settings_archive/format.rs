@@ -26,6 +26,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::automation::AUTOMATION_FILE;
+use crate::source_recordings::SOURCE_RECORDINGS_FILE;
 
 use super::entries::{is_companion, kind_of, Entry, MAX_COLLECTIONS};
 
@@ -33,7 +34,7 @@ use super::entries::{is_companion, kind_of, Entry, MAX_COLLECTIONS};
 pub(super) const FORMAT: &str = "openrecord.settings-export";
 /// The newest archive version this build writes and reads; it reads every
 /// one since 1.
-pub(super) const VERSION: u64 = 3;
+pub(super) const VERSION: u64 = 4;
 /// Largest archive read or written, in bytes.
 pub(super) const MAX_ARCHIVE_BYTES: u64 = MAX_ARCHIVE_MIB * 1024 * 1024;
 
@@ -41,7 +42,7 @@ pub(super) const MAX_ARCHIVE_BYTES: u64 = MAX_ARCHIVE_MIB * 1024 * 1024;
 pub(super) const PENDING_FORMAT: &str = "openrecord.pending-settings";
 /// The newest pending request version this build writes and reads; it
 /// reads every one since 1.
-pub(super) const PENDING_VERSION: u64 = 3;
+pub(super) const PENDING_VERSION: u64 = 4;
 /// Largest pending request read, in bytes: an archive's files, escaped
 /// once more at worst.
 pub(super) const MAX_PENDING_BYTES: u64 = 2 * MAX_ARCHIVE_BYTES;
@@ -63,6 +64,7 @@ pub(super) fn version_of<'a>(names: impl IntoIterator<Item = &'a str>) -> u64 {
     names
         .into_iter()
         .map(|name| match name {
+            SOURCE_RECORDINGS_FILE => 4,
             AUTOMATION_FILE => 3,
             name if is_companion(name) => 2,
             _ => 1,
@@ -287,10 +289,10 @@ mod tests {
             Err(SettingsArchiveError::NotArchive)
         );
         assert_eq!(
-            decode_archive(br#"{"format": "openrecord.settings-export", "version": 4}"#),
+            decode_archive(br#"{"format": "openrecord.settings-export", "version": 5}"#),
             Err(SettingsArchiveError::NewerArchive {
-                found: 4,
-                supported: 3
+                found: 5,
+                supported: 4
             })
         );
         assert_eq!(
