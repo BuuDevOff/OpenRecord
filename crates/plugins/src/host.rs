@@ -492,6 +492,15 @@ impl PackageHost {
         Arc::clone(media)
     }
 
+    /// [`Self::all_media`] put in `into`, in place of what it held: asked at
+    /// every poll, it allocates nothing once `into` has the room.
+    pub(crate) fn media_into(&self, into: &mut Vec<Arc<PluginMedia>>) {
+        let media = self.media.lock();
+        let media = media.unwrap_or_else(std::sync::PoisonError::into_inner);
+        into.clear();
+        into.extend(media.values().cloned());
+    }
+
     /// The media of every plugin asked for so far.
     pub(crate) fn all_media(&self) -> Vec<Arc<PluginMedia>> {
         let media = self.media.lock();
