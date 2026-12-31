@@ -212,3 +212,20 @@ own there.
 
 The installer putting `or` on the PATH was checked on a test machine, not on a
 person's computer. No plugin has been accepted on the site yet.
+
+## Plugins that show your keys
+
+An input overlay or a mascot may ask to **see the keys and buttons you press**.
+It is told of them on Windows only, and only while it is shown in a scene.
+
+- **Inputs shown**, in the title bar, says that a plugin sees them, and its
+  tooltip says which one.
+- Press it, or Ctrl+Shift+F9 in any program, to hide them from every plugin. Press
+  again to show them.
+- **Hide them before you type a password.** Open Record holds them back by itself
+  in its own text fields, in the password fields Windows knows of and on the lock
+  screen. It cannot tell a password typed in a terminal, in some games and
+  programs, or in a remote computer.
+
+Open Record keeps none of it. A plugin that runs as a program could: allow it only
+if you trust its publisher.

@@ -364,6 +364,8 @@ outside the frame's length.
 | host to plugin | `picture-settings` | `picture`, `settings` (values by key) | none; host API 0.1.3, never answered |
 | host to plugin | `end-picture` | `picture` | none; host API 0.1.3, never answered |
 | host to plugin | `viewers` | `platforms`: a list of `platform`, `state` (`live`, `offline` or `unknown`), `viewers` (when live) | none; host API 0.1.3 and `read-viewers`, never answered |
+| host to plugin | `inputs` | `time_us`, `events`: a list of objects with `what` (`key`, `button`, `move`, `wheel`, `pad-button`, `pad-axis`) and its fields | none; host API 0.1.4 and `input-events`, never answered |
+| host to plugin | `inputs-paused` | `paused` | none; host API 0.1.4, never answered |
 | host to plugin | `process-audio` | `seq`, `sample_rate`, `channels`, `instance` (host API 0.1.3), `bytes` | 32-bit little-endian floats, channels interleaved; at most 8,192 samples of 8 channels |
 | plugin to host | `audio-block` | `seq`, `bytes` | as many as came |
 | host to plugin | `end-audio` | `instance` | none; host API 0.1.3, never answered |
@@ -398,6 +400,26 @@ manifest. It is told how many people watch on each platform the user has a
 channel on: Twitch, YouTube and Kick with a linked account, while the user
 streams with Open Record. Everything else is `unknown` or `offline`: show no
 number then.
+
+**The inputs.** For an input overlay or a mascot. A media plugin that holds
+`input-events` says `"version": 6` and `"host_api": "0.1.4"` in its manifest, and
+asks for what it shows:
+
+```rust
+session.watch_inputs(true, true, false)?; // keys, mouse, no gamepad
+```
+
+`Event::Inputs` then comes at most 60 times a second with at most 64 events in
+order: a key by its place (`KeyA`, `ShiftLeft`, `F5`) and not by what it writes, a
+button, how far the mouse moved, the wheel, a button or an axis of a gamepad. A
+held key comes once. You are told only while a source of the plugin is shown, and
+not while the user hides the inputs or types a password. `Event::InputsPaused(true)`
+says so: let go of every key you draw. What was held then is not told again until
+it is pressed again. Draw nothing new while nothing changed, and keep nothing.
+
+The request is refused (`failed`) on Linux and macOS, `not-granted` without the
+permission, and `invalid` below host API 0.1.4. Scripts and components cannot hold
+the permission.
 
 **An audio effect.** Say `"host_api": "0.1.3"`: the mixer offers no plugin
 that says less. The user puts the plugin on a source, a bus or a track, in

@@ -119,6 +119,7 @@ asked for and nothing more, even when a grant is larger
 | `video-filter` | elevated | process, script | `video_filter` | Process the video of a source |
 | `stream-output` (manifest format 2) | elevated | process, script | `stream_output` | Receive your live stream, picture and sound, and send it elsewhere |
 | `read-viewers` (manifest format 4) | low | process, script | `read_viewers` | See how many people watch your streams |
+| `input-events` (manifest format 6) | elevated | process | `input_events` | See the keys and buttons you press while its overlay is shown in a scene. Hide them before you type a password |
 
 Seven of the fourteen have something to carry in host API 0.1.3:
 `notify`, `storage`, `video-source`, `audio-source`, `audio-effect`,
@@ -233,6 +234,14 @@ pictures faster behind the same interface.
 plugin offers settings, each source of a scene keeps its values, and the plugin
 draws one picture for each set of values. One that holds `read-viewers` is told
 how many people watch on each platform.
+
+**The inputs** *(built on Windows, ADR-0461)*. Since host API 0.1.4 a process
+plugin that holds `input-events` and asked with `watch-inputs` is told what the
+user does with the keyboard, the mouse and the gamepads, while a source of it is
+shown. `services::input_share` in the application decides what may be told: not
+while the user hides the inputs, types in a field of Open Record or in a
+password field, nor while the session is locked. A sign in the title bar names the
+plugins told.
 
 **An audio effect** *(built, ADR-0449)*. Since host API 0.1.3 a plugin that
 holds `audio-effect` stands in the effect chains of the mixer. Each place has

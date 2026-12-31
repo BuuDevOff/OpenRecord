@@ -35,6 +35,7 @@ appears beside a changed row and gives it its default keys back, and
 | Ctrl+Shift+A | Apply the next of your delay presets |
 | Ctrl+Shift+E | Emergency protection: hold back what is captured from now on |
 | Ctrl+Shift+G | Return to live from Instant Delay |
+| Ctrl+Shift+F9 | Hide the inputs from plugins, or show them again |
 | None until you give some | **Show scene 1 of the list** to **Show scene 9 of the list**: show the scene at that place in the scene list, or prepare it in studio mode |
 
 Ctrl+Shift+N opens and closes the notifications anywhere in the window. It
@@ -45,6 +46,10 @@ it stays there: lowering the delay then takes the first free one of
 Ctrl+Shift+U, Ctrl+Shift+B, Ctrl+Shift+Y and F7. In the same way, F8 stays with what you had given it
 to: Save clip then takes the first free one of F10, F7, Ctrl+Shift+H and
 Ctrl+Shift+Y.
+
+Ctrl+Shift+F9 works with any program in front as soon as a plugin sees your keys,
+whatever its **In background** switch says: see
+[Plugins](plugins-and-marketplace.md#plugins-that-show-your-keys).
 
 The Instant Delay shortcuts act only when the app runs an Instant Delay,
 for all the channels at once. What cannot be done now is refused in words: see
