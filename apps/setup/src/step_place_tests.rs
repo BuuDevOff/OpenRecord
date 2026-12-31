@@ -196,6 +196,32 @@ fn a_listed_folder_that_is_no_longer_ours_is_not_trusted() {
 }
 
 #[test]
+fn a_removal_that_would_remove_no_file_says_why_and_can_be_started_again() {
+    let (default, listed) = (Folder::new("no-program-files"), Folder::new("opened"));
+    let mut pc = Pc {
+        program_files: Some(default.0.clone()),
+        ..Pc::default()
+    };
+    installed(&mut pc, &listed);
+    // Accounts can change it now, and nothing is in Program Files.
+    pc.refused.push((listed.0.clone(), PlaceProblem::Open));
+    assert_eq!(
+        uninstall(&mut pc, &default.0),
+        Outcome::Place(PlaceProblem::Open)
+    );
+    assert_eq!(listed.program().as_deref(), Some("one"));
+    assert_eq!(pc.registered.as_deref(), Some(listed.0.as_path()));
+    assert!(pc.listed.is_some(), "still in Windows' list of programs");
+    assert_eq!(pc.shortcuts.len(), 2);
+    assert_eq!(pc.held, [] as [PathBuf; 0]);
+
+    // Once only administrators can change it again, it is removed.
+    pc.refused.clear();
+    assert_eq!(uninstall(&mut pc, &default.0), Outcome::Done);
+    assert!(!listed.0.exists() && pc.listed.is_none() && pc.shortcuts.is_empty());
+}
+
+#[test]
 fn a_folder_that_holds_something_else_is_not_installed_in() {
     let (default, taken) = (Folder::new("free"), Folder::new("taken"));
     fs::create_dir_all(&taken.0).unwrap();
