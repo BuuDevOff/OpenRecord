@@ -71,14 +71,14 @@ fn color(input: Option<&Input>) -> Option<(&VideoFrame, &Arc<[u8]>, Size)> {
     };
     let size = input.kind.intrinsic_size()?;
     let long = size.width.max(size.height);
-    let side = |side: u32| {
+    let within = |side: u32| {
         if long <= LONG_SIDE {
             return side.max(1);
         }
         let shrunk = u64::from(side) * u64::from(LONG_SIDE) / u64::from(long);
         u32::try_from(shrunk).unwrap_or(LONG_SIDE).max(1)
     };
-    let size = Size::new(side(size.width), side(size.height));
+    let size = Size::new(within(size.width), within(size.height));
     Some((frame, data, size))
 }
 
