@@ -9,7 +9,7 @@ rust-version = "1.100"
 publish = false
 
 [dependencies]
-openrecord-plugins = { git = "https://github.com/BuuDevOff/OpenRecord" }
+openrecord-plugin-kit = { git = "https://github.com/BuuDevOff/OpenRecord" }
 
 # Not a member of Open Record's workspace.
 [workspace]
