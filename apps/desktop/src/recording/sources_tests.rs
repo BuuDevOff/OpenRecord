@@ -1,8 +1,9 @@
 //! Recordings of sources as the app puts them together (ADR-0465), over
 //! colours: no display, camera or audio device is opened.
 //!
-//! The first tests compose on WARP and encode with rav1e. The last one uses
-//! this computer's graphics card, without a window, and is run by hand:
+//! The first tests compose on WARP and encode with rav1e. The last two use
+//! this computer's graphics card, without a window, and are run by hand; the
+//! second prints what each recording more costs (ADR-0465, "Measured"):
 //!
 //! ```text
 //! cargo test -p openrecord-desktop --bins -- --ignored --nocapture --test-threads=1 sources_tests
@@ -384,7 +385,9 @@ fn a_full_drive_stops_the_recordings_on_it_alone() {
         new.folder = Some(small.clone());
     });
     rig.sources.start_all();
-    rig.recorded(&[good, short], Duration::from_secs(1));
+    // rav1e holds a few pictures: a file stopped before its first one says
+    // that, not that its drive was full.
+    rig.recorded(&[good, short], Duration::from_secs(6));
     *rig.drives.0.lock().unwrap() = Some(small.clone());
     wait_for("the one on the full drive to stop", || {
         matches!(
@@ -496,4 +499,67 @@ fn sources_are_recorded_together_on_the_graphics_card() {
         rig.program.system.records(),
         "the program keeps its encoder"
     );
+}
+
+/// What this process takes now: its part of all the logical processors since
+/// the last reading, its memory, and its memory on the graphics card.
+fn taken(monitor: &openrecord_platform::SystemResourceMonitor) -> (f32, f64, f64) {
+    use openrecord_application::ports::resources::ResourceMonitor as _;
+    let mib = |bytes: Option<u64>| {
+        #[allow(clippy::cast_precision_loss)] // a few gibibytes
+        bytes.map_or(f64::NAN, |bytes| bytes as f64 / (1024.0 * 1024.0))
+    };
+    let read = monitor.sample();
+    (
+        read.process_cpu_percent.unwrap_or(f32::NAN),
+        mib(read.process_memory_bytes),
+        mib(read.process_gpu_memory_bytes),
+    )
+}
+
+/// Prints what each recording more costs. It asserts nothing of the figures:
+/// they are this computer's, with whatever else it runs.
+#[test]
+#[ignore = "records colours for about 40 s with this computer's encoder and prints what it costs; run by hand, alone"]
+fn what_one_more_recording_costs_on_the_graphics_card() {
+    const WINDOW: Duration = Duration::from_secs(8);
+    let Some(rig) = on_this_card("sources-cost") else {
+        return;
+    };
+    let monitor = openrecord_platform::SystemResourceMonitor::new();
+    let hd = SourceVideo {
+        size: Size::new(1920, 1080),
+        frame_rate: FrameRate::FPS_60,
+        codec: StreamCodec::H264,
+        encoder: EncoderPlace::Automatic,
+        rate: SourceRate::Quality,
+    };
+    let red = SourceTarget::Source(rig.scenes.red);
+    let scene = SourceTarget::Scene(rig.scenes.main);
+    let measure = |what: &str| {
+        std::thread::sleep(Duration::from_secs(2));
+        taken(&monitor);
+        std::thread::sleep(WINDOW);
+        let (cpu, memory, card) = taken(&monitor);
+        println!("COST {what}: CPU {cpu:.2} % of all processors, memory {memory:.0} MiB, card {card:.0} MiB");
+    };
+    taken(&monitor);
+    measure("no recording");
+    let mut ids = Vec::new();
+    let steps = [
+        ("one recording, a source, 1920x1080 at 60", red),
+        ("one more, another picture (a scene)", scene),
+        ("one more, the same picture as the first", red),
+    ];
+    for (what, target) in steps {
+        let id = rig.add(what, target, hd);
+        rig.sources.start(id).expect("it starts");
+        ids.push(id);
+        rig.recorded(&ids, Duration::from_secs(1));
+        measure(what);
+    }
+    for id in ids {
+        rig.stop(id);
+    }
+    measure("all stopped");
 }

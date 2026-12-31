@@ -28,6 +28,7 @@ fn collection() -> SceneCollection {
     camera.opacity = 0.25;
     camera.transform.position = Vec2::new(500.0, 400.0);
     camera.filters = vec![SourceFilter::ColorCorrection(ColorCorrection::default())];
+    camera.timeline = Some(crate::scene::Timeline::new());
     let mut group = placed(
         12,
         ItemContent::Group(vec![
@@ -73,6 +74,7 @@ fn a_source_is_shown_whole_and_alone_whatever_its_scene_does_with_it() {
     assert!(item.visible);
     assert!((item.opacity - 1.0).abs() < f32::EPSILON);
     assert_eq!(item.filters.len(), 1);
+    assert!(item.timeline.is_none(), "it does not move as in its scene");
     // 640 × 480 in 1920 × 1080: as high as the stage, in its middle.
     let matrix = item.transform.matrix((640.0, 480.0));
     let corner = matrix.apply(crate::scene::PointF { x: 0.0, y: 0.0 });

@@ -351,6 +351,25 @@ fn there_are_never_more_than_the_limit() {
 }
 
 #[test]
+fn nothing_runs_once_the_last_one_stopped() {
+    let rig = rig();
+    let watching = || rig.recordings.lock().watching;
+    let one = rig.add("one");
+    let two = rig.add("two");
+    assert!(!watching(), "none runs yet");
+    assert_eq!(rig.rates.fastest(), None);
+    rig.recordings.start(one).expect("it starts");
+    rig.recordings.start(two).expect("it starts");
+    assert!(watching());
+    rig.recordings.stop(one).expect("it stops");
+    assert!(watching(), "one still runs");
+    rig.recordings.stop(two).expect("it stops");
+    wait_for("the watch to end", || !watching());
+    assert_eq!(rig.rates.fastest(), None, "no capture is asked a rate");
+    assert!(!rig.recordings.any_runs());
+}
+
+#[test]
 fn captures_open_at_the_fastest_rate_asked_by_what_runs_or_follows() {
     let rig = rig();
     let at = |fps| move |new: &mut SourceRecording| new.video.frame_rate = fps_of(fps);

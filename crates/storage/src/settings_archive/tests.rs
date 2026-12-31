@@ -364,8 +364,8 @@ fn archives_that_cannot_be_imported_are_refused_with_a_clear_message() {
     assert_eq!(
         archive.schedule(&PendingSettings::Import { from: newer }),
         Err(SettingsArchiveError::NewerArchive {
-            found: 4,
-            supported: 3
+            found: 5,
+            supported: 4
         })
     );
     assert_eq!(archive.scheduled(), Ok(None));
