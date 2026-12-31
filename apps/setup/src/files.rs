@@ -64,6 +64,32 @@ pub fn patiently(mut change: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     }
 }
 
+/// How long a folder that seems to hold something is looked at again: a file
+/// deleted while an antivirus reads it keeps its name until that is done.
+const EMPTYING: Duration = Duration::from_secs(1);
+
+/// Remove the folder `dir` once it is empty, waiting for a program that still
+/// reads it. One that holds something else stays, with the error.
+///
+/// # Errors
+///
+/// When the folder is still there.
+pub fn remove_folder(dir: &Path) -> io::Result<()> {
+    let start = Instant::now();
+    loop {
+        match patiently(|| fs::remove_dir(dir)) {
+            Err(error)
+                if cfg!(windows)
+                    && error.kind() == io::ErrorKind::DirectoryNotEmpty
+                    && start.elapsed() < EMPTYING =>
+            {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            done => return done,
+        }
+    }
+}
+
 /// `path` with `end` after its name.
 fn beside(path: &Path, end: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
@@ -268,6 +294,42 @@ mod tests {
         let start = Instant::now();
         assert!(patiently(|| fs::remove_file(&path)).is_err());
         assert!(start.elapsed() < HELD);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_another_program_reads_for_a_moment_is_waited_for() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        /// `FILE_FLAG_BACKUP_SEMANTICS`, which opens a folder.
+        const A_FOLDER: u32 = 0x0200_0000;
+
+        let folder = Folder::new("read-folder");
+        fs::create_dir_all(&folder.0).unwrap();
+        // Others may read and write it meanwhile, not delete it.
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(3)
+            .custom_flags(A_FOLDER)
+            .open(&folder.0)
+            .unwrap();
+        assert!(fs::remove_dir(&folder.0).is_err(), "once is not enough");
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        remove_folder(&folder.0).unwrap();
+        reader.join().unwrap();
+        assert!(!folder.0.exists());
+    }
+
+    #[test]
+    fn a_folder_that_holds_something_else_stays() {
+        let folder = Folder::new("not-ours");
+        fs::create_dir_all(&folder.0).unwrap();
+        fs::write(folder.0.join("kept.txt"), "not ours").unwrap();
+        assert!(remove_folder(&folder.0).is_err());
+        assert!(folder.0.join("kept.txt").is_file());
     }
 
     fn pairs(files: &[(&str, &str)]) -> Vec<(String, String)> {

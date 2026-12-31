@@ -109,7 +109,8 @@ function Uninstall-Program {
     $code = Invoke-Program "$dir\unins000.exe" '/VERYSILENT'
     Assert ($code -eq 0) "the uninstaller exited with $code"
     foreach ($path in $dir, $link, $desktop, $entry, $camera) {
-        Assert (-not (Test-Path $path)) "left after uninstall: $path"
+        $inside = if (Test-Path $path -PathType Container) { " with '$((Get-ChildItem $path -Force -ErrorAction SilentlyContinue).Name -join ', ')'" }
+        Assert (-not (Test-Path $path)) "left after uninstall: $path$inside"
     }
     $path = Get-MachinePath
     Assert ($path.TrimEnd(';') -ceq $pathBefore.TrimEnd(';')) "the PATH is '$path' after the uninstall, it was '$pathBefore'"
@@ -362,7 +363,8 @@ Assert (-not (Get-ChildItem $real)) 'something went through the link'
 function Assert-Place {
     Assert ((Get-ItemProperty $entry).InstallLocation -eq "$dir\") "listed in $((Get-ItemProperty $entry).InstallLocation)"
     $sddl = (Get-Acl $dir).Sddl
-    Assert ($sddl -like 'O:BAG:*D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)') "the folder's permissions are $sddl"
+    # Windows writes AI, "inherited by the current rules", or leaves it out.
+    Assert ($sddl -match '^O:BAG:[\w-]+D:P(AI)?\(A;OICI;FA;;;SY\)\(A;OICI;FA;;;BA\)\(A;OICI;0x1200a9;;;BU\)$') "the folder's permissions are $sddl"
     foreach ($file in Get-ChildItem $dir -File) {
         $rules = (Get-Acl $file.FullName).Access
         Assert ((Get-Acl $file.FullName).Owner -match 'Administrat|SYSTEM|S-1-5-32-544|S-1-5-18') "$($file.Name) belongs to $((Get-Acl $file.FullName).Owner)"

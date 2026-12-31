@@ -393,7 +393,7 @@ fn put(host: &mut dyn Host, dir: &Path, from: Option<&Path>, asked: &Install<'_>
         // be removed of the old one stays, and nothing opens it.
         let _ = remove_files(old, None);
         host.release(old);
-        let _ = std::fs::remove_dir(old);
+        let _ = files::remove_folder(old);
     }
     if camera == Camera::Done {
         Outcome::Done
@@ -486,7 +486,7 @@ fn remove(host: &mut dyn Host, dir: &Path) -> Outcome {
         return Outcome::Failed;
     }
     // Stays when it holds something that is not ours.
-    let _ = std::fs::remove_dir(dir);
+    let _ = files::remove_folder(dir);
     if camera == Camera::Done {
         Outcome::Done
     } else {
