@@ -36,8 +36,8 @@ fn the_switch_is_named_in_english_and_in_french() {
         (Language::French, "Plusieurs pistes audio"),
     ] {
         assert_eq!(text(Key::AudioSeveralTracks, language), name);
-        assert!(!text(Key::AudioSeveralTracksCaption, language).is_empty());
-        assert!(!text(Key::AudioSeveralTracksKept, language).is_empty());
+        assert_ne!(text(Key::AudioSeveralTracksCaption, language), "");
+        assert_ne!(text(Key::AudioSeveralTracksKept, language), "");
     }
 }
 

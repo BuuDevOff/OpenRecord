@@ -97,7 +97,7 @@ use openrecord_domain::audio_routing::node_editor::camera::sanitize;
 use openrecord_domain::audio_routing::node_editor::geometry::point;
 use openrecord_domain::audio_routing::node_editor::{
     edit, snap_point, Camera, Fragment, Hit, Item, Minimap, NodeDrag, PortSide, Rect, Scene,
-    Selection, Size, DUPLICATE_OFFSET, ZOOM_STEP,
+    SceneNode, Selection, Size, DUPLICATE_OFFSET, ZOOM_STEP,
 };
 use openrecord_domain::audio_routing::{
     single_track_document, GroupId, NodeRef, Point, RoutingCommand, RoutingDocument, Viewport,
@@ -1225,7 +1225,7 @@ impl PatchbayView {
                     from: node.output_port(),
                     to: match target {
                         Some((to, verdict)) if !matches!(verdict, linking::Verdict::Refused(_)) => {
-                            let port = self.end_box(*to).and_then(|node| node.input_port());
+                            let port = self.end_box(*to).and_then(SceneNode::input_port);
                             port.unwrap_or(*at)
                         }
                         _ => *at,

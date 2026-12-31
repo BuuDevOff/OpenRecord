@@ -546,6 +546,7 @@ pub struct JsonPreferencesStore {
 
 /// What the file holds, once read.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)] // Each is a setting of its own.
 struct Saved {
     appearance: Option<AppearancePreferences>,
     checks_for_updates: bool,
@@ -1393,6 +1394,7 @@ struct Envelope {
 /// `delay_policy`, versions 1 to 37 no `plugin_hotkeys`, and versions 1
 /// to 38 no `multitrack`.
 #[derive(Serialize, Deserialize)]
+#[allow(clippy::struct_excessive_bools)] // Each is a setting of its own.
 struct File {
     format: String,
     version: u64,

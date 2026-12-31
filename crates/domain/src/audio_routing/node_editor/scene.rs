@@ -924,7 +924,7 @@ mod tests {
         let plain = Scene::build(&document, &[]);
         let scene = Scene::build_with_sinks(&document, &[], &sinks());
         let graph = plain.bounds().unwrap();
-        assert!(plain.wires().is_empty());
+        assert_eq!(plain.wires(), []);
         assert_eq!(scene.nodes().len(), plain.nodes().len() + 2);
         assert_eq!(scene.links(), plain.links());
 
@@ -937,7 +937,7 @@ mod tests {
         assert_eq!(twitch.rect.min.x, recording.rect.min.x);
         assert!(twitch.rect.min.y >= recording.rect.max.y);
         // A sink takes sound and gives none: no port on its right.
-        assert!(recording.members.is_empty());
+        assert_eq!(recording.members.len(), 0);
         assert_eq!(recording.port(PortSide::Output), None);
         assert_eq!(
             scene.hit(recording.output_port(), 1.0),
@@ -994,7 +994,7 @@ mod tests {
         let mut selection = crate::audio_routing::node_editor::Selection::default();
         selection.select_all(&after);
         assert!(selection.has_item(Item::Sink(Sink::Recording)));
-        assert!(!selection.nodes(&after).is_empty());
+        assert_ne!(selection.nodes(&after).len(), 0);
         assert_eq!(selection.nodes(&after).len(), document.nodes().count());
     }
 

@@ -10,7 +10,7 @@ use gpui::{Modifiers, MouseButton, MouseMoveEvent, MouseUpEvent};
 use openrecord_application::ports::live::{GoLive, LiveError, LiveStatus};
 use openrecord_application::services::destinations::DestinationDraft;
 use openrecord_domain::audio_routing::node_editor::geometry::point;
-use openrecord_domain::audio_routing::node_editor::{Item, Sink, SinkError};
+use openrecord_domain::audio_routing::node_editor::{Item, SceneNode, Sink, SinkError};
 use openrecord_domain::audio_routing::{
     single_track_document, DestinationMix, MixRef, NodeRef, Point, RoutingDocument,
 };
@@ -88,7 +88,7 @@ fn centre(rig: &Rig, item: Item) -> Point {
 fn output(rig: &Rig, node: NodeRef) -> Point {
     rig.view
         .read_with(&rig.cx, |v, _| {
-            v.scene().node(Item::Node(node)).map(|n| n.output_port())
+            v.scene().node(Item::Node(node)).map(SceneNode::output_port)
         })
         .expect("the node is drawn")
 }

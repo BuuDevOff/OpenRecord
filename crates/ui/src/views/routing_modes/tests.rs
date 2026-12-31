@@ -255,8 +255,8 @@ fn a_routing_of_one_track_lists_its_sources_without_a_track_box() {
     let document = openrecord_domain::audio_routing::single_track_document();
     assert_eq!(document.tracks.len(), 1);
     let list = SimpleList::from_document(&document);
-    assert!(!list.rows.is_empty(), "the sources are listed");
-    assert!(list.tracks.is_empty());
+    assert_ne!(list.rows.len(), 0, "the sources are listed");
+    assert_eq!(list.tracks, []);
     assert!(list.rows.iter().all(|row| row.reach.is_empty()));
 }
 

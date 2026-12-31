@@ -287,14 +287,12 @@ impl PatchbayView {
             return fate(*from, *to, verdict);
         }
         if let Some(linking) = &self.linking {
-            return match linking.verdict() {
-                Some((to, verdict)) => fate(linking.from, to, verdict),
-                None => {
-                    let from = name(End::Node(linking.from));
-                    let slots = [("name", &*from)];
-                    (fill(Key::PatchLinking, language, &slots), palette.text)
-                }
-            };
+            if let Some((to, verdict)) = linking.verdict() {
+                return fate(linking.from, to, verdict);
+            }
+            let from = name(End::Node(linking.from));
+            let slots = [("name", &*from)];
+            return (fill(Key::PatchLinking, language, &slots), palette.text);
         }
         if let Some(hint) = self.hint {
             return (text(hint, language).to_owned(), palette.text_muted);

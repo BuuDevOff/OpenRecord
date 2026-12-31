@@ -226,7 +226,7 @@ mod tests {
             ]
         );
         assert_eq!(document.routes.streaming, Some(MixRef::Bus(master)));
-        assert!(document.routes.destination_mixes.is_empty());
+        assert_eq!(document.routes.destination_mixes.len(), 0);
         // Every node has its place in the patchbay.
         assert_eq!(document.editor.positions.len(), 3);
     }
