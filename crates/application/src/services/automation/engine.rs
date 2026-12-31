@@ -105,8 +105,11 @@ pub struct Engine {
     draft: Option<(Group, Watched)>,
     gates: Gates,
     status: AutomationStatus,
-    /// Rules turned off since [`Self::take_tripped`].
+    /// Rules turned off for running without end, until they change: they
+    /// stay off here when their switch could not be saved.
     tripped: BTreeSet<RuleId>,
+    /// Those of them not given by [`Self::take_tripped`] yet.
+    untold: BTreeSet<RuleId>,
     next_run: u64,
 }
 
@@ -141,6 +144,7 @@ impl Engine {
         }
         self.guards.retain(|id, _| same(id));
         self.tripped.retain(same);
+        self.untold.retain(same);
         let held = std::mem::take(&mut self.status.variables);
         let was = |name: &str| before.variables.iter().find(|v| v.name == name);
         self.status.variables = self
@@ -170,9 +174,10 @@ impl Engine {
         &self.status
     }
 
-    /// The rules turned off since the last call.
+    /// The rules turned off since the last call. They are not followed
+    /// again before they change, whether or not that is saved.
     pub fn take_tripped(&mut self) -> BTreeSet<RuleId> {
-        std::mem::take(&mut self.tripped)
+        std::mem::take(&mut self.untold)
     }
 
     /// What has to be watched for the rules that are on, those they run and
@@ -374,7 +379,11 @@ impl Engine {
         self.next_run += 1;
         let run = self.next_run;
         let outcome = if let Some(why) = tripped {
-            self.tripped.extend([id, start.root]);
+            for rule in [id, start.root] {
+                if self.tripped.insert(rule) {
+                    self.untold.insert(rule);
+                }
+            }
             self.end(start.root, Outcome::TurnedOff(why));
             Outcome::TurnedOff(why)
         } else if is_elsewhere(rule, project) {
