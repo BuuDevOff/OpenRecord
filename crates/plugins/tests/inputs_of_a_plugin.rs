@@ -125,6 +125,7 @@ fn view(plugin: PluginId) -> PluginView {
     PluginView {
         plugin,
         settings: SettingValues::new(),
+        place: None,
     }
 }
 

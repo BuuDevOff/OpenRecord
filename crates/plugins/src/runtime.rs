@@ -42,8 +42,8 @@ use openrecord_application::ports::plugin_host::{
     PluginTrust, StagedPackage,
 };
 use openrecord_application::ports::viewers::PlatformViewers;
-use openrecord_application::services::plugin_actions::{ActionTarget, NewAction};
 use openrecord_application::services::input_share::InputShare;
+use openrecord_application::services::plugin_actions::{ActionTarget, NewAction};
 use openrecord_application::services::plugin_catalog::{
     PluginEvent, PluginEventKind, PluginEvents,
 };

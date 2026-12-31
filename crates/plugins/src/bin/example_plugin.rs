@@ -31,8 +31,7 @@ use openrecord_plugins::manifest::{decode, MANIFEST_FILE_NAME};
 use openrecord_plugins::protocol::media::{read_payload, samples_to_bytes};
 use openrecord_plugins::protocol::{
     read_frame, write_frame, write_frame_with, Call, HostMessage, Input, OfferedAction,
-    PluginMessage,
-    PROTOCOL_VERSION,
+    PluginMessage, PROTOCOL_VERSION,
 };
 
 /// The identifier in the example's manifest.
