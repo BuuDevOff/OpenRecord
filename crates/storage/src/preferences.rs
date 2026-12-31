@@ -117,6 +117,7 @@
 //!   "background_hotkeys": ["production::ToggleRecord"],
 //!   "plugin_hotkeys": { "org.example.timer:start": "ctrl-alt-1" },
 //!   "system_notifications": false,
+//!   "multitrack": true,
 //!   "output_video": {
 //!     "rate_control": "cbr",
 //!     "bitrate_kbps": 6000,
@@ -277,6 +278,10 @@
 //! system too while the window is not in front (ADR-0247); `true` until
 //! the user turns them off. Version 21 is the same without it, which then
 //! reads as `true`.
+//!
+//! `multitrack` says whether the controls of several audio tracks are
+//! shown (ADR-0471); `false` until the user turns them on. Version 38 is
+//! the same without it, which then reads as `false`.
 //!
 //! `plugin_hotkeys` holds the shortcuts the user gave the actions of
 //! plugins (ADR-0462), as `hotkeys` holds the others. Version 37 is the same
@@ -459,7 +464,7 @@ use upkeep::{decode_upkeep, encode_upkeep, StoredUpkeep, Upkeep};
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 38;
+const VERSION: u64 = 39;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 /// The largest file read, in bytes: far above what the settings fill, so
@@ -569,6 +574,7 @@ struct Saved {
     background_hotkeys: BackgroundHotkeys,
     plugin_hotkeys: PluginHotkeys,
     system_notifications: bool,
+    multitrack: bool,
     output_video: Option<OutputVideoSettings>,
     delay_plan: Option<DelayPlanPreferences>,
     delay_policy: Option<DelayPolicyPreferences>,
@@ -608,6 +614,7 @@ impl Default for Saved {
             background_hotkeys: BackgroundHotkeys::new(),
             plugin_hotkeys: PluginHotkeys::default(),
             system_notifications: true,
+            multitrack: false,
             output_video: None,
             delay_plan: None,
             delay_policy: None,
@@ -1301,6 +1308,19 @@ impl PreferencesStore for JsonPreferencesStore {
         self.write(&mut current, next)
     }
 
+    fn multitrack(&self) -> Result<bool, ApplicationError> {
+        Ok(self.lock().multitrack)
+    }
+
+    fn save_multitrack(&self, on: bool) -> Result<(), ApplicationError> {
+        let mut current = self.lock();
+        let next = Saved {
+            multitrack: on,
+            ..current.clone()
+        };
+        self.write(&mut current, next)
+    }
+
     fn system_notifications(&self) -> Result<bool, ApplicationError> {
         Ok(self.lock().system_notifications)
     }
@@ -1370,7 +1390,8 @@ struct Envelope {
 /// `recording_codec`, versions 1 to 32 no `clipping`,
 /// versions 1 to 33 no `clips`, version 34 none of its last three
 /// fields, version 35 no `performance` in
-/// `delay_policy`, and versions 1 to 37 no `plugin_hotkeys`.
+/// `delay_policy`, versions 1 to 37 no `plugin_hotkeys`, and versions 1
+/// to 38 no `multitrack`.
 #[derive(Serialize, Deserialize)]
 struct File {
     format: String,
@@ -1446,6 +1467,9 @@ struct File {
     /// Missing before version 22: on.
     #[serde(default = "on")]
     system_notifications: bool,
+    /// Missing before version 39: off.
+    #[serde(default)]
+    multitrack: bool,
     /// Missing before version 23: the encoder's defaults.
     #[serde(default)]
     output_video: Option<StoredOutputVideo>,
@@ -1724,6 +1748,7 @@ fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
         background_hotkeys: decode_background_hotkeys(&file.background_hotkeys)?,
         plugin_hotkeys: decode_plugin_hotkeys(&file.plugin_hotkeys)?,
         system_notifications: file.system_notifications,
+        multitrack: file.multitrack,
         output_video: decode_output_video(file.output_video.as_ref())?,
         delay_plan: decode_delay_plan(file.delay_plan.as_ref())?,
         delay_policy: decode_delay_policy(file.delay_policy.as_ref())?,
@@ -2206,6 +2231,7 @@ fn encode(saved: &Saved) -> serde_json::Result<Vec<u8>> {
         background_hotkeys: saved.background_hotkeys.iter().map(str::to_owned).collect(),
         plugin_hotkeys: encode_plugin_hotkeys(&saved.plugin_hotkeys),
         system_notifications: saved.system_notifications,
+        multitrack: saved.multitrack,
         output_video: saved.output_video.as_ref().map(encode_output_video),
         delay_plan: saved.delay_plan.as_ref().map(encode_delay_plan),
         delay_policy: saved.delay_policy.map(encode_delay_policy),
@@ -2271,7 +2297,7 @@ mod tests {
     }
 
     /// How a file written by this build names its version.
-    const CURRENT_VERSION: &str = "\"version\": 38";
+    const CURRENT_VERSION: &str = "\"version\": 39";
 
     fn open(path: &Path) -> JsonPreferencesStore {
         let opened = JsonPreferencesStore::open(path).unwrap();
@@ -3952,6 +3978,35 @@ mod tests {
         store.save_system_notifications(true).unwrap();
         drop(store);
         assert!(open(&path).system_notifications().unwrap());
+    }
+
+    #[test]
+    fn a_version_38_file_reads_with_one_track_shown_and_keeps_the_multitrack_switch() {
+        let dir = TempDir::new("prefs-v38");
+        let path = dir.path().join(PREFERENCES_FILE);
+        fs::write(
+            &path,
+            br#"{"format":"openrecord.preferences","version":38,"check_for_updates":false,"audio_routing_mode":"advanced"}"#,
+        )
+        .unwrap();
+        let store = open(&path);
+        assert!(!store.multitrack().unwrap(), "off until turned on");
+        // The routing mode is another choice and is not read as this one.
+        assert_eq!(
+            store.audio_routing_mode().unwrap(),
+            Some(AudioRoutingMode::Advanced)
+        );
+        store.save_multitrack(true).unwrap();
+        drop(store);
+        let store = open(&path);
+        assert!(store.multitrack().unwrap());
+        assert!(!store.checks_for_updates().unwrap());
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains(CURRENT_VERSION), "{text}");
+        assert!(text.contains("\"multitrack\": true"), "{text}");
+        store.save_multitrack(false).unwrap();
+        drop(store);
+        assert!(!open(&path).multitrack().unwrap());
     }
 
     #[test]

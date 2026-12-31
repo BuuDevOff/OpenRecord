@@ -147,7 +147,11 @@ fn a_routing_stored_with_six_tracks_keeps_every_track_and_is_not_rewritten() {
     )
     .unwrap();
     assert_eq!(routing.draft(), state.document);
-    assert_eq!(fs::read(&path).unwrap(), SIX_TRACKS, "opening writes nothing");
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        SIX_TRACKS,
+        "opening writes nothing"
+    );
     assert_eq!(names(&dir), [AUDIO_ROUTING_FILE]);
 
     // A source added later joins Master, as before, and the six tracks
