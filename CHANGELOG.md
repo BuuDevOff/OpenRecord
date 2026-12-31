@@ -11,9 +11,11 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ## [Unreleased]
 
-What is new since 1.0.0-beta.1. All of it was checked by automated tests on
-Windows, and none of it was seen on screen by a person yet. The lints pass as for
-Linux; nothing here was built or run on macOS.
+## [1.0.0-beta.1.1] - 2026-12-31
+
+An addition to Beta 1, under the same name. All of it was checked by automated
+tests, which pass on Windows, Linux and macOS, and by the lints. Little of it
+was seen on screen by a person yet: each line says so where it matters.
 
 ### Added
 
@@ -35,6 +37,14 @@ Linux; nothing here was built or run on macOS.
   can be shared as files. After a safe start no rule is followed (ADR-0466).
   The watch of programs is written for Windows and has no automated test, and
   no rule was tried by a person.
+- **Layers over all scenes**: up to 16 scenes shown over whichever scene is on,
+  each with its switch, its transition, the scenes it leaves out, the canvases
+  and the outputs (recording, stream) that show it (ADR-0464). Not seen on
+  screen by a person.
+- **Recordings of sources**: up to 8 more recordings at once, each of a canvas,
+  a scene, a group or a source, started alone or with the main recording. Two
+  that record the same picture share one encoder (ADR-0465). Measured on one
+  NVIDIA card only.
 - An import from OBS says what became of every source and filter: compatible,
   converted, partly, plugin needed or not supported, and offers the plugins the
   registry has for what is missing. It installs none by itself (ADR-0457).
@@ -49,6 +59,18 @@ Linux; nothing here was built or run on macOS.
 - **Several audio tracks**, a switch in Settings > Audio that shows the Record
   switch of each track and the default track. A routing with more than one
   track shows them without it (ADR-0471). Checked in the same way.
+
+**Setup and reports**
+
+- The Windows setup lets you choose the folder: a field and a Browse button on
+  the page of choices, or `/DIR=` on the command line. The folder always ends
+  with `Open Record`. A folder another account of the computer could change is
+  refused, with what to choose instead (ADR-0469). Tested on a stand-in for the
+  computer: no real installation in a chosen folder was made.
+- When you allow crash reports, Open Record now reports native crashes, runs
+  that ended without closing, an interface that stopped answering and starts in
+  safe mode. Each report says what the app was doing, in fixed words, never a
+  name, a title or a path (ADR-0470). Compiled for macOS and never run there.
 
 **Plugins (host API 0.1.4)**
 
@@ -65,8 +87,8 @@ Linux; nothing here was built or run on macOS.
 - The settings a plugin lets the user set are real controls in the inspector:
   number, color, text, file, sound, choice, switch and picture, some shown only
   when another has a given value, with presets (ADR-0450, ADR-0468).
-- A plugin can listen to a sound of the mixer and gets its bands, never its
-  samples (ADR-0459).
+- A plugin can listen to a sound of the mixer and gets its levels, its bands
+  and points of its wave (ADR-0459).
 - A plugin can be told what the computer plays, with the picture of the album
   (ADR-0460). Tested with a stand-in for the system: no real player was tried.
 - A plugin can be told the keys, the mouse and the gamepads while it is shown. A
@@ -84,7 +106,6 @@ Linux; nothing here was built or run on macOS.
   level, the frequencies and the shape of the wave, up to 60 times a second,
   which is enough to rebuild a rough copy of the sound. It said that no
   recording was given, which was not exact (ADR-0459).
-
 - A new profile has one audio track that holds every source, instead of six
   tracks with five empty ones. A routing you already saved is kept as it is.
   A profile that never changed its routing starts with one track too, and so
@@ -105,10 +126,30 @@ Linux; nothing here was built or run on macOS.
   bypassed, and the thread of a video filter ends when its plugin stops.
 - The graphics card gets back what an effect held as soon as a scene is drawn
   without it.
+- Less is done when nothing happens: the rules' thread ends when no rule is
+  left to follow, the list of plugins is read from the disk only when a file
+  changed, notifications are no longer looked for twice a second, and the PC
+  preview stops while only the Mobile timeline is shown. Counted in tests, not
+  measured as processor time.
+- An effect must ask for the right to use the graphics card: one that does not
+  is refused.
 
 ### Fixed
 
 - A source that takes the sound of one application no longer ends Open Record.
+- An effect taken off the list of accepted plugins is stopped, as other plugins
+  are.
+- A path you chose for a setting of a plugin is no longer told to the plugin
+  when it offers that setting again as a text.
+- A recording of a source set to start with the main recording starts again
+  when the main one is started while its last file was still being finished,
+  and it gets the layers of recordings, not those of the stream.
+- Uninstalling no longer says it is done when it found nothing to remove, and a
+  rule turned off because it looped stays off when that cannot be saved.
+- More than 5000 transitions between pairs of scenes are refused with a
+  message; those past 5000 were dropped without a word at the next start.
+- Windows is no longer asked for the list of all programs each time the title
+  of the window in front changes.
 
 ## [1.0.0-beta.1] - 2026-12-31
 
