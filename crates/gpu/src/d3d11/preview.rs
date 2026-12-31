@@ -152,7 +152,7 @@ struct Targets {
     height: u32,
     /// Premultiplied R'G'B' in 0..255 and alpha, as the scene pipeline
     /// draws it; made by the first frame that needs it, and let go by the
-    /// first that is one layer drawn with no canvas (ADR-0472).
+    /// first that is one layer drawn with no canvas (ADR-0474).
     canvas: Option<Target>,
     /// The BGRA rows (an `R8G8B8A8_UINT` texture written blue first).
     rows: Target,

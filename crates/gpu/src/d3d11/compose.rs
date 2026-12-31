@@ -74,7 +74,7 @@ const LAYER_HLSL: &str = include_str!("shaders/layer.hlsl");
 const TO_BGRA_HLSL: &str = include_str!("shaders/to_bgra.hlsl");
 const MIX_HLSL: &str = include_str!("shaders/mix.hlsl");
 /// The layer shader and the conversion in one: a scene of one layer is
-/// converted with no canvas between them (ADR-0472).
+/// converted with no canvas between them (ADR-0474).
 const DIRECT_HLSL: &str = concat!(
     include_str!("shaders/layer.hlsl"),
     include_str!("shaders/to_nv12.hlsl")
@@ -695,7 +695,7 @@ pub struct ComposeEngine {
     /// Made by the first [`fit`](Self::fit): a scene is never fitted.
     fit_canvas: Option<Target>,
     /// Made by the first scene that needs it, and let go by the first that
-    /// is one layer converted with no canvas (ADR-0472).
+    /// is one layer converted with no canvas (ADR-0474).
     scene_canvas: Option<Target>,
     /// The incoming scene of a transition, and the two mixed: made by the
     /// first frame of one, and let go by the first frame after it.
@@ -913,7 +913,7 @@ impl ComposeEngine {
     ///
     /// A scene of one Normal layer that is not shrunk has no canvas: the
     /// conversion computes what the canvas would hold, to the same values
-    /// (ADR-0472).
+    /// (ADR-0474).
     pub fn compose(
         &mut self,
         guard: &ContextGuard<'_>,

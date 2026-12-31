@@ -223,7 +223,7 @@ bool shade(float2 position, out float4 c)
 }
 
 #ifdef DIRECT_CANVAS
-// One layer over the background, with no canvas between them (ADR-0472):
+// One layer over the background, with no canvas between them (ADR-0474):
 // the value the scene canvas would hold at `pixel`, as the blender computes
 // it for a Normal layer (`src + dst * (1 - src.a)`), quantized as to_nv12.hlsl
 // quantizes the canvas. to_nv12.hlsl, compiled after this file, converts it.
