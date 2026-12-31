@@ -402,6 +402,33 @@ fn a_pass_is_remembered_at_its_own_size_and_kept_when_left_out() {
 }
 
 #[test]
+fn a_shader_that_only_a_pass_left_out_runs_is_not_needed() {
+    let own = program(&[SAME], &[(1, 1), (0, 1)], None);
+    let program = Arc::new(EffectProgram {
+        passes: own.passes.clone(),
+        remembers: None,
+        code: vec![Arc::clone(&own.code[0]), Arc::from([])],
+    });
+    for mut rig in Rig::all() {
+        let source = [grey(8, 8, 200)];
+        let run = EffectRun {
+            left_out: 1,
+            ..EffectRun::new(Arc::clone(&program), NONE)
+        };
+        assert_eq!(rig.see(&source, run).pixel(3, 3), [200, 200, 200, 255]);
+        // Drawn all the same, it is an error, not a picture.
+        let run = EffectRun::new(Arc::clone(&program), NONE);
+        let scene = Scene {
+            background: [0; 3],
+            layers: vec![Layer::new(0, Rect::new(0.0, 0.0, 8.0, 8.0))],
+        };
+        let chain = vec![vec![LayerFilter::Effect(Box::new(run))]];
+        let refused = rig.compositor.filter_scene(&scene, &chain, &source);
+        assert!(refused.is_err());
+    }
+}
+
+#[test]
 fn a_picture_kept_for_a_thousand_frames_does_not_change() {
     let hold = "fn effect(uv: vec2f) -> vec4f {
         let kept = before_pixel(vec2i(uv * size()));

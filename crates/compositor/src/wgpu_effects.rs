@@ -35,7 +35,7 @@ pub(crate) struct WgpuEffects {
     calls: Calls,
     /// The users' pictures, uploaded once.
     pictures: Vec<Picture>,
-    programs: Vec<(Weak<EffectProgram>, Vec<Effect>)>,
+    programs: Vec<(Weak<EffectProgram>, Vec<Option<Effect>>)>,
     pasts: Vec<Past>,
     /// Who is told the time being taken.
     owed: Option<Arc<EffectCost>>,
@@ -254,9 +254,14 @@ impl WgpuEffects {
         let mut last: Option<usize> = None;
         for (shader, params, output) in &drawn {
             queued.push(EffectStep {
-                shader: shaders.get(*shader).ok_or_else(|| {
-                    CompositorError::Unsupported("an effect names a shader it does not have".into())
-                })?,
+                shader: shaders
+                    .get(*shader)
+                    .and_then(Option::as_ref)
+                    .ok_or_else(|| {
+                        CompositorError::Unsupported(
+                            "an effect names a shader it does not have".into(),
+                        )
+                    })?,
                 params,
                 picture: last.map_or(original, |last| &*outputs[last]),
                 original,
@@ -303,10 +308,14 @@ impl WgpuEffects {
         {
             return Ok(at);
         }
+        // None for one that no pass drawn runs.
         let shader = |code: &Arc<[u8]>| {
+            if code.is_empty() {
+                return Ok(None);
+            }
             let text = std::str::from_utf8(code)
                 .map_err(|_| CompositorError::Unsupported("a shader is not text".into()))?;
-            self.engine.effect(text).map_err(gpu_error)
+            self.engine.effect(text).map(Some).map_err(gpu_error)
         };
         let shaders = program.code.iter().map(shader).collect::<Result<_, _>>()?;
         self.programs.push((held, shaders));

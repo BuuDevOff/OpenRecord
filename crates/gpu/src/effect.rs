@@ -139,6 +139,11 @@ impl EffectShader {
         let mut module = naga::front::wgsl::parse_str(&whole)
             .map_err(|error| invalid(told(error.location(&whole), before, error.message())))?;
         only_what_is_offered(&module)?;
+        if let Some(span) = discarded(&module) {
+            // The pixel would show what the texture held before.
+            let why = "an effect gives a color for every pixel: return vec4f(0.0), not `discard`";
+            return Err(invalid(told(Some(span.location(&whole)), before, why)));
+        }
         bound(&mut module);
         let info = naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
@@ -245,6 +250,30 @@ fn only_what_is_offered(module: &Module) -> Result<(), GpuError> {
         ));
     }
     Ok(())
+}
+
+/// Where `module` gives a pixel up with `discard`, if it does.
+fn discarded(module: &Module) -> Option<Span> {
+    let functions = module.functions.iter().map(|(_, function)| function);
+    let entries = module.entry_points.iter().map(|entry| &entry.function);
+    functions
+        .chain(entries)
+        .find_map(|function| kill_in(&function.body))
+}
+
+fn kill_in(block: &Block) -> Option<Span> {
+    block
+        .span_iter()
+        .find_map(|(statement, span)| match statement {
+            Statement::Kill => Some(*span),
+            Statement::Block(inner) => kill_in(inner),
+            Statement::If { accept, reject, .. } => kill_in(accept).or_else(|| kill_in(reject)),
+            Statement::Switch { cases, .. } => cases.iter().find_map(|case| kill_in(&case.body)),
+            Statement::Loop {
+                body, continuing, ..
+            } => kill_in(body).or_else(|| kill_in(continuing)),
+            _ => None,
+        })
 }
 
 /// Count the turns of every loop and the calls of every function of
@@ -385,6 +414,26 @@ mod tests {
             assert!(EffectShader::new(source).is_err(), "{source}");
         }
         assert!(EffectShader::new(&" ".repeat(MAX_SOURCE_BYTES + 1)).is_err());
+    }
+
+    #[test]
+    fn an_effect_gives_every_pixel_a_color() {
+        for inside in [
+            "discard;",
+            "if (uv.x > 0.5) { discard; }",
+            "loop { if (uv.x > 0.5) { break; } else { discard; } }",
+            "switch (i32(uv.x)) { case 1: { discard; } default: {} }",
+        ] {
+            let helper = format!("fn away(uv: vec2f) {{\n  {inside}\n}}\n");
+            let source = format!(
+                "{helper}fn effect(uv: vec2f) -> vec4f {{ away(uv); return picture(uv); }}"
+            );
+            let error = EffectShader::new(&source).unwrap_err().to_string();
+            assert!(
+                error.contains("line 2") && error.contains("discard"),
+                "{error}"
+            );
+        }
     }
 
     #[test]
