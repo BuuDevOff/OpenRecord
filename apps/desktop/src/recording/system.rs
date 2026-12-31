@@ -46,6 +46,7 @@ use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::source_status::SourceReconnects;
 use openrecord_compositor::CpuConverter;
 use openrecord_domain::canvas::{CanvasColor, CanvasSet, CanvasSettings, ConfiguredCanvas};
+use openrecord_domain::scene::LayerOutput;
 use openrecord_encoding::Rav1eBackend;
 use openrecord_media_core::{FrameRate, FrameStorage, MediaClock, PixelFormat};
 use tracing::{error, info, warn};
@@ -487,12 +488,13 @@ fn assemble_scene(
         scene,
         program,
         shape,
-        Arc::default(),
+        (Arc::default(), LayerOutput::Stream),
     )
 }
 
 /// [`assemble_scene`], drawing the full-screen game for the clips while
-/// `game` asks for it (ADR-0364).
+/// `game` asks for it (ADR-0364), under the layers over the scenes that an
+/// output has (ADR-0464).
 fn assemble_with_game(
     device: &Arc<Device>,
     captures: Captures,
@@ -500,12 +502,13 @@ fn assemble_with_game(
     scene: &SceneSource,
     program: Option<&FollowedProgram>,
     shape: SceneShape,
-    game: Arc<GamePicture>,
+    (game, layers_of): (Arc<GamePicture>, LayerOutput),
 ) -> (Assembly, Arc<ProgramCanvas>) {
     // Frame time and capture to output, for the Stats panel (ADR-0267).
     let canvas = Arc::new(with_scene_inputs(
         device_canvas(device, scene, program, Some(captures.video), shape, clock)
             .with_game(game)
+            .with_layers_of(layers_of)
             .with_render_metrics(Arc::clone(crate::stats::media_metrics()) as _),
         scene,
         captures.regions,
@@ -755,6 +758,8 @@ pub struct SystemProgram {
     opened: unchanged::Opened,
     /// When the clips show the full-screen game (ADR-0364).
     game: Arc<GamePicture>,
+    /// The output whose layers over the scenes it shows (ADR-0464).
+    layers_of: LayerOutput,
 }
 
 impl std::fmt::Debug for SystemProgram {
@@ -794,6 +799,7 @@ impl SystemProgram {
             vp9: vp9_recording::Listing::default(),
             opened: unchanged::Opened::default(),
             game: Arc::default(),
+            layers_of: LayerOutput::Stream,
         }
     }
 
@@ -1040,10 +1046,11 @@ impl SystemProgram {
         let (clock, followed) = (&self.clock, followed.as_ref());
         let path = prepared.path;
         let (parts, canvas) = if path.reads_textures() {
-            let game = Arc::clone(&self.game);
-            assemble_with_game(device, capture, clock, scene, followed, shape, game)
+            let shown = (Arc::clone(&self.game), self.layers_of);
+            assemble_with_game(device, capture, clock, scene, followed, shape, shown)
         } else {
-            software_scene::assemble(device, capture, clock, scene, followed, shape)
+            let shown = (shape, self.layers_of);
+            software_scene::assemble_showing(device, capture, clock, scene, followed, shown)
         };
         let parts = Assembly {
             encoding: path.encoding_with(Some(device), self.threads()),

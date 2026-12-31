@@ -24,6 +24,7 @@ mod history;
 mod import;
 mod instances;
 mod items;
+mod layers;
 mod notify;
 pub(crate) mod playback;
 pub mod playlists;

@@ -1,12 +1,12 @@
-//! On-disk format of the scene collection, version 23 (ADR-0026,
+//! On-disk format of the scene collection, version 24 (ADR-0026,
 //! ADR-0127, ADR-0144, ADR-0139, ADR-0165, ADR-0164, ADR-0196, ADR-0193,
 //! ADR-0232, ADR-0239, ADR-0274, ADR-0306, ADR-0293,
-//! ADR-0313, ADR-0419, ADR-0458, ADR-0463).
+//! ADR-0313, ADR-0419, ADR-0458, ADR-0463, ADR-0464).
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.scenes",
-//!   "version": 23,
+//!   "version": 24,
 //!   "next_id": 6,
 //!   "active_scene": 1,
 //!   "collection": {
@@ -81,6 +81,8 @@
 //!   Every source has a `region`: `null`, or for a display source the
 //!   part of the display it keeps, `{ "x", "y", "width", "height" }` in
 //!   the display's pixels, on even pixels (ADR-0196).
+//! - The collection's `layers` are the scenes shown over the others; their
+//!   fields are in [`layers`] (ADR-0464).
 //! - A scene's `items` are those of the PC canvas. `mobile_items` is `null`
 //!   while the Mobile canvas follows them, or its own list, written the
 //!   same way; an empty one shows nothing there (ADR-0419).
@@ -138,9 +140,11 @@
 //! (ADR-0446); version 19 plugin sources had no `settings`, and its step
 //! gives them none (ADR-0450), and had no `plugin` filter, which changes
 //! nothing in a file (ADR-0451); version 20 items had no `opacity` and no
-//! `stands_for`, and its step gives them 1 and `null` (ADR-0458); the
-//! `timeline` of an item came with the last version, and its step gives the
-//! items of older files `null` ([`timeline`], ADR-0463). The types
+//! `stands_for`, and its step gives them 1 and `null` (ADR-0458); version 21
+//! filters of plugins had no `settings`, and its step gives them none
+//! (ADR-0467); version 22 items had no `timeline`, and its step gives them
+//! `null` ([`timeline`], ADR-0463); version 23 collections had no `layers`,
+//! and its step gives them none ([`layers`], ADR-0464). The types
 //! keep the suffix of the version that introduced them. They are private so that the domain stays free of
 //! serde.
 
@@ -155,7 +159,7 @@ use openrecord_domain::plugin::PluginId;
 use openrecord_domain::scene::{
     Alignment, BlendMode, Bounds, BoundsFit, ChromaKey, ColorCorrection, Crop, DisabledFilters,
     ImageMask, ItemContent, MaskChannel, PluginFilter, Scene, SceneCollection, SceneError,
-    SceneItem, SourceFilter, Transform, Vec2,
+    SceneItem, SceneLayer, SourceFilter, Transform, Vec2,
 };
 use openrecord_domain::source::{
     AlertAnimation, AlertWidget, AudioFile, BrowserPage, BrowserSource, CaptureTarget,
@@ -168,6 +172,8 @@ use serde::{Deserialize, Serialize};
 pub(super) use self::background::V18_TO_V19;
 pub(super) use self::filter_settings::V21_TO_V22;
 pub(super) use self::instances::V20_TO_V21;
+use self::layers::SceneLayerFile;
+pub(super) use self::layers::TO_LAYERS;
 pub(super) use self::mobile_items::V17_TO_V18;
 pub(super) use self::plugin_settings::V19_TO_V20;
 use self::scale_filter::ScaleFilterV14;
@@ -178,6 +184,7 @@ pub(super) use self::timeline::TO_TIMELINES;
 mod background;
 mod filter_settings;
 mod instances;
+mod layers;
 mod mobile_items;
 mod plugin_settings;
 mod scale_filter;
@@ -187,7 +194,7 @@ mod timeline;
 pub(super) const FORMAT: &str = "openrecord.scenes";
 
 /// The version this build reads and writes.
-pub(super) const VERSION: u64 = 23;
+pub(super) const VERSION: u64 = 24;
 
 /// Largest file read or written, in bytes (16 MiB). A collection at the
 /// domain limits can encode larger than this: such a collection is not
@@ -231,6 +238,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     V20_TO_V21,
     V21_TO_V22,
     TO_TIMELINES,
+    TO_LAYERS,
 ];
 
 /// Version 1 to 2: every item, group members included, gets the blend
@@ -592,6 +600,8 @@ struct CollectionV1 {
     name: String,
     sources: Vec<SourceV1>,
     scenes: Vec<SceneV1>,
+    /// Since [`layers::SINCE`].
+    layers: Vec<SceneLayerFile>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1380,6 +1390,11 @@ impl FileV1 {
                     .iter()
                     .map(|scene| SceneV1::from(scene.as_ref()))
                     .collect(),
+                layers: collection
+                    .layers()
+                    .iter()
+                    .map(SceneLayerFile::from)
+                    .collect(),
             },
         }
     }
@@ -1690,6 +1705,7 @@ impl FileV1 {
             name,
             sources,
             scenes,
+            layers,
         } = self.collection;
         let sources = sources
             .into_iter()
@@ -1712,8 +1728,11 @@ impl FileV1 {
                 })
             })
             .collect::<Result<Vec<_>, DecodeError>>()?;
-        let collection = SceneCollection::from_parts(name, sources, scenes)
-            .map_err(|error| DecodeError::Invalid(Some(error)))?;
+        let invalid = |error| DecodeError::Invalid(Some(error));
+        let mut collection = SceneCollection::from_parts(name, sources, scenes).map_err(invalid)?;
+        collection
+            .set_layers(layers.into_iter().map(SceneLayer::from).collect())
+            .map_err(invalid)?;
         Ok(SceneDocument {
             collection,
             active: self.active_scene.map(SceneId::from_raw),

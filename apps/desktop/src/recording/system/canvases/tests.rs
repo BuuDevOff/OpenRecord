@@ -377,3 +377,39 @@ fn the_program_and_the_canvas_beside_it_draw_their_own_items() {
     assert_eq!(layers(&program), (192, 108, 1));
     assert_eq!(layers(&beside), (108, 192, 3));
 }
+
+/// The recording of the program's canvas is composed apart only while its
+/// layers over the scenes are not the stream's (ADR-0464), and then leaves
+/// out what the stream alone has.
+#[test]
+fn a_recording_is_composed_apart_only_while_its_layers_are_not_the_stream_s() {
+    use openrecord_domain::scene::{LayerOutput, SceneLayer};
+
+    let s = on_air();
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let program = Arc::new(program(&s, &preferences));
+    probed_with_nvenc(&program);
+    let recordings = super::recording_launchers(Arc::clone(&program));
+    let set = CanvasSet::standard();
+    let (pc, phone) = (&set.canvases()[0], mobile(&set));
+    let logo = s.scenes.add_layer_scene("Logo").unwrap();
+    s.scenes
+        .add_source(logo, SourceKindTag::Color.default_kind(), None)
+        .unwrap();
+    assert!(!(recordings.differ)(pc));
+
+    let stream_only = SceneLayer {
+        in_recording: false,
+        on_mobile: false,
+        ..SceneLayer::new(logo)
+    };
+    s.scenes.edit_layer(stream_only, None).unwrap();
+    assert!((recordings.differ)(pc));
+    assert!(!(recordings.differ)(phone));
+
+    let recording = (recordings.make)(pc).expect("the scene is composed");
+    assert_eq!(recording.layers_of, LayerOutput::Recording);
+    assert_eq!(program.layers_of, LayerOutput::Stream);
+    // Without a scene it shows what the program does, as a stream does.
+    assert_eq!(recording.refuses_display(&recording.prepared()), Ok(()));
+}

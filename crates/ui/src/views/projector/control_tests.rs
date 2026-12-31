@@ -301,8 +301,8 @@ fn a_press_on_the_button_closes_the_menu_it_opened() {
 fn a_scene_menu_shows_its_scene_on_a_display() {
     let mut rig = rig();
     rig.right_click_scene();
-    // After Rename, Duplicate, Move up, Move down and Remove.
-    rig.click("scene-rail-menu-item-5");
+    // After Rename, Duplicate, Move up, Move down, Show over all and Remove.
+    rig.click("scene-rail-menu-item-6");
     let source = ProjectorSource::Scene {
         scene: rig.scenes[1],
         canvas: PC,
@@ -419,7 +419,7 @@ fn both_menus_name_the_displays_as_the_picker_of_the_sources_does() {
         );
         let first_entry = if scene_menu {
             rig.right_click_scene();
-            "scene-rail-menu-item-5"
+            "scene-rail-menu-item-6"
         } else {
             rig.click("projector-button");
             "projector-menu-item-0"
@@ -594,6 +594,6 @@ fn without_feeds_no_menu_offers_a_projector() {
     let mut rig = open_shell(services, feeds, scenes);
     assert!(rig.cx.debug_bounds("projector-button").is_none());
     rig.right_click_scene();
-    assert!(rig.cx.debug_bounds("scene-rail-menu-item-4").is_some());
-    assert!(rig.cx.debug_bounds("scene-rail-menu-item-5").is_none());
+    assert!(rig.cx.debug_bounds("scene-rail-menu-item-5").is_some());
+    assert!(rig.cx.debug_bounds("scene-rail-menu-item-6").is_none());
 }

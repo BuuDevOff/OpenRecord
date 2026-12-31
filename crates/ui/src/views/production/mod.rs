@@ -33,6 +33,7 @@ mod indicators;
 mod inspector;
 #[cfg(test)]
 mod keyboard_flow_tests;
+mod layer_shortcuts;
 mod layout;
 pub(super) mod library;
 mod light;
@@ -1168,6 +1169,7 @@ impl ProductionView {
             .on_action(once(cx, |_, _: &HideInputs, cx| input_sign::toggle(cx)))
             .map(|root| delay_control::on_actions(root, &self.delay))
             .map(|root| scene_shortcuts::on_actions(root, &self.scenes))
+            .map(layer_shortcuts::on_actions)
     }
 }
 

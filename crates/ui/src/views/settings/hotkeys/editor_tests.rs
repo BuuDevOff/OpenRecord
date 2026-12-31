@@ -401,8 +401,8 @@ fn only_the_shortcuts_that_run_without_the_window_have_a_background_switch() {
         page_with_hotkeys(Arc::new(InMemoryPreferencesStore::default()), &hotkeys);
     let switches = background_switches(&mut cx);
     // Record, the four clip lengths, the four studio commands, the seven Instant Delay ones,
-    // the nine that show a scene and the one that hides the inputs.
-    assert_eq!(switches.len(), 26, "{switches:?}");
+    // the nine that show a scene, the nine that switch a layer and the one that hides the inputs.
+    assert_eq!(switches.len(), 35, "{switches:?}");
     assert!(switches
         .iter()
         .any(|name| name.starts_with("Start recording, or stop it")));

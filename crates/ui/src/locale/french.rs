@@ -62,6 +62,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::french_setup::TABLE,
     super::french_welcome::TABLE,
     super::french_automation::TABLE,
+    super::french_layers::TABLE,
 ];
 
 /// The keys spelled as in English of the areas with their own lists, beside

@@ -723,3 +723,31 @@ fn each_canvas_is_heard_from_its_own_copy_of_the_scenes() {
     let calls = rig.follow_both((&now, rig.other), Some((&later, rig.main)));
     assert_eq!(path(&calls), "music/other.wav");
 }
+
+/// A layer over the scenes (ADR-0464) is heard over every scene it goes
+/// over, while it is on.
+#[test]
+fn a_layer_is_heard_over_the_other_scenes_while_it_is_on() {
+    let rig = Rig::new(bed());
+    rig.scenes.add_layer(rig.main).unwrap();
+    rig.scenes.set_active(rig.other).unwrap();
+    let mut calls = rig.follow();
+    let key = rig.key();
+    let muted = |calls: &[Call]| {
+        let sources = &last_plan(calls).sources;
+        sources.iter().find(|one| one.key == key).unwrap().muted
+    };
+    assert!(!muted(&calls));
+    rig.scenes.set_layer_visible(rig.main, false).unwrap();
+    calls = rig.follow();
+    assert!(muted(&calls));
+    rig.scenes.set_layer_visible(rig.main, true).unwrap();
+    calls = rig.follow();
+    assert!(!muted(&calls));
+    // Left out of the scene on air, it is not heard there.
+    let mut layer = rig.scenes.snapshot().layer(rig.main).unwrap().clone();
+    layer.excluded.push(rig.other);
+    rig.scenes.edit_layer(layer, None).unwrap();
+    calls = rig.follow();
+    assert!(muted(&calls));
+}

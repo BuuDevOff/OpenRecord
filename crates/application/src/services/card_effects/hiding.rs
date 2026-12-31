@@ -7,7 +7,7 @@ use openrecord_media_core::VideoFrame;
 use crate::ports::compositor::{CompositorError, LayerFilter, Scene, SceneFilterer};
 
 /// Whether a layer with `chain` must not be drawn without it.
-fn hides(chain: &[LayerFilter]) -> bool {
+pub(crate) fn hides(chain: &[LayerFilter]) -> bool {
     let hides = |filter: &LayerFilter| matches!(filter, LayerFilter::Effect(run) if run.hides);
     chain.iter().any(hides)
 }

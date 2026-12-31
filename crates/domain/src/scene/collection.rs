@@ -5,10 +5,12 @@ use std::sync::Arc;
 
 use crate::ids::{SceneId, SceneItemId, SourceId};
 use crate::source::{Source, SourceKind, SourceRegion};
+use crate::studio::StudioCanvas;
 
 use super::check::{self, SceneError};
 use super::effects::{BlendMode, DisabledFilters, EffectProblem, SourceFilter};
 use super::item::{walk, ItemContent, Scene, SceneItem};
+use super::layers::{self, SceneLayer};
 use super::scale_filter::ScaleFilter;
 use super::timeline::{self, Timeline};
 use super::transform::Transform;
@@ -29,6 +31,8 @@ pub struct SceneCollection {
     name: String,
     sources: Vec<Source>,
     scenes: Vec<Arc<Scene>>,
+    /// The scenes shown over the others, back to front (ADR-0464).
+    layers: Arc<Vec<SceneLayer>>,
 }
 
 /// One place where a scene or a source is used.
@@ -47,7 +51,8 @@ impl SceneCollection {
         Self::from_parts(name, Vec::new(), Vec::new())
     }
 
-    /// A collection from its parts, if they satisfy every invariant.
+    /// A collection from its parts, without layers over its scenes
+    /// ([`set_layers`](Self::set_layers)), if they satisfy every invariant.
     pub fn from_parts(
         name: String,
         sources: Vec<Source>,
@@ -58,12 +63,13 @@ impl SceneCollection {
             name,
             sources,
             scenes,
+            layers: Arc::default(),
         };
         collection.check()?;
         Ok(collection)
     }
 
-    /// The parts of the collection.
+    /// The parts of the collection, but for its [`layers`](Self::layers).
     #[must_use]
     pub fn into_parts(self) -> (String, Vec<Source>, Vec<Scene>) {
         let scenes = self.scenes.into_iter().map(Arc::unwrap_or_clone).collect();
@@ -72,7 +78,8 @@ impl SceneCollection {
 
     fn check(&self) -> Result<(), SceneError> {
         let scenes: Vec<&Scene> = self.scenes.iter().map(AsRef::as_ref).collect();
-        check::collection(&self.name, &self.sources, &scenes)
+        check::collection(&self.name, &self.sources, &scenes)?;
+        layers::check(&self.layers, |scene| self.scene_index(scene).is_some())
     }
 
     /// Apply `change` to a copy, check the copy, and keep it only if it is
@@ -104,6 +111,20 @@ impl SceneCollection {
     #[must_use]
     pub fn scenes(&self) -> &[Arc<Scene>] {
         &self.scenes
+    }
+
+    /// The scenes shown over the others, back to front (ADR-0464).
+    #[must_use]
+    pub fn layers(&self) -> &[SceneLayer] {
+        &self.layers
+    }
+
+    /// Replace the layers over all scenes; returns the previous ones. This
+    /// is how they are added, removed, reordered, shown and hidden.
+    pub fn set_layers(&mut self, layers: Vec<SceneLayer>) -> Result<Vec<SceneLayer>, SceneError> {
+        layers::check(&layers, |scene| self.scene_index(scene).is_some())?;
+        let before = std::mem::replace(&mut self.layers, Arc::new(layers));
+        Ok(Arc::unwrap_or_clone(before))
     }
 
     /// The scene `id`.
@@ -226,11 +247,18 @@ impl SceneCollection {
     }
 
     /// Whether the Mobile canvas shows items of its own for `scene`: that
-    /// scene has some, or one it shows inside it does. While none has, that
+    /// scene has some, or one it shows inside it does, or a layer over it
+    /// does or is on that canvas alone (ADR-0464). While none has, that
     /// canvas shows what the PC canvas shows of it (ADR-0419).
     #[must_use]
     pub fn shows_own_mobile_items(&self, scene: SceneId) -> bool {
         let mut left = vec![scene];
+        for layer in self.layers_over(scene, StudioCanvas::Mobile) {
+            if !layer.on_pc {
+                return true;
+            }
+            left.push(layer.scene);
+        }
         // A scene may be shown several times.
         let mut seen = HashSet::new();
         while let Some(id) = left.pop() {
@@ -295,11 +323,12 @@ impl SceneCollection {
         })
     }
 
-    /// Remove the scene `id`, which no item may place; returns where it
-    /// was and the scene.
+    /// Remove the scene `id`, which no item may place and no layer name;
+    /// returns where it was and the scene.
     pub fn remove_scene(&mut self, id: SceneId) -> Result<(usize, Scene), SceneError> {
         let index = self.scene_index(id).ok_or(SceneError::UnknownScene(id))?;
-        if !self.references_to_scene(id).is_empty() {
+        let named = self.layers.iter().any(|layer| layer.names(id));
+        if named || !self.references_to_scene(id).is_empty() {
             return Err(SceneError::SceneInUse);
         }
         let scene = self.scenes.remove(index);

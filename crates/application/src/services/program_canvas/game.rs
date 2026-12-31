@@ -80,6 +80,7 @@ impl GameView {
             chains: Vec::new(),
             sources,
             outgoing: None,
+            over: crate::services::scene_sources::over::Over::default(),
         })
     }
 

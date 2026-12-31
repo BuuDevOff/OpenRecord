@@ -26,7 +26,7 @@ use super::{keymap, labels, Hotkey};
 use crate::locale::{shortcut_label, Key};
 use crate::views::production::scenes::keys::{self as rail, aria_shortcut};
 use crate::views::production::stage::keys as stage;
-use crate::views::production::{actions, inspector, scene_shortcuts, transform};
+use crate::views::production::{actions, inspector, layer_shortcuts, scene_shortcuts, transform};
 
 /// The part of the Production tab a shortcut belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -148,12 +148,13 @@ pub(super) fn all() -> Vec<PartShortcut> {
     .collect()
 }
 
-/// The shortcuts that show a scene. They work in the whole
+/// The shortcuts that show a scene or switch a layer. They work in the whole
 /// tab, whose list has them; they are here because they have no keys of
 /// their own.
 fn without_keys() -> impl Iterator<Item = PartShortcut> {
     scene_shortcuts::all()
         .into_iter()
+        .chain(layer_shortcuts::all())
         .map(|(id, action)| PartShortcut {
             id,
             action,
@@ -226,7 +227,8 @@ pub(crate) const DUPLICATE: fn() -> &'static str = rail::Duplicate::name_for_typ
 /// Where the shortcut `id` is bound: a key context and the action it runs
 /// there. Empty for the two that a key-down listener hears.
 fn places(id: &str) -> Vec<(&'static str, Box<dyn Action>)> {
-    if let Some(action) = scene_shortcuts::action(id) {
+    let without_keys = scene_shortcuts::action(id).or_else(|| layer_shortcuts::action(id));
+    if let Some(action) = without_keys {
         return vec![(actions::KEY_CONTEXT, action)];
     }
     let everywhere: [Vec<(&'static str, Box<dyn Action>)>; 8] = [

@@ -18,6 +18,7 @@
 //! - [`render_list`] flattens a scene into ordered layers;
 //!   [`render_list_with_effects`] also gives each layer's blend mode and
 //!   filters.
+//! - [`SceneLayer`]s are the scenes shown over all the others (ADR-0464).
 //!
 //! The model is pure: no serde, no I/O, no clock. Identifiers are
 //! allocated by the application.
@@ -26,6 +27,7 @@ pub mod check;
 mod collection;
 mod effects;
 mod item;
+mod layers;
 pub mod limits;
 mod motion;
 mod pairs;
@@ -41,6 +43,7 @@ pub use effects::{
     MaskChannel, PluginFilter, SourceFilter,
 };
 pub use item::{find, locate, walk, ItemContent, ItemLocation, Scene, SceneItem};
+pub use layers::{LayerOutput, LayerProblem, LayerTransitionKind, SceneLayer, MAX_LAYERS};
 pub use motion::{between, Pose};
 pub use render::{
     render_list, render_list_played, render_list_with_effects, Clip, RenderLayer, RenderList,

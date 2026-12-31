@@ -32,6 +32,7 @@ use crate::ports::compositor::{
 };
 use crate::services::card_effects::EffectsNow;
 use crate::services::scene_sources::layers::FrameInfo;
+use crate::services::scene_sources::over::{Over, Take};
 use crate::services::studio::motion::{LaidOut, Layout};
 use crate::services::studio::CollectionOnAir;
 
@@ -210,6 +211,21 @@ impl ProgramCanvas {
 }
 
 impl Runner {
+    /// `over` once its filters have run, and `sources` with what they gave.
+    fn filtered_over(
+        &mut self,
+        mut over: Over,
+        sources: Vec<VideoFrame>,
+        failed: &mut bool,
+    ) -> (Over, Vec<VideoFrame>) {
+        if over.chains.is_empty() {
+            return (over, sources);
+        }
+        let drawn = over.take_drawn();
+        let (scene, sources) = self.filtered(drawn, sources, failed);
+        (over.filtered(scene), sources)
+    }
+
     /// The frame of `laid` stamped `pts`, as `shot` asks: both scenes
     /// mixed while a fade or a wipe plays and the composer mixes, else the
     /// scene filtered with the stinger frame over it. `filter_failed` and
@@ -237,30 +253,19 @@ impl Runner {
             .zip(laid.outgoing.take())
             .filter(|_| self.composer.mixes());
         if let Some((mix, outgoing)) = mixing {
+            let over = std::mem::take(&mut laid.over);
             let Laid {
                 scene,
                 chains,
                 sources,
                 ..
             } = laid;
-            let (from, sources) = self.filtered(
-                Laid {
-                    scene: outgoing.scene,
-                    chains: outgoing.chains,
-                    sources,
-                    outgoing: None,
-                },
-                filter_failed,
-            );
-            let (to, sources) = self.filtered(
-                Laid {
-                    scene,
-                    chains,
-                    sources,
-                    outgoing: None,
-                },
-                filter_failed,
-            );
+            let from = (outgoing.scene, outgoing.chains);
+            let (mut from, sources) = self.filtered(from, sources, filter_failed);
+            let (mut to, sources) = self.filtered((scene, chains), sources, filter_failed);
+            let (over, sources) = self.filtered_over(over, sources, filter_failed);
+            over.draw_filtered_over(Take::Other, &mut from);
+            over.draw_filtered_over(Take::Scene, &mut to);
             let frame = ProgramTransition {
                 from: &from,
                 to: &to,
@@ -282,12 +287,19 @@ impl Runner {
             }
         }
         let filters = !laid.chains.is_empty();
-        let (scene, sources) = self.filtered(laid, filter_failed);
+        let over = std::mem::take(&mut laid.over);
+        let drawn = (laid.scene, laid.chains);
+        let (mut scene, sources) = self.filtered(drawn, laid.sources, filter_failed);
+        let (over, sources) = self.filtered_over(over, sources, filter_failed);
+        // One over a single scene cuts with it, under the stinger; one over
+        // both stays in front of the stinger too.
+        over.draw_filtered_over(Take::SceneAlone, &mut scene);
         // A filter that failed is tried again on the next slot.
         let made = made.filter(|_| !(filters && *filter_failed));
         // The stinger frame goes over the filtered scene, so the filtered
         // layers keep their source indices.
-        let (scene, sources) = self.overlaid(scene, sources, shot.overlay);
+        let (mut scene, sources) = self.overlaid(scene, sources, shot.overlay);
+        over.draw_filtered_over(Take::Both, &mut scene);
         let picture = self.composer.compose(&scene, &sources, pts)?;
         if let Some(made) = made {
             self.still.keep(made, picture.clone());

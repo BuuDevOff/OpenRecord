@@ -49,6 +49,12 @@ pub(super) fn edit_words(edit: EditLabel) -> &'static str {
         EditLabel::PasteItems => Key::RailEditPasteItems,
         EditLabel::PasteFilters => Key::RailEditPasteFilters,
         EditLabel::PutOnCanvas => Key::RailEditPutOnCanvas,
+        EditLabel::AddLayer => Key::RailEditAddLayer,
+        EditLabel::RemoveLayer => Key::RailEditRemoveLayer,
+        EditLabel::MoveLayer => Key::RailEditMoveLayer,
+        EditLabel::ShowLayer => Key::RailEditShowLayer,
+        EditLabel::HideLayer => Key::RailEditHideLayer,
+        EditLabel::EditLayer => Key::RailEditEditLayer,
     })
 }
 
@@ -98,6 +104,7 @@ pub(in crate::views::production) fn refusal_key(error: &SceneError) -> Key {
         SceneError::GroupInGroup => Key::ScenesGroupInGroup,
         SceneError::GroupNotUniform => Key::ScenesGroupNotUniform,
         SceneError::DuplicateSceneName => Key::ScenesNameTaken,
+        SceneError::InvalidLayer(_) => Key::LayersRefused,
         _ => Key::RailRefusedOther,
     }
 }

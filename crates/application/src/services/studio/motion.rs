@@ -46,7 +46,7 @@ impl Playing {
 
     /// How much of the movement's time has passed, 0 to 1, its delay left
     /// out.
-    fn progress(&self) -> f64 {
+    pub(crate) fn progress(&self) -> f64 {
         let delay = self
             .transition
             .motion_settings()

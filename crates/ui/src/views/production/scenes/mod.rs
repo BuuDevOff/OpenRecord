@@ -54,6 +54,9 @@ mod model;
 mod network_settings;
 #[cfg(test)]
 mod network_settings_tests;
+mod over_panel;
+#[cfg(test)]
+mod over_panel_tests;
 mod plugin_actions;
 pub(super) mod plugin_settings;
 mod projector_menu;
@@ -108,6 +111,7 @@ pub(super) use self::menus::{canvas_name, on_canvas};
 use self::menus::{first_available, Command, MenuAnchor, MenuKind, OpenMenu};
 pub(super) use self::model::item_name;
 use self::model::{describe, scene_step_index};
+use self::over_panel::{LayersPanel, OpenLayerScene};
 pub(super) use self::scale_filter::filter_name;
 use self::source_settings::{escape_text, unescape_text, CaptureLists};
 pub(crate) use self::widget_settings::alert_phrases;
@@ -317,6 +321,9 @@ pub struct ScenesRail {
     rules_save_waits: bool,
     /// The pointer light on the scene list and on the sources.
     lights: [Entity<PanelLight>; 2],
+    /// The block of the layers over all scenes (ADR-0464).
+    over: Entity<LayersPanel>,
+    _over: [Subscription; 2],
     /// The button that opens the rail in its own window, at the end of its
     /// first header (ADR-0315).
     detach: Option<AnyView>,
@@ -379,6 +386,14 @@ impl ScenesRail {
                 }
             }
         });
+        let over = cx.new(|cx| LayersPanel::new(Arc::clone(&scenes.service), cx));
+        let opened = [
+            cx.subscribe(&over, |rail, _, OpenLayerScene(scene), cx| {
+                rail.select_scene(*scene, cx);
+            }),
+            // Its room is given by the panel it is in.
+            cx.observe(&over, |_, _, cx| cx.notify()),
+        ];
         let mut rail = Self {
             snapshot: scenes.service.snapshot(),
             scenes,
@@ -417,6 +432,8 @@ impl ScenesRail {
             canvas_focus: None,
             visible_focus: None,
             save_task: None,
+            over,
+            _over: opened,
             rules_save_waits: false,
             detach: None,
             lights: [
@@ -1118,6 +1135,12 @@ impl ScenesRail {
         }
     }
 
+    /// Make `scene` a layer over the others, or no more (ADR-0464).
+    fn show_over_all(&mut self, scene: SceneId, over: bool, cx: &mut Context<'_, Self>) {
+        self.over
+            .update(cx, |layers, cx| layers.show_over(scene, over, cx));
+    }
+
     /// Run a menu command, closing the menu first.
     fn run_command(&mut self, command: Command, window: &mut Window, cx: &mut Context<'_, Self>) {
         if let Command::ReadFormats(source) = command {
@@ -1142,6 +1165,8 @@ impl ScenesRail {
             Command::DuplicateScene(scene) => self.duplicate_scene(scene, cx),
             Command::MoveScene(scene, up) => self.move_scene(scene, up, cx),
             Command::RemoveScene(scene) => self.ask_remove_scene(scene, cx),
+            Command::ShowOverAll(scene, over) => self.show_over_all(scene, over, cx),
+            Command::AddLayer => self.over.update(cx, LayersPanel::offer),
             Command::Import => self.import(cx),
             Command::Export => self.export(cx),
             Command::Undo => self.undo(cx),

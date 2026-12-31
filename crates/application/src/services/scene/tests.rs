@@ -23,6 +23,7 @@ mod copying;
 mod effects;
 mod files;
 mod instances;
+mod layers;
 mod random;
 mod region;
 mod scale_filter;

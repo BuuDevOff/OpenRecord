@@ -375,6 +375,7 @@ supersede an earlier one; we never edit history.
 | [0468](0468-controls-of-plugin-settings.md) | The controls of what plugins let the user set: numbers, colors, texts, files and sounds | Proposed |
 | [0461](0461-inputs-shown-by-plugins.md) | Inputs shown by plugins: who is told, when, and how the user stops it | Proposed |
 | [0463](0463-the-motion-transition-and-the-animation-of-an-item.md) | The Motion transition: sources go from one scene to the next, two scenes may have their own; the animation of an item | Proposed |
+| [0464](0464-layers-over-all-scenes.md) | Layers over all scenes: scenes that stay in front, by canvas and by output | Proposed |
 
 ## Writing a new ADR
 

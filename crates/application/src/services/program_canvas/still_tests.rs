@@ -72,6 +72,7 @@ fn laid(sources: &[VideoFrame]) -> Laid {
         ],
         sources: sources.to_vec(),
         outgoing: None,
+        over: crate::services::scene_sources::over::Over::default(),
     }
 }
 

@@ -22,6 +22,7 @@ use crate::source::{
 
 use super::effects::{BlendMode, ChromaKey, ColorCorrection, EffectProblem, SourceFilter};
 use super::item::{walk, ItemContent, Scene, SceneItem};
+use super::layers::LayerProblem;
 use super::limits::{
     MAX_CAPTURE_KEY_BYTES, MAX_CAPTURE_LABEL_BYTES, MAX_DEVICE_FPS, MAX_EDGE, MAX_FILTERS,
     MAX_ITEMS, MAX_ITEMS_PER_SCENE, MAX_NAME_CHARS, MAX_NESTING_DEPTH, MAX_PATH_BYTES,
@@ -307,7 +308,7 @@ pub enum SceneError {
     /// A count limit would be exceeded.
     #[error("too many items: {0}")]
     TooMany(Limit),
-    /// The scene is still placed in another scene.
+    /// The scene is still placed in another scene, or named by a layer.
     #[error("the scene is still placed in another scene")]
     SceneInUse,
     /// The source is still placed in a scene.
@@ -334,6 +335,9 @@ pub enum SceneError {
     /// The timeline of an item was refused (ADR-0463).
     #[error("invalid animation: {0}")]
     InvalidTimeline(TimelineProblem),
+    /// The layers over all scenes were refused (ADR-0464).
+    #[error("invalid layers: {0}")]
+    InvalidLayer(LayerProblem),
 }
 
 impl From<SceneError> for DomainError {

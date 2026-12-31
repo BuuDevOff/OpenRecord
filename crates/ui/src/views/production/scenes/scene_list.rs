@@ -31,6 +31,8 @@ use crate::views::production::layout::{header_meta, panel_header};
 
 /// Most of the rail the scene list takes; the sources get the rest.
 const MAX_SHARE: f32 = 0.5;
+/// The same while the settings of a layer are open under it.
+const MAX_SHARE_WITH_LAYERS: f32 = 0.75;
 /// Border of the quiet buttons and the buttons, for their focus rings.
 const BUTTON_BORDER: f32 = 1.0;
 
@@ -92,7 +94,11 @@ impl ScenesRail {
             .child(self.lights[0].clone())
             .flex_shrink(1.0)
             .min_h(px(0.0))
-            .max_h(relative(MAX_SHARE))
+            .max_h(relative(if self.over.read(cx).is_expanded() {
+                MAX_SHARE_WITH_LAYERS
+            } else {
+                MAX_SHARE
+            }))
             .child(header);
         if let Some(bar) = self.collection_bar(palette, cx) {
             panel = panel.child(bar);
@@ -150,7 +156,8 @@ impl ScenesRail {
                 list = list.child(self.removal_strip(question, palette, cx));
             }
         }
-        panel.child(list)
+        let over = (!self.over.read(cx).is_empty()).then(|| self.over.clone());
+        panel.child(list).children(over)
     }
 
     fn no_scenes(palette: &Palette, window: &mut Window, cx: &mut Context<'_, Self>) -> Div {

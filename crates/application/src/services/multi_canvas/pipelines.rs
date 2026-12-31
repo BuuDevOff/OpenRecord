@@ -94,6 +94,22 @@ pub type LauncherFactory<L> = Arc<dyn Fn(&ConfiguredCanvas) -> Option<Arc<L>> + 
 pub type StreamLauncherFactory<L> =
     Arc<dyn Fn(&ConfiguredCanvas, &StreamEncode) -> Option<Arc<L>> + Send + Sync>;
 
+/// What gives a recording a pipeline of its own when a canvas's recording
+/// and stream have different layers over the scenes (ADR-0464).
+pub struct RecordingLaunchers<L> {
+    /// Whether they are different on this canvas now. Read at each start.
+    pub differ: Arc<dyn Fn(&ConfiguredCanvas) -> bool + Send + Sync>,
+    /// Makes the launcher of the recording's picture of a canvas, the
+    /// primary one included, or nothing when this build cannot compose it.
+    pub make: LauncherFactory<L>,
+}
+
+impl<L> fmt::Debug for RecordingLaunchers<L> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RecordingLaunchers").finish_non_exhaustive()
+    }
+}
+
 /// The outputs of each canvas, for the services that route outputs to
 /// canvases without knowing the launchers' type.
 pub trait CanvasOutputs: Send + Sync {
@@ -166,7 +182,11 @@ pub struct CanvasPipelines<L> {
     muxing: Arc<dyn MuxingPort>,
     make: LauncherFactory<L>,
     make_stream: Option<StreamLauncherFactory<L>>,
+    /// Makes the launcher of a recording whose picture is not the stream's.
+    make_recording: Option<RecordingLaunchers<L>>,
     others: Mutex<BTreeMap<CanvasId, Kept<L>>>,
+    /// The pipelines of those recordings (ADR-0464).
+    recordings: Mutex<BTreeMap<CanvasId, Kept<L>>>,
     /// The canvas the primary program was last launched with.
     launched: Arc<Mutex<Option<CanvasId>>>,
     /// The outputs of the streams with an encode of their own, while a
@@ -218,7 +238,9 @@ impl<L: ProgramLauncher + 'static> CanvasPipelines<L> {
             muxing,
             make,
             make_stream: None,
+            make_recording: None,
             others: Mutex::new(BTreeMap::new()),
+            recordings: Mutex::new(BTreeMap::new()),
             launched,
             apart: Mutex::default(),
             stopped: OnceLock::new(),
@@ -230,6 +252,14 @@ impl<L: ProgramLauncher + 'static> CanvasPipelines<L> {
     #[must_use]
     pub fn with_stream_launchers(mut self, make: StreamLauncherFactory<L>) -> Self {
         self.make_stream = Some(make);
+        self
+    }
+
+    /// Give the recording of a canvas a pipeline of its own while its layers
+    /// over the scenes are not the stream's (ADR-0464).
+    #[must_use]
+    pub fn with_recording_launchers(mut self, recordings: RecordingLaunchers<L>) -> Self {
+        self.make_recording = Some(recordings);
         self
     }
 
@@ -262,8 +292,38 @@ impl<L: ProgramLauncher + 'static> CanvasPipelines<L> {
                 outputs: Arc::clone(&self.primary_outputs),
             });
         }
+        self.kept(&self.others, &set, configured, &self.make)
+    }
+
+    /// The pipeline a recording of `canvas`, or of the primary canvas
+    /// without one, has for itself, because its layers over the scenes are
+    /// not the stream's (ADR-0464); `None` when they are the same, when this
+    /// build gives it none, or when the canvas has no pipeline at all: the
+    /// recording then goes where every recording does, and is refused there.
+    pub fn recording_apart(&self, canvas: Option<CanvasId>) -> Option<CanvasPipeline<L>> {
+        let recordings = self.make_recording.as_ref()?;
+        let set = self.canvas_set()?;
+        let canvas = canvas.or_else(|| self.primary_on(&set))?;
+        let configured = set.get(canvas).filter(|canvas| canvas.enabled())?;
+        if !(recordings.differ)(configured) {
+            return None;
+        }
+        self.kept(&self.recordings, &set, configured, &recordings.make)
+            .ok()
+    }
+
+    /// The pipeline of `configured`, one of `set`, among `others`, made with
+    /// `make` when there is none yet.
+    fn kept(
+        &self,
+        others: &Mutex<BTreeMap<CanvasId, Kept<L>>>,
+        set: &CanvasSet,
+        configured: &ConfiguredCanvas,
+        make: &LauncherFactory<L>,
+    ) -> Result<CanvasPipeline<L>, CanvasRefusal> {
+        let canvas = configured.id();
         let mode = configured.settings().mode;
-        let mut others = lock(&self.others);
+        let mut others = lock(others);
         // Canvases gone from the set, and idle ones whose mode changed,
         // are made again: a launcher follows the scene of its mode.
         others.retain(|id, kept| {
@@ -273,7 +333,7 @@ impl<L: ProgramLauncher + 'static> CanvasPipelines<L> {
         if let Some(kept) = others.get(&canvas) {
             return Ok(kept.pipeline.clone());
         }
-        let Some(launcher) = (self.make)(configured) else {
+        let Some(launcher) = make(configured) else {
             return Err(CanvasRefusal::NotComposed);
         };
         let outputs = Arc::new(ProgramOutputs::new(
@@ -339,6 +399,7 @@ impl<L: ProgramLauncher + 'static> CanvasOutputs for CanvasPipelines<L> {
     fn beside(&self) -> Vec<Arc<ProgramOutputs>> {
         let mut beside: Vec<_> = lock(&self.others)
             .values()
+            .chain(lock(&self.recordings).values())
             .map(|kept| Arc::clone(&kept.pipeline.outputs))
             .collect();
         beside.extend(lock(&self.apart).iter().filter_map(Weak::upgrade));
@@ -348,9 +409,10 @@ impl<L: ProgramLauncher + 'static> CanvasOutputs for CanvasPipelines<L> {
     fn on_pipelines_stopped(&self, hook: Arc<PipelineReports>) -> bool {
         // Held so that no outputs are made between the two.
         let others = lock(&self.others);
+        let recordings = lock(&self.recordings);
         let first = self.stopped.set(Arc::clone(&hook)).is_ok();
         if first {
-            for kept in others.values() {
+            for kept in others.values().chain(recordings.values()) {
                 kept.pipeline.outputs.on_pipeline_stopped(Arc::clone(&hook));
             }
             for outputs in lock(&self.apart).iter().filter_map(Weak::upgrade) {
