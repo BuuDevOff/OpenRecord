@@ -536,7 +536,9 @@ mod tests {
             if let Some((_, problem)) = self.refused.iter().find(|(refused, _)| refused == dir) {
                 return Err(*problem);
             }
-            if need == Need::Installed && !dir.exists() && self.program_files.as_deref() == Some(dir)
+            if need == Need::Installed
+                && !dir.exists()
+                && self.program_files.as_deref() == Some(dir)
             {
                 return Ok(());
             }

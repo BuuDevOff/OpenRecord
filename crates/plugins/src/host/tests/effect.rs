@@ -85,7 +85,10 @@ fn an_effect_the_registry_revokes_is_off_at_once() {
 
     let revoking = mirror(&rig, 1, &publisher(), true);
     assert_eq!(rig.host.refresh_registry(&revoking), Ok(vec![id()]));
-    assert!(rig.host.card_effect(&id()).is_none(), "its shaders are gone");
+    assert!(
+        rig.host.card_effect(&id()).is_none(),
+        "its shaders are gone"
+    );
     assert_eq!(rig.only().status, PluginStatus::Disabled);
 }
 

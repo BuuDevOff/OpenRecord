@@ -222,7 +222,7 @@ enum Named {
 #[derive(Debug, Default)]
 struct Names {
     listed: Option<Instant>,
-    names: HashMap<u32, String>,
+    known: HashMap<u32, String>,
     /// The process of the window last in front, and its program.
     front: Option<(u32, String)>,
 }
@@ -230,7 +230,7 @@ struct Names {
 impl Names {
     /// Keep the processes just listed.
     fn keep(&mut self, names: HashMap<u32, String>, now: Instant) {
-        self.names = names;
+        self.known = names;
         self.listed = Some(now);
     }
 
@@ -245,18 +245,23 @@ impl Names {
         now: Instant,
         list: impl FnOnce() -> Option<HashMap<u32, String>>,
     ) -> Named {
-        let same = self.front.as_ref().filter(|(of, _)| !came && *of == process);
+        let same = self
+            .front
+            .as_ref()
+            .filter(|(of, _)| !came && *of == process);
         if let Some((_, program)) = same {
             return Named::Is(program.clone());
         }
-        let last = self.listed.filter(|at| now.saturating_duration_since(*at) < LIST_AT_MOST);
-        if last.is_none() {
+        let recent = self
+            .listed
+            .filter(|at| now.saturating_duration_since(*at) < LIST_AT_MOST);
+        if recent.is_none() {
             let Some(names) = list() else {
                 return Named::Unknown;
             };
             self.keep(names, now);
         }
-        match (self.names.get(&process), last) {
+        match (self.known.get(&process), recent) {
             (Some(program), _) => {
                 self.front = Some((process, program.clone()));
                 Named::Is(program.clone())
@@ -436,7 +441,7 @@ impl Schedule {
     /// Whether to list now; the next list is then set. A list that is due
     /// less than [`LIST_AT_MOST`] after the last one is put off until then.
     fn lists_at(&mut self, now: Instant) -> bool {
-        if !self.list.is_some_and(|at| at <= now) {
+        if self.list.is_none_or(|at| at > now) {
             return false;
         }
         let least = self.listed.map_or(now, |listed| listed + LIST_AT_MOST);
@@ -544,12 +549,18 @@ mod tests {
         let lists = Cell::new(0_u32);
         let list = || {
             lists.set(lists.get() + 1);
-            Some(HashMap::from([(7, "game".to_owned()), (8, "chat".to_owned())]))
+            Some(HashMap::from([
+                (7, "game".to_owned()),
+                (8, "chat".to_owned()),
+            ]))
         };
         let mut names = Names::default();
         for ms in (0..3_000).step_by(50) {
             let process = 7 + u32::from(ms % 100 == 0);
-            assert!(matches!(names.of(process, true, at(ms), list), Named::Is(_)));
+            assert!(matches!(
+                names.of(process, true, at(ms), list),
+                Named::Is(_)
+            ));
         }
         assert_eq!(lists.get(), 3);
         // A program just started is not in the last list: it is looked at

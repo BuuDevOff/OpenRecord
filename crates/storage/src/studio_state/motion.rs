@@ -128,7 +128,10 @@ pub(super) fn stored_pairs(all: &[CollectionPairs]) -> Vec<StoredPair> {
     }
     if stored.len() > MAX_STORED {
         let lost = stored.len() - MAX_STORED;
-        tracing::warn!(lost, "transitions of pairs of scenes are not kept: too many");
+        tracing::warn!(
+            lost,
+            "transitions of pairs of scenes are not kept: too many"
+        );
         stored.truncate(MAX_STORED);
     }
     stored
