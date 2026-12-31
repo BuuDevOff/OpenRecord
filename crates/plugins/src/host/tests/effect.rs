@@ -88,3 +88,24 @@ fn an_effect_the_registry_revokes_is_off_at_once() {
     assert!(rig.host.card_effect(&id()).is_none(), "its shaders are gone");
     assert_eq!(rig.only().status, PluginStatus::Disabled);
 }
+
+#[test]
+fn another_package_of_the_same_version_is_read_anew() {
+    const TWO_PASSES: &str = r#"{"passes": [{"shader": "blur.wgsl"}, {"shader": "blur.wgsl"}]}"#;
+    let rig = Rig::new("host-effect-read-anew");
+    let passes = |host: &PackageHost| host.read_effect(&id()).unwrap().description.passes.len();
+    let review = rig.host.review(&package(&rig, "one", EFFECT)).unwrap();
+    rig.host.install(review, &[Capability::GpuFilter]).unwrap();
+    assert_eq!(passes(&rig.host), 1);
+
+    // Removed, then another package that says the same version, off as well.
+    rig.host.uninstall(&id(), true).unwrap();
+    let review = rig.host.review(&package(&rig, "two", TWO_PASSES)).unwrap();
+    rig.host.install(review, &[Capability::GpuFilter]).unwrap();
+    assert_eq!(passes(&rig.host), 2, "not the removed one's");
+
+    // Repaired with the first one again: the folder has another name.
+    let review = rig.host.review(&package(&rig, "again", EFFECT)).unwrap();
+    rig.host.install(review, &[Capability::GpuFilter]).unwrap();
+    assert_eq!(passes(&rig.host), 1);
+}
