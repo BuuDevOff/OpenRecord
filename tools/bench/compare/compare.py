@@ -14,6 +14,8 @@ has no "-alpha" part, made for this and not published.
   python compare.py --work DIR --openrecord openrecord.exe --obs OBSDIR
       --clip CLIP --display DISPLAY3 --slots=X,Y/X,Y
       still video minimised solo qhd uhd both start
+  python compare.py --work DIR --openrecord NEW.exe --against OLD.exe
+      --clip CLIP --display DISPLAY3 --slots=X,Y/X,Y video solo
   python compare.py --work DIR table
   python compare.py --work DIR verify
 
@@ -21,6 +23,14 @@ still, video and minimised measure both at rest: nothing moving on the display,
 the clip playing, and the window minimised while it plays. solo, qhd and uhd
 record at 1080p, 1440p and 2160p, both records with both at once, and start
 times the launch. The default is 10 runs of each.
+
+--against measures two builds of Open Record in turn instead of Open Record
+and OBS: the second column of the table is then the old build. A run waits
+until no compiler and no game runs and the computer is calm (--calm, percent
+of the whole processor, the player of the clip left out), and one during which the rest of the computer took
+more than --busy percent is written with "busy" and made again, twice at
+most. Another Open Record, started from another file, is left alone and
+counted in "others".
 
 OBSDIR is a copy of OBS Studio made for this: its config folder is
 rewritten. --slots are the corners, in pixels, of the places the windows
@@ -35,6 +45,7 @@ import numpy as np, psutil
 _p=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter)
 _p.add_argument('--work',required=True); _p.add_argument('--openrecord'); _p.add_argument('--obs'); _p.add_argument('--clip')
 _p.add_argument('--display',default='DISPLAY1'); _p.add_argument('--slots',default='0,0/0,900')
+_p.add_argument('--against'); _p.add_argument('--calm',type=float,default=6); _p.add_argument('--busy',type=float,default=5)
 _p.add_argument('--runs',type=int,default=10); _p.add_argument('steps',nargs='+',choices=['still','video','minimised','solo','qhd','uhd','both','start','table','verify'])
 ARGS=_p.parse_args()
 HERE=os.path.dirname(os.path.abspath(__file__)).replace('\\','/')
@@ -49,6 +60,8 @@ APPS={
    cmd=[OR_EXE],cwd=S),
  'obs':dict(name='OBS Studio',vk=0x86,rec=S+'/rec-obs',slot=SLOTS[1],
    cmd=[OBS+'/bin/64bit/obs64.exe','--portable','--multi','--disable-updater','--disable-missing-files-check','--profile','Bench','--collection','Bench'],cwd=OBS+'/bin/64bit')}
+if ARGS.against: APPS={'or':APPS['or'],'was':dict(APPS['or'],name='Open Record before',cmd=[os.path.abspath(ARGS.against)])}
+OTHER=[a for a in APPS if a!='or'][0]
 SIZE=(1080,900)
 now=time.perf_counter
 # --- windows
@@ -136,11 +149,16 @@ def switches(p):
     """How many times the threads of a process were given a processor."""
     try: return sum(x.num_ctx_switches().voluntary for x in tree(p))
     except psutil.Error: return 0
+def playing():
+    """What the player of the clip took of the whole processor since the last call, in percent."""
+    try: return PLAYER.cpu_percent()/psutil.cpu_count() if PLAYER else 0.0
+    except psutil.Error: return 0.0
+PLAYER=None
 def sample(procs,seconds):
     """procs: {key: psutil.Process}. Means over `seconds`, one sample a second."""
     q=Pdh(); dwm=[p.pid for p in psutil.process_iter(['name']) if p.info['name']=='dwm.exe']
     hz=ticks(); last={}; rows={k:[] for k in procs}; sysr=[]
-    psutil.cpu_percent(); t0=now(); t_last=t0
+    psutil.cpu_percent(); playing(); t0=now(); t_last=t0
     def cpu(ps): 
         d={}
         for p in ps:
@@ -158,7 +176,7 @@ def sample(procs,seconds):
                 try: m=x.memory_info(); row['ws']+=m.rss/2**20; row['private']+=m.private/2**20; row['threads']+=x.num_threads(); row['handles']+=x.num_handles()
                 except psutil.Error: pass
             row.update(gpu(r,{x.pid for x in ps})); rows[k].append(row)
-        sysr.append(dict(cpu=psutil.cpu_percent(),dwm_cpu=sum(v for _,v in r['cpu']),dwm_3d=gpu(r,set(dwm))['gpu_3d']))
+        sysr.append(dict(cpu=psutil.cpu_percent(),player=playing(),dwm_cpu=sum(v for _,v in r['cpu']),dwm_3d=gpu(r,set(dwm))['gpu_3d']))
     mean=lambda rs:{f:round(float(np.mean([x[f] for x in rs])),2) for f in rs[0]}
     out={k:dict(mean(v),ws_max=round(max(x['ws'] for x in v),1),private_max=round(max(x['private'] for x in v),1)) for k,v in rows.items()}
     span=now()-t0
@@ -252,6 +270,7 @@ def setup(W_,H,Kb):
     # The first steps seen, and every statistic and report refused.
     open(c+'/welcome.json','w').write('{ "format": "openrecord.welcome", "version": 1, "seen": true }\n')
     for n in('telemetry','performance','usage'): open(f'{c}/{n}-consent.txt','w').write('off\n')
+    if ARGS.against: return
     o=OBS+'/config/obs-studio'; T=HERE+'/../obs-profile'
     f=o+'/basic/profiles/Bench'; os.makedirs(f,exist_ok=True); os.makedirs(o+'/basic/scenes',exist_ok=True)
     for n in os.listdir(T):
@@ -271,7 +290,34 @@ def setup(W_,H,Kb):
         open(o+'/user.ini','w').write('[General]\nFirstRun=true\nConfirmOnExit=false\nEnableAutoUpdates=false\nPre19Defaults=false\nPre21Defaults=false\nPre23Defaults=false\nPre24.1Defaults=false\nLastVersion=537001986\n\n[Basic]\nProfile=Bench\nProfileDir=Bench\nSceneCollection=Bench\nSceneCollectionFile=Bench\n')
     open(OBS+'/portable_mode.txt','w').close()
 R=S+'/results.jsonl'
-def put(**k): open(R,'a').write(json.dumps(k)+'\n'); print(json.dumps(k)[:260],flush=True)
+def put(**k):
+    k['others']=len(others()); busy=outside(k)
+    if busy>ARGS.busy: k['busy']=busy
+    open(R,'a').write(json.dumps(k)+'\n'); print(json.dumps(k)[:260],flush=True)
+    if busy>ARGS.busy: raise Busy(f'{busy} % of the computer was busy elsewhere')
+class Busy(Exception): pass
+def mine(): return {os.path.normcase(os.path.abspath(x['cmd'][0])) for x in APPS.values()}
+def others():
+    """Open Record or OBS started from another file than the ones measured: not ours to close."""
+    out=[]
+    for p in psutil.process_iter(['name','exe']):
+        if p.info['name'] in('openrecord.exe','obs64.exe') and os.path.normcase(p.info['exe'] or '') not in mine(): out.append(p.info['name'])
+    return out
+def outside(k):
+    """The most of the whole processor, in percent, that something else than the measured application and the player of the clip took in a part of a run."""
+    n=psutil.cpu_count(); return round(max([k[p+'_sys']['cpu']-k[p+'_sys'].get('player',0)-k[p]['cpu']/n for p in('idle','rec','after') if p in k and p+'_sys' in k] or [0]),1)
+def calm():
+    """Wait until nothing that would falsify a run is going on: a game, a compiler, a busy processor."""
+    said=0
+    while True:
+        names={p.info['name'].lower() for p in psutil.process_iter(['name']) if p.info['name']}
+        why=sorted(n for n in names if re.match(r'(fivem|gta5|valorant|cs2|rustc|link|cl)(\.exe)?$',n) or n.startswith('fivem'))
+        if not why:
+            psutil.cpu_percent(); playing(); time.sleep(3); c=round(psutil.cpu_percent()-playing(),1)
+            if c<=ARGS.calm: return
+            why=[f'{c} % of the processor']
+        if now()-said>300: print('waiting:',', '.join(why),flush=True); said=now()
+        time.sleep(15)
 def top(a,on=True):
     U.SetWindowPos.argtypes=[W.HWND,C.c_ssize_t,C.c_int,C.c_int,C.c_int,C.c_int,W.UINT]
     x=APPS[a]; U.SetWindowPos(x['h'],-1 if on else -2,x['slot'][0],x['slot'][1],SIZE[0],SIZE[1],0x10)
@@ -316,8 +362,8 @@ def table():
     rows=[json.loads(l) for l in open(R)]
     s=lambda v:f"{st.median(v):.1f} ({min(v):.1f}-{max(v):.1f})" if v else '-'
     for tag in dict.fromkeys(r['tag'] for r in rows):
-        X={a:[r for r in rows if r['tag']==tag and r['app']==a and r['run']>0] for a in APPS}
-        print(f'\n{tag}: median (lowest-highest), Open Record then OBS')
+        X={a:[r for r in rows if r['tag']==tag and r['app']==a and r['run']>0 and 'busy' not in r] for a in dict.fromkeys(['or']+[r['app'] for r in rows if r['app']!='or'])}
+        print(f'\n{tag}: median (lowest-highest) of',', '.join(f'{len(v)} runs of {a}' for a,v in X.items()))
         def line(n,f):
             c=[[y for r in X[a] for y in f(r) if y is not None] for a in X]
             if any(c): print(f'{n:22}',*[f'{s(v):>26}' for v in c])
@@ -331,7 +377,7 @@ def shown():
     _,x,y=display(); on=[r for _,r in windows(player.pid) if r[0]<=x+90<r[2] and r[1]<=y+90<r[3]]
     if not on: sys.exit('the clip is not on the display any more: run this again')
 def campaign(what):
-    order=lambda n:('or','obs') if n%2 else ('obs','or')
+    order=lambda n:('or',OTHER) if n%2 else (OTHER,'or')
     size={'uhd':(3840,2160,40000),'qhd':(2560,1440,20000)}.get(what,(1920,1080,12000)); setup(*size)
     def one(a,n):
         if what in('still','video','minimised'): rest(a,what,n)
@@ -339,12 +385,14 @@ def campaign(what):
         elif what=='solo': take([a],'1080p',n,0,40,2)
         elif what=='qhd': take([a],'1440p',n,0,30,0)
         elif what=='uhd': take([a],'2160p',n,0,30,0)
-        else: take(['or','obs'],'both',n,20,35,2)
+        else: take(['or',OTHER],'both',n,20,35,2)
     # run 0 of the starts fills the caches and is left out of the table
     for n in range(0 if what=='start' else 1,ARGS.runs+1):
         for a in (('or',) if what=='both' else order(n)):
-            for left in(1,0):
+            for left in(2,1,0):
+                calm()
                 try: one(a,n); break
+                except Busy as e: print(f'{what} {a} run {n}: {e}',flush=True); clean()
                 except (RuntimeError,KeyError,psutil.Error) as e:
                     print(f'{what} {a} run {n} failed: {e}',flush=True); clean()
                     if not left: put(tag='failed',app=a,run=0,what=what,why=str(e),launch={},close_ms=None)
@@ -352,12 +400,14 @@ def campaign(what):
 def play():
     """Start the clip, over everything on its display."""
     _,x,y=display()
-    p=subprocess.Popen(['ffplay','-hide_banner','-loglevel','error','-an','-fs','-noborder','-alwaysontop','-left',str(x+90),'-top',str(y+90),'-loop','0',ARGS.clip],env={**os.environ,'SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS':'0'}); time.sleep(4); return p
+    global PLAYER
+    p=subprocess.Popen(['ffplay','-hide_banner','-loglevel','error','-an','-fs','-noborder','-alwaysontop','-left',str(x+90),'-top',str(y+90),'-loop','0',ARGS.clip],env={**os.environ,'SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS':'0'}); time.sleep(4); PLAYER=psutil.Process(p.pid); return p
 if __name__=='__main__':
     runs=[x for x in ARGS.steps if x not in('table','verify')]; player=None
     if runs:
-        if not(ARGS.openrecord and ARGS.obs and ARGS.clip): sys.exit('give --openrecord, --obs and --clip')
-        if any(p.info['name'] in('openrecord.exe','obs64.exe') for p in psutil.process_iter(['name'])): sys.exit('close Open Record and OBS first')
+        if not(ARGS.openrecord and (ARGS.obs or ARGS.against) and ARGS.clip): sys.exit('give --openrecord, --obs or --against, and --clip')
+        if any(p.info['name'] in('openrecord.exe','obs64.exe') and os.path.normcase(p.info['exe'] or '') in mine() for p in psutil.process_iter(['name','exe'])): sys.exit('close Open Record and OBS first')
+        if 'obs64.exe' in others() and not ARGS.against: sys.exit('close the other OBS Studio first: it holds the shortcut')
     try:
         for x in runs:
             if x=='still' and player: player.kill(); player=None; time.sleep(3)
