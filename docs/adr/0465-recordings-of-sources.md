@@ -39,7 +39,8 @@ while the main recording and the stream go on.
    shows in the file. A source is drawn whole, in the middle; a group keeps its place
    on the canvas.
 3. **Captures are shared.** The canvas runs on the program's device and opens its
-   displays and windows through the port of the other canvases: one capture for all.
+   displays and windows through the port of the other canvases: one capture for all
+   those that ask for the same rate.
    That port opens at the fastest rate asked, those of the recordings that run or
    that follow the main one included.
 4. **An encoder is shared when the picture is the same**: same target, size, rate,
@@ -110,22 +111,28 @@ while the main recording and the stream go on.
 ## What it costs
 
 - **With no recording of a source kept**, nothing runs for them: no thread, no timer,
-  no tap of the mixer, and the captures open at the rate of the canvases alone.
+  no open tap of the mixer, and the captures open at the rate of the canvases alone.
+  The mixer keeps room for the taps of eight more pipelines: empty slots.
 - **With some kept and none running**, nothing runs either. The panel waits for a
   change. The only trace is the rate of the captures, raised when one that follows
   the main recording asks for more pictures a second than every canvas.
-- **While one runs**, one thread reads the states four times a second, and the panel
-  reads them each second. Both end with the last recording.
-- **No picture is copied to share it.** A capture hands every canvas the same
-  texture, or the same block of memory for a picture kept in memory. On an encoder
-  of the graphics card the composed picture stays on the card. On the processor it
-  is read back from the card once a picture, as the main recording's is there.
+- **While one runs**, one thread reads the states of all four times a second, and
+  the panel reads them each second. Both end with the last recording. Each recording
+  that runs has the threads the main one has: one that reads the free space of its
+  folder every 2 seconds, and its muxer.
+- **No capture is copied to share it.** A capture hands every reader the same
+  texture of the card, or the same block of memory for a picture kept in memory.
+  Read in the code, not measured with a real capture: no display, window or camera
+  of the computer was opened for this work. Whether each composition puts a picture
+  kept in memory on the card for itself was not looked into.
+- On an encoder of the graphics card the composed picture stays on the card. On the
+  processor it has to be read back from the card.
 - A recording that shares an encoder adds a muxer and a file, no composition and no
   encoder.
 
 ### Measured
 
-On 2026-12-31, three runs of
+On 2026-12-31, four runs of
 `what_one_more_recording_costs_on_the_graphics_card`
 (`apps/desktop/src/recording/sources_tests.rs`, run by hand): an RTX 3090 Ti with
 driver 621.40, 16 logical processors, NVENC H.264 at 1920 x 1080 and 60 pictures a
@@ -136,16 +143,18 @@ a test build, not optimized, and other programs were compiling on the computer.
 | Recordings running | Processor, % of all 16 | Memory of the process | Memory on the card |
 |---|---|---|---|
 | none | 0.00 | 16 to 19 MiB | 0 MiB |
-| one, a source | 0.10 to 0.21 | 187 to 188 MiB | 94 MiB |
-| one more, another picture (a scene) | 0.22 to 0.41 | 269 to 272 MiB | 154 MiB |
-| one more, the same picture as the first | 0.43 to 0.49 | 270 to 273 MiB | 154 MiB |
-| all stopped | 0.00 to 0.04 | 82 MiB | 9 MiB |
+| one, a source | 0.10 to 0.28 | 187 to 188 MiB | 94 MiB |
+| one more, another picture (a scene) | 0.22 to 0.45 | 268 to 272 MiB | 154 MiB |
+| one more, the same picture as the first | 0.34 to 0.49 | 268 to 273 MiB | 154 MiB |
+| all stopped | 0.00 to 0.04 | 81 to 82 MiB | 9 MiB |
 
 So one more recording of another picture took about 60 MiB on the card and 81 to 85
 MiB of memory, and one that shares an encoder took no memory on the card and 1 MiB
 of memory at most. The processor figures are too close to the noise of the computer
-to give a cost for each. What stays after the last stop is the device and the
-scenes of the program, which the main recording uses too.
+to give a cost for each. After the last stop 81 to 82 MiB of
+memory and 9 MiB on the card stay. In the fourth run the three were started and
+stopped a second time: 81 MiB and 9 MiB stayed again, so it does not grow with each
+start. What holds them was not looked into.
 
-Not measured: sources that move, a camera or a display, HEVC and AV1, the encoder on
-the processor, and the cost beside a main recording that runs.
+Not measured: sources that move, a camera or a display, sound, HEVC and AV1, the
+encoder on the processor, and the cost beside a main recording that runs.

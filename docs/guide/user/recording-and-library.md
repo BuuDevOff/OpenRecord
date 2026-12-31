@@ -245,7 +245,8 @@ or not), or a canvas. Open the **Recordings** panel of Production, or
 - Each has its own size, pictures a second, codec, encoder, bitrate, format, sound
   tracks, folder, file name and shortcut.
 - A display, a window, a game or a camera is recorded once it is a source of a
-  scene. It is captured once, however many recordings show it.
+  scene. It is captured once, however many recordings show it at the pictures a
+  second of your canvases or fewer.
 - **Start and stop with the main recording** makes it follow Record. Otherwise it
   starts by itself, with its button, **Start all** or its shortcut.
 - Two that show the same thing with the same picture settings share one encoder.
@@ -265,7 +266,9 @@ or not), or a canvas. Open the **Recordings** panel of Production, or
 - Splitting into parts, automatic conversion and VP9 are for the main recording only.
 - Each recording that runs keeps its own reserve of free space in its folder.
 
-What it costs: nothing while none runs. Each recording that shows another picture
+What it costs: nothing while none runs, with one exception: one that follows the
+main recording and asks for more pictures a second than every canvas makes the
+displays and windows be captured at its rate from the launch. Each recording that shows another picture
 draws that picture and runs one more encoder; two with the same picture and the
 same picture settings add only a file. Keep their pictures a second at or under
 those of your canvases: a faster one, started by itself, has its displays and
@@ -273,7 +276,7 @@ windows captured a second time.
 
 Measured once, on an RTX 3090 Ti, with still pictures in H.264 at 1920 x 1080 and 60
 pictures a second: one more recording of another picture took about 60 MiB of the
-graphics card's memory and 85 MiB of the computer's; one more of the same picture
+graphics card's memory and 81 to 85 MiB of the computer's; one more of the same picture
 took none on the card. Sources that move were not measured.
 
 Files in a folder outside the recordings folder are not listed in the Library. If

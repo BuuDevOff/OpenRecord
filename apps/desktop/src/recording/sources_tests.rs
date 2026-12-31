@@ -520,7 +520,7 @@ fn taken(monitor: &openrecord_platform::SystemResourceMonitor) -> (f32, f64, f64
 /// Prints what each recording more costs. It asserts nothing of the figures:
 /// they are this computer's, with whatever else it runs.
 #[test]
-#[ignore = "records colours for about 40 s with this computer's encoder and prints what it costs; run by hand, alone"]
+#[ignore = "records colours for about 70 s with this computer's encoder and prints what it costs; run by hand, alone"]
 fn what_one_more_recording_costs_on_the_graphics_card() {
     const WINDOW: Duration = Duration::from_secs(8);
     let Some(rig) = on_this_card("sources-cost") else {
@@ -558,8 +558,18 @@ fn what_one_more_recording_costs_on_the_graphics_card() {
         rig.recorded(&ids, Duration::from_secs(1));
         measure(what);
     }
-    for id in ids {
-        rig.stop(id);
+    for id in &ids {
+        rig.stop(*id);
     }
     measure("all stopped");
+    // Once more: what stays after a stop must not grow with each start.
+    for id in &ids {
+        rig.sources.start(*id).expect("it starts again");
+    }
+    rig.recorded(&ids, Duration::from_secs(1));
+    measure("the three again");
+    for id in &ids {
+        rig.stop(*id);
+    }
+    measure("all stopped again");
 }
