@@ -306,6 +306,14 @@ three-quarter or half size).
 Not checked on screen: arranging on the Mobile canvas, the rotation knob, the
 safe areas, the transform editor and the source inspector were tested without opening a window.
 
+### Animating an item
+
+Open the inspector of the item and press **Animate this item**. The animation has
+keys: at each, the item is so many pixels away from its place, turned, smaller or
+larger, more or less transparent. It always ends at the place the item has in the
+scene. **Add a key** adds one after the key chosen, **Play now** plays the
+animation. It also plays when its scene starts to show, unless you turn that off.
+
 ## Studio mode
 
 ![Studio mode: the Preview on the left, the Program on the right](../../assets/screenshots/studio-mode.png)
@@ -344,7 +352,7 @@ They also apply outside studio mode, when you pick a scene.
 | Setting | Values |
 |---------|--------|
 | **Canvases these settings are for** | **Both canvases**, **PC** or **Mobile**: each canvas can have its own transition |
-| **Kind of transition** | **Cut**, **Fade**, **Wipe** or **Stinger** |
+| **Kind of transition** | **Cut**, **Fade**, **Wipe**, **Motion** or **Stinger** |
 | **Duration in milliseconds** (fade, wipe) | 50 to 20 000 |
 | **Where the wipe goes** | **To the left**, **To the right**, **Upwards** or **Downwards** |
 | **Choose folder…** (stinger) | The folder of the stinger's images, one per frame, played in the order of their names; use PNG for transparency |
@@ -359,6 +367,30 @@ A stinger is read again at each start. If its folder is gone, the change
 is drawn as a cut and a line under the preview says why; the folder stays chosen.
 Once the folder is back, choose another kind and then **Stinger** again
 to read it.
+
+### Moving the sources from one scene to the next
+
+**Motion** moves each source that both scenes show from its place in the old
+scene to its place in the new one: position, size, rotation, crop and opacity.
+When a source is there several times, give the items the same name in both
+scenes to say which goes where.
+
+| Setting | What it does |
+|---|---|
+| **Ready to use** | **Smooth**, **Quick**, **Spring** or **Push**: fills the settings below |
+| **Duration** and **Delay in milliseconds** | How long the sources move, and how long nothing moves first |
+| **Speed** | **Even**, **Slow start**, **Slow end**, **Slow start and end**, or **My curve**: the two points of a cubic Bezier curve, such as `0.4 0 0.2 1` |
+| **Rotation** | **Shorter way**, **Clockwise** or **Counterclockwise** |
+| **Sources of the new scene only come**, **Sources of the old scene only go** | By fading, by a side of the canvas, or by their size |
+
+Choose another scene while the sources move, or the one you left: they go on
+from where they are. Two sources that overlap and change order do so half way.
+
+### A transition for two scenes
+
+Choose a scene in **From the scene** and another in **To the scene**: the
+settings are then for that change alone, in that direction. **Use the canvas's**
+gives it back. A stinger cannot be chosen for two scenes.
 
 ### How smooth a preview is
 
