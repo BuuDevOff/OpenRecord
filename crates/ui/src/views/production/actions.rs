@@ -61,6 +61,8 @@ actions!(
         DelayEmergency,
         /// Return to live.
         DelayReturnToLive,
+        /// Hide the inputs from every plugin, or show them again (ADR-0461).
+        HideInputs,
     ]
 );
 
@@ -147,6 +149,9 @@ pub const DELAY_EMERGENCY: Shortcut = secondary_shift!("e", "E");
 /// Returns to live. G for go live again: L is the library, V pastes
 /// plain text in fields.
 pub const DELAY_RETURN: Shortcut = secondary_shift!("g", "G");
+/// Hides the inputs from every plugin, or shows them again: a function key,
+/// which few programs use with both modifiers, as it works in all of them.
+pub const HIDE_INPUTS: Shortcut = secondary_shift!("f9", "F9");
 /// Saves a clip of the last moments. A function key alone, pressed with
 /// one finger in a game.
 pub const SAVE_CLIP: Shortcut = Shortcut {
@@ -194,7 +199,7 @@ pub const CLOSE: Shortcut = Shortcut {
 
 /// Every shortcut of the tab, in the order of [`bindings`].
 #[cfg(test)]
-pub const SHORTCUTS: [Shortcut; 22] = [
+pub const SHORTCUTS: [Shortcut; 23] = [
     CHAT,
     PERFORMANCE,
     MIXER,
@@ -217,10 +222,11 @@ pub const SHORTCUTS: [Shortcut; 22] = [
     DELAY_PRESET,
     DELAY_EMERGENCY,
     DELAY_RETURN,
+    HIDE_INPUTS,
 ];
 
 /// The bindings of the Production tab.
-pub fn bindings() -> [KeyBinding; 22] {
+pub fn bindings() -> [KeyBinding; 23] {
     let context = Some(KEY_CONTEXT);
     [
         KeyBinding::new(CHAT.keys, ToggleChat, context),
@@ -245,6 +251,7 @@ pub fn bindings() -> [KeyBinding; 22] {
         KeyBinding::new(DELAY_PRESET.keys, DelayPresetNext, context),
         KeyBinding::new(DELAY_EMERGENCY.keys, DelayEmergency, context),
         KeyBinding::new(DELAY_RETURN.keys, DelayReturnToLive, context),
+        KeyBinding::new(HIDE_INPUTS.keys, HideInputs, context),
     ]
 }
 

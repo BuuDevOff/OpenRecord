@@ -31,8 +31,10 @@ use std::sync::Arc;
 use openrecord_application::ports::plugin_host::PluginHostPort;
 use openrecord_application::ports::plugin_registry::PluginRegistryPort;
 use openrecord_application::ports::plugin_showcase::PluginShowcasePort;
+use openrecord_application::services::input_share::InputShare;
 use openrecord_application::services::plugin_catalog::{PluginCatalog, PluginEvents};
 use openrecord_application::services::safe_mode::StartupMode;
+use openrecord_platform::inputs::SystemInputWatcher;
 use openrecord_plugins::added::HostAdded;
 use openrecord_plugins::compatibility::HOST_API_VERSION;
 use openrecord_plugins::host::layout::{bring_over, SHOWCASE_DIR};
@@ -120,7 +122,9 @@ pub fn with_plugins(
     )));
     services.plugin_registry = registry.map(|address| browsed(Arc::clone(&host), &address));
     let events = Arc::new(PluginEvents::default());
-    let runtime = Arc::new(PluginRuntime::new(host, Arc::clone(&events)));
+    let runtime = Arc::new(
+        PluginRuntime::new(host, Arc::clone(&events)).with_inputs(Arc::clone(&services.inputs)),
+    );
     let catalog = PluginCatalog::new(
         Arc::clone(&runtime) as Arc<dyn PluginHostPort>,
         HOST_API_VERSION,
@@ -225,7 +229,9 @@ fn host_config(data_dir: std::path::PathBuf, trust: TrustStore) -> HostConfig {
 
 /// [`with_plugins`] on the per-user config directory, for a run in
 /// `mode`.
-pub fn at_launch(services: UiServices, mode: StartupMode) -> (UiServices, RunningPlugins) {
+pub fn at_launch(mut services: UiServices, mode: StartupMode) -> (UiServices, RunningPlugins) {
+    // Here only: no test watches the keyboard of its computer (ADR-0461).
+    services.inputs = Arc::new(InputShare::new(Arc::new(SystemInputWatcher)));
     let config_dir = openrecord_storage::config_dir();
     let (services, running) = for_run(services, config_dir.as_deref(), mode);
     show_and_hear(&running);

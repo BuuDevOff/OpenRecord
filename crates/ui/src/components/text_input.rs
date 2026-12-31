@@ -32,6 +32,7 @@ mod tests;
 
 use std::fmt;
 use std::ops::Range;
+use std::sync::Arc;
 
 use gpui::{
     div, fill, point, prelude::*, relative, size, App, Bounds, BoxShadow, ClickEvent,
@@ -43,11 +44,13 @@ use gpui::{
     Window, WindowId,
 };
 use openrecord_application::ports::destinations::Secret;
+use openrecord_application::services::input_share::InputShare;
 
 use self::buffer::{scroll_to_reveal, EditBuffer};
 use self::keys::{command_for, EditCommand, Os};
 use super::focus_ring::focus_ring;
 use crate::locale::{self, say, text, Key, Locale};
+use crate::services::UiServices;
 use crate::theme::{Appearance, Palette};
 use crate::tokens::{font_size, px, radius, spacing};
 
@@ -100,6 +103,27 @@ pub enum TextInputEvent {
     Cancelled,
 }
 
+/// A field that has the focus, for [`InputShare::typing`], until dropped.
+struct Typing {
+    share: Arc<InputShare>,
+    field: u64,
+}
+
+impl Typing {
+    fn new(cx: &Context<'_, TextInput>) -> Option<Self> {
+        let share = Arc::clone(&cx.try_global::<UiServices>()?.inputs);
+        let field = cx.entity_id().as_u64();
+        share.typing(field, true);
+        Some(Self { share, field })
+    }
+}
+
+impl Drop for Typing {
+    fn drop(&mut self) {
+        self.share.typing(self.field, false);
+    }
+}
+
 /// A single-line text field. Create it with [`TextInput::plain`] or
 /// [`TextInput::secret`] inside `cx.new`, and subscribe to its
 /// [`TextInputEvent`]s.
@@ -124,6 +148,8 @@ pub struct TextInput {
     /// Hides a revealed secret when focus leaves the field. Created on
     /// first render, which is the first time a window is at hand.
     focus_out: Option<(WindowId, Subscription)>,
+    /// Holds the inputs back from the plugins while the field has the focus.
+    typing: Option<Typing>,
     /// Whether what is around the field draws its frame (see [`Self::bare`]).
     bare: bool,
 }
@@ -221,6 +247,7 @@ impl TextInput {
             scroll_x: px(0.0),
             selecting: false,
             focus_out: None,
+            typing: None,
             bare: false,
         }
     }
@@ -529,7 +556,17 @@ impl TextInput {
     /// gpui-0.3.0 `src/window.rs`).
     fn on_focus_out(&mut self, cx: &mut Context<'_, Self>) {
         self.selecting = false;
+        self.typing = None;
         self.set_revealed(false, cx);
+    }
+
+    /// While the field has the focus of the window in front, no plugin is
+    /// told of a key (ADR-0461). Drawn as the focus comes, so before a key.
+    fn hold_inputs_back(&mut self, window: &Window, cx: &Context<'_, Self>) {
+        let has_focus = self.focus.is_focused(window) && window.is_window_active();
+        if has_focus != self.typing.is_some() {
+            self.typing = has_focus.then(|| Typing::new(cx)).flatten();
+        }
     }
 
     fn reveal_button(
@@ -819,6 +856,7 @@ impl Render for TextInput {
             });
             self.focus_out = Some((drawn_in, left));
         }
+        self.hold_inputs_back(window, cx);
         let palette = cx.global::<Appearance>().settings.palette();
         let shared = palette.shared;
         let element = TextElement {

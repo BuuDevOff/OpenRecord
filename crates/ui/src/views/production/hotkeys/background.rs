@@ -35,10 +35,11 @@ use super::parts::Part;
 use super::shortcut_label;
 use crate::locale::{say_with, Key, Sentence};
 use crate::services::UiServices;
+use crate::views::input_sign;
 use crate::views::production::actions::{
     DelayDecrease, DelayEmergency, DelayIncrease, DelayOff, DelayOn, DelayPresetNext,
-    DelayReturnToLive, SaveClip, SaveClip1, SaveClip2, SaveClip3, StudioCanvas, StudioSwap,
-    StudioTransition, ToggleRecord, ToggleStudioMode,
+    DelayReturnToLive, HideInputs, SaveClip, SaveClip1, SaveClip2, SaveClip3, StudioCanvas,
+    StudioSwap, StudioTransition, ToggleRecord, ToggleStudioMode,
 };
 use crate::views::production::delay_control::DelayShortcut;
 use crate::views::production::studio::StudioBar;
@@ -73,6 +74,7 @@ pub fn offered(id: &str) -> bool {
         StudioTransition::name_for_type(),
         StudioSwap::name_for_type(),
         StudioCanvas::name_for_type(),
+        HideInputs::name_for_type(),
     ]
     .contains(&id)
         || delay_shortcut(id).is_some()
@@ -120,6 +122,10 @@ fn clip_length(id: &str) -> Option<ClipLength> {
 
 /// Run the action `id`, pressed in the background.
 fn run(view: &mut ProductionView, id: &str, cx: &mut Context<'_, ProductionView>) {
+    if id == HideInputs::name_for_type() {
+        // Before anything else: it works whatever the window shows.
+        return input_sign::toggle(cx);
+    }
     if access_closed(cx) {
         return;
     }
@@ -270,6 +276,9 @@ pub struct BackgroundShortcuts {
     preferences: Arc<dyn PreferencesStore>,
     /// The actions switched on.
     on: BTreeSet<&'static str>,
+    /// The one that hides the inputs works in the background whatever its
+    /// switch says: a plugin sees them.
+    hide_inputs: bool,
     /// Where each one switched on stands.
     standing: HashMap<&'static str, Standing>,
     /// What was asked of the system last: the action of each identifier,
@@ -345,6 +354,7 @@ impl BackgroundShortcuts {
                 hotkeys,
                 preferences,
                 on: BTreeSet::new(),
+                hide_inputs: false,
                 standing: HashMap::new(),
                 asked: Vec::new(),
                 held: Arc::default(),
@@ -369,6 +379,23 @@ impl BackgroundShortcuts {
     #[must_use]
     pub fn is_on(&self, id: &str) -> bool {
         self.on.contains(id)
+    }
+
+    /// Whether `id` works in the background, or tries to.
+    fn wanted(&self) -> BTreeSet<&'static str> {
+        let mut wanted = self.on.clone();
+        if self.hide_inputs {
+            wanted.insert(HideInputs::name_for_type());
+        }
+        wanted
+    }
+
+    /// Have the shortcut that hides the inputs work in the background while
+    /// `needed`, whatever its switch says (ADR-0461).
+    pub(crate) fn keep_hide_inputs(&mut self, needed: bool, cx: &mut Context<'_, Self>) {
+        if std::mem::replace(&mut self.hide_inputs, needed) != needed {
+            self.refresh(cx);
+        }
     }
 
     /// Where `id` stands, while it is switched on.
@@ -488,7 +515,7 @@ impl BackgroundShortcuts {
         let keys = table(cx);
         let mut standing = HashMap::new();
         let mut asked = Vec::new();
-        for id in &self.on {
+        for id in &self.wanted() {
             let Some(keys) = keys.keys(id) else {
                 continue;
             };
