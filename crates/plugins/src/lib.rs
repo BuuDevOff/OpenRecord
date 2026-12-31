@@ -39,6 +39,10 @@
 //! A plugin that is a WebAssembly [`component`] runs inside Open Record
 //! in a sandbox (ADR-0311), under the same supervisor.
 //!
+//! The messages and the plugin side are in `openrecord-plugin-kit`, a crate
+//! small enough for a plugin to build, and are here at the same paths
+//! (ADR-0456).
+//!
 //! See `TASK.md` section 12.
 
 #![forbid(unsafe_code)]
@@ -64,12 +68,14 @@ pub mod registry;
 pub mod runtime;
 #[cfg(test)]
 mod scratch;
-pub mod sdk;
 pub mod signature;
 mod sounds;
 pub mod supervisor;
 pub mod trust;
 mod video_filters;
+
+/// The plugin side, for plugins written in Rust (ADR-0456).
+pub use openrecord_plugin_kit::sdk;
 
 /// Placeholder for the plugin host.
 #[derive(Debug, Default)]

@@ -38,6 +38,7 @@ GROUPS: dict[str, list[str]] = {
         "openrecord-audio-devices",
         "openrecord-domain",
         "openrecord-media-core",
+        "openrecord-plugin-kit",
     ],
     "media": [
         "openrecord-capture",

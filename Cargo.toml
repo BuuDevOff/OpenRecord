@@ -19,6 +19,7 @@ members = [
     "crates/streaming",
     "crates/recovery",
     "crates/storage",
+    "crates/plugin-kit",
     "crates/plugins",
     "crates/plugin-scripts",
     "crates/platform",
@@ -59,6 +60,7 @@ openrecord-muxing = { path = "crates/muxing" }
 openrecord-streaming = { path = "crates/streaming" }
 openrecord-recovery = { path = "crates/recovery" }
 openrecord-storage = { path = "crates/storage" }
+openrecord-plugin-kit = { path = "crates/plugin-kit" }
 openrecord-plugins = { path = "crates/plugins" }
 openrecord-plugin-scripts = { path = "crates/plugin-scripts" }
 openrecord-platform = { path = "crates/platform" }

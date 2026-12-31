@@ -61,6 +61,8 @@ doc = false
 openrecord-application.workspace = true
 openrecord-domain.workspace = true
 openrecord-media-core.workspace = true
+# The messages both sides share, and the plugin side (ADR-0456).
+openrecord-plugin-kit.workspace = true
 async-trait.workspace = true
 tracing.workspace = true
 serde.workspace = true

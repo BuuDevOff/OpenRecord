@@ -545,6 +545,7 @@ fn done(outcome: Outcome) -> Result<Option<Box<Val>>, Option<Box<Val>>> {
     match outcome {
         Outcome::Done => Ok(None),
         Outcome::Refused(refusal) => Err(Some(Box::new(refused(refusal)))),
+        _ => Err(Some(Box::new(refused(Refusal::Failed)))),
     }
 }
 
@@ -553,7 +554,8 @@ fn refused(refusal: Refusal) -> Val {
         Refusal::NotGranted => 0,
         Refusal::OverQuota => 1,
         Refusal::Invalid => 2,
-        Refusal::Failed => 3,
+        // `Refusal::Failed`, and one this interface has no name for.
+        _ => 3,
     }];
     Val::Enum(name.to_owned())
 }

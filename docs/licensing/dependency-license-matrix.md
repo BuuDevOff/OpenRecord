@@ -32,8 +32,8 @@ The per-crate data is also in [`dependencies.csv`](dependencies.csv).
 
 <!-- generated:summary -->
 
-- Made from the `Cargo.lock` whose SHA-256 is `8ab19b4a6ed22072…` (line ends as LF).
-- It holds 962 packages: 28 workspace crates and 934 third-party crates, 792 of them built for at least one of the six targets.
+- Made from the `Cargo.lock` whose SHA-256 is `e49d400600e0e67a…` (line ends as LF).
+- It holds 963 packages: 29 workspace crates and 934 third-party crates, 792 of them built for at least one of the six targets.
 - **654 third-party crates are linked** into what ships on at least one target: 449 on win-x64, 449 on win-arm64, 573 on linux-x64, 570 on linux-arm64, 495 on mac-x64, 492 on mac-arm64.
 - Crates whose only licence is a GPL, LGPL or AGPL one: none. Crates of the six targets that offer one beside another licence: `self_cell` 1.3.0.
 - Built crates with no licence of the `deny.toml` allow-list: none.
@@ -876,11 +876,11 @@ tool that requires strict SPDX expressions may reject them.
 | rustix | 1.1.6 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | `openrecord-audio-devices`, `openrecord-platform`, `openrecord-plugins`, `openrecord-storage` | Linux, macOS | 5 | 0 |
 | rustls | 0.23.49 | `Apache-2.0 OR ISC OR MIT` | `openrecord-capture`, `openrecord-streaming`, `openrecord-updates` | all six | 16 | 0 |
 | rustls-platform-verifier | 0.7.1 | `MIT OR Apache-2.0` | `openrecord-streaming` | all six | 26 | 0 |
-| serde | 1.0.230 | `MIT OR Apache-2.0` | `openrecord-platform`, `openrecord-plugins`, `openrecord-recovery`, `openrecord-storage`, `openrecord-updates` | all six | 2 | 0 |
-| serde_json | 1.0.157 | `MIT OR Apache-2.0` | `openrecord-cli`, `openrecord-platform`, `openrecord-plugin-scripts`, `openrecord-plugins`, `openrecord-recovery`, `openrecord-storage`, `openrecord-updates` | all six | 10 | 0 |
+| serde | 1.0.230 | `MIT OR Apache-2.0` | `openrecord-platform`, `openrecord-plugin-kit`, `openrecord-plugins`, `openrecord-recovery`, `openrecord-storage`, `openrecord-updates` | all six | 2 | 0 |
+| serde_json | 1.0.157 | `MIT OR Apache-2.0` | `openrecord-cli`, `openrecord-platform`, `openrecord-plugin-kit`, `openrecord-plugin-scripts`, `openrecord-plugins`, `openrecord-recovery`, `openrecord-storage`, `openrecord-updates` | all six | 10 | 0 |
 | srt-protocol | 0.5.1 | `Apache-2.0` | `openrecord-streaming` | all six | 78 | 21 |
 | str0m | 0.26.0 | `MIT OR Apache-2.0` | `openrecord-streaming` | all six | 74 | 33 |
-| thiserror | 1.0.69 | `MIT OR Apache-2.0` | `openrecord-application`, `openrecord-capture`, `openrecord-domain`, `openrecord-gpu`, `openrecord-media-core`, `openrecord-plugin-scripts`, `openrecord-plugins`, `openrecord-storage` | all six | 1 | 0 |
+| thiserror | 1.0.69 | `MIT OR Apache-2.0` | `openrecord-application`, `openrecord-capture`, `openrecord-domain`, `openrecord-gpu`, `openrecord-media-core`, `openrecord-plugin-kit`, `openrecord-plugin-scripts`, `openrecord-plugins`, `openrecord-storage` | all six | 1 | 0 |
 | tracing | 0.1.44 | `MIT` | `openrecord-application`, `openrecord-audio`, `openrecord-audio-codecs`, `openrecord-audio-devices`, `openrecord-capture`, `openrecord-compositor`, `openrecord-desktop`, `openrecord-encoding`, `openrecord-gpu`, `openrecord-muxing`, `openrecord-nvenc`, `openrecord-platform`, `openrecord-plugins`, `openrecord-recovery`, `openrecord-storage`, `openrecord-streaming`, `openrecord-telemetry`, `openrecord-ui`, `openrecord-updates`, `openrecord-virtual-camera` | all six | 5 | 0 |
 | tracing-subscriber | 0.3.23 | `MIT` | `openrecord-desktop`, `openrecord-telemetry` | all six | 22 | 6 |
 | unicode-segmentation | 1.14.0 | `MIT OR Apache-2.0` | `openrecord-ui` | all six | 1 | 0 |

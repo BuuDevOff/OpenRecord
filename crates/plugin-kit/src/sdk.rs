@@ -3,8 +3,8 @@
 //! of `docs/guide/plugin-sdk.md`.
 //!
 //! ```no_run
-//! use openrecord_plugins::protocol::Call;
-//! use openrecord_plugins::sdk::{Event, PluginSession};
+//! use openrecord_plugin_kit::protocol::Call;
+//! use openrecord_plugin_kit::sdk::{Event, PluginSession};
 //!
 //! let stdin = std::io::stdin().lock();
 //! let stdout = std::io::stdout().lock();
@@ -13,7 +13,7 @@
 //!     session.request(Call::Notify { text: "Hello".into() })?;
 //! }
 //! while let Event::Tick(_) = session.next_event()? {}
-//! # Ok::<(), openrecord_plugins::sdk::SdkError>(())
+//! # Ok::<(), openrecord_plugin_kit::sdk::SdkError>(())
 //! ```
 //!
 //! [`PluginSession::connect`] waits for the host's `hello` and answers
@@ -39,7 +39,9 @@
 //!   hand over the encoded stream, and are not answered.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::io::{Read, Write};
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::path::Path;
 
 use thiserror::Error;
 
@@ -49,13 +51,17 @@ use crate::protocol::media::{
 };
 use crate::protocol::settings::{Audience, Setting};
 use crate::protocol::{
-    read_frame, write_frame, write_frame_with, Call, HostMessage, Outcome, PluginMessage,
-    ProtocolError, PROTOCOL_VERSION,
+    is_key, read_frame, write_frame, write_frame_with, Call, HostMessage, Outcome, PluginMessage,
+    ProtocolError, Refusal, MAX_FRAME_BYTES, PROTOCOL_VERSION,
 };
-use crate::runtime::STORE_FOLDER;
+
+/// The folder of a plugin's data folder that holds what it stored, a file
+/// for each key.
+pub const STORE_FOLDER: &str = "store";
 
 /// What ended or broke a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[non_exhaustive]
 pub enum SdkError {
     /// A frame could not be read or written.
     #[error(transparent)]
@@ -158,8 +164,10 @@ pub struct Packet {
     pub data: Vec<u8>,
 }
 
-/// What the host did next.
+/// What the host did next. A later version may bring others: a plugin
+/// leaves aside those it does not know.
 #[derive(Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Event {
     /// A heartbeat, already answered; `seq` grows by one each time, about
     /// once a second.
@@ -211,6 +219,7 @@ pub enum Event {
 pub struct PluginSession<R, W> {
     input: R,
     output: W,
+    host_api: String,
     granted: Vec<String>,
     next_id: u64,
     /// Media that came while a request waited for its reply.
@@ -228,10 +237,13 @@ impl<R: Read, W: Write> PluginSession<R, W> {
         plugin_id: &str,
         plugin_version: &str,
     ) -> Result<Self, SdkError> {
-        let granted = match read_frame::<_, HostMessage>(&mut input)? {
+        let (host_api, granted) = match read_frame::<_, HostMessage>(&mut input)? {
             Some(HostMessage::Hello {
-                protocol, granted, ..
-            }) if protocol == PROTOCOL_VERSION => granted,
+                protocol,
+                host_api,
+                granted,
+                ..
+            }) if protocol == PROTOCOL_VERSION => (host_api, granted),
             Some(HostMessage::Hello { .. }) => return Err(SdkError::WrongProtocol),
             Some(_) => return Err(SdkError::Unexpected),
             None => return Err(SdkError::Closed),
@@ -247,6 +259,7 @@ impl<R: Read, W: Write> PluginSession<R, W> {
         Ok(Self {
             input,
             output,
+            host_api,
             granted,
             next_id: 1,
             waiting: VecDeque::new(),
@@ -274,6 +287,23 @@ impl<R: Read, W: Write> PluginSession<R, W> {
         let reason = reason.to_owned();
         write_frame(&mut self.output, &PluginMessage::Failed { reason })?;
         Ok(())
+    }
+
+    /// The host API of this Open Record as it says it, `MAJOR.MINOR.PATCH`:
+    /// `0.1.3`. [`Self::host_api_is_at_least`] compares it.
+    #[must_use]
+    pub fn host_api(&self) -> &str {
+        &self.host_api
+    }
+
+    /// Whether the host API is `major.minor.patch` or later, for a plugin
+    /// that does more with a later Open Record. `false` when the host says
+    /// something else than three numbers.
+    #[must_use]
+    pub fn host_api_is_at_least(&self, major: u32, minor: u32, patch: u32) -> bool {
+        let numbers: Option<Vec<u32>> = self.host_api.split('.').map(|n| n.parse().ok()).collect();
+        numbers
+            .is_some_and(|numbers| numbers.len() == 3 && numbers[..] >= [major, minor, patch][..])
     }
 
     /// The capabilities the host granted, by their manifest names
@@ -463,11 +493,11 @@ impl<R: Read, W: Write> PluginSession<R, W> {
     /// from `working_dir`, the folder the plugin was started in. `None`
     /// when nothing is, or it cannot be read.
     #[must_use]
-    pub fn load(&self, working_dir: &std::path::Path, key: &str) -> Option<String> {
+    pub fn load(&self, working_dir: &Path, key: &str) -> Option<String> {
         let kept = self
             .holds("storage")
             .then(|| working_dir.join(STORE_FOLDER))?;
-        crate::component::load(&kept, key).ok().flatten()
+        stored(&kept, key).ok().flatten()
     }
 
     /// Send a log line; the host keeps it only in developer mode.
@@ -599,12 +629,31 @@ impl<R: Read, W: Write> PluginSession<R, W> {
     }
 }
 
+/// What `folder`, a [`STORE_FOLDER`], keeps under `key`: `None` when
+/// nothing is. A key is a plain file name, so nothing outside the folder is
+/// read.
+pub fn stored(folder: &Path, key: &str) -> Result<Option<String>, Refusal> {
+    if !is_key(key) {
+        return Err(Refusal::Invalid);
+    }
+    let path = folder.join(key);
+    match path.symlink_metadata() {
+        Ok(found) if found.is_file() && found.len() <= MAX_FRAME_BYTES as u64 => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Ok(_) | Err(_) => return Err(Refusal::Failed),
+    }
+    let mut value = String::new();
+    File::open(path)
+        .and_then(|file| file.take(MAX_FRAME_BYTES as u64).read_to_string(&mut value))
+        .map(|_| Some(value))
+        .map_err(|_| Refusal::Failed)
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;
 
     use super::*;
-    use crate::protocol::Refusal;
 
     fn frames(messages: &[HostMessage]) -> Cursor<Vec<u8>> {
         let mut bytes = Vec::new();
@@ -689,6 +738,31 @@ mod tests {
                 PluginMessage::Goodbye {},
             ]
         );
+    }
+
+    #[test]
+    fn a_session_knows_the_host_api_it_speaks_to() {
+        let session = |host_api: &str| {
+            let hello = HostMessage::Hello {
+                protocol: PROTOCOL_VERSION,
+                host_api: host_api.into(),
+                plugin_id: "a.b".into(),
+                granted: Vec::new(),
+            };
+            PluginSession::connect(frames(&[hello]), Vec::new(), "a.b", "1.0.0").unwrap()
+        };
+        let ten = session("0.1.10");
+        assert_eq!(ten.host_api(), "0.1.10");
+        assert!(ten.host_api_is_at_least(0, 1, 9));
+        assert!(ten.host_api_is_at_least(0, 1, 10));
+        assert!(!ten.host_api_is_at_least(0, 1, 11));
+        assert!(!ten.host_api_is_at_least(0, 2, 0));
+        assert!(session("1.0.0").host_api_is_at_least(0, 9, 9));
+        // The connection goes on with a host that says it another way.
+        for odd in ["", "1", "0.2", "0.2.0.1", "0.2.x"] {
+            assert_eq!(session(odd).host_api(), odd);
+            assert!(!session(odd).host_api_is_at_least(0, 0, 0), "{odd}");
+        }
     }
 
     #[test]

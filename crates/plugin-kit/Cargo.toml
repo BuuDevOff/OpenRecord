@@ -1,0 +1,20 @@
+[package]
+name = "openrecord-plugin-kit"
+description = "The plugin side of protocol 1, for plugins written in Rust."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# A plugin builds all of these: nothing of the host, and no other crate of
+# Open Record (ADR-0456). `xtask check-architecture` holds it to them.
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
