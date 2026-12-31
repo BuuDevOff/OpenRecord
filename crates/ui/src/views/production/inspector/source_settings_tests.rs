@@ -75,9 +75,8 @@ fn open(settings: SettingValues) -> (Rig, SourceId) {
     let rig = open_showing(Arc::clone(&service), kind, Some(plugins));
     let snapshot = service.snapshot();
     let item = snapshot.item(rig.scene, rig.item).unwrap();
-    let source = match item.content {
-        openrecord_domain::scene::ItemContent::Source(source) => source,
-        _ => panic!("no source"),
+    let openrecord_domain::scene::ItemContent::Source(source) = item.content else {
+        panic!("no source")
     };
     (rig, source)
 }
@@ -139,7 +138,7 @@ fn tab_goes_through_the_settings() {
     assert_eq!(order[0], Stop::Close);
     assert_eq!(order[1], Stop::Setting(0));
     rig.inspector
-        .update(&mut rig.cx, |inspector, cx| inspector.close(cx));
+        .update(&mut rig.cx, super::SourceInspector::close);
     rig.cx.run_until_parked();
     let empty = rig
         .inspector

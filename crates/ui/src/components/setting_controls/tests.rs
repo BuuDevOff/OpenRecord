@@ -53,7 +53,7 @@ fn open(rows: Vec<SettingRow>) -> Rig {
         });
     });
     let heard = Heard::default();
-    let hears = Rc::clone(&heard);
+    let told = Rc::clone(&heard);
     let controls = host.update(&mut cx, |host, cx| {
         let controls = cx.new(|cx| {
             let mut controls = SettingControls::new();
@@ -61,7 +61,7 @@ fn open(rows: Vec<SettingRow>) -> Rig {
             controls
         });
         cx.subscribe(&controls, move |_, _, event: &SettingEvent, _| {
-            hears.borrow_mut().push(event.clone());
+            told.borrow_mut().push(event.clone());
         })
         .detach();
         host.state = Some(controls.clone());
@@ -262,7 +262,7 @@ fn a_switch_a_choice_and_a_file_say_what_is_asked() {
     assert_eq!(rig.heard(), wanted);
     let stops = |rig: &mut Rig| {
         rig.controls
-            .update(&mut rig.cx, |controls, cx| controls.focus_order(cx))
+            .update(&mut rig.cx, SettingControls::focus_order)
     };
     let order = stops(&mut rig);
     assert_eq!(order.len(), 3, "nothing left to remove");

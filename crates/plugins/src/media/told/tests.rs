@@ -17,6 +17,7 @@ const ALL: Roles = Roles {
     places: true,
     receives: false,
     sounds: false,
+    sets_again: false,
     plays: true,
     acts: true,
     reads_scenes: true,

@@ -347,6 +347,15 @@ impl fmt::Debug for ScenesRail {
 impl EventEmitter<ScenePicked> for ScenesRail {}
 impl EventEmitter<GoesOnInRail> for ScenesRail {}
 
+/// Open the inspector, or the transform editor for the other command.
+fn open_editor(command: &Command, window: &mut Window, cx: &mut Context<'_, ScenesRail>) {
+    let action: Box<dyn gpui::Action> = match command {
+        Command::InspectItem => Box::new(super::inspector::InspectItem),
+        _ => Box::new(super::transform::EditTransform),
+    };
+    window.dispatch_action(action, cx);
+}
+
 impl ScenesRail {
     /// The rail of the scene collection in [`UiServices`].
     pub fn new(cx: &mut Context<'_, Self>) -> Self {
@@ -1188,12 +1197,7 @@ impl ScenesRail {
             Command::ShowSafeAreas(show) => self.safe_areas = show,
             Command::Reconnect(source) => self.reconnect_source(source, cx),
             Command::Project(display) => self.project(display, cx),
-            Command::InspectItem => {
-                window.dispatch_action(Box::new(super::inspector::InspectItem), cx);
-            }
-            Command::EditTransform => {
-                window.dispatch_action(Box::new(super::transform::EditTransform), cx);
-            }
+            Command::InspectItem | Command::EditTransform => open_editor(&command, window, cx),
         }
         cx.notify();
     }

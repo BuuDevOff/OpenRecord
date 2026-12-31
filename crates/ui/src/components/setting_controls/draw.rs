@@ -154,6 +154,7 @@ impl SettingControls {
             })
     }
 
+    #[allow(clippy::too_many_arguments)] // one control and where it is drawn
     fn slider_element(
         &mut self,
         row: &SettingRow,
