@@ -332,7 +332,7 @@ fn a_slider_dragged_with_the_mouse_changes_the_item() {
     let mut rig = Rig::open(Some("good"), true);
     rig.wait_for(say(Key::EffectReady));
     rig.draw();
-    let track = rig.cx.debug_bounds("setting-strength-slider");
+    let track = rig.cx.debug_bounds("setting-strength-Slider");
     let Some(track) = track else {
         panic!("no slider");
     };

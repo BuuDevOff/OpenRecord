@@ -9,8 +9,9 @@
 use openrecord_domain::ids::SourceId;
 use openrecord_domain::scene::{LayerEffects, RenderList};
 
+use super::masks::Masks;
 use crate::ports::compositor::{LayerFilter, Scene};
-use crate::services::card_effects::EffectsNow;
+use crate::services::card_effects::{EffectsNow, EffectsView};
 use crate::services::scene_sources::layers::{preview_scene, FrameInfo, Skipped};
 
 /// A preview scene with its layers' effects.
@@ -23,6 +24,14 @@ pub(super) struct EffectScene {
     pub chains: Vec<Vec<LayerFilter>>,
     /// The render layers not drawn, and why.
     pub skipped: Vec<(SourceId, Skipped)>,
+}
+
+/// What the filters of a view need besides the frames of its sources.
+pub(super) struct FilterParts {
+    /// The images of masks, and the pictures effects read.
+    pub masks: Masks,
+    /// The effects of plugins (ADR-0467).
+    pub effects: EffectsView,
 }
 
 /// The layers of `list` drawn on a preview `scale` times the size of the

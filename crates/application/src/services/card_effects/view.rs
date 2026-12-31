@@ -43,14 +43,14 @@ type Costs = HashMap<u64, Cost>;
 struct Cost {
     of: ItemEffect,
     settings: SettingValues,
-    cost: Arc<EffectCost>,
+    times: Arc<EffectCost>,
     /// The last picture it was in.
     moment: u64,
 }
 
 impl Drop for EffectsView {
     fn drop(&mut self) {
-        self.shared.want(self.id, BTreeSet::new());
+        self.shared.want(self.id, &BTreeSet::new());
     }
 }
 
@@ -100,8 +100,8 @@ impl EffectsView {
             })
             .collect();
         if files != self.files {
-            self.files.clone_from(&files);
-            self.shared.want(self.id, files);
+            self.shared.want(self.id, &files);
+            self.files = files;
         }
         EffectsNow {
             state,
@@ -119,7 +119,7 @@ impl EffectsView {
         let mut kept = lock(&self.kept);
         kept.retain(|_, cost| cost.moment == self.moment);
         let drawn: Vec<(&u64, &Cost)> = kept.iter().collect();
-        let costs = drawn.iter().map(|(_, cost)| &*cost.cost);
+        let costs = drawn.iter().map(|(_, cost)| &*cost.times);
         let Some(place) = effect_to_stop(costs, self.interval) else {
             return;
         };
@@ -245,16 +245,16 @@ impl EffectsNow {
         let entry = kept.entry(owner).or_insert_with(|| Cost {
             of,
             settings: SettingValues::new(),
-            cost: Arc::default(),
+            times: Arc::default(),
             moment: 0,
         });
         if entry.settings != filter.settings {
             // Other values take another time.
             entry.settings.clone_from(&filter.settings);
-            entry.cost = Arc::default();
+            entry.times = Arc::default();
         }
         entry.moment = self.moment;
-        Arc::clone(&entry.cost)
+        Arc::clone(&entry.times)
     }
 }
 

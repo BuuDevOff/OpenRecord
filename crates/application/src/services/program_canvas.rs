@@ -117,7 +117,7 @@ use crate::ports::resources::{NoRenderMetrics, RenderMetrics};
 use crate::ports::text::TextRasterizer;
 use crate::services::alerts::AlertService;
 use crate::services::browser_pages::BrowserPages;
-use crate::services::card_effects::{CardEffects, EffectsView};
+use crate::services::card_effects::CardEffects;
 use crate::services::chat::ChatService;
 use crate::services::filtered_sources::FilteredSources;
 use crate::services::game_picture::{GamePicture, GAME_FRAME};
@@ -132,6 +132,7 @@ use crate::services::scene_sources::stage::Layout;
 use crate::services::scene_sources::{frame_interval, reasons, LATE_WAKE};
 use crate::services::studio::CollectionOnAir;
 
+use self::effects::FilterParts;
 use self::game::GameView;
 use self::masks::Masks;
 pub use self::mix::TransitionComposerFactory;
@@ -748,6 +749,16 @@ impl Runner {
         .with_clock(Arc::clone(&self.clock))
     }
 
+    /// What the filters of the scenes composed need, nothing loaded yet.
+    fn filter_parts(&self) -> FilterParts {
+        let mut effects = self.card_effects.view();
+        effects.paced_at(frame_interval(self.frame_rate));
+        FilterParts {
+            masks: Masks::new(Arc::clone(&self.ports.images), self.filterer.is_some()),
+            effects,
+        }
+    }
+
     /// What draws the full-screen game, when this canvas may.
     fn game_view(&self) -> Option<GameView> {
         let inputs = Inputs::new(InputPorts {
@@ -764,9 +775,7 @@ impl Runner {
     /// Compose on every slot until told to stop or nobody reads.
     fn run(mut self, stop: &Receiver<()>) {
         let mut inputs = self.inputs();
-        let mut masks = Masks::new(Arc::clone(&self.ports.images), self.filterer.is_some());
-        let mut effects = self.card_effects.view();
-        effects.paced_at(frame_interval(self.frame_rate));
+        let mut parts = self.filter_parts();
         let mut game = self.game_view();
         let game_frame = CaptureSourceId::new(GAME_FRAME);
         let interval = frame_interval(self.frame_rate);
@@ -781,7 +790,7 @@ impl Runner {
         loop {
             let began = Instant::now();
             inputs.poll();
-            masks.poll();
+            parts.masks.poll();
             // The grid begins with the first frame, and is taken up again
             // after a stop too long to catch up.
             let at = Instant::now();
@@ -801,16 +810,11 @@ impl Runner {
                     (Shot::of(active), collection)
                 };
             inputs.follow_collection(collection.opened);
-            effects.follow_collection(collection.opened);
+            parts.effects.follow_collection(collection.opened);
             inputs.follow_copy(collection.copy);
             let shown = (&showing, &*collection.scenes);
-            let (mut laid, waiting) = self.lay_out(
-                &mut inputs,
-                &mut masks,
-                &mut effects,
-                holding.is_some(),
-                shown,
-            );
+            let (mut laid, waiting) =
+                self.lay_out(&mut inputs, &mut parts, holding.is_some(), shown);
             if let Some(until) = holding {
                 if waiting > 0 && Instant::now() < until {
                     // The first frame waits for the sources still opening.
@@ -825,7 +829,7 @@ impl Runner {
                     warn!(waiting, "the program canvas starts without every source");
                     // Laid out again, so the missing sources are said not
                     // drawn from the first frame on.
-                    (laid, _) = self.lay_out(&mut inputs, &mut masks, &mut effects, false, shown);
+                    (laid, _) = self.lay_out(&mut inputs, &mut parts, false, shown);
                 }
             }
             // Drawn over nothing of the scene, its transition included.
@@ -961,7 +965,7 @@ impl Runner {
 
     /// The scene of `shot`, one of `collection`, laid out on the canvas
     /// with its sources' frames and its layers' filters, the mask images
-    /// `masks` holds appended to the sources, and how many of its sources
+    /// `parts` holds appended to the sources, and how many of its sources
     /// are still opening. While `holding`, such sources are said to be
     /// waiting; after, not drawn. The sources of the other scene of a
     /// stinger playing stay open; the outgoing scene of a fade or a wipe is
@@ -969,8 +973,7 @@ impl Runner {
     fn lay_out(
         &self,
         inputs: &mut Inputs,
-        masks: &mut Masks,
-        effects: &mut EffectsView,
+        parts: &mut FilterParts,
         holding: bool,
         (shot, collection): (&Shot, &SceneCollection),
     ) -> (Laid, usize) {
@@ -1016,11 +1019,11 @@ impl Runner {
         inputs.reconcile(collection, &needed);
         // One moment for every layer, those of an outgoing scene included.
         let all = Other::masked(other.as_ref(), &layer_effects);
-        let card = effects.begin(all.iter());
+        let card = parts.effects.begin(all.iter());
         let drawn = Other::drawn(other.as_ref(), (&list, &layer_effects));
         let (mut sources, placed) = inputs.frames_for(drawn, &card);
-        masks.want(&all, &card);
-        let mask_indices = masks.append(&mut sources);
+        parts.masks.want(&all, &card);
+        let mask_indices = parts.masks.append(&mut sources);
         let effects::EffectScene {
             scene,
             chains,

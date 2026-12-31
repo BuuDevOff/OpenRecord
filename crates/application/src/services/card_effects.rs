@@ -98,6 +98,9 @@ pub struct ItemEffect {
     pub place: usize,
 }
 
+/// A shader made ready.
+type Code = Arc<[u8]>;
+
 /// An effect turned on.
 #[derive(Debug, Clone)]
 struct Loaded {
@@ -105,7 +108,7 @@ struct Loaded {
     description: Arc<EffectDescription>,
     /// The shaders of its package, by place, `None` for those of the user;
     /// `None` while they are compiled.
-    code: Option<Result<Vec<Option<Arc<[u8]>>>, String>>,
+    code: Option<Result<Vec<Option<Code>>, String>>,
     /// What runs, for an effect without a file of the user's.
     program: Option<Arc<EffectProgram>>,
     /// When it was turned on: its time counts from there.
@@ -406,7 +409,7 @@ impl Shared {
     }
 
     /// The view `id` runs `files` from now on.
-    fn want(self: &Arc<Self>, id: u64, files: BTreeSet<Files>) {
+    fn want(self: &Arc<Self>, id: u64, files: &BTreeSet<Files>) {
         {
             let mut wants = lock(&self.wants);
             let before = if files.is_empty() {
@@ -414,7 +417,7 @@ impl Shared {
             } else {
                 wants.insert(id, files.clone()).unwrap_or_default()
             };
-            if before == files {
+            if before == *files {
                 return;
             }
         }
@@ -598,7 +601,7 @@ impl Shared {
     fn compile_files(
         &self,
         on: &Loaded,
-        code: &[Option<Arc<[u8]>>],
+        code: &[Option<Code>],
         files: &[String],
     ) -> Result<Arc<EffectProgram>, EffectStanding> {
         let compiler = self.compiler.as_ref().ok_or(EffectStanding::NotHere)?;
@@ -618,7 +621,7 @@ impl Shared {
     }
 }
 
-fn program(description: &EffectDescription, code: Vec<Arc<[u8]>>) -> EffectProgram {
+fn program(description: &EffectDescription, code: Vec<Code>) -> EffectProgram {
     EffectProgram {
         passes: description.passes.clone(),
         remembers: description.remembers,
