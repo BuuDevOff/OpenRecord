@@ -115,6 +115,7 @@ resvg = { version = "0.49", default-features = false, features = [
 ] }
 # Vulkan and Metal for the compositor on Linux and macOS (ADR-0393), the
 # version GPUI draws with. Each system turns on its own back end.
+naga = { version = "31.0.1", default-features = false, features = ["wgsl-in"] }
 wgpu = { version = "31.0.1", default-features = false, features = [
     "std",
     "wgsl",

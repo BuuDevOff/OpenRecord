@@ -18,6 +18,7 @@ mod context;
 mod copy;
 mod device;
 mod done;
+mod effect;
 mod hdr;
 mod pool;
 mod preview;
@@ -38,6 +39,7 @@ pub use device::{
     driver_version, enumerate_adapters, probe_feature_level, AdapterInfo, AdapterPreference,
     D3d11Device, DeviceId, NVIDIA_VENDOR_ID,
 };
+pub use effect::{compile_effect, Effect, EffectParams};
 pub use hdr::{
     create_p010_texture, p010_bind_flags, read_p010, HdrCurve, P010Engine, P010Image, P010Params,
 };

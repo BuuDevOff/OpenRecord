@@ -5133,6 +5133,7 @@ dependencies = [
 name = "openrecord-gpu"
 version = "1.0.0-beta.1"
 dependencies = [
+ "naga",
  "openrecord-media-core",
  "pollster 0.4.0",
  "thiserror 1.0.69",

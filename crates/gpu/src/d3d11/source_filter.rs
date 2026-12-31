@@ -32,6 +32,7 @@ use windows::Win32::Graphics::Dxgi::Common::{
 use super::context::ContextGuard;
 use super::copy::texture_desc;
 use super::device::D3d11Device;
+use super::effect::{Effect, EffectParams};
 use super::pool::PooledTexture;
 use super::shader::{compile_all, Compiled, ShaderSource};
 use crate::GpuError;
@@ -172,13 +173,14 @@ const SHADERS: [ShaderSource; SHADER_COUNT] = [
 
 /// Size of the one constant buffer: the largest constants, a multiple of
 /// 16 bytes.
-const CONSTANTS_SIZE: u32 = 64;
+const CONSTANTS_SIZE: u32 = 272;
 
 const _: () = {
     assert!(std::mem::size_of::<ColorFilterParams>() <= CONSTANTS_SIZE as usize);
     assert!(std::mem::size_of::<ChromaKeyParams>() <= CONSTANTS_SIZE as usize);
     assert!(std::mem::size_of::<MaskParams>() <= CONSTANTS_SIZE as usize);
     assert!(std::mem::size_of::<BackdropParams>() <= CONSTANTS_SIZE as usize);
+    assert!(std::mem::size_of::<EffectParams>() <= CONSTANTS_SIZE as usize);
 };
 
 /// The filter shaders, compiled on first use, once per process.
@@ -340,6 +342,56 @@ impl SourceFilterEngine {
         }
         let size = (params.cells[0], params.cells[1]);
         self.run(guard, &self.backdrop, params, &[source], output, size)
+    }
+
+    /// Ready the bytecode of [`super::compile_effect`] for this device.
+    ///
+    /// # Errors
+    ///
+    /// Device errors.
+    pub fn effect(&self, bytecode: &[u8]) -> Result<Effect, GpuError> {
+        Ok(Effect {
+            shader: pixel_shader(&self.device, bytecode)?,
+        })
+    }
+
+    /// One pass of a plugin's effect: `source`, and `original` as it was
+    /// before the first pass, into `output`, whose size `params` gives.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::color_correct`], but `output` has the size of `params`.
+    pub fn run_effect(
+        &self,
+        guard: &ContextGuard<'_>,
+        effect: &Effect,
+        params: &EffectParams,
+        source: &PooledTexture,
+        original: &PooledTexture,
+        output: &PooledTexture,
+    ) -> Result<(), GpuError> {
+        let (width, height) = output.size();
+        #[allow(clippy::cast_precision_loss)] // A texture has 16384 pixels a side at most.
+        let size = [width as f32, height as f32];
+        if params.size.map(f32::to_bits) != size.map(f32::to_bits) {
+            return Err(GpuError::Invalid(format!(
+                "effect constants for {:?}, an output of {size:?}",
+                params.size
+            )));
+        }
+        if output.texture().as_raw() == original.texture().as_raw() {
+            return Err(GpuError::Invalid(
+                "an effect cannot write the texture it reads".into(),
+            ));
+        }
+        self.run(
+            guard,
+            &effect.shader,
+            params,
+            &[source, original],
+            output,
+            (width, height),
+        )
     }
 
     fn run<T: Copy>(

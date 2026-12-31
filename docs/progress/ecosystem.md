@@ -1,0 +1,81 @@
+# Official plugins, native features and the way from OBS
+
+What is asked, what exists, what is done. A box is ticked when its tests pass, not
+when its code is written. Audit of 2026-12-31, on `bd039b0d`.
+
+Rules: one repository and one folder for each plugin; the public SDK only; host API
+0.1.x, so that every plugin of today goes on working; no number that was not
+measured; nothing copied from a plugin of OBS.
+
+## Matrix
+
+| Asked | Today | What is missing |
+|---|---|---|
+| Source Instances | One capture already feeds several items | "Place an existing source", opacity of an item, settings of a plugin per item |
+| Motion Engine | Cut, fade, wipe, stinger; one for each canvas | Matching of sources, curves, keyframes, a transition for a pair of scenes, change of mind without a jump |
+| Persistent Layers | A nested scene placed everywhere | The layers, their transitions, canvases and outputs |
+| Independent recording | PC, Mobile or both | One source, scene, group or window, each with its settings |
+| Advanced Automation | Nothing; most actions can be called | Rules, watch of programs and windows, history, editor |
+| Effects on the card | Filters over a pipe, sources in memory only | See ADR-0455 |
+| Settings of plugins | Choice, switch, picture, for sources only | Number, color, text, condition, preset, for filters and sound |
+| Import from OBS | Scenes, layout, 4 filters, part of the profile | Plugins, shortcuts, transitions, report in five states |
+
+## 1. SDK (host API 0.1.4)
+
+- [x] A plugin's WGSL checked, bounded, translated and run on Direct3D 11
+- [ ] A small crate for plugins, without the host nor Wasmtime
+- [ ] Capability `gpu-filter`: package, permission, inspector, chain of passes
+- [ ] Time on the card watched; an effect too slow is turned off
+- [ ] Effects on Linux and macOS
+- [ ] Settings: number, color, text, condition, preset, per filter and per source
+- [ ] `scene-events` and `hotkeys`
+- [ ] `audio-analysis` (tap of one input, bands, never on the thread of the mixer)
+- [ ] `media-session` (Windows, Linux; macOS as far as its interfaces allow)
+- [ ] `input-events`, with a sign on screen, off in password fields
+- [ ] Documentation and a working example for each
+
+## 2. Native features
+
+- [ ] Source Instances
+- [ ] Motion Engine
+- [ ] Persistent Layers
+- [ ] Independent Source Recording
+- [ ] Advanced Automation
+
+## 3. Plugins
+
+Each: own repository, tests, icon, English and French, README, package, listing.
+
+| Plugin | Needs | Done |
+|---|---|---|
+| OR Network | NDI SDK (see Blocked) or our own transport | |
+| OR Background AI | a model whose license allows it (see Blocked) | |
+| OR Mascot | `input-events` | |
+| OR Input Overlay | `input-events` | |
+| OR Blur | `gpu-filter`, settings | |
+| OR Mobile Camera | network, pairing | |
+| OR Advanced Masks | `gpu-filter`, settings | |
+| OR Spectrum | `audio-analysis` | |
+| OR Glow | `gpu-filter`, room around the picture | |
+| OR Now Playing | `media-session` | |
+| OR Perspective | `gpu-filter` | |
+| OR Countdown | time of the host, `hotkeys` | |
+| OR Shader | `gpu-filter`, text of the user | |
+| OR Freeze | `gpu-filter` that keeps a picture, `hotkeys` | |
+| OR Gradient | `gpu-filter` as a source, or a picture | |
+
+## 4. The way from OBS
+
+- [ ] Unknown sources and filters keep their identifier
+- [ ] Table of identifiers and what stands for them here
+- [ ] Report: compatible, converted, partly, plugin needed, not supported
+- [ ] Shortcuts, transitions and settings of filters
+- [ ] Offer the plugins that are missing; never install one silently
+
+## Blocked, or waiting for the owner
+
+- **NDI**: the SDK of its maker is proprietary, with its own terms to accept.
+- **Background AI**: a model to download, its license to approve.
+- **Repositories on GitHub**: 15 public repositories to create.
+- **Input Overlay, Mascot**: to be tried with real keys by a person.
+- **Mobile Camera**: to be tried with a real telephone.

@@ -20,6 +20,7 @@
 #![deny(missing_docs)]
 
 mod device_loss;
+pub mod effect;
 mod error;
 pub mod params;
 mod transfer;

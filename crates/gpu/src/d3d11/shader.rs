@@ -86,11 +86,11 @@ fn load_compiler() -> Result<D3DCompileFn, GpuError> {
 
 /// One shader to compile.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct ShaderSource {
+pub(crate) struct ShaderText<'a> {
     /// Name reported in compiler messages.
     pub name: &'static CStr,
     /// HLSL source.
-    pub text: &'static str,
+    pub text: &'a str,
     /// Entry point.
     pub entry: &'static CStr,
     /// Target profile, such as `ps_5_0`.
@@ -99,8 +99,15 @@ pub(crate) struct ShaderSource {
     pub defines: &'static [(&'static CStr, &'static CStr)],
 }
 
+/// A shader of this crate.
+pub(crate) type ShaderSource = ShaderText<'static>;
+
 /// Compile `source` to DXBC bytecode.
 pub(crate) fn compile(source: &ShaderSource) -> Result<Vec<u8>, GpuError> {
+    compile_with(source, FLAGS)
+}
+
+fn compile_with(source: &ShaderText<'_>, flags: u32) -> Result<Vec<u8>, GpuError> {
     let compile = compiler()?;
     let mut defines: Vec<D3D_SHADER_MACRO> = source
         .defines
@@ -129,7 +136,7 @@ pub(crate) fn compile(source: &ShaderSource) -> Result<Vec<u8>, GpuError> {
             ptr::null_mut(),
             PCSTR(source.entry.as_ptr().cast()),
             PCSTR(source.target.as_ptr().cast()),
-            FLAGS,
+            flags,
             0,
             &raw mut code,
             &raw mut errors,
@@ -163,6 +170,25 @@ pub(crate) fn compile(source: &ShaderSource) -> Result<Vec<u8>, GpuError> {
             ),
         }),
     }
+}
+
+/// Compile text made at run time, a plugin's effect. Its warnings are not
+/// errors: nobody here wrote it.
+pub(crate) fn compile_text(
+    text: &str,
+    entry: &'static CStr,
+    target: &'static CStr,
+) -> Result<Vec<u8>, GpuError> {
+    compile_with(
+        &ShaderText {
+            name: c"effect.hlsl",
+            text,
+            entry,
+            target,
+            defines: &[],
+        },
+        FLAGS & !D3DCOMPILE_WARNINGS_ARE_ERRORS,
+    )
 }
 
 fn blob_bytes(blob: &ID3DBlob) -> &[u8] {

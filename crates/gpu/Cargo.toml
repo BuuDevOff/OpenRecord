@@ -10,11 +10,14 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Reads and checks the shaders of plugins (ADR-0455), at the version wgpu has.
+naga.workspace = true
 openrecord-media-core.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+naga = { workspace = true, features = ["hlsl-out"] }
 # Direct3D 11 and DXGI for the shared device, plus the WinRT Direct3D
 # device that Windows.Graphics.Capture frame pools are created from. The
 # compositor's shaders are compiled at run time by d3dcompiler_47.dll,
