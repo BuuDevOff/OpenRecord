@@ -665,6 +665,16 @@ impl Studio {
         Ok(changes)
     }
 
+    /// Put `scene` on air on the `target` canvases with the current
+    /// transition, in studio mode or not, and leave the Previews as they
+    /// are: what a rule does (ADR-0466).
+    pub fn put_on_air(&mut self, target: CanvasTarget, scene: SceneId) -> Vec<ProgramChange> {
+        let enabled = std::mem::replace(&mut self.enabled, false);
+        let changes = self.set_program(target, scene).unwrap_or_default();
+        self.enabled = enabled;
+        changes
+    }
+
     /// The user picked `scene`: in studio mode it goes to the Preview and
     /// nothing goes on air; otherwise it goes on air at once. Returns the
     /// Program changes.

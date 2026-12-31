@@ -109,7 +109,7 @@ struct Loaded {
     /// The shaders of its package, by place, `None` for those of the user;
     /// `None` while they are compiled.
     code: Option<Result<Vec<Option<Code>>, String>>,
-    /// What runs, for an effect without a file of the user's.
+    /// What runs when no pass needs a file of the user's.
     program: Option<Arc<EffectProgram>>,
     /// When it was turned on: its time counts from there.
     since: Instant,
@@ -124,7 +124,19 @@ struct Entry {
     on: Option<Loaded>,
 }
 
-/// An effect with the files its shaders come from, by the place of each.
+/// What an effect needs of the user to run, for the values of one item.
+#[derive(Debug)]
+enum Needs {
+    /// Nothing: the passes that are not left out run its own shaders.
+    Nothing,
+    /// These files.
+    Files(Files),
+    /// A file that is not chosen.
+    AFile,
+}
+
+/// An effect with the files its shaders come from, by the place of each. The
+/// path is empty for a shader that only passes left out run.
 type Files = (PluginId, Vec<String>);
 
 /// An effect that runs files of the user's.
@@ -148,26 +160,49 @@ struct State {
 }
 
 impl State {
+    /// What `filter` needs of the user; `None` unless the effect is on.
+    fn needs(&self, filter: &PluginFilter) -> Option<Needs> {
+        let on = self.table.get(&filter.plugin)?.on.as_ref()?;
+        let mut files = Vec::new();
+        for (shader, key) in &on.description.user_shaders {
+            if !on.description.runs(*shader, &filter.settings) {
+                files.push(String::new());
+                continue;
+            }
+            match filter.settings.get(key).filter(|file| !file.is_empty()) {
+                Some(file) => files.push(file.clone()),
+                None => return Some(Needs::AFile),
+            }
+        }
+        Some(if files.iter().all(String::is_empty) {
+            Needs::Nothing
+        } else {
+            Needs::Files((filter.plugin.clone(), files))
+        })
+    }
+
     /// The files `filter` runs; `None` without one, or before they are all
     /// chosen.
     fn files(&self, filter: &PluginFilter) -> Option<Files> {
-        let on = self.table.get(&filter.plugin)?.on.as_ref()?;
-        let keys = on.description.user_shaders.values();
-        let files: Option<Vec<String>> = keys
-            .map(|key| filter.settings.get(key).filter(|f| !f.is_empty()).cloned())
-            .collect();
-        files
-            .filter(|files| !files.is_empty())
-            .map(|files| (filter.plugin.clone(), files))
+        match self.needs(filter)? {
+            Needs::Files(files) => Some(files),
+            Needs::Nothing | Needs::AFile => None,
+        }
     }
 
     /// What `filter` runs, when it is ready.
     fn program(&self, filter: &PluginFilter) -> Option<&Arc<EffectProgram>> {
-        let on = self.table.get(&filter.plugin)?.on.as_ref()?;
-        if on.description.user_shaders.is_empty() {
-            return on.program.as_ref();
+        match self.needs(filter)? {
+            Needs::Nothing => self
+                .table
+                .get(&filter.plugin)?
+                .on
+                .as_ref()?
+                .program
+                .as_ref(),
+            Needs::Files(files) => self.users.get(&files)?.made.as_ref().ok(),
+            Needs::AFile => None,
         }
-        self.users.get(&self.files(filter)?)?.made.as_ref().ok()
     }
 }
 
@@ -334,15 +369,14 @@ impl CardEffects {
         if state.stopped.get(of) == Some(settings) {
             return Some(EffectStanding::TooSlow);
         }
-        if on.description.user_shaders.is_empty() {
-            return Some(EffectStanding::Ready);
-        }
         let filter = PluginFilter {
             plugin: of.plugin.clone(),
             settings: settings.clone(),
         };
-        let Some(files) = state.files(&filter) else {
-            return Some(EffectStanding::NoFile);
+        let files = match state.needs(&filter)? {
+            Needs::Nothing => return Some(EffectStanding::Ready),
+            Needs::AFile => return Some(EffectStanding::NoFile),
+            Needs::Files(files) => files,
         };
         let made = state.users.get(&files).map(|user| &user.made);
         Some(match made {
@@ -546,9 +580,10 @@ impl Shared {
         if let Err(why) = &code {
             warn!(plugin = %plugin, %why, "an effect does not run");
         }
-        let whole = code.as_ref().ok().and_then(|code| {
-            let code: Option<Vec<_>> = code.iter().cloned().collect();
-            Some(Arc::new(program(&on.description, code?)))
+        // Without the shaders of the user, for when no pass runs one.
+        let whole = code.as_ref().ok().map(|code| {
+            let code = code.iter().map(|code| code.clone().unwrap_or_default());
+            Arc::new(program(&on.description, code.collect()))
         });
         self.change(|state| {
             // Only this thread changes the table.
@@ -612,7 +647,11 @@ impl Shared {
                 if let Some(ready) = ready {
                     return Ok(Arc::clone(ready));
                 }
-                let text = files.next().and_then(|file| self.plugins.shader(file));
+                let file = files.next().ok_or(EffectStanding::FileUnreadable)?;
+                if file.is_empty() {
+                    return Ok(Code::default());
+                }
+                let text = self.plugins.shader(file);
                 let text = text.ok_or(EffectStanding::FileUnreadable)?;
                 compiler.compile(&text).map_err(EffectStanding::Failed)
             })

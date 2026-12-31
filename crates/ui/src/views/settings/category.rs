@@ -32,6 +32,8 @@ pub enum SettingsCategory {
     VirtualCamera,
     /// Keyboard shortcuts.
     Hotkeys,
+    /// The rules that act by themselves (ADR-0466).
+    Automation,
     /// Installed plugins, their permissions and state (ADR-0233).
     Plugins,
     /// Threads, GPU and diagnostics.
@@ -44,10 +46,11 @@ pub enum SettingsCategory {
 
 impl SettingsCategory {
     /// Every category, in rail order.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::General,
         Self::Appearance,
         Self::Hotkeys,
+        Self::Automation,
         Self::Accounts,
         Self::Destinations,
         Self::Output,
@@ -106,6 +109,7 @@ impl SettingsCategory {
             Self::Audio => Key::CategoryAudio,
             Self::VirtualCamera => Key::CategoryVirtualCamera,
             Self::Hotkeys => Key::CategoryHotkeys,
+            Self::Automation => Key::CategoryAutomation,
             Self::Plugins => Key::CategoryPlugins,
             Self::Advanced => Key::CategoryAdvanced,
             Self::Privacy => Key::CategoryPrivacy,
@@ -128,6 +132,7 @@ impl SettingsCategory {
             Self::Audio => Key::CategoryAudioSummary,
             Self::VirtualCamera => Key::CategoryVirtualCameraSummary,
             Self::Hotkeys => Key::CategoryHotkeysSummary,
+            Self::Automation => Key::CategoryAutomationSummary,
             Self::Plugins => Key::CategoryPluginsSummary,
             Self::Advanced => Key::CategoryAdvancedSummary,
             Self::Privacy => Key::CategoryPrivacySummary,
@@ -151,6 +156,7 @@ impl SettingsCategory {
             Self::Audio => "audio",
             Self::VirtualCamera => "camera",
             Self::Hotkeys => "hotkeys",
+            Self::Automation => "automation",
             Self::Plugins => "plugins",
             Self::Advanced => "advanced",
             Self::Privacy => "privacy",
@@ -186,6 +192,7 @@ impl SettingsCategory {
             Self::Audio => IconName::Mixer,
             Self::VirtualCamera => IconName::Camera,
             Self::Hotkeys => IconName::Keyboard,
+            Self::Automation => IconName::Branch,
             Self::Plugins => IconName::Puzzle,
             Self::Advanced => IconName::Terminal,
             Self::Privacy => IconName::Shield,
@@ -226,7 +233,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sixteen_categories_in_rail_order() {
+    fn seventeen_categories_in_rail_order() {
         let labels: Vec<&str> = SettingsCategory::ALL.iter().map(|c| c.label()).collect();
         assert_eq!(
             labels,
@@ -234,6 +241,7 @@ mod tests {
                 "General",
                 "Appearance",
                 "Hotkeys",
+                "Automation",
                 "Accounts",
                 "Destinations",
                 "Output",
@@ -316,7 +324,10 @@ mod tests {
             SettingsCategory::General.next(),
             SettingsCategory::Appearance
         );
-        assert_eq!(SettingsCategory::Accounts.prev(), SettingsCategory::Hotkeys);
+        assert_eq!(
+            SettingsCategory::Accounts.prev(),
+            SettingsCategory::Automation
+        );
         assert_eq!(SettingsCategory::Audio.prev(), SettingsCategory::Video);
         assert_eq!(SettingsCategory::FIRST.prev(), SettingsCategory::FIRST);
         assert_eq!(SettingsCategory::LAST.next(), SettingsCategory::LAST);

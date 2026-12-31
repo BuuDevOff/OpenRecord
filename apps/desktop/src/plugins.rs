@@ -283,6 +283,16 @@ fn show_and_hear(running: &RunningPlugins, services: &UiServices) {
 #[cfg(test)]
 #[path = "plugins_component_tests.rs"]
 mod component_tests;
+/// Held by a test that calls [`show_and_hear`]: the views of one process
+/// have one runtime, the last given.
+#[cfg(test)]
+fn alone() -> std::sync::MutexGuard<'static, ()> {
+    static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ALONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 #[cfg(all(test, windows))]
 #[path = "plugins_effect_tests.rs"]
 mod effect_tests;

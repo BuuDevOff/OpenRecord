@@ -20,7 +20,8 @@ pub struct EffectProgram {
     pub passes: Vec<EffectPass>,
     /// The pass whose last picture its shaders read, by place.
     pub remembers: Option<usize>,
-    /// Each shader, in the form the compositor runs.
+    /// Each shader, in the form the compositor runs. Empty for one that only
+    /// passes left out run, as a file the user has not chosen.
     pub code: Vec<Arc<[u8]>>,
 }
 

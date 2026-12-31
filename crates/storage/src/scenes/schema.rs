@@ -1590,6 +1590,18 @@ impl FilterV3 {
     }
 }
 
+/// `filter` as a scene file of this version writes it, switched on: how
+/// other files keep the settings of a filter (ADR-0466).
+pub(crate) fn filter_value(filter: &SourceFilter) -> serde_json::Result<serde_json::Value> {
+    serde_json::to_value(FilterV3::new(filter, true))
+}
+
+/// The filter [`filter_value`] wrote.
+pub(crate) fn filter_of(value: serde_json::Value) -> Option<SourceFilter> {
+    let stored: FilterV3 = serde_json::from_value(value).ok()?;
+    stored.into_filter().ok().map(|(filter, _)| filter)
+}
+
 impl From<&Transform> for TransformV1 {
     fn from(transform: &Transform) -> Self {
         Self {

@@ -70,6 +70,9 @@ pub enum BackgroundEvent {
     /// What became of the settings as Open Record started, when they are
     /// not simply the ones it left.
     Settings(SettingsNews),
+    /// A rule of Advanced Automation ran without end and was turned off
+    /// (ADR-0466).
+    RuleTurnedOff,
 }
 
 /// A file Open Record keeps, whose loss the user would notice.
@@ -148,7 +151,7 @@ impl SettingsNews {
 
 impl BackgroundEvent {
     /// Every event.
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 35] = [
         Self::ReplaySaved,
         Self::ReplayFailed,
         Self::RemuxFinished,
@@ -183,6 +186,7 @@ impl BackgroundEvent {
         Self::Settings(SettingsNews::ChangeUnreadable),
         Self::Settings(SettingsNews::ChangeNewer),
         Self::Settings(SettingsNews::ChangeWaits),
+        Self::RuleTurnedOff,
     ];
 
     /// The topic its notice replaces on.
@@ -203,6 +207,7 @@ impl BackgroundEvent {
             | Self::LowSpaceStop
             | Self::SetAside(_)
             | Self::Settings(_) => NoticeTopic::Storage,
+            Self::RuleTurnedOff => NoticeTopic::Automation,
         }
     }
 
@@ -282,6 +287,10 @@ impl BackgroundEvent {
                 (Key::SystemNoticeAudioAside, Key::SystemNoticeAudioAsideBody)
             }
             Self::Settings(news) => news.keys(),
+            Self::RuleTurnedOff => (
+                Key::SystemNoticeRuleTurnedOff,
+                Key::SystemNoticeRuleTurnedOffBody,
+            ),
         }
     }
 
@@ -323,7 +332,8 @@ impl BackgroundEvent {
             | Self::ClipsNotRemoved
             | Self::InputMissing
             | Self::SetAside(_)
-            | Self::Settings(_) => NotificationTone::Warning,
+            | Self::Settings(_)
+            | Self::RuleTurnedOff => NotificationTone::Warning,
         };
         Notification::new(tone, text(title, language))
             .with_body(text(body, language))

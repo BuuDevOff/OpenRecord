@@ -72,6 +72,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::english_upload::TABLE,
     super::english_setup::TABLE,
     super::english_welcome::TABLE,
+    super::english_automation::TABLE,
     super::english_setting_controls::TABLE,
     super::english_card_effects::TABLE,
 ];
@@ -97,6 +98,7 @@ pub(super) const MORE_FRAGMENTS: &[&[Key]] = &[
     super::english_motion::FRAGMENTS,
     super::english_studio::FRAGMENTS,
     super::english_delay_control::FRAGMENTS,
+    super::english_automation::FRAGMENTS,
 ];
 
 /// The keys of the first areas with their English text: the Language section
