@@ -83,7 +83,8 @@ impl HostInterface {
             | Capability::GpuFilter
             | Capability::AudioAnalysis
             | Capability::MediaSession
-            | Capability::Hotkeys => None,
+            | Capability::Hotkeys
+            | Capability::InputEvents => None,
         }
     }
 }

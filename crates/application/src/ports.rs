@@ -29,6 +29,7 @@ pub mod fault_reports;
 pub mod front_program;
 pub mod global_hotkeys;
 pub mod graphics_cards;
+pub mod input_watch;
 pub mod instant_delay;
 pub mod keep_awake;
 pub mod library_index;

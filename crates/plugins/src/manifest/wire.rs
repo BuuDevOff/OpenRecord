@@ -56,6 +56,7 @@ pub(super) const fn capability_name(capability: Capability) -> Option<&'static s
         Capability::AudioAnalysis => "audio-analysis",
         Capability::MediaSession => "media-session",
         Capability::Hotkeys => "hotkeys",
+        Capability::InputEvents => "input-events",
     })
 }
 
@@ -73,7 +74,8 @@ pub(super) const fn capability_format(kind: PluginKind, capability: Capability) 
             Capability::GpuFilter
             | Capability::AudioAnalysis
             | Capability::MediaSession
-            | Capability::Hotkeys,
+            | Capability::Hotkeys
+            | Capability::InputEvents,
         ) => 6,
         _ => 1,
     }
@@ -90,7 +92,7 @@ pub(crate) const fn capability_key(capability: Capability) -> &'static str {
 }
 
 /// Every capability written as a string, for reading.
-pub(super) const NAMED_CAPABILITIES: [Capability; 17] = [
+pub(super) const NAMED_CAPABILITIES: [Capability; 18] = [
     Capability::ReadScenes,
     Capability::SwitchScenes,
     Capability::ReadOutputState,
@@ -108,6 +110,7 @@ pub(super) const NAMED_CAPABILITIES: [Capability; 17] = [
     Capability::AudioAnalysis,
     Capability::MediaSession,
     Capability::Hotkeys,
+    Capability::InputEvents,
 ];
 
 /// The key of the storage capability's object.

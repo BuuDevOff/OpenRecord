@@ -596,6 +596,7 @@ pub(super) const fn consent_key(capability: Capability) -> Key {
         Capability::AudioAnalysis => Key::PluginsConsentAudioAnalysis,
         Capability::MediaSession => Key::PluginsConsentMediaSession,
         Capability::Hotkeys => Key::PluginsConsentHotkeys,
+        Capability::InputEvents => Key::PluginsConsentInputEvents,
     }
 }
 

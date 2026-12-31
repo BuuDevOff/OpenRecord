@@ -59,6 +59,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
 
 use openrecord_application::ports::audio::{NoRealtimeThreads, RealtimeThreads};
 use openrecord_application::ports::plugin_host::{
@@ -68,6 +69,7 @@ use openrecord_application::ports::plugin_host::{
 use openrecord_application::ports::plugin_process::PluginLauncher;
 use openrecord_application::ports::sound_analysis::{NoSoundAnalysis, SoundAnalysis};
 use openrecord_application::ports::viewers::PlatformViewers;
+use openrecord_application::services::input_share::{InputShare, Listener};
 use openrecord_domain::plugin::{Capability, PluginId, PluginKind, PluginManifest, PluginVersion};
 use thiserror::Error;
 
@@ -479,6 +481,34 @@ impl PackageHost {
         *told = viewers.iter().map(audience).collect();
         for media in media.values() {
             media.tell_viewers(&told);
+        }
+    }
+
+    /// Tell the plugins that asked what the user did, through `share`, which
+    /// watches only what they need. Called at each poll (ADR-0461).
+    pub(crate) fn tell_inputs(&self, share: &InputShare, now: Instant) {
+        let running: Vec<(String, Arc<PluginMedia>)> = {
+            let inner = self.lock();
+            let running = inner.supervisors.values();
+            running
+                .filter(|one| {
+                    let asks = &one.manifest().capabilities;
+                    asks.contains(&Capability::InputEvents)
+                })
+                .map(|one| (one.manifest().name.clone(), Arc::clone(one.media())))
+                .collect()
+        };
+        let listeners = running.iter().filter_map(|(name, media)| {
+            let (kinds, shown) = media.inputs_asked(now)?;
+            Some(Listener {
+                name: name.clone(),
+                kinds,
+                shown,
+            })
+        });
+        let round = share.round(&listeners.collect::<Vec<_>>(), now);
+        for (_, media) in &running {
+            media.tell_inputs(&round, now);
         }
     }
 

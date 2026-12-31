@@ -98,6 +98,7 @@ pub const fn text_id(capability: Capability) -> &'static str {
         Capability::AudioAnalysis => "plugins.consent.audio_analysis",
         Capability::MediaSession => "plugins.consent.media_session",
         Capability::Hotkeys => "plugins.consent.hotkeys",
+        Capability::InputEvents => "plugins.consent.input_events",
     }
 }
 

@@ -202,7 +202,8 @@ fn every_kind_capability_and_target_has_its_written_name() {
             "gpu-filter",
             "audio-analysis",
             "media-session",
-            "hotkeys"
+            "hotkeys",
+            "input-events"
         ]
     );
     for os in wire::OSES {

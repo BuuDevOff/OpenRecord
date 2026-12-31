@@ -57,8 +57,8 @@ use crate::locale::Key;
 
 use super::actions::{
     Shortcut, CANVAS, CHAT, CLOSE, DELAY_DECREASE, DELAY_EMERGENCY, DELAY_INCREASE, DELAY_OFF,
-    DELAY_ON, DELAY_PRESET, DELAY_RETURN, LIBRARY, MIXER, PERFORMANCE, PREVIEW_ONLY, RECORD,
-    SAVE_CLIP, SAVE_CLIP_1, SAVE_CLIP_2, SAVE_CLIP_3, STUDIO_MODE, SWAP, TRANSITION,
+    DELAY_ON, DELAY_PRESET, DELAY_RETURN, HIDE_INPUTS, LIBRARY, MIXER, PERFORMANCE, PREVIEW_ONLY,
+    RECORD, SAVE_CLIP, SAVE_CLIP_1, SAVE_CLIP_2, SAVE_CLIP_3, STUDIO_MODE, SWAP, TRANSITION,
 };
 
 /// A shortcut and what it does.
@@ -78,6 +78,11 @@ pub(crate) fn titles(part: Part) -> (Key, Key) {
         Part::Scenes => (Key::HotkeysScenes, Key::HotkeysScenesScope),
         Part::Preview => (Key::HotkeysPreview, Key::HotkeysPreviewScope),
     }
+}
+
+/// The keys that hide the inputs from the plugins now.
+pub(crate) fn hide_inputs_shortcut(cx: &gpui::App) -> keymap::ShownKeys {
+    shown_shortcut(cx, HIDE_INPUTS)
 }
 
 /// The rows the list of `part` ends with, which are not changed there.
@@ -132,6 +137,7 @@ pub(crate) fn production() -> Vec<Hotkey> {
     ]
     .into_iter()
     .chain(delay_rows())
+    .chain([written(HIDE_INPUTS, Key::HotkeysHideInputs)])
     .collect()
 }
 

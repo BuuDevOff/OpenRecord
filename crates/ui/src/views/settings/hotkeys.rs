@@ -200,6 +200,6 @@ mod tests {
         assert!(actions.contains(&"Send the Preview to the Program in studio mode"));
         assert!(actions.contains(&"Open or close the recordings library"));
         assert!(actions.contains(&"Return to live from Instant Delay"));
-        assert_eq!(actions.len(), 22);
+        assert_eq!(actions.len(), 23);
     }
 }

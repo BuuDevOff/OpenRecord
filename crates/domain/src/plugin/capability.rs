@@ -80,6 +80,10 @@ pub enum Capability {
     /// Offer actions the user gives shortcuts to (host API 0.1.4, media
     /// plugins and scripts only, ADR-0462).
     Hotkeys,
+    /// Be told which keys, mouse buttons and gamepad controls are used,
+    /// while a source of the plugin is shown (media plugins only, host API
+    /// 0.1.4, ADR-0461).
+    InputEvents,
 }
 
 impl Capability {
@@ -104,18 +108,23 @@ impl Capability {
             | Self::VideoFilter
             | Self::StreamOutput
             | Self::AudioAnalysis
-            | Self::MediaSession => CapabilityRisk::Elevated,
+            | Self::MediaSession
+            | Self::InputEvents => CapabilityRisk::Elevated,
         }
     }
 
     /// Whether a plugin of `kind` may ask for this capability: a component
     /// takes part in no media but its own sound, which is small enough for
     /// it (ADR-0342); media plugins and scripts may ask for all of them but
-    /// the one of effects, which is the only one effects have.
+    /// the one of effects, which is the only one effects have, and a script
+    /// is not told what the user types (ADR-0461).
     #[must_use]
     pub fn allowed_for(&self, kind: PluginKind) -> bool {
         if kind == PluginKind::Effect || matches!(self, Self::GpuFilter) {
             return kind == PluginKind::Effect && matches!(self, Self::GpuFilter);
+        }
+        if matches!(self, Self::InputEvents) {
+            return kind == PluginKind::MediaProcess;
         }
         let media_only = matches!(
             self,
@@ -233,6 +242,19 @@ mod tests {
                 Capability::Hotkeys,
             ]
         );
+    }
+
+    #[test]
+    fn what_the_user_types_is_for_programs_only_and_needs_a_check_box() {
+        assert_eq!(Capability::InputEvents.risk(), CapabilityRisk::Elevated);
+        assert!(Capability::InputEvents.allowed_for(PluginKind::MediaProcess));
+        for kind in [
+            PluginKind::Component,
+            PluginKind::Script,
+            PluginKind::Effect,
+        ] {
+            assert!(!Capability::InputEvents.allowed_for(kind), "{kind:?}");
+        }
     }
 
     #[test]

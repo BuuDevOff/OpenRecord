@@ -74,6 +74,7 @@ use openrecord_application::services::destinations::DestinationService;
 use openrecord_application::services::encoder_settings::output_plan::{
     NoOutputEncoder, OutputEncoderSource,
 };
+use openrecord_application::services::input_share::InputShare;
 use openrecord_application::services::live::relay::UploadService;
 use openrecord_application::services::oauth::accounts::AccountLinks;
 use openrecord_application::services::plugin_actions::PluginActions;
@@ -512,6 +513,10 @@ pub struct UiServices {
     /// The effects of plugins on the graphics card (ADR-0467); none without
     /// plugins.
     pub card_effects: CardEffects,
+    /// What the plugins that run are told of the keyboard, the mouse and the
+    /// gamepads, and whether the user hides them (ADR-0461). The in-memory
+    /// services tell nothing.
+    pub inputs: Arc<InputShare>,
     /// The filters plugins offer for the sources, and how they go
     /// (ADR-0451).
     pub source_filters: Arc<dyn SourceFilterOffers>,
@@ -684,6 +689,7 @@ impl UiServices {
             plugin_pictures: None,
             plugin_actions: Arc::default(),
             card_effects: CardEffects::default(),
+            inputs: Arc::default(),
             source_filters: NoSourceFilters::shared(),
             media: MediaServices::none(),
             notifications: None,

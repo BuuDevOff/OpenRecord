@@ -371,6 +371,7 @@ supersede an earlier one; we never edit history.
 | [0462](0462-actions-and-scenes-for-plugins.md) | Actions of plugins the user gives shortcuts to, and the scenes told to plugins | Proposed |
 | [0467](0467-effects-of-plugins-on-the-items-of-a-scene.md) | Effects of plugins on the items of a scene: values for each item, ready before they are drawn, set in the inspector | Proposed |
 | [0468](0468-controls-of-plugin-settings.md) | The controls of what plugins let the user set: numbers, colors, texts, files and sounds | Proposed |
+| [0461](0461-inputs-shown-by-plugins.md) | Inputs shown by plugins: who is told, when, and how the user stops it | Proposed |
 
 ## Writing a new ADR
 

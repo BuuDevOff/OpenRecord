@@ -48,6 +48,7 @@ use crate::protocol::settings::Audience;
 use crate::protocol::{HostMessage, PluginMessage, ProtocolError};
 
 mod filters;
+mod inputs;
 mod pictures;
 mod sound;
 mod told;
@@ -260,6 +261,8 @@ struct State {
     seq: u64,
     pictures: Pictures,
     filters: Filters,
+    /// What it is told of the keyboard, the mouse and the gamepads.
+    inputs: inputs::Inputs,
     /// The settings it offered for its sources.
     offered: Arc<[SourceSetting]>,
     /// The viewers, as they are now.
@@ -401,8 +404,11 @@ impl PluginMedia {
             pictures,
             wire,
             seq,
+            inputs,
             ..
         } = &mut *state;
+        let now = Instant::now();
+        inputs.drawn(time, now);
         let known = pictures.wanted(picture, now);
         pictures.tidy(wire.as_ref(), now);
         let wire = wire.as_ref().ok_or(MediaError::NotRunning)?;
@@ -811,6 +817,7 @@ impl PluginMedia {
 fn clear(state: &mut State) -> Option<Offering> {
     state.pictures.clear();
     state.filters.clear();
+    state.inputs.clear();
     state.offered = Arc::default();
     state.blocks.clear();
     state.answered.clear();

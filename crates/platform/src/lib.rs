@@ -49,7 +49,8 @@
 //! `clippy::undocumented_unsafe_blocks` enabled (ADR-0015, ADR-0027,
 //! ADR-0032, ADR-0034, ADR-0065, ADR-0118, ADR-0157, ADR-0161, ADR-0167,
 //! ADR-0228, ADR-0241, ADR-0247, ADR-0248, ADR-0269, ADR-0397, same policy as ADR-0008 for
-//! the capture crate). So do the modules that draw a browser source's page
+//! the capture crate). So do the modules that watch the keyboard, the mouse
+//! and the gamepads (`inputs/win32.rs` with its folder, ADR-0461) and those that draw a browser source's page
 //! (`browser_source/webview/`, ADR-0313).
 
 #![deny(unsafe_code)]
@@ -68,6 +69,7 @@ mod dbus;
 mod desktop_settings;
 pub mod exposure;
 pub mod hotkeys;
+pub mod inputs;
 pub mod keep_awake;
 pub mod languages;
 pub mod media_sessions;

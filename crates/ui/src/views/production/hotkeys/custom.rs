@@ -410,7 +410,7 @@ type MovedDefault = (fn() -> &'static str, [[&'static str; 4]; 2]);
 /// The actions whose default keys changed, or are new, after a build let the user choose
 /// keys, by their GPUI name, each with the spare keys it takes when the user
 /// already has another action, or a delay preset, on its new default.
-pub(super) const MOVED_DEFAULTS: [MovedDefault; 6] = [
+pub(super) const MOVED_DEFAULTS: [MovedDefault; 7] = [
     (
         actions::DelayDecrease::name_for_type,
         [
@@ -454,6 +454,24 @@ pub(super) const MOVED_DEFAULTS: [MovedDefault; 6] = [
         [
             ["alt-f7", "alt-f9", "alt-f6", "alt-f5"],
             ["alt-f7", "alt-f9", "alt-f6", "alt-f5"],
+        ],
+    ),
+    // New in ADR-0461.
+    (
+        actions::HideInputs::name_for_type,
+        [
+            [
+                "cmd-shift-f10",
+                "cmd-shift-f7",
+                "cmd-shift-f6",
+                "cmd-shift-f5",
+            ],
+            [
+                "ctrl-shift-f10",
+                "ctrl-shift-f7",
+                "ctrl-shift-f6",
+                "ctrl-shift-f5",
+            ],
         ],
     ),
 ];

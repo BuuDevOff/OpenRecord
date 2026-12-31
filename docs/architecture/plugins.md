@@ -123,6 +123,7 @@ asked for and nothing more, even when a grant is larger
 | `audio-analysis` (manifest format 6) | elevated | process, script | `audio_analysis` | Know the level and the frequencies of your sounds, so when somebody speaks. It is given no recording of the sound. |
 | `media-session` (manifest format 6) | elevated | process, script | `media_session` | See what this computer plays: the title, the artist, the album and its picture |
 | `hotkeys` (manifest format 6) | low | process, script | `hotkeys` | Offer actions you can give shortcuts to |
+| `input-events` (manifest format 6) | elevated | process | `input_events` | See the keys and buttons you press while its overlay is shown in a scene. Hide them before you type a password |
 
 Seven of the fourteen have something to carry in host API 0.1.3:
 `notify`, `storage`, `video-source`, `audio-source`, `audio-effect`,
@@ -242,6 +243,14 @@ how many people watch on each platform.
 holds `audio-analysis` asks to `listen` to the mix, a source, a bus or a track,
 and is told its levels, bands and wave (`spectrum`), never the samples. One
 thread analyses every sound while a plugin listens; the mixer never waits for it.
+
+**The inputs** *(built on Windows, ADR-0461)*. Since host API 0.1.4 a process
+plugin that holds `input-events` and asked with `watch-inputs` is told what the
+user does with the keyboard, the mouse and the gamepads, while a source of it is
+shown. `services::input_share` in the application decides what may be told: not
+while the user hides the inputs, types in a field of Open Record or in a
+password field, nor while the session is locked. A sign in the title bar names the
+plugins told.
 
 **An audio effect** *(built, ADR-0449)*. Since host API 0.1.3 a plugin that
 holds `audio-effect` stands in the effect chains of the mixer. Each place has
