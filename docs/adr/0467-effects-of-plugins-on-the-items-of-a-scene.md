@@ -48,8 +48,9 @@ the plugin's identifier only.
    table of ADR-0462 while the effect is on. They are not saved: after a
    restart, or once turned off and on, none was pressed.
 8. **A shader file of the user's** is compiled for as long as a view draws it,
-   and looked at once a second meanwhile. The picture of the user's is loaded
-   as the image of a mask is.
+   and looked at once a second meanwhile. It is asked for only by a pass that is
+   not left out: a file missing or broken does not stop what does not run it. The
+   picture of the user's is loaded as the image of a mask is.
 9. **An effect too slow is turned off on its item**, in every view, by the rule
    of `effect_to_stop`. It is tried again when its values change, when the user
    asks in the inspector, or when the plugin is turned on again.

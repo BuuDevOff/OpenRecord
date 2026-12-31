@@ -263,9 +263,9 @@ mod tests {
 
     #[test]
     fn arrow_keys_move_through_the_rail_and_stop_at_its_ends() {
-        use SettingsCategory::{Accounts, Appearance, Destinations, General, Hotkeys, Updates};
+        use SettingsCategory::{Accounts, Appearance, Automation, Destinations, General, Updates};
         assert_eq!(category_for_key(Accounts, "down"), Some(Destinations));
-        assert_eq!(category_for_key(Accounts, "up"), Some(Hotkeys));
+        assert_eq!(category_for_key(Accounts, "up"), Some(Automation));
         assert_eq!(category_for_key(Appearance, "up"), Some(General));
         assert_eq!(category_for_key(General, "up"), Some(General));
         assert_eq!(category_for_key(Updates, "down"), Some(Updates));

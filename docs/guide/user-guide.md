@@ -34,6 +34,7 @@ To build it yourself, see the [README](../../README.md#build).
 | [Instant Delay](instant-delay.md) | Delaying the stream, and what that can't protect |
 | [Plugins](user/plugins-and-marketplace.md) | Installing `.orplugin` files, permissions, the Marketplace tab, the `or` command |
 | [Hotkeys](user/hotkeys.md) | Every shortcut, and which work in the background |
+| [Automation](user/automation.md) | Rules that change scenes, sources, sounds and recordings by themselves |
 | [Recovery](user/recovery.md) | Recordings cut short by a crash, safe mode |
 | [Appearance](user/appearance.md) | Themes, interface scale, layouts |
 | [Backup and accounts](user/backup-and-accounts.md) | Moving your settings, connecting platform accounts |

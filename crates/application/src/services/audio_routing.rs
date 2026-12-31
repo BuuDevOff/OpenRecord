@@ -68,6 +68,7 @@ use crate::services::audio_plan::live_split::KeptByDestination;
 use crate::services::audio_plan::{audio_files, build_plan, destination_tap};
 
 mod audio_files;
+mod by_rule;
 mod changes;
 mod effect_presets;
 mod heard;

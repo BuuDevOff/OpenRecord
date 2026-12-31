@@ -5205,6 +5205,7 @@ dependencies = [
  "objc2-user-notifications",
  "objc2-web-kit",
  "openrecord-application",
+ "openrecord-domain",
  "png",
  "pulseaudio",
  "rustix",

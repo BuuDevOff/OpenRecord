@@ -23,6 +23,7 @@ link, script or embedded image, and at most 1 KiB (checked by the
 | `pause.svg` | pause a recording |
 | `play.svg` | resume a paused recording |
 | `live.svg` | go live, or a channel that is live |
+| `branch.svg` | rules that act by themselves |
 | `replay.svg` | save the replay buffer |
 | `screenshot.svg` | take a screenshot |
 | `mic.svg` | a microphone |

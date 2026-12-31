@@ -656,6 +656,14 @@ fn filter(value: &SourceFilter) -> Result<(), EffectProblem> {
     }
 }
 
+impl SourceFilter {
+    /// Whether its parameters are in their ranges.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        filter(self).is_ok()
+    }
+}
+
 /// Check a filter chain, as an item showing a source may hold it.
 pub(crate) fn filters(chain: &[SourceFilter]) -> Result<(), SceneError> {
     if chain.len() > MAX_FILTERS {

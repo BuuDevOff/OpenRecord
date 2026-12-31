@@ -389,6 +389,15 @@ impl EffectDescription {
             .fold(0, |bits, (place, _)| bits | 1 << place)
     }
 
+    /// Whether a pass that is not left out for `values` runs its shader
+    /// number `shader`.
+    #[must_use]
+    pub fn runs(&self, shader: usize, values: &SettingValues) -> bool {
+        let out = self.left_out(values);
+        let mut passes = self.passes.iter().take(MAX_PASSES).enumerate();
+        passes.any(|(place, pass)| pass.shader == shader && out & (1 << place) == 0)
+    }
+
     /// What the shaders are given for `values`.
     #[must_use]
     pub fn params(&self, values: &SettingValues) -> [[f32; 4]; MAX_SETTINGS] {
@@ -635,6 +644,8 @@ mod tests {
             .map(|(key, value)| (key.into(), value.into()))
             .into();
         assert_eq!((effect.grow_in(&off), effect.left_out(&off)), (71, 1));
+        assert!(effect.runs(0, &first) && effect.runs(1, &first));
+        assert!(!effect.runs(0, &off) && effect.runs(1, &off));
         assert!(!effect.moves_in(&off));
         let file: SettingValues = [("mask".into(), "C:/a.png".into())].into();
         let picture = effect.picture().unwrap();

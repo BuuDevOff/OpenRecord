@@ -44,8 +44,8 @@ pub use native::{
 };
 pub use preview_quality::PreviewQuality;
 pub use services::{
-    AudioServices, OtherProgramServices, Persistence, ScenePersistence, SceneServices, UiServices,
-    UpdateServices,
+    AudioServices, AutomationServices, OtherProgramServices, Persistence, ScenePersistence,
+    SceneServices, UiServices, UpdateServices,
 };
 pub use startup::StartupServices;
 pub use theme::{
