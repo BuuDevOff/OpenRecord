@@ -15,10 +15,16 @@
 //! canvas, so Record and Go Live show it (ADR-0260).
 
 use std::fmt;
-use std::sync::Arc;
 
 use openrecord_media_core::{ColorSpace, FrameStorage, PixelFormat, VideoFrame};
 use thiserror::Error;
+
+mod effect;
+
+pub use effect::{
+    effect_to_stop, pressed, EffectCompiler, EffectCost, EffectMemory, EffectProgram, EffectRun,
+    NOT_PRESSED,
+};
 
 /// Size, pixel format and color space of a canvas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -165,57 +171,6 @@ pub enum LayerFilter {
     /// An effect of a plugin on the graphics card (ADR-0455). A compositor
     /// without one draws the source without it.
     Effect(Box<EffectRun>),
-}
-
-/// The shaders of a plugin's effect, made ready before anything draws them.
-pub struct EffectProgram {
-    /// Its passes, in order.
-    pub passes: Vec<openrecord_domain::plugin::effect::EffectPass>,
-    /// Whether it changes with time.
-    pub moves: bool,
-    /// Each shader, in the form the compositor runs.
-    pub code: Vec<Arc<[u8]>>,
-}
-
-impl fmt::Debug for EffectProgram {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("EffectProgram")
-            .field("passes", &self.passes)
-            .field("moves", &self.moves)
-            .finish_non_exhaustive()
-    }
-}
-
-/// An effect as one layer has it.
-#[derive(Debug, Clone)]
-pub struct EffectRun {
-    /// What runs.
-    pub program: Arc<EffectProgram>,
-    /// What its shaders are given.
-    pub params: [[f32; 4]; openrecord_domain::plugin::settings::MAX_SETTINGS],
-    /// Seconds it has been moving for; 0 when it does not move.
-    pub time: f32,
-}
-
-impl PartialEq for EffectRun {
-    /// Whether both give the same picture of the same source.
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.program, &other.program)
-            && self.params == other.params
-            && self.time.to_bits() == other.time.to_bits()
-    }
-}
-
-/// Makes the shaders of effects ready. It takes some milliseconds for each:
-/// never on a thread that draws.
-pub trait EffectCompiler: fmt::Debug + Send + Sync {
-    /// `shader`, WGSL of a plugin, checked and in the form the compositor
-    /// runs.
-    ///
-    /// # Errors
-    ///
-    /// Why it cannot run, with the line, for the plugin's author.
-    fn compile(&self, shader: &str) -> Result<Arc<[u8]>, String>;
 }
 
 impl LayerFilter {
