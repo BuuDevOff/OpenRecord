@@ -180,7 +180,7 @@ impl LayersPanel {
 
     fn name(&self, scene: SceneId) -> String {
         let found = self.snapshot.scene(scene);
-        found.map(|scene| scene.name.clone()).unwrap_or_default()
+        found.map_or_default(|scene| scene.name.clone())
     }
 
     /// Keep what a change came to: why it was refused, or nothing.
@@ -208,6 +208,15 @@ impl LayersPanel {
     /// Whether there is nothing to show: no layer, and none being added.
     pub(super) fn is_empty(&self) -> bool {
         self.snapshot.layers().is_empty() && !self.adding && self.notice.is_none()
+    }
+
+    /// Make `scene` a layer over the others, or no more.
+    pub(super) fn show_over(&mut self, scene: SceneId, over: bool, cx: &mut Context<'_, Self>) {
+        if over {
+            self.add(Some(scene), cx);
+        } else {
+            self.remove(scene, cx);
+        }
     }
 
     pub(super) fn add(&mut self, scene: Option<SceneId>, cx: &mut Context<'_, Self>) {

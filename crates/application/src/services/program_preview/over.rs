@@ -16,6 +16,7 @@ use super::effects::EffectScene;
 use super::only::Only;
 use super::program::Shot;
 use super::{narrow, Inner, Kept};
+use crate::ports::compositor::Scene;
 use crate::services::scene_sources::inputs::Inputs;
 use crate::services::scene_sources::over::{LaidOver, Over, OverTrack, Shown, Take, Under};
 use crate::services::studio::motion::MotionStage;
@@ -95,7 +96,7 @@ impl Inner {
         if over.chains.is_empty() {
             return (over, sources);
         }
-        let (scene, chains) = over.to_filter();
+        let (scene, chains) = over.take_drawn();
         let built = EffectScene {
             scene,
             chains,
@@ -106,11 +107,42 @@ impl Inner {
     }
 }
 
-/// `over` made the last layers of the `active` scene of `built`, out of a
-/// transition.
-pub(super) fn merged(over: &Over, active: Option<SceneId>, built: &mut [(SceneId, EffectScene)]) {
-    if let Some((_, scene)) = built.last_mut().filter(|(id, _)| Some(*id) == active) {
+/// `over` made the last layers of the scene of `shot` in `built`, out of a
+/// fade, a wipe or a stinger: nothing is left in it then.
+pub(super) fn merged(over: &mut Over, shot: &Shot, built: &mut [(SceneId, EffectScene)]) {
+    if shot.mix.is_some() || shot.overlay.is_some() {
+        return;
+    }
+    let over = std::mem::take(over);
+    if let Some((_, scene)) = built.last_mut().filter(|(id, _)| Some(*id) == shot.scene) {
         over.draw_over(Take::Scene, &mut scene.scene, &mut scene.chains);
+    }
+}
+
+/// `over` drawn over `scene` under its `stinger` frame, or all of it
+/// without one.
+pub(super) fn under_stinger(over: &Over, stinger: bool, scene: &mut Scene) {
+    let take = if stinger {
+        Take::SceneAlone
+    } else {
+        Take::Scene
+    };
+    over.draw_filtered_over(take, scene);
+}
+
+/// The rest of `over`: over `scene` in front of its `stinger` frame, and
+/// over the `outgoing` scene of a mix.
+pub(super) fn in_front(
+    over: &Over,
+    stinger: bool,
+    scene: &mut Scene,
+    outgoing: Option<&mut Scene>,
+) {
+    if stinger {
+        over.draw_filtered_over(Take::Both, scene);
+    }
+    if let Some(outgoing) = outgoing {
+        over.draw_filtered_over(Take::Other, outgoing);
     }
 }
 

@@ -16,6 +16,7 @@ fn order(service: &SceneService) -> Vec<SceneId> {
 
 #[test]
 fn each_change_of_the_layers_is_one_step_that_undo_takes_back() {
+    use EditLabel::{AddLayer, EditLayer, HideLayer, MoveLayer, RemoveLayer};
     let show = show();
     let service = &show.service;
     let start = service.document();
@@ -46,7 +47,6 @@ fn each_change_of_the_layers_is_one_step_that_undo_takes_back() {
     let labels: Vec<_> = std::iter::from_fn(|| service.undo().unwrap())
         .take(6)
         .collect();
-    use EditLabel::{AddLayer, EditLayer, HideLayer, MoveLayer, RemoveLayer};
     assert_eq!(
         labels,
         [

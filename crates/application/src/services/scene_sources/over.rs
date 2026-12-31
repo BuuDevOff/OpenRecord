@@ -399,7 +399,7 @@ impl Over {
     }
 
     /// What is drawn and its chains, taken to be filtered.
-    pub(crate) fn to_filter(&mut self) -> (Scene, Vec<Vec<LayerFilter>>) {
+    pub(crate) fn take_drawn(&mut self) -> (Scene, Vec<Vec<LayerFilter>>) {
         self.hidden = self.chains.iter().map(|chain| hides(chain)).collect();
         (
             std::mem::take(&mut self.scene),

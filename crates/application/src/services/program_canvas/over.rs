@@ -38,7 +38,7 @@ impl ProgramCanvas {
 impl Runner {
     /// The layers over the scenes of `on_air` at its time, laid out.
     pub(super) fn over_now(&mut self, inputs: &Inputs, on_air: OnAir<'_>) -> Vec<LaidOver> {
-        let OnAir { shot, on_air, now } = on_air;
+        let (shot, on_air, now) = (on_air.shot, on_air.collection, on_air.now);
         let now = now.as_nanos().ok().and_then(|now| u64::try_from(now).ok());
         let now = Duration::from_nanos(now.unwrap_or_default());
         let canvas = self.layout.size;

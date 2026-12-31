@@ -1135,6 +1135,12 @@ impl ScenesRail {
         }
     }
 
+    /// Make `scene` a layer over the others, or no more (ADR-0464).
+    fn show_over_all(&mut self, scene: SceneId, over: bool, cx: &mut Context<'_, Self>) {
+        self.over
+            .update(cx, |layers, cx| layers.show_over(scene, over, cx));
+    }
+
     /// Run a menu command, closing the menu first.
     fn run_command(&mut self, command: Command, window: &mut Window, cx: &mut Context<'_, Self>) {
         if let Command::ReadFormats(source) = command {
@@ -1159,13 +1165,7 @@ impl ScenesRail {
             Command::DuplicateScene(scene) => self.duplicate_scene(scene, cx),
             Command::MoveScene(scene, up) => self.move_scene(scene, up, cx),
             Command::RemoveScene(scene) => self.ask_remove_scene(scene, cx),
-            Command::ShowOverAll(scene, over) => self.over.update(cx, |layers, cx| {
-                if over {
-                    layers.add(Some(scene), cx);
-                } else {
-                    layers.remove(scene, cx);
-                }
-            }),
+            Command::ShowOverAll(scene, over) => self.show_over_all(scene, over, cx),
             Command::AddLayer => self.over.update(cx, LayersPanel::offer),
             Command::Import => self.import(cx),
             Command::Export => self.export(cx),

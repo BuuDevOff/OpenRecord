@@ -984,7 +984,7 @@ impl Runner {
         on_air: OnAir<'_>,
     ) -> (Laid, usize) {
         let over = self.over_now(inputs, on_air);
-        let OnAir { shot, on_air, .. } = on_air;
+        let (shot, on_air) = (on_air.shot, on_air.collection);
         let collection = &*on_air.scenes;
         let background = Laid {
             scene: Scene {
@@ -1002,10 +1002,7 @@ impl Runner {
             *lock(&self.shown) = CanvasShown::default();
             return (background, 0);
         };
-        let Layout {
-            size: canvas,
-            scale,
-        } = self.layout;
+        let (canvas, scale) = (self.layout.size, self.layout.scale);
         let list = on_air.lay_out(active, canvas, &|source| inputs.size_of(source));
         let laid = match list {
             Ok(laid) => laid,
@@ -1134,14 +1131,18 @@ impl Runner {
 #[derive(Clone, Copy)]
 struct OnAir<'a> {
     shot: &'a Shot,
-    on_air: &'a CollectionOnAir,
+    collection: &'a CollectionOnAir,
     /// The time of the frame, which transitions follow.
     now: Timestamp,
 }
 
 impl<'a> OnAir<'a> {
-    const fn new(shot: &'a Shot, on_air: &'a CollectionOnAir, now: Timestamp) -> Self {
-        Self { shot, on_air, now }
+    const fn new(shot: &'a Shot, collection: &'a CollectionOnAir, now: Timestamp) -> Self {
+        Self {
+            shot,
+            collection,
+            now,
+        }
     }
 }
 

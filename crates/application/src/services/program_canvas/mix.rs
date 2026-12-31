@@ -221,7 +221,7 @@ impl Runner {
         if over.chains.is_empty() {
             return (over, sources);
         }
-        let drawn = over.to_filter();
+        let drawn = over.take_drawn();
         let (scene, sources) = self.filtered(drawn, sources, failed);
         (over.filtered(scene), sources)
     }

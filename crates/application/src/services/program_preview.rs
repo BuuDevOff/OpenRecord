@@ -84,7 +84,7 @@ use crate::services::scene::SceneService;
 use crate::services::scene_sources::inputs::alert_widget::AlertPorts;
 use crate::services::scene_sources::inputs::chat_widget::{system_wall_clock, ChatPorts};
 use crate::services::scene_sources::inputs::{InputPorts, Inputs};
-use crate::services::scene_sources::over::{LaidOver, Over, Shown, Take};
+use crate::services::scene_sources::over::{LaidOver, Over, Shown};
 use crate::services::scene_sources::{frame_interval, reasons, LATE_WAKE};
 use crate::services::source_status::SourceReconnects;
 use crate::services::studio::motion::{LaidOut, Layout, MotionStage};
@@ -1137,7 +1137,6 @@ impl Inner {
             background: self.config.background,
             layers: Vec::new(),
         };
-        let active = shot.scene;
         let Prepared {
             scenes: mut built,
             frames,
@@ -1152,9 +1151,7 @@ impl Inner {
             scale,
             &mut problem,
         );
-        if shot.mix.is_none() && shot.overlay.is_none() {
-            over::merged(&std::mem::take(&mut over), active, &mut built);
-        }
+        over::merged(&mut over, &shot, &mut built);
         self.note_moves(&built);
         let plain = scenes_of(&built);
         // A fade or a wipe has a renderer of its own, which is not asked.
@@ -1168,21 +1165,17 @@ impl Inner {
         // shown scene that could not be laid out is drawn empty.
         let mut outgoing = None;
         if let Some((id, shown)) = scenes.pop() {
-            if Some(id) == active {
+            if Some(id) == shot.scene {
                 scene = shown;
                 outgoing = scenes.pop().map(|(_, from)| from);
             }
         }
+        let stinger = shot.overlay.is_some();
+        over::under_stinger(&over, stinger, &mut scene);
         if let Some(overlay) = shot.overlay {
-            over.draw_filtered_over(Take::SceneAlone, &mut scene);
             place_overlay(&mut scene, &mut frames, overlay, self.config.canvas, scale);
-            over.draw_filtered_over(Take::Both, &mut scene);
-        } else {
-            over.draw_filtered_over(Take::Scene, &mut scene);
         }
-        if let Some(outgoing) = &mut outgoing {
-            over.draw_filtered_over(Take::Other, outgoing);
-        }
+        over::in_front(&over, stinger, &mut scene, outgoing.as_mut());
         let mixed = shot.mix.zip(outgoing).and_then(|(mix, outgoing)| {
             let canvas = drawn_canvas(self.config.canvas, scale, size);
             self.mix(
@@ -1221,7 +1214,7 @@ impl Inner {
                     sequence: shared.sequence,
                 }),
                 collection: Arc::clone(&on_air.scenes),
-                scene: active,
+                scene: shot.scene,
                 sizes,
                 revision,
             });

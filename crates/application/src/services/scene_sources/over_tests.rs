@@ -171,6 +171,7 @@ fn a_layer_waits_for_its_sources_but_not_for_ever() {
 
 #[test]
 fn a_layer_shows_only_where_it_is_asked_to() {
+    use LayerOutput::{Recording, Stream};
     let layer = SceneLayer {
         excluded: vec![id(2)],
         on_mobile: false,
@@ -189,7 +190,6 @@ fn a_layer_shows_only_where_it_is_asked_to() {
             .first()
             .map(|shown| (shown.on_scene, shown.on_other))
     };
-    use LayerOutput::{Recording, Stream};
     assert_eq!(shown(Stream, PC, 1, None), Some((true, false)));
     assert_eq!(shown(Recording, PC, 1, None), None);
     assert_eq!(shown(Stream, StudioCanvas::Mobile, 1, None), None);
@@ -217,13 +217,13 @@ fn drawn() -> Vec<Layer> {
 
 #[test]
 fn a_fade_scales_the_opacity_and_a_slide_moves_the_layer_with_its_cuts() {
+    use LayerTransitionKind::{Cut, Fade, SlideBottom, SlideLeft, SlideRight, SlideTop};
     let at = |kind, level| {
         let mut layers = drawn();
         placed(&mut layers, kind, level, (200.0, 100.0));
         let edge = layers[0].clip.edges()[0].offset;
         (layers[0].rect.x, layers[0].rect.y, layers[0].opacity, edge)
     };
-    use LayerTransitionKind::{Cut, Fade, SlideBottom, SlideLeft, SlideRight, SlideTop};
     assert_eq!(at(Fade, 0.5), (10.0, 20.0, 0.25, 12.0));
     // Half way, half the canvas is left, on any edge.
     assert_eq!(at(SlideLeft, 0.5), (-90.0, 20.0, 0.5, -88.0));
@@ -375,7 +375,7 @@ fn a_layer_an_effect_hides_keeps_the_others_where_they_go_when_filters_fail() {
     let mut over = Over::default();
     over.push(&laid(true, false), scene(), vec![vec![hiding]], (1.0, 1.0));
     over.push(&laid(false, true), scene(), Vec::new(), (1.0, 1.0));
-    let (drawn, chains) = over.to_filter();
+    let (drawn, chains) = over.take_drawn();
     assert_eq!((drawn.layers.len(), chains.len()), (2, 2));
     // The filters failed: the first layer was left out.
     let left = Scene {
