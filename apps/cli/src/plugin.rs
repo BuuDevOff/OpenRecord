@@ -292,7 +292,7 @@ pub(crate) fn permissions(manifest: &PluginManifest) -> Vec<String> {
                     "change the picture of a source on your graphics card, without seeing it"
                 }
                 Capability::AudioAnalysis => {
-                    "know the level and the frequencies of your sounds, so when somebody speaks; it is given no recording of the sound"
+                    "know the level, the frequencies and the shape of the wave of your sounds, up to 60 times a second; it tells when somebody speaks, and a plugin that kept it all could rebuild a rough copy of the sound"
                 }
                 Capability::MediaSession => "see what this computer plays",
                 Capability::Hotkeys => "offer actions you can give shortcuts to",

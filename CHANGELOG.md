@@ -80,6 +80,11 @@ Linux; nothing here was built or run on macOS.
 
 ### Changed
 
+- The consent of plugins that listen to a sound says what they are told: the
+  level, the frequencies and the shape of the wave, up to 60 times a second,
+  which is enough to rebuild a rough copy of the sound. It said that no
+  recording was given, which was not exact (ADR-0459).
+
 - A new profile has one audio track that holds every source, instead of six
   tracks with five empty ones. A routing you already saved is kept as it is.
   A profile that never changed its routing starts with one track too, and so

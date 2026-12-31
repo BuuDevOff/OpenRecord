@@ -135,7 +135,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::PluginsConsentAudioAnalysis,
-        "Know the level and the frequencies of your sounds, so when somebody speaks. It is given no recording of the sound.",
+        "Know the level, the frequencies and the shape of the wave of your sounds, up to 60 times a second. It tells when somebody speaks, and a plugin that kept it all could rebuild a rough copy of the sound.",
     ),
     (
         Key::PluginsConsentRunsAsProgram,

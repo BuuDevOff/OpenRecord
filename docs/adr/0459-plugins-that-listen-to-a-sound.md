@@ -22,11 +22,16 @@ the mixer as an effect, be given every sample, and delay the sound by 20 ms.
 
 ## Decision
 
-1. **Open Record analyses, the plugin is told.** It is given levels, bands and a
-   few points of the wave, never the samples. The capability is
-   `audio-analysis`, in manifest format 6, for media plugins and scripts, from
-   host API 0.1.4. Its risk is elevated: it tells when somebody speaks. The
-   consent text says so, and that no recording of the sound is given.
+1. **Open Record analyses, the plugin is told.** It is given levels, bands and
+   points of the wave. The capability is `audio-analysis`, in manifest format 6,
+   for media plugins and scripts, from host API 0.1.4. Its risk is elevated: it
+   tells when somebody speaks, and the wave is close to the sound itself. A
+   plugin may ask 512 points of the last 43 ms, 60 times a second: the asks
+   overlap, so one that kept them all holds a rough copy of the sound, about
+   what a telephone carries. The owner chose (2026-12-31) to keep the wave as
+   precise as it is and to say so: the consent text names the wave, how often
+   it is told, and that a rough copy of the sound could be rebuilt. It no
+   longer says that no recording is given.
 2. **A sound is named by the identifier of the routing document**: empty for the
    whole mix, `input-3`, `bus-7`, `track-1`. The document never gives the same
    identifier twice, so the text lasts across launches and renames, and that of

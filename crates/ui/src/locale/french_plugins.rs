@@ -116,7 +116,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::PluginsConsentAudioAnalysis,
-        "Connaître le niveau et les fréquences de vos sons, donc savoir quand quelqu’un parle. Elle ne reçoit aucun enregistrement du son.",
+        "Connaître le niveau, les fréquences et la forme de l’onde de vos sons, jusqu’à 60 fois par seconde. Elle sait donc quand quelqu’un parle, et en gardant tout elle pourrait reconstituer une copie approximative du son.",
     ),
     (
         Key::PluginsConsentRunsAsProgram,

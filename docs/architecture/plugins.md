@@ -120,7 +120,7 @@ asked for and nothing more, even when a grant is larger
 | `video-filter` | elevated | process, script | `video_filter` | Process the video of a source |
 | `stream-output` (manifest format 2) | elevated | process, script | `stream_output` | Receive your live stream, picture and sound, and send it elsewhere |
 | `read-viewers` (manifest format 4) | low | process, script | `read_viewers` | See how many people watch your streams |
-| `audio-analysis` (manifest format 6) | elevated | process, script | `audio_analysis` | Know the level and the frequencies of your sounds, so when somebody speaks. It is given no recording of the sound. |
+| `audio-analysis` (manifest format 6) | elevated | process, script | `audio_analysis` | Know the level, the frequencies and the shape of the wave of your sounds, up to 60 times a second. It tells when somebody speaks, and a plugin that kept it all could rebuild a rough copy of the sound. |
 | `media-session` (manifest format 6) | elevated | process, script | `media_session` | See what this computer plays: the title, the artist, the album and its picture |
 | `hotkeys` (manifest format 6) | low | process, script | `hotkeys` | Offer actions you can give shortcuts to |
 | `input-events` (manifest format 6) | elevated | process | `input_events` | See the keys and buttons you press while its overlay is shown in a scene. Hide them before you type a password |
@@ -241,7 +241,9 @@ how many people watch on each platform.
 
 **Listening to a sound** *(built, ADR-0459)*. Since host API 0.1.4 a plugin that
 holds `audio-analysis` asks to `listen` to the mix, a source, a bus or a track,
-and is told its levels, bands and wave (`spectrum`), never the samples. One
+and is told its levels, bands and wave (`spectrum`). The wave asked at its
+finest (512 points of the last 43 ms, 60 times a second) is a rough copy of the
+sound, and the consent text says so. One
 thread analyses every sound while a plugin listens; the mixer never waits for it.
 
 **The inputs** *(built on Windows, ADR-0461)*. Since host API 0.1.4 a process

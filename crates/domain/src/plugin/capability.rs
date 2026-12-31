@@ -70,9 +70,10 @@ pub enum Capability {
     /// Change the picture of a source on the graphics card, without being
     /// given it (effects only, host API 0.1.4, ADR-0455).
     GpuFilter,
-    /// Know the level and the frequencies of a sound of the mixer, never
-    /// given the sound itself (media plugins and scripts, host API 0.1.4,
-    /// ADR-0459). Elevated: it tells when somebody speaks.
+    /// Know the level, the frequencies and the shape of the wave of a sound of
+    /// the mixer (media plugins and scripts, host API 0.1.4, ADR-0459).
+    /// Elevated: it tells when somebody speaks, and the wave asked at its
+    /// finest and kept is a rough copy of the sound.
     AudioAnalysis,
     /// Be told what the computer plays (host API 0.1.4, media plugins and
     /// scripts only, ADR-0460).
