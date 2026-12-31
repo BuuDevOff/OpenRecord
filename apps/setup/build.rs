@@ -20,11 +20,13 @@ fn main() {
     println!("cargo:rerun-if-env-changed={STAGE}");
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
     let stage = std::env::var_os(STAGE).filter(|folder| !folder.is_empty());
-    let packed = stage.as_deref().map_or_else(Vec::new, |folder| {
+    let (packed, size) = stage.as_deref().map_or_else(Default::default, |folder| {
         println!("cargo:rerun-if-changed={}", folder.to_string_lossy());
         pack_folder(Path::new(folder))
     });
     std::fs::write(out.join("files.pack"), &packed).expect("cannot write the pack");
+    // What the window says the program takes on the disk (ADR-0469).
+    std::fs::write(out.join("files.size"), format!("{size}_u64")).expect("cannot write the size");
 
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
@@ -55,8 +57,8 @@ fn main() {
 }
 
 /// Every file of `folder`, by name, so that the same files give the same
-/// installer.
-fn pack_folder(folder: &Path) -> Vec<u8> {
+/// installer, and the bytes they take unpacked.
+fn pack_folder(folder: &Path) -> (Vec<u8>, u64) {
     let mut files: Vec<pack::File> = std::fs::read_dir(folder)
         .unwrap_or_else(|error| panic!("cannot read {STAGE}: {error}"))
         .map(|entry| {
@@ -74,5 +76,6 @@ fn pack_folder(folder: &Path) -> Vec<u8> {
         })
         .collect();
     files.sort_by(|a, b| a.name.cmp(&b.name));
-    pack::write(&files).expect("cannot pack the files")
+    let size = files.iter().map(|file| file.bytes.len() as u64).sum();
+    (pack::write(&files).expect("cannot pack the files"), size)
 }
