@@ -28,7 +28,7 @@
 //! that thread goes through a thread of its own.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -133,6 +133,25 @@ pub(crate) struct Outbound {
     payload: Payload,
     /// Frees the packet's bytes once sent, or dropped unsent.
     _queued: Option<Queued>,
+    /// Lets the next of its kind be queued, likewise.
+    _alone: Option<Alone>,
+}
+
+/// Held by the one message of its kind that waits for the plugin.
+#[derive(Debug)]
+pub(crate) struct Alone(Arc<AtomicBool>);
+
+impl Alone {
+    /// `None` while another one waits.
+    pub(crate) fn take(waits: &Arc<AtomicBool>) -> Option<Self> {
+        (!waits.swap(true, Ordering::AcqRel)).then(|| Self(Arc::clone(waits)))
+    }
+}
+
+impl Drop for Alone {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
 }
 
 #[derive(Debug)]
@@ -144,6 +163,14 @@ enum Payload {
 }
 
 impl Outbound {
+    /// `message`, the only one of its kind until it is sent.
+    pub(crate) fn alone(message: HostMessage, alone: Alone) -> Self {
+        Self {
+            _alone: Some(alone),
+            ..message.into()
+        }
+    }
+
     /// The raw bytes that follow the message.
     pub(crate) fn payload(&self) -> &[u8] {
         match &self.payload {
@@ -160,6 +187,7 @@ impl From<HostMessage> for Outbound {
             message,
             payload: Payload::None,
             _queued: None,
+            _alone: None,
         }
     }
 }
@@ -446,6 +474,7 @@ impl PluginMedia {
                 },
                 payload: Payload::Samples(samples_to_bytes(samples)),
                 _queued: None,
+                _alone: None,
             },
         )?;
         state.seq = seq;
@@ -575,6 +604,7 @@ impl PluginMedia {
                 },
                 payload: Payload::Packet(packet),
                 _queued: Some(queued),
+                _alone: None,
             },
         )
     }

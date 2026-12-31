@@ -7,7 +7,8 @@ use std::rc::Rc;
 
 use openrecord_plugins::protocol::media::{StreamAudio, StreamVideo};
 use openrecord_plugins::protocol::settings::{Audience, OnAir};
-use openrecord_plugins::sdk::Packet;
+use openrecord_plugins::protocol::Call;
+use openrecord_plugins::sdk::{Packet, Spectrum};
 
 use crate::clock::Clock;
 use crate::event::{Engine, Event};
@@ -31,6 +32,10 @@ impl Host for Heard {
     }
     fn store(&self, _: &str, _: &str) -> Result<bool, String> {
         Ok(true)
+    }
+    fn listen(&self, call: Option<Call>) -> Result<bool, String> {
+        let well_formed = call.is_some_and(|call| call.is_well_formed());
+        Ok(well_formed)
     }
     fn load(&self, _: &str) -> Option<String> {
         None
@@ -115,6 +120,14 @@ fn events() -> Vec<Event> {
         }),
         Event::StreamEnd,
         Event::Stop,
+        Event::Spectrum(Spectrum {
+            listener: 1,
+            time_us: 2,
+            peak: vec![3, 4],
+            rms: vec![5, 6],
+            bands: vec![7, 8],
+            wave: vec![32_768],
+        }),
     ]
 }
 
@@ -179,6 +192,16 @@ export default definePlugin({
     say(host, "Packet", packet);
     if (packet.ptsUs !== -5 || packet.dtsUs !== -6) throw new Error("the times");
   },
+  spectrum(host, heard) {
+    say(host, "Spectrum", heard);
+    if (heard.bands.join() !== "7,8" || heard.wave[0] !== 32768) throw new Error("the numbers");
+    const most = { sound: "input-3", bands: 128, wave: 512, perSecond: 60 };
+    if (!host.listen(1) || !host.listen(7, most) || !host.stopListening(1)) throw new Error("refused");
+    for (const wrong of [{ bands: 129 }, { bands: 1.5 }, { wave: -1 }, { perSecond: 0 }, { bands: "x" }]) {
+      if (host.listen(1, wrong)) throw new Error(`taken: ${JSON.stringify(wrong)}`);
+    }
+    if (host.listen(8) || host.stopListening(NaN)) throw new Error("a ninth listener");
+  },
 });
 "#;
 
@@ -217,6 +240,16 @@ return {
   packet = function(host, packet)
     say(host, "Packet", packet)
     assert(packet.pts_us == -5 and packet.dts_us == -6 and packet.data:read() == "\1")
+  end,
+  spectrum = function(host, heard)
+    say(host, "Spectrum", heard)
+    assert(heard.bands[2] == 8 and heard.wave[1] == 32768)
+    assert(host.listen(1) and host.listen(7, { sound = "bus-2", bands = 128, wave = 512, per_second = 60 }))
+    assert(host.stop_listening(1))
+    for _, wrong in ipairs({ { bands = 129 }, { bands = 1.5 }, { wave = -1 }, { per_second = 0 } }) do
+      assert(not host.listen(1, wrong))
+    end
+    assert(not host.listen(8))
   end,
 }
 "#;
@@ -259,7 +292,7 @@ fn the_types_say_what_javascript_is_given() {
     let seen = given("js", JS, |host| {
         Ok(Box::new(js::Js::load(host, "main", 64 << 20)?))
     });
-    assert_eq!(seen.len(), 10);
+    assert_eq!(seen.len(), 11);
     for (kind, fields) in seen {
         assert_eq!(interface(&kind), fields, "{kind}");
     }
@@ -273,7 +306,7 @@ fn the_annotations_say_what_lua_is_given() {
     let seen = given("lua", LUA, |host| {
         Ok(Box::new(lua::LuaScript::load(host, "main", 64 << 20)?))
     });
-    assert_eq!(seen.len(), 12);
+    assert_eq!(seen.len(), 13);
     for (kind, fields) in seen {
         assert_eq!(class(&kind), fields, "{kind}");
     }

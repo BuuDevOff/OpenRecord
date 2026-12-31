@@ -18,7 +18,7 @@ use crate::files::Files;
 const REQUESTS_PER_SECOND: u32 = 100;
 const LOGS_PER_SECOND: u32 = 50;
 
-const INVALID: &str = "the text or the key breaks a rule";
+const INVALID: &str = "a text, a key or a number breaks a rule";
 
 /// The most bytes of a text taken out of an engine, whose own limit does not
 /// count what is made of it here: as much as a message holds.
@@ -37,6 +37,40 @@ pub(crate) fn whole(text: &[u8]) -> Option<Cow<'_, str>> {
 /// Said of a path that [`whole`] does not take.
 pub(crate) const LONG_PATH: &str = "a path this long names no file of the package";
 
+/// A script's number, when it is a whole one that fits.
+fn number<T: TryFrom<u32>>(value: f64) -> Option<T> {
+    let whole = value.fract() == 0.0 && (0.0..=65_535.0).contains(&value);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "whole and within 0 to 65535, as checked"
+    )]
+    let value = whole.then_some(value as u32)?;
+    T::try_from(value).ok()
+}
+
+/// What `listen` asks: `listener`, the sound, then how many bands, points
+/// and times a second.
+pub(crate) fn listen_call(
+    listener: f64,
+    sound: Option<&str>,
+    [bands, wave, per_second]: [f64; 3],
+) -> Option<Call> {
+    Some(Call::Listen {
+        listener: number(listener)?,
+        sound: sound?.to_owned(),
+        bands: number(bands)?,
+        wave: number(wave)?,
+        per_second: number(per_second)?,
+    })
+}
+
+/// What `stop_listening` asks.
+pub(crate) fn stop_listening_call(listener: f64) -> Option<Call> {
+    let listener = number(listener)?;
+    Some(Call::StopListening { listener })
+}
+
 /// What the engines offer to the script.
 pub(crate) trait Host {
     /// Show a notification. Whether it is.
@@ -47,6 +81,9 @@ pub(crate) trait Host {
     fn load(&self, key: &str) -> Option<String>;
     /// Write a log line.
     fn log(&self, text: &str);
+    /// Listen to a sound of the mixer or stop: `call`, `None` when a number
+    /// is none it takes. Whether it is done.
+    fn listen(&self, call: Option<Call>) -> Result<bool, String>;
     /// Refuse `what`, asked with a text that [`whole`] does not take.
     fn too_long(&self, what: &str) -> bool {
         self.log(&format!("{what} was refused: {INVALID}"));
@@ -171,6 +208,13 @@ impl<R: Read, W: Write> Host for Link<R, W> {
     fn store(&self, key: &str, value: &str) -> Result<bool, String> {
         let (key, value) = (key.to_owned(), value.to_owned());
         self.ask("store", Call::Store { key, value })
+    }
+
+    fn listen(&self, call: Option<Call>) -> Result<bool, String> {
+        match call {
+            Some(call) => self.ask("listen", call),
+            None => Ok(self.too_long("listen")),
+        }
     }
 
     fn load(&self, key: &str) -> Option<String> {

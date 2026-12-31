@@ -17,7 +17,7 @@ use crate::buffers;
 use crate::clock::TOO_LONG;
 use crate::event::{Answer, Answering, Engine, Event, Fault, Given, InPlace};
 use crate::files::Files;
-use crate::host::{start_of, whole, Host, LONG_PATH, MOST_TEXT};
+use crate::host::{listen_call, start_of, stop_listening_call, whole, Host, LONG_PATH, MOST_TEXT};
 
 const PRELUDE: &str = include_str!("prelude.lua");
 
@@ -598,7 +598,39 @@ fn offer(lua: &Lua, host: &Rc<dyn Host>, outside: &Outside) -> mlua::Result<Tabl
     });
     to.set("read_bytes", read_bytes)?;
     offer_buffers(lua, &to, outside)?;
+    offer_listening(lua, &to, host)?;
     Ok(to)
+}
+
+/// The part of `host` for the sounds of the mixer.
+fn offer_listening(lua: &Lua, to: &Table, host: &Rc<dyn Host>) -> mlua::Result<()> {
+    let h = Rc::clone(host);
+    let listen = lua.create_function(move |_, (listener, wanted): (f64, Option<Table>)| {
+        let of = |key: &str, otherwise: f64| match &wanted {
+            Some(wanted) => Ok(wanted.get::<Option<f64>>(key)?.unwrap_or(otherwise)),
+            None => mlua::Result::Ok(otherwise),
+        };
+        let numbers = [of("bands", 0.0)?, of("wave", 0.0)?, of("per_second", 30.0)?];
+        let sound = wanted
+            .as_ref()
+            .map(|wanted| wanted.get::<Option<LuaString>>("sound"));
+        let sound = sound.transpose()?.flatten();
+        let call = match &sound {
+            Some(sound) => {
+                let sound = sound.as_bytes();
+                listen_call(listener, whole(&sound).as_deref(), numbers)
+            }
+            None => listen_call(listener, Some(""), numbers),
+        };
+        h.listen(call).map_err(Error::runtime)
+    })?;
+    to.set("listen", listen)?;
+    let h = Rc::clone(host);
+    let stop = lua.create_function(move |_, listener: f64| {
+        h.listen(stop_listening_call(listener))
+            .map_err(Error::runtime)
+    })?;
+    to.set("stop_listening", stop)
 }
 
 /// The part of `host` for pictures and sound.

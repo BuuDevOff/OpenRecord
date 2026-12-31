@@ -209,6 +209,7 @@ impl<R: Read, W: Write> Server<'_, R, W> {
             }
             sdk::Event::Packet(packet) => self.tell(Event::Packet(packet)),
             sdk::Event::StreamEnd => self.tell(Event::StreamEnd),
+            sdk::Event::Spectrum(heard) => self.tell(Event::Spectrum(heard)),
             // `Shutdown` and `Closed`, taken by the loop, and what a script
             // has no function for.
             _ => Ok(()),

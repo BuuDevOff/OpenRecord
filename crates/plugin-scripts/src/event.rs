@@ -6,7 +6,7 @@ use std::fmt;
 use openrecord_plugins::protocol::media::{StreamAudio, StreamVideo};
 use openrecord_plugins::protocol::settings::{Audience, OnAir};
 use openrecord_plugins::protocol::MAX_TEXT_CHARS;
-use openrecord_plugins::sdk::Packet;
+use openrecord_plugins::sdk::{Packet, Spectrum};
 
 /// Why a script stopped, as the user reads it: `main.js:12: x is not
 /// defined`.
@@ -104,6 +104,7 @@ pub(crate) enum Event {
     Packet(Packet),
     StreamEnd,
     Stop,
+    Spectrum(Spectrum),
 }
 
 /// What an event's own memory is called, when the script changes it in
@@ -168,6 +169,7 @@ impl Event {
             Self::Packet(_) => ("packet", "packet"),
             Self::StreamEnd => ("streamEnd", "stream_end"),
             Self::Stop => ("stop", "stop"),
+            Self::Spectrum(_) => ("spectrum", "spectrum"),
         }
     }
 
@@ -236,6 +238,7 @@ impl Event {
                 ),
             ]),
             Self::Packet(packet) => stream_packet(packet),
+            Self::Spectrum(heard) => spectrum(heard),
         })
     }
 }
@@ -252,6 +255,18 @@ fn audience(of: Audience) -> Given {
     ];
     fields.extend(of.viewers.map(|count| ("viewers", whole(count))));
     Given::Fields(fields)
+}
+
+fn spectrum(heard: Spectrum) -> Given {
+    let list = |values: Vec<u16>| Given::List(values.into_iter().map(whole).collect());
+    Given::Fields(vec![
+        ("listener", whole(heard.listener)),
+        ("time_us", whole(heard.time_us)),
+        ("peak", list(heard.peak)),
+        ("rms", list(heard.rms)),
+        ("bands", list(heard.bands)),
+        ("wave", list(heard.wave)),
+    ])
 }
 
 fn video_track(video: StreamVideo) -> Given {

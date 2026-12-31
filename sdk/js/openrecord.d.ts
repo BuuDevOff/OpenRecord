@@ -40,6 +40,8 @@ declare module "openrecord" {
     filterEnd?(host: Host, instance: number): void | Promise<void>;
     /** How many people watch, when it changed. Needs `read-viewers`. */
     viewers?(host: Host, platforms: Audience[]): void | Promise<void>;
+    /** What was heard of a sound asked for with `host.listen`. Not called while it is silent, but once as it falls silent. Needs `audio-analysis`. */
+    spectrum?(host: Host, heard: Spectrum): void | Promise<void>;
     /** A stream starts. Needs `stream-output`. */
     streamStart?(host: Host, stream: Stream): void | Promise<void>;
     /** One encoded packet of the stream. */
@@ -62,6 +64,10 @@ declare module "openrecord" {
     store(key: string, value: string): boolean;
     /** What was stored under `key`, or `null`. */
     load(key: string): string | null;
+    /** Listen to a sound of the mixer as number `listener`, 0 to 7, or change what is asked of it. `false` when it is refused; the log says why. Needs `audio-analysis`. */
+    listen(listener: number, wanted?: Listen): boolean;
+    /** Stop listening. */
+    stopListening(listener: number): boolean;
     /** Write a log line, as `console.log` does. */
     log(...values: unknown[]): void;
     /** Whether the plugin holds a permission. */
@@ -93,7 +99,8 @@ declare module "openrecord" {
     | "audio-effect"
     | "video-filter"
     | "stream-output"
-    | "read-viewers";
+    | "read-viewers"
+    | "audio-analysis";
 
   /** A text, in English, or one for each language, English at least. */
   export type Label = string | { en: string; [language: string]: string };
@@ -175,6 +182,34 @@ declare module "openrecord" {
     state: "live" | "offline" | "unknown";
     /** Only when it is `live`. */
     viewers?: number;
+  }
+
+  /** What to listen to. */
+  export interface Listen {
+    /** The value of a setting of the type `sound`; the whole mix without one. */
+    sound?: string;
+    /** Bands for each side, 0 to 128, from 20 Hz to 20 kHz; 0 without it. */
+    bands?: number;
+    /** Points of the wave, 0 to 512; 0 without it. */
+    wave?: number;
+    /** Times a second at most, 1 to 60; 30 without it. */
+    perSecond?: number;
+  }
+
+  /** What was heard: numbers from 0 to 65535, never the sound itself. */
+  export interface Spectrum {
+    /** The number given to `host.listen`. */
+    listener: number;
+    /** When it was heard, on the clock of `draw`. */
+    timeUs: number;
+    /** The highest sample of the left and of the right, 65535 for full scale. */
+    peak: number[];
+    /** The level (RMS) of the left and of the right. */
+    rms: number[];
+    /** The bands of the left, low to high, then of the right: 0 for -90 dBFS, 65535 for full scale. */
+    bands: number[];
+    /** The wave, both sides mixed: 32768 is silence. */
+    wave: number[];
   }
 
   /** The tracks of a stream. */

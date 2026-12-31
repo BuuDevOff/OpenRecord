@@ -22,6 +22,7 @@
 ---@field filter? fun(host: openrecord.Host, picture: openrecord.FilterPicture) Change the pixels of `picture` in place. Needs `video-filter`.
 ---@field filter_end? fun(host: openrecord.Host, instance: integer) This source is not filtered any more: forget what you kept of it.
 ---@field viewers? fun(host: openrecord.Host, platforms: openrecord.Audience[]) How many people watch, when it changed. Needs `read-viewers`.
+---@field spectrum? fun(host: openrecord.Host, heard: openrecord.Spectrum) What was heard of a sound asked for with `host.listen`. Not called while it is silent, but once as it falls silent. Needs `audio-analysis`.
 ---@field stream_start? fun(host: openrecord.Host, stream: openrecord.Stream) A stream starts. Needs `stream-output`.
 ---@field packet? fun(host: openrecord.Host, packet: openrecord.Packet) One encoded packet of the stream.
 ---@field stream_end? fun(host: openrecord.Host) The stream ended.
@@ -34,6 +35,8 @@
 ---@field notify fun(text: string): boolean Show a notification of at most 256 characters, on one line. False when it is refused; the log says why. Needs `notify`.
 ---@field store fun(key: string, value: string): boolean Keep a text under a key of `a-z`, `0-9`, `-`, `_` and `.`, for the next runs too. False when it is refused. Needs `storage`.
 ---@field load fun(key: string): string? What was stored under `key`.
+---@field listen fun(listener: integer, wanted?: openrecord.Listen): boolean Listen to a sound of the mixer as number `listener`, 0 to 7, or change what is asked of it. False when it is refused; the log says why. Needs `audio-analysis`.
+---@field stop_listening fun(listener: integer): boolean Stop listening.
 ---@field log fun(...: any) Write a log line, as `print` does.
 ---@field holds fun(capability: openrecord.Capability): boolean Whether the plugin holds a permission.
 ---@field read_text fun(path: string): string A text file of the plugin's own package. An error when it is not there.
@@ -51,7 +54,7 @@
 ---@field alpha? number[]
 
 ---A permission, as in `plugin.json`.
----@alias openrecord.Capability "notify"|"storage"|"video-source"|"audio-source"|"audio-effect"|"video-filter"|"stream-output"|"read-viewers"
+---@alias openrecord.Capability "notify"|"storage"|"video-source"|"audio-source"|"audio-effect"|"video-filter"|"stream-output"|"read-viewers"|"audio-analysis"
 
 ---A text, in English, or one for each language, English at least: `{ en = "Side", fr = "Côté" }`.
 ---@alias openrecord.Label string|table<string, string>
@@ -121,6 +124,22 @@
 ---@field platform string `twitch`, `youtube`, `kick` and so on.
 ---@field state "live"|"offline"|"unknown"
 ---@field viewers? integer Only when it is `live`.
+
+---What to listen to.
+---@class openrecord.Listen
+---@field sound? string The value of a setting of the type `sound`; the whole mix without one.
+---@field bands? integer Bands for each side, 0 to 128, from 20 Hz to 20 kHz; 0 without it.
+---@field wave? integer Points of the wave, 0 to 512; 0 without it.
+---@field per_second? integer Times a second at most, 1 to 60; 30 without it.
+
+---What was heard: numbers from 0 to 65535, never the sound itself.
+---@class openrecord.Spectrum
+---@field listener integer The number given to `host.listen`.
+---@field time_us integer When it was heard, on the clock of `draw`.
+---@field peak integer[] The highest sample of the left and of the right, 65535 for full scale.
+---@field rms integer[] The level (RMS) of the left and of the right.
+---@field bands integer[] The bands of the left, low to high, then of the right: 0 for -90 dBFS, 65535 for full scale.
+---@field wave integer[] The wave, both sides mixed: 32768 is silence.
 
 ---The tracks of a stream.
 ---@class openrecord.Stream

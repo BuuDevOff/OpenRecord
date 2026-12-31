@@ -291,6 +291,9 @@ pub(crate) fn permissions(manifest: &PluginManifest) -> Vec<String> {
                 Capability::GpuFilter => {
                     "change the picture of a source on your graphics card, without seeing it"
                 }
+                Capability::AudioAnalysis => {
+                    "know the level and the frequencies of your sounds, so when somebody speaks; it is given no recording of the sound"
+                }
             }
             .to_owned()
         })
