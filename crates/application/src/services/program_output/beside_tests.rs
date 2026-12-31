@@ -67,7 +67,7 @@ impl ContainerWriter for Writer {
 /// Files on the disks given, in opening order; good ones after them.
 #[derive(Debug, Default)]
 struct Disks {
-    disks: Vec<Disk>,
+    given: Vec<Disk>,
     files: Mutex<Vec<Kept>>,
     freed: Arc<AtomicBool>,
 }
@@ -84,7 +84,7 @@ impl MuxingPort for Disks {
         _: MuxSink,
     ) -> Result<Box<dyn ContainerWriter>, MuxError> {
         let mut files = self.files.lock().unwrap();
-        let disk = self.disks.get(files.len()).copied().unwrap_or(Disk::Good);
+        let disk = self.given.get(files.len()).copied().unwrap_or(Disk::Good);
         let kept = Kept::default();
         files.push(Arc::clone(&kept));
         Ok(Box::new(Writer {
@@ -111,7 +111,7 @@ impl Rig {
     fn new(disks: &[Disk]) -> Self {
         let launcher = Arc::new(FakeLauncher::new(VideoCodec::H264));
         let files = Arc::new(Disks {
-            disks: disks.to_vec(),
+            given: disks.to_vec(),
             ..Disks::default()
         });
         let outputs = ProgramOutputs::new(

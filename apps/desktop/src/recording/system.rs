@@ -1154,7 +1154,7 @@ impl ProgramLauncher for SystemProgram {
             return self
                 .start(&prepared, rate, None)
                 .map(opened)
-                .map_err(NotReady::words);
+                .map_err(|error| self.refusal_words(&prepared, error));
         }
         // The picture matters more than the sound: once more without
         // the tracks when the pipeline refused them, which an encoder that
@@ -1169,7 +1169,7 @@ impl ProgramLauncher for SystemProgram {
                 self.start(&self.prepared(), rate, None)
             })
             .map(opened)
-            .map_err(NotReady::words)
+            .map_err(|error| self.refusal_words(&prepared, error))
     }
 
     fn picture_changed(&self) -> Option<bool> {

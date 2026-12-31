@@ -235,6 +235,30 @@ Recycle Bin when a new one is saved past the limit, after a warning. It leaves
 out favorites, clips you moved or changed, and clips saved before this
 setting existed. The Recycle Bin still uses the disk until you empty it.
 
+## Recordings of sources
+
+Besides the main recording, up to eight other recordings can run at once, each in
+a file of its own: a source with or without its filters, a group, a scene (on air
+or not), or a canvas. Open the **Recordings** panel of Production, or
+**Settings > Recording**, and press **Add a recording**.
+
+- Each has its own size, pictures a second, codec, encoder, bitrate, format, sound
+  tracks, folder, file name and shortcut.
+- A display, a window, a game or a camera is recorded once it is a source of a
+  scene. It is captured once, however many recordings show it.
+- **Start and stop with the main recording** makes it follow Record. Otherwise it
+  starts by itself, with its button, **Start all** or its shortcut.
+- Two that show the same thing with the same picture settings share one encoder.
+- One that cannot start, or whose disk is full, says why in its row. The others, the
+  main recording and the stream go on.
+- Settings change once it is stopped. A pause of the main recording does not pause
+  it.
+- If the graphics card refuses one more encoder, choose **Processor**. AV1 on the
+  processor is recorded smaller, at 640 x 360 pixels at most.
+
+Files in a folder outside the recordings folder are not listed in the Library. If
+Open Record is cut short, the recovery report looks in those folders too.
+
 ## The Library tab
 
 **Library**, between Production and Settings, shows what Open Record made

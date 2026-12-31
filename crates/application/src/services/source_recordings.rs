@@ -493,7 +493,7 @@ impl SourceRecordings {
     pub fn stop_all(&self) {
         let runs: Vec<Run> = self.lock().runs.values().cloned().collect();
         for run in runs {
-            stop_apart(run.recorder);
+            stop_apart(&run.recorder);
         }
     }
 
@@ -532,7 +532,7 @@ impl SourceRecordings {
                     SourceRecordingState::Recording { .. } if !asked.contains(&id) => {
                         asked.push(id);
                         left += 1;
-                        stop_apart(run.recorder);
+                        stop_apart(&run.recorder);
                     }
                     _ => left += 1,
                 }
@@ -601,7 +601,7 @@ impl SourceRecordings {
                 let known = asked.iter().any(|asked| Arc::ptr_eq(asked, &run.recorder));
                 if records && run.by_main && main_ended && !known {
                     asked.push(Arc::clone(&run.recorder));
-                    stop_apart(Arc::clone(&run.recorder));
+                    stop_apart(&run.recorder);
                 }
             }
             let mut state = self.lock();
@@ -644,8 +644,8 @@ fn position(
 }
 
 /// Stop `recorder` on a thread of its own; here when there is none.
-fn stop_apart(recorder: Arc<dyn Recorder>) {
-    let theirs = Arc::clone(&recorder);
+fn stop_apart(recorder: &Arc<dyn Recorder>) {
+    let theirs = Arc::clone(recorder);
     let stopped = thread::Builder::new()
         .name("openrecord-source-stop".to_owned())
         .spawn(move || {

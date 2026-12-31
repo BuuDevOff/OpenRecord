@@ -747,12 +747,10 @@ fn run_fanout(
                 Sent::Taken if is_audio => {
                     counters.audio_sent.fetch_add(1, Ordering::Relaxed);
                     report.audio_recorded += 1;
-                    continue;
                 }
                 Sent::Taken => {
                     counters.sent.fetch_add(1, Ordering::Relaxed);
                     report.recorded += 1;
-                    continue;
                 }
                 Sent::Lost => {
                     counters.lost_muxer.store(true, Ordering::Release);

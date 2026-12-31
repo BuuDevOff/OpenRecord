@@ -20,7 +20,7 @@ use crate::components::{
     OnChange, TextInput, SWITCH_RADIUS,
 };
 use crate::locale::{self, text, Key, Language, Sentence};
-use crate::native::file_dialog::{pick_path, OpenRequest};
+use crate::native::file_dialog::{pick_path, OpenRequest, Picked};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{px, radius, spacing};
@@ -510,7 +510,7 @@ impl SourceRecordingsView {
         let prompt = text(Key::FolderPrompt, locale::language(cx));
         let picked = pick_path(OpenRequest::folder(prompt), cx);
         cx.spawn(async move |this, cx| {
-            if let Some(folder) = picked.await.chosen() {
+            if let Picked::Chosen(folder) = picked.await {
                 let _ = this.update(cx, |view, cx| {
                     view.change(|recording| recording.folder = Some(folder), cx);
                 });
@@ -577,7 +577,7 @@ impl SourceRecordingsView {
             }
             row
         };
-        let refused = editor.refused.as_ref().map(ToString::to_string);
+        let refused = editor.refused.as_ref().map(Sentence::said);
         let message = FieldMessage::error_or_help(refused, say(Key::SourceRecShortcutHelp));
         field(say(Key::SourceRecShortcut), shown, message, palette)
     }

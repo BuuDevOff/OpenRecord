@@ -144,15 +144,19 @@ impl JsonSourceRecordings {
                         Unread::OtherVersion(version) => Some(version),
                         Unread::Inaccessible | Unread::Corrupt => None,
                     };
-                    (Original::unread(version), Default::default(), Some(unread))
+                    (
+                        Original::unread(version),
+                        SavedSourceRecordings::default(),
+                        Some(unread),
+                    )
                 }
             },
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                (Original::none(), Default::default(), None)
+                (Original::none(), SavedSourceRecordings::default(), None)
             }
             Err(_) => (
                 Original::unread(None),
-                Default::default(),
+                SavedSourceRecordings::default(),
                 Some(Unread::Inaccessible),
             ),
         };

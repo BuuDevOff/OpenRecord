@@ -124,15 +124,11 @@ impl SourceRecordingsView {
             if shown.is_err() {
                 return;
             }
-            let changed = Box::pin(changes.changed());
             let goes_on = if runs {
-                let second = Box::pin(cx.background_executor().timer(EVERY));
-                match futures::future::select(changed, second).await {
-                    futures::future::Either::Left((changed, _)) => changed,
-                    futures::future::Either::Right(_) => true,
-                }
+                let second = cx.background_executor().timer(EVERY);
+                changes.changed_or(second).await
             } else {
-                changed.await
+                changes.changed().await
             };
             if !goes_on {
                 return;

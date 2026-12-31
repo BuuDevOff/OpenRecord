@@ -2,9 +2,12 @@
 //! removed, one that starts, and one that ended. Nothing is said while
 //! nothing changes.
 
+use std::future::Future;
+use std::pin::pin;
 use std::sync::{Mutex, PoisonError};
 
 use futures::channel::mpsc;
+use futures::future::{select, Either};
 use futures::StreamExt as _;
 
 use super::SourceRecordings;
@@ -17,6 +20,15 @@ impl SourceChanges {
     /// Wait for the next change; `false` once there can be none.
     pub async fn changed(&mut self) -> bool {
         self.0.next().await.is_some()
+    }
+
+    /// Wait for the next change, or for `other` when it comes first; `false`
+    /// once there can be no change.
+    pub async fn changed_or(&mut self, other: impl Future<Output = ()>) -> bool {
+        match select(self.0.next(), pin!(other)).await {
+            Either::Left((change, _)) => change.is_some(),
+            Either::Right(_) => true,
+        }
     }
 }
 

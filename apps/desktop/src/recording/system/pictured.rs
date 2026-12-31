@@ -30,6 +30,7 @@ use tracing::{info, warn};
 
 use super::super::plan::VideoPath;
 use super::canvases::saved_set;
+use super::encoder_fallback::NotReady;
 use super::output_settings::{path_controls, SETTING_REFUSED};
 use super::{system_encoder, Prepared, SceneShape, SystemProgram};
 
@@ -219,13 +220,21 @@ impl SystemProgram {
             .map(|pictured| codec_of(&pictured.video))
     }
 
-    /// Why the encoder of a recording of a source did not open.
-    pub(super) fn pictured_refusal(&self, prepared: &Prepared) -> Option<&'static str> {
-        self.pictured.as_ref()?;
-        Some(match prepared.path {
+    /// Why a pipeline did not start, in a sentence for the user: a recording
+    /// of a source says what to do about an encoder that did not open.
+    pub(super) fn refusal_words(&self, prepared: &Prepared, error: NotReady) -> String {
+        let NotReady::Encoder(refused) = &error else {
+            return error.words();
+        };
+        if self.pictured.is_none() {
+            return error.words();
+        }
+        warn!(error = %refused, "the encoder of a recording of a source did not open");
+        match prepared.path {
             VideoPath::NvencH264 | VideoPath::SystemH264 { hardware: true } => CARD_REFUSED,
             VideoPath::SystemH264 { hardware: false } | VideoPath::SoftwareAv1 => PROCESSOR_REFUSED,
-        })
+        }
+        .to_owned()
     }
 
     /// That a recording of a source is encoded smaller or slower than asked.

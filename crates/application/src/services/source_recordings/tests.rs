@@ -123,7 +123,7 @@ fn rig() -> Rig {
     let store = Arc::new(InMemorySourceRecordings::default());
     let (rates, made) = (CaptureRates::default(), Made::default());
     let keep = Arc::clone(&made);
-    let make: MakeRecorder = Arc::new(move |recording: &SourceRecording| {
+    let recorder: MakeRecorder = Arc::new(move |recording: &SourceRecording| {
         let slow = if recording.name.starts_with("slow") {
             300
         } else {
@@ -137,7 +137,7 @@ fn rig() -> Rig {
         fake
     });
     Rig {
-        recordings: SourceRecordings::new(Arc::clone(&store) as _, make, rates.clone()),
+        recordings: SourceRecordings::new(Arc::clone(&store) as _, recorder, rates.clone()),
         store,
         rates,
         made,

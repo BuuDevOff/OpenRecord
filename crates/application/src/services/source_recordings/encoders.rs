@@ -57,8 +57,8 @@ impl<K: PartialEq, L> SharedEncoders<K, L> {
         if let Some(encoder) = found.and_then(|(_, encoder)| encoder.upgrade()) {
             return Ok(encoder);
         }
-        let made = Arc::new(make()?);
-        kept.push((key, Arc::downgrade(&made)));
-        Ok(made)
+        let encoder = Arc::new(make()?);
+        kept.push((key, Arc::downgrade(&encoder)));
+        Ok(encoder)
     }
 }

@@ -95,9 +95,8 @@ fn a_source_keeps_its_identifier_and_settings() {
 fn a_source_without_filters_has_none() {
     let target = SourceTarget::Source(SourceId::from_raw(1));
     let (scene, alone) = target.picture(&collection(), STAGE).expect("it is there");
-    assert!(alone.scene(scene).expect("its scene").items[0]
-        .filters
-        .is_empty());
+    let item = &alone.scene(scene).expect("its scene").items[0];
+    assert_eq!(item.filters, []);
     assert_eq!(drawn(target), [1]);
 }
 
