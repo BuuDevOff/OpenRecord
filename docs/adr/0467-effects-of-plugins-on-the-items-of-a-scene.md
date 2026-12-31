@@ -55,6 +55,10 @@ the plugin's identifier only.
    of `effect_to_stop`. It is tried again when its values change, when the user
    asks in the inspector, or when the plugin is turned on again.
 
+10. **A color is given to an effect at the size of its source**, 3,840 pixels
+    long at most. Without an effect it is drawn from a frame of 2 x 2, where the
+    room, a blur or a shape would mean nothing.
+
 ## Consequences
 
 - An effect in the preview of a scene without a capture uses the graphics card,

@@ -297,7 +297,7 @@ fn an_effect_has_real_controls_whose_values_are_those_of_the_item() {
     rig.cx.update(|_, cx| {
         crate::locale::choose(LanguageChoice::Fixed(Language::French), cx);
     });
-    rig.change(|inspector, cx| inspector.sync(cx));
+    rig.change(SourceInspector::sync);
     assert_eq!(rig.labels(), ["Type", "Intensité", "Angle"]);
     rig.cx.update(|_, cx| {
         crate::locale::choose(LanguageChoice::Fixed(Language::English), cx);

@@ -12,6 +12,7 @@ use openrecord_domain::plugin::PluginId;
 use openrecord_domain::scene::LayerEffects;
 use openrecord_media_core::VideoFrame;
 
+use super::sized::SizedColors;
 use super::{frame_size, Input, Inputs};
 use crate::services::card_effects::EffectsNow;
 use crate::services::filtered_sources::{FilterView, FilteredKey, FilteredSources};
@@ -25,6 +26,8 @@ pub(super) struct Filtered {
     /// What the view shows, and the picture of each; `None` for one shown
     /// as it is.
     shown: Vec<(FilteredKey, Option<VideoFrame>)>,
+    /// The colors with an effect on the graphics card.
+    colors: SizedColors,
 }
 
 impl Filtered {
@@ -95,18 +98,26 @@ fn same(one: Option<&VideoFrame>, other: Option<&VideoFrame>) -> bool {
 pub(crate) struct Placed {
     sources: HashMap<SourceId, FrameInfo>,
     filtered: Vec<(SourceId, Vec<PluginId>, FrameInfo)>,
+    /// The colors at their own size, for the layers with an effect.
+    colors: Vec<(SourceId, FrameInfo)>,
     card: EffectsNow,
 }
 
 impl Placed {
     /// The frame of `source` for a layer with `effects`: filtered when its
-    /// plugins gave one, as it is otherwise.
+    /// plugins gave one, as it is otherwise; a color at its own size for an
+    /// effect.
     pub(crate) fn of(&self, source: SourceId, effects: &LayerEffects) -> Option<FrameInfo> {
         let frame = self.sources.get(&source)?;
         let mut filtered = self.filtered.iter();
         let found = filtered
             .find(|(of, plugins, _)| *of == source && self.card.programs(effects).eq(plugins));
-        Some(found.map_or(*frame, |(_, _, filtered)| *filtered))
+        if let Some((_, _, filtered)) = found {
+            return Some(*filtered);
+        }
+        let mut colors = self.colors.iter();
+        let color = colors.find(|(of, _)| *of == source && self.card.draws(effects));
+        Some(color.map_or(*frame, |(_, color)| *color))
     }
 }
 
@@ -132,7 +143,11 @@ impl Inputs {
         card: &EffectsNow,
     ) -> (Vec<VideoFrame>, Placed) {
         let mut keys: Vec<FilteredKey> = Vec::new();
+        let mut drawn: Vec<SourceId> = Vec::new();
         for (source, effects) in layers {
+            if card.draws(effects) && !drawn.contains(&source) {
+                drawn.push(source);
+            }
             let plugins: Vec<PluginId> = card.programs(effects).cloned().collect();
             if plugins.is_empty() {
                 continue;
@@ -161,9 +176,20 @@ impl Inputs {
             filtered.push((key.source, key.plugins.clone(), info));
             frames.push(frame.clone());
         }
+        let mut colors = Vec::new();
+        for (source, frame) in self.filtered.colors.show(&drawn, &self.entries) {
+            let info = FrameInfo {
+                index: frames.len(),
+                size: frame_size(frame),
+                uniform: false,
+            };
+            colors.push((source, info));
+            frames.push(frame.clone());
+        }
         let placed = Placed {
             sources,
             filtered,
+            colors,
             card: card.clone(),
         };
         (frames, placed)
