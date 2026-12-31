@@ -11,7 +11,6 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use futures::StreamExt;
 use gpui::{
     div, prelude::*, AnyElement, ClickEvent, Context, Div, Entity, Role, SharedString,
     Subscription, Task, WeakEntity, Window,
@@ -46,10 +45,10 @@ use crate::tokens::{px, spacing};
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct EffectRow {
     plugin: PluginId,
-    settings: Vec<SettingRow>,
+    pub(super) settings: Vec<SettingRow>,
     presets: Vec<SharedString>,
     /// The preset whose values it has, if it has those of one.
-    preset: Option<usize>,
+    pub(super) preset: Option<usize>,
     /// The name and the label of each action.
     actions: Vec<(ActionId, SharedString)>,
     /// Whether something is set, to put back.
@@ -217,7 +216,7 @@ impl SourceInspector {
     pub(super) fn watch_effects(cx: &mut Context<'_, Self>) -> Task<()> {
         let mut changes = cx.global::<UiServices>().card_effects.changes();
         cx.spawn(async move |this, cx| {
-            while changes.next().await.is_some() {
+            while changes.changed().await {
                 let shown = this.update(cx, |inspector, cx| {
                     if inspector.target.is_some() {
                         inspector.know_effects(cx);
@@ -350,7 +349,12 @@ impl SourceInspector {
         }
     }
 
-    fn on_effect_setting(&mut self, slot: usize, event: SettingEvent, cx: &mut Context<'_, Self>) {
+    pub(super) fn on_effect_setting(
+        &mut self,
+        slot: usize,
+        event: SettingEvent,
+        cx: &mut Context<'_, Self>,
+    ) {
         match event {
             SettingEvent::Set { key, value, held } => {
                 let going = self.effects.gesture.as_ref();
@@ -428,7 +432,7 @@ impl SourceInspector {
         }
     }
 
-    fn take_preset(&mut self, slot: usize, preset: usize, cx: &mut Context<'_, Self>) {
+    pub(super) fn take_preset(&mut self, slot: usize, preset: usize, cx: &mut Context<'_, Self>) {
         self.end_effect_gesture();
         let Some(described) = self.described(slot, cx) else {
             return;
@@ -465,7 +469,7 @@ impl SourceInspector {
         let Some(label) = label else {
             return;
         };
-        let plugin_at = |inspector: &Self| {
+        let plugin_at = move |inspector: &Self| {
             let chain = &inspector.shown.as_ref()?.chain;
             effect_at(chain, slot).map(|(made, _)| made.plugin.clone())
         };
@@ -534,7 +538,7 @@ impl SourceInspector {
             .gap(px(spacing::XS));
         if effect.slow {
             let label = say(Key::EffectTryAgain).into();
-            let press = |inspector: &mut Self, cx: &mut Context<'_, Self>| {
+            let press = move |inspector: &mut Self, cx: &mut Context<'_, Self>| {
                 inspector.try_effect_again(slot, cx);
             };
             let stop = Stop::EffectAgain(slot);
@@ -569,7 +573,7 @@ impl SourceInspector {
         }
         if effect.set {
             let label = say(Key::EffectReset).into();
-            let press = |inspector: &mut Self, cx: &mut Context<'_, Self>| {
+            let press = move |inspector: &mut Self, cx: &mut Context<'_, Self>| {
                 inspector.reset_effect(slot, cx);
             };
             let stop = Stop::EffectReset(slot);

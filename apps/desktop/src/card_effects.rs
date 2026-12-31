@@ -7,9 +7,7 @@
 
 use std::sync::{Arc, OnceLock, PoisonError, RwLock, Weak};
 
-use openrecord_application::ports::card_effects::{
-    CardEffectPlugins, FileStamp, InstalledEffect,
-};
+use openrecord_application::ports::card_effects::{CardEffectPlugins, FileStamp, InstalledEffect};
 use openrecord_application::ports::compositor::EffectCompiler;
 use openrecord_application::services::card_effects::CardEffects;
 use openrecord_application::services::plugin_actions::PluginActions;

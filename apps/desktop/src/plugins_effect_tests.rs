@@ -98,7 +98,10 @@ fn reaches(what: &str, wanted: [u8; 2], mut read: impl FnMut() -> Option<[u8; 2]
         if seen.is_some_and(near) {
             return;
         }
-        assert!(Instant::now() < deadline, "{what}: {seen:?}, not {wanted:?}");
+        assert!(
+            Instant::now() < deadline,
+            "{what}: {seen:?}, not {wanted:?}"
+        );
         std::thread::sleep(Duration::from_millis(5));
     }
 }

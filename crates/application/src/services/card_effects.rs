@@ -30,7 +30,7 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use futures::channel::mpsc;
-use futures::Stream;
+use futures::{Stream, StreamExt as _};
 use openrecord_domain::ids::SceneItemId;
 use openrecord_domain::plugin::effect::EffectDescription;
 use openrecord_domain::plugin::settings::SettingValues;
@@ -631,6 +631,14 @@ fn program(description: &EffectDescription, code: Vec<Arc<[u8]>>) -> EffectProgr
 #[derive(Debug)]
 pub struct EffectChanges {
     receiver: mpsc::Receiver<()>,
+}
+
+impl EffectChanges {
+    /// Wait until something changed since the last call. `false` once the
+    /// effects are gone.
+    pub async fn changed(&mut self) -> bool {
+        self.receiver.next().await.is_some()
+    }
 }
 
 impl Stream for EffectChanges {
