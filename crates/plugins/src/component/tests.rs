@@ -13,6 +13,7 @@ use crate::compatibility::HOST_API_VERSION;
 use crate::gate::{GateError, HostInterface};
 use crate::lifecycle::{Fault, PluginState, RestartPolicy};
 use crate::process::Launch;
+use crate::protocol::MAX_FRAME_BYTES;
 use crate::quota::Quotas;
 use crate::scratch::Scratch;
 use crate::supervisor::{Activity, CallHandler, Supervisor};
@@ -675,19 +676,19 @@ fn ending_a_component_stops_the_code_that_runs() {
 fn a_component_loads_only_the_values_of_its_own_folder() {
     let scratch = Scratch::new("component-load");
     let folder = scratch.path().join(STORE_FOLDER);
-    assert_eq!(load(&folder, "runs"), Ok(None));
+    assert_eq!(stored(&folder, "runs"), Ok(None));
     std::fs::create_dir_all(folder.join("inner")).unwrap();
     std::fs::write(folder.join("runs"), "12").unwrap();
     std::fs::write(scratch.path().join("secret"), "no").unwrap();
-    assert_eq!(load(&folder, "runs"), Ok(Some("12".into())));
+    assert_eq!(stored(&folder, "runs"), Ok(Some("12".into())));
     for key in ["../secret", "..\\secret", "", "inner/runs", "nul", "C:"] {
-        assert_eq!(load(&folder, key), Err(Refusal::Invalid), "{key}");
+        assert_eq!(stored(&folder, key), Err(Refusal::Invalid), "{key}");
     }
-    assert_eq!(load(&folder, "inner"), Err(Refusal::Failed));
+    assert_eq!(stored(&folder, "inner"), Err(Refusal::Failed));
     std::fs::write(folder.join("binary"), [0xFF, 0xFE]).unwrap();
-    assert_eq!(load(&folder, "binary"), Err(Refusal::Failed));
+    assert_eq!(stored(&folder, "binary"), Err(Refusal::Failed));
     File::create(folder.join("large"))
         .and_then(|mut large| large.write_all(&vec![b'a'; MAX_FRAME_BYTES + 1]))
         .unwrap();
-    assert_eq!(load(&folder, "large"), Err(Refusal::Failed));
+    assert_eq!(stored(&folder, "large"), Err(Refusal::Failed));
 }

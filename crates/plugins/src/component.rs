@@ -50,10 +50,11 @@ use crate::gate::CapabilityGate;
 use crate::package::CheckedPackage;
 use crate::protocol::media::samples_to_bytes;
 use crate::protocol::{
-    is_key, read_frame, write_frame, write_frame_with, Call, HostMessage, Outcome, PluginMessage,
-    ProtocolError, Refusal, MAX_FRAME_BYTES, PROTOCOL_VERSION,
+    read_frame, write_frame, write_frame_with, Call, HostMessage, Outcome, PluginMessage,
+    ProtocolError, Refusal, PROTOCOL_VERSION,
 };
 use crate::runtime::STORE_FOLDER;
+use crate::sdk::stored;
 
 /// Time from start to the component's welcome: it is compiled meanwhile,
 /// which on a busy machine takes longer than starting a program.
@@ -437,28 +438,8 @@ impl Host for ComponentHost {
     }
 
     fn load(&mut self, key: &str) -> Result<Option<String>, Refusal> {
-        load(&self.store, key)
+        stored(&self.store, key)
     }
-}
-
-/// What `folder` keeps under `key`. The interface is linked only to a
-/// component that holds `storage`, and a key is a plain file name, so
-/// nothing outside the folder is read.
-pub(crate) fn load(folder: &Path, key: &str) -> Result<Option<String>, Refusal> {
-    if !is_key(key) {
-        return Err(Refusal::Invalid);
-    }
-    let path = folder.join(key);
-    match path.symlink_metadata() {
-        Ok(found) if found.is_file() && found.len() <= MAX_FRAME_BYTES as u64 => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Ok(_) | Err(_) => return Err(Refusal::Failed),
-    }
-    let mut value = String::new();
-    File::open(path)
-        .and_then(|file| file.take(MAX_FRAME_BYTES as u64).read_to_string(&mut value))
-        .map(|_| Some(value))
-        .map_err(|_| Refusal::Failed)
 }
 
 #[cfg(test)]

@@ -112,6 +112,13 @@ fn a_program_goes_from_a_template_to_a_file_open_record_reads() {
     }
     let main = fs::read_to_string(rig.0.join("My Widget/src/main.rs")).unwrap();
     assert!(main.contains("\"org.example.my-widget\""), "{main}");
+    // It builds the kit alone, not the plugin host (ADR-0456).
+    let cargo = fs::read_to_string(rig.0.join("My Widget/Cargo.toml")).unwrap();
+    assert!(
+        cargo.contains("openrecord-plugin-kit = { git = "),
+        "{cargo}"
+    );
+    assert!(!cargo.contains("openrecord-plugins"), "{cargo}");
 
     // Not built yet.
     let project = rig.project("My Widget");

@@ -137,6 +137,8 @@ impl<R: Read, W: Write> Link<R, W> {
             Ok(Outcome::Done) => return Ok(true),
             Ok(Outcome::Refused(refusal)) => refusal,
             // A text too long for a message.
+            // An answer to nothing a script asks.
+            Ok(_) => Refusal::Failed,
             Err(SdkError::Protocol(openrecord_plugins::protocol::ProtocolError::TooLarge(_))) => {
                 Refusal::Invalid
             }
@@ -153,7 +155,7 @@ impl<R: Read, W: Write> Link<R, W> {
             Refusal::NotGranted => "the plugin does not hold this permission",
             Refusal::OverQuota => "over the limit",
             Refusal::Invalid => INVALID,
-            Refusal::Failed => "Open Record could not do it",
+            _ => "Open Record could not do it",
         };
         self.log(&format!("{what} was refused: {why}"));
         Ok(false)

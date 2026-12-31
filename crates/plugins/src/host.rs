@@ -80,7 +80,7 @@ use crate::manifest::{decode, Target, MANIFEST_FILE_NAME};
 use crate::media::PluginMedia;
 use crate::package::{self, check, CheckedPackage, Checks, PackageError, Unvouched};
 use crate::process::{Launch, UnconfinedLauncher};
-use crate::protocol::settings::Audience;
+use crate::protocol::settings::{audience, Audience};
 use crate::registry::{
     RegistryError, RegistryIndex, RegistrySource, INDEX_FILE_NAME, INDEX_SIGNATURE_FILE_NAME,
 };
@@ -456,7 +456,7 @@ impl PackageHost {
         let media = self.media.lock();
         let media = media.unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut told = self.viewers();
-        *told = viewers.iter().map(Audience::from).collect();
+        *told = viewers.iter().map(audience).collect();
         for media in media.values() {
             media.tell_viewers(&told);
         }

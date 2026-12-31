@@ -26,8 +26,9 @@ to one layer, declared in `CRATE_LAYERS` in `xtask/src/architecture.rs`:
 | Domain | `openrecord-domain` | media-core; third party: `serde`, `thiserror` only |
 | Media core | `openrecord-media-core` | nothing in the workspace; `thiserror` only |
 | GPU interop | `openrecord-gpu` | media-core; `thiserror`, `tracing`, `windows` only |
+| Plugin kit | `openrecord-plugin-kit` | nothing in the workspace; `serde`, `serde_json`, `thiserror` only ([ADR-0456](../adr/0456-a-small-crate-for-plugins.md)) |
 | Application | `openrecord-application` | domain, media-core; `async-trait`, `bytes`, `crossbeam-channel`, `futures`, `thiserror`, `tracing` only |
-| Adapter | `audio`, `audio-codecs`, `audio-devices`, `capture`, `compositor`, `encoding`, `nvenc`, `muxing`, `platform`, `plugins`, `plugin-scripts`, `recovery`, `storage`, `streaming`, `telemetry`, `updates`, `virtual-camera`, `virtual-camera-source` (each `openrecord-…`) | domain, media-core, application, gpu; never another adapter, but for `plugin-scripts`, which is a plugin's side of protocol 1 and uses the kit in `plugins` (ADR-0454) |
+| Adapter | `audio`, `audio-codecs`, `audio-devices`, `capture`, `compositor`, `encoding`, `nvenc`, `muxing`, `platform`, `plugins`, `plugin-scripts`, `recovery`, `storage`, `streaming`, `telemetry`, `updates`, `virtual-camera`, `virtual-camera-source` (each `openrecord-…`) | domain, media-core, application, gpu, plugin-kit; never another adapter, but for `plugin-scripts`, which reads a plugin's description and settings as `plugins` does (ADR-0454) |
 | UI | `openrecord-ui` | domain, media-core, application |
 | Composition root | `openrecord-desktop` (`apps/desktop`, binary `openrecord`) | every library crate |
 | Integration tests | `openrecord-tests` (`tests/`) | every library crate |

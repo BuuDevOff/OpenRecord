@@ -57,8 +57,7 @@ use crate::supervisor::CallHandler;
 /// How often the host is polled while a plugin runs.
 pub const POLL_EVERY: Duration = Duration::from_millis(20);
 
-/// The folder inside a plugin's data folder that holds what it stores.
-pub const STORE_FOLDER: &str = "store";
+pub use openrecord_plugin_kit::sdk::STORE_FOLDER;
 
 /// The plugin host, polled on a thread of its own while plugins run.
 #[derive(Debug)]
@@ -322,7 +321,7 @@ impl CallHandler for AppCalls {
                 }
             }
             // The supervisor answers it itself.
-            Call::ShowText { .. } | Call::OfferSettings { .. } => Outcome::Refused(Refusal::Failed),
+            _ => Outcome::Refused(Refusal::Failed),
         }
     }
 

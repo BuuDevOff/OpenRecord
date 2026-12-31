@@ -20,6 +20,8 @@ pub enum Layer {
     MediaCore,
     /// GPU device and texture types shared by adapters (ADR-0017).
     GpuInterop,
+    /// What a plugin builds, and the host shares (ADR-0456).
+    PluginKit,
     /// Use cases and ports.
     Application,
     /// Infrastructure implementing the ports.
@@ -48,6 +50,7 @@ const CRATE_LAYERS: &[(&str, Layer)] = &[
     ("openrecord-nvenc", Layer::Adapter),
     ("openrecord-muxing", Layer::Adapter),
     ("openrecord-platform", Layer::Adapter),
+    ("openrecord-plugin-kit", Layer::PluginKit),
     ("openrecord-plugins", Layer::Adapter),
     ("openrecord-plugin-scripts", Layer::Adapter),
     ("openrecord-recovery", Layer::Adapter),
@@ -65,11 +68,10 @@ const CRATE_LAYERS: &[(&str, Layer)] = &[
     ("xtask", Layer::Tooling),
 ];
 
-/// The one adapter that may use another. The script host is a plugin's side of
-/// protocol 1, not Open Record's: it is written with the kit for plugins,
-/// which is in the plugin host's crate so that both sides share one protocol.
-/// It runs in a process of its own (ADR-0454).
-const PLUGIN_KIT_USER: (&str, &str) = ("openrecord-plugin-scripts", "openrecord-plugins");
+/// The one adapter that may use another. The script host reads the
+/// description and the settings of a plugin as the plugin host does. It runs
+/// in a process of its own (ADR-0454).
+const SCRIPT_HOST: (&str, &str) = ("openrecord-plugin-scripts", "openrecord-plugins");
 
 /// Layer of the workspace crate `name`, if it is classified.
 pub fn layer_of(name: &str) -> Option<Layer> {
@@ -83,7 +85,8 @@ impl Layer {
     /// Whether a crate in `self` may depend on a workspace crate in `other`.
     pub fn may_depend_on(self, other: Layer) -> bool {
         match self {
-            Layer::MediaCore | Layer::Tooling => false,
+            // Whatever the kit used, every plugin would build.
+            Layer::MediaCore | Layer::PluginKit | Layer::Tooling => false,
             // media-core holds pure value types (ADR-0007).
             // GPU interop is shared by adapters, so it may not see any of
             // them (ADR-0017).
@@ -91,7 +94,11 @@ impl Layer {
             Layer::Application => matches!(other, Layer::Domain | Layer::MediaCore),
             Layer::Adapter => matches!(
                 other,
-                Layer::Domain | Layer::MediaCore | Layer::Application | Layer::GpuInterop
+                Layer::Domain
+                    | Layer::MediaCore
+                    | Layer::Application
+                    | Layer::GpuInterop
+                    | Layer::PluginKit
             ),
             Layer::Ui => {
                 matches!(other, Layer::Domain | Layer::MediaCore | Layer::Application)
@@ -109,7 +116,15 @@ impl Layer {
         match self {
             Layer::Domain => Some(&["serde", "thiserror"]),
             Layer::MediaCore => Some(&["thiserror"]),
-            Layer::GpuInterop => Some(&["naga", "pollster", "thiserror", "tracing", "wgpu", "windows"]),
+            Layer::PluginKit => Some(&["serde", "serde_json", "thiserror"]),
+            Layer::GpuInterop => Some(&[
+                "naga",
+                "pollster",
+                "thiserror",
+                "tracing",
+                "wgpu",
+                "windows",
+            ]),
             Layer::Application => Some(&[
                 "async-trait",
                 "bytes",
@@ -178,8 +193,8 @@ pub fn check(packages: &[Package]) -> Vec<Violation> {
 
             if members.contains(name) {
                 if let Some(target) = layer_of(name) {
-                    let kit = (package.name.as_str(), name) == PLUGIN_KIT_USER;
-                    if !kit && !layer.may_depend_on(target) {
+                    let allowed = (package.name.as_str(), name) == SCRIPT_HOST;
+                    if !allowed && !layer.may_depend_on(target) {
                         violation(format!(
                             "{layer:?} must not depend on {target:?} (ADR-0002)"
                         ));
@@ -331,7 +346,7 @@ mod tests {
     }
 
     #[test]
-    fn the_script_host_alone_uses_the_kit_for_plugins() {
+    fn the_script_host_alone_uses_the_plugin_host() {
         let uses = |krate: &str, other: &str| {
             let packages = [package(krate, vec![dep(other)]), package(other, vec![])];
             reasons(&packages).len()
@@ -340,6 +355,27 @@ mod tests {
         assert_eq!(uses("openrecord-plugins", "openrecord-plugin-scripts"), 1);
         assert_eq!(uses("openrecord-plugin-scripts", "openrecord-storage"), 1);
         assert_eq!(uses("openrecord-storage", "openrecord-plugins"), 1);
+    }
+
+    #[test]
+    fn a_plugin_builds_the_kit_and_three_crates() {
+        let kit = |dependencies| vec![package("openrecord-plugin-kit", dependencies)];
+        let small = kit(vec![dep("serde"), dep("serde_json"), dep("thiserror")]);
+        assert_eq!(check(&small), Vec::<Violation>::new());
+        assert_eq!(check(&kit(vec![dep("wasmtime")])).len(), 1);
+
+        let mut workspace = valid_workspace();
+        workspace.extend(kit(vec![dep("openrecord-domain")]));
+        assert_eq!(
+            reasons(&workspace),
+            vec!["openrecord-plugin-kit -> openrecord-domain: PluginKit must not depend on Domain (ADR-0002)"]
+        );
+        let mut workspace = valid_workspace();
+        workspace.extend(kit(vec![]));
+        workspace[3].dependencies.push(dep("openrecord-plugin-kit"));
+        assert_eq!(check(&workspace), Vec::<Violation>::new(), "an adapter may");
+        workspace[2].dependencies.push(dep("openrecord-plugin-kit"));
+        assert_eq!(check(&workspace).len(), 1, "the application may not");
     }
 
     #[test]

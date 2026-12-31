@@ -15,7 +15,7 @@
 use std::io;
 use std::process::ExitCode;
 
-use openrecord_plugins::sdk::{Event, PluginSession, SdkError};
+use openrecord_plugin_kit::sdk::{Event, PluginSession, SdkError};
 
 const PLUGIN_ID: &str = "org.openrecord.example.gain";
 const PLUGIN_VERSION: &str = "1.0.0";

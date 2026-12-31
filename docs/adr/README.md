@@ -363,6 +363,7 @@ supersede an earlier one; we never edit history.
 | [0453](0453-the-marketplaces-shop-window.md) | The Marketplace's shop window | Proposed |
 | [0454](0454-script-plugins-in-javascript-and-lua.md) | Script plugins, in JavaScript and Lua | Proposed |
 | [0455](0455-effects-of-plugins-on-the-graphics-card.md) | Effects of plugins on the graphics card | Proposed |
+| [0456](0456-a-small-crate-for-plugins.md) | A small crate for plugins | Proposed |
 
 ## Writing a new ADR
 

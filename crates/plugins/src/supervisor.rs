@@ -473,7 +473,7 @@ impl Supervisor {
                     let outcome = self.answer(&mut session.meter, now, &call, handler);
                     match outcome {
                         Outcome::Done => self.activity.done += 1,
-                        Outcome::Refused(_) => self.activity.refused += 1,
+                        _ => self.activity.refused += 1,
                     }
                     if let Err(error) = session.process.send(HostMessage::Reply { id, outcome }) {
                         return self.fault(Some(session), send_fault(error));
@@ -491,17 +491,9 @@ impl Supervisor {
                     self.reason = is_text(&reason).then_some(reason);
                     return self.fault(Some(session), Fault::Failed);
                 }
-                // The media messages go to `PluginMedia` and never come
-                // here.
-                PluginMessage::Welcome { .. }
-                | PluginMessage::Goodbye {}
-                | PluginMessage::VideoFrame { .. }
-                | PluginMessage::NoFrame { .. }
-                | PluginMessage::FilteredFrame { .. }
-                | PluginMessage::AudioBlock { .. }
-                | PluginMessage::SoundBlock { .. } => {
-                    return self.fault(Some(session), Fault::Protocol);
-                }
+                // A welcome or a goodbye out of turn. The media messages go
+                // to `PluginMedia` and never come here.
+                _ => return self.fault(Some(session), Fault::Protocol),
             }
         }
         match session.awaiting {
@@ -574,6 +566,8 @@ impl Supervisor {
                 self.media.offer(settings);
                 return Outcome::Done;
             }
+            // The kit has a call this host does not answer yet.
+            _ => return Outcome::Refused(Refusal::Invalid),
         }
         handler.call(&self.manifest.id, call)
     }

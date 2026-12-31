@@ -241,11 +241,14 @@ show yet.
 
 ## A plugin in Rust
 
-`openrecord_plugins::sdk::PluginSession` is the whole kit:
+`openrecord_plugin_kit::sdk::PluginSession` is the whole kit
+([how to depend on it](#depending-on-the-sdk)):
 
 - `PluginSession::connect(stdin, stdout, id, version)` waits for `hello`
   and answers `welcome` with the manifest's identifier and version;
 - `session.holds("notify")` says whether a capability was granted;
+- `session.host_api()` gives the host API of this Open Record, such as
+  `0.1.3`, and `session.host_api_is_at_least(0, 1, 3)` compares it;
 - `session.request(call)` sends a request and waits for its reply,
   answering heartbeats meanwhile; a refusal (`not-granted`,
   `over-quota`, `invalid`, `failed`) is an answer, not an error; more
@@ -265,6 +268,9 @@ show yet.
 | `Event::MakeSound(wanted)` | `session.sound(wanted, sample_rate, channels, &samples)` with the next `wanted.ms` milliseconds of the plugin's sound, or no samples for silence |
 | `Event::StreamStart`, `Event::Packet`, `Event::StreamEnd` | take the stream; nothing to answer |
 | `Event::Shutdown`, `Event::Closed` | exit |
+
+A later Open Record may bring other events, refusals and errors: end each
+`match` on one with a `_` arm, as the compiler asks.
 
 Handle one event before the next: a picture or a block not answered
 within 2 seconds stops the plugin, as a missed heartbeat does. A plugin
@@ -757,9 +763,20 @@ users install it there, without your key.
 
 ```toml
 [dependencies]
-openrecord-plugins = { git = "https://github.com/BuuDevOff/OpenRecord" }
+openrecord-plugin-kit = { git = "https://github.com/BuuDevOff/OpenRecord" }
 ```
 
-The crate is not on crates.io, and depending on it from Git builds the
-host too. A plugin does not have to: the protocol above is all that ties
-it to Open Record.
+`openrecord_plugin_kit::sdk` is the session and its events,
+`openrecord_plugin_kit::protocol` the messages. The kit builds `serde`,
+`serde_json` and `thiserror`, and nothing of the host
+([ADR-0456](../adr/0456-a-small-crate-for-plugins.md)). It is not on crates.io.
+Your `Cargo.lock` keeps the version you built with until you run `cargo update`.
+
+A plugin that depends on `openrecord-plugins` still builds: the same types are at
+the same paths there, with the host and Wasmtime. To leave them, change the
+name in `Cargo.toml` and `openrecord_plugins` to `openrecord_plugin_kit` in the
+code. Keep `openrecord-plugins` in `[dev-dependencies]` for tests that run the
+plugin in the host.
+
+A plugin does not have to use either: the protocol above is all that ties it to
+Open Record.

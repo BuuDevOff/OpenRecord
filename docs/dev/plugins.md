@@ -66,6 +66,7 @@ object) and
 | `crates/application/src/ports/plugin_host.rs` | `PluginHostPort`, what the application asks of a host |
 | `crates/application/src/ports/plugin_process.rs` | `PluginLauncher`, which starts a plugin process under limits |
 | `crates/application/src/services/plugin_catalog*` | `PluginCatalog` and `PluginEvents`, which the Plugins page drives |
+| `crates/plugin-kit` (`openrecord-plugin-kit`) | What a plugin in Rust builds, and the host shares: `protocol`, the messages of protocol 1 and their framing, and `sdk`, the plugin side. It depends on no other crate of the workspace ([ADR-0456](../adr/0456-a-small-crate-for-plugins.md)) |
 | `crates/plugins` (`openrecord-plugins`) | The host: below |
 | `crates/platform/src/plugin_launcher*` | `SystemPluginLauncher`, the Windows job object |
 | `crates/ui/src/views/settings/plugins*` | The Plugins page and its permission prompt |
@@ -81,7 +82,7 @@ The modules of `openrecord-plugins`:
 | `registry` | The registry index, the folder mirror (`FolderRegistry`) and the same folder read file by file (`WebRegistry`) |
 | `compatibility` | Whether a plugin runs on this host: its host API range (`HOST_API_VERSION` is 0.1.3), its entry for this system, its kind |
 | `gate`, `quota` | What the host grants, and the limits it checks on a running plugin |
-| `protocol` | The messages of protocol 1 and their framing |
+| `protocol` | The kit's, and what the host makes of the settings and the viewers in the domain |
 | `process`, `supervisor`, `lifecycle` | One plugin process: handshake, heartbeats, gated requests, faults, restarts |
 | `host` | `PackageHost`: inspect, review, install, enable, disable, roll back, uninstall, poll; implements `PluginHostPort` |
 | `runtime` | `PluginRuntime`: polls the host on a thread of its own while a plugin runs |
@@ -89,7 +90,7 @@ The modules of `openrecord-plugins`:
 | `sounds` | The sound of the running plugins for the audio engine: `PluginRuntime` implements the port `PluginSounds` |
 | `pack` | Packages and signs a plugin for its author; `or plugin pack` (`apps/cli/src/author`) and `openrecord-plugin-pack` on the command line |
 | `component` | Runs a component plugin on wasmtime: `ComponentLauncher` speaks protocol 1 for it, so the supervisor treats it as a process; the sandbox, its limits and the check of its imports |
-| `sdk` | `PluginSession`, the plugin side of the protocol for plugins written in Rust |
+| `sdk` | The kit's: `PluginSession`, the plugin side of the protocol for plugins written in Rust |
 
 ## Protocol 1
 
@@ -139,9 +140,9 @@ protocol, so it must never print there; its standard error is dropped.
 
 ## The SDK and the examples
 
-`openrecord_plugins::sdk::PluginSession` is the plugin side for Rust:
+`openrecord_plugin_kit::sdk::PluginSession` is the plugin side for Rust:
 `connect` waits for `hello` and answers `welcome`, `holds` says whether a
-capability was granted, `request` sends a call and waits for its reply
+capability was granted, `host_api` which host API it speaks to, `request` sends a call and waits for its reply
 while answering heartbeats, `log` sends a log line, and `next_event`
 waits for what comes next: a heartbeat, which it has already answered
 (`Event::Tick`), what the granted capabilities bring, and the end
@@ -160,6 +161,7 @@ destination. They are built with the workspace and never shipped. Run them throu
 the tests, never by hand: a plugin waits for the host's `hello`.
 
 ```sh
+cargo test -p openrecord-plugin-kit                       # the messages, their framing and the session
 cargo test -p openrecord-plugins --test example_plugins   # package, sign, install, run each example
 cargo test -p openrecord-plugins --test plugin_runtime    # the runtime the app uses
 cargo test -p openrecord-plugins --test manage_running_plugin # update, go back, uninstall while it runs

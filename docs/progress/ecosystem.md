@@ -23,7 +23,7 @@ measured; nothing copied from a plugin of OBS.
 ## 1. SDK (host API 0.1.4)
 
 - [x] A plugin's WGSL checked, bounded, translated and run on Direct3D 11
-- [ ] A small crate for plugins, without the host nor Wasmtime
+- [x] A small crate for plugins (`openrecord-plugin-kit`, ADR-0456), without the host nor Wasmtime
 - [ ] Capability `gpu-filter`: package, permission, inspector, chain of passes
 - [ ] Time on the card watched; an effect too slow is turned off
 - [ ] Effects on Linux and macOS

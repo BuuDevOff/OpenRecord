@@ -5216,6 +5216,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "openrecord-plugin-kit"
+version = "1.0.0-beta.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "openrecord-plugin-scripts"
 version = "1.0.0-beta.1"
 dependencies = [
@@ -5239,6 +5248,7 @@ dependencies = [
  "openrecord-domain",
  "openrecord-media-core",
  "openrecord-platform",
+ "openrecord-plugin-kit",
  "ring",
  "rustix",
  "serde",
