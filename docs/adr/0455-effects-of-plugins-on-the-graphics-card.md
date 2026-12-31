@@ -6,8 +6,12 @@
 - **Related:** ADR-0017 (the shared device), ADR-0393 (Vulkan and Metal),
   ADR-0451 (video filters over a pipe).
 - **Code:** `crates/gpu/src/effect.rs`, `crates/gpu/src/d3d11/effect.rs`,
-  `crates/gpu/src/d3d11/source_filter.rs`.
-- **Tests:** `crates/gpu/tests/d3d11_effect.rs`.
+  `crates/gpu/src/d3d11/source_filter.rs`, `crates/gpu/src/portable/effect.rs`,
+  `crates/compositor/src/{effect_room,d3d11_effects,wgpu_effects,stills}.rs`,
+  `crates/application/src/ports/compositor/effect.rs`,
+  `crates/domain/src/plugin/effect.rs`, `crates/plugins/src/card_effect.rs`.
+- **Tests:** `crates/gpu/tests/d3d11_effect.rs`,
+  `crates/compositor/tests/{d3d11_effects,plugin_effects}.rs`.
 - **Supersedes / superseded by:** none.
 
 ## Context
@@ -36,6 +40,57 @@ those sources, at their full size.
 5. **No sampler.** `naga` writes samplers for Direct3D 12 only. `picture(uv)`
    reads four texels and mixes them, the same on every system.
 
+6. **Room around the source is read, not drawn.** An effect may ask for up to
+   512 transparent pixels on each side (`grow`, a number or a setting).
+   `picture`, `original` and `pixel` count that margin themselves, so there is
+   no larger copy of the source and no pass to make one. The layer's crop and
+   rectangle then grow by as much: the source stays where it was, turned, leaning
+   or mirrored. On a side the layer crops, the room does not show. A blurred
+   background is still that of the source alone. An image mask after such an
+   effect covers the picture with its room: put it before.
+7. **The user's picture** is a frame given with the sources, like the image of a
+   mask, uploaded once and let go two seconds after its last use.
+8. **The past of an effect** (`remembers`) is the texture one of its passes gave,
+   kept instead of given back: no copy. It has an owner, the effect on one item
+   of a scene, and moves on when the number of the frame changes. Asked again for
+   the same frame, as by both scenes of a transition, the effect gives the same
+   picture and does not run.
+9. **Each view has its own past.** The program, the preview and the virtual
+   camera filter each on their own, some on different devices, at different
+   rates. One past for all would run at the sum of their rates and copy textures
+   between devices. So a view opened later starts from nothing, and two views may
+   show a different trail. What has to agree goes through the actions.
+10. **A past stays when its source changes size**, stretched, and when its pass is
+    left out. It goes with the effect, when its shaders are compiled again, two
+    seconds after its last drawing, and with the device.
+11. **An action** gives the shader whether it is on, the seconds since the last
+    press and how many there were. An effect that does not move is drawn at each
+    frame for a minute after a press, then only when something else changes.
+12. **A pass may be left out** by a choice or a toggle; the next reads what came
+    before it. The application answers every question about settings: a compositor
+    is given numbers, never a key.
+13. **A shader of the user's** (`@key`) is checked and bounded as the others, alone,
+    so an error names one file and its line.
+14. **The time on the card** is measured for one drawing in fifteen, with timestamp
+    queries read later, never waited for. What counts is the fastest of the last
+    eight: the clock also runs while a game has the card, so a time is only ever
+    too long. An effect is too slow past a quarter of a frame, and the slowest of a
+    view when all of them take more than half (`effect_to_stop`). The application
+    turns it off and says why.
+15. **Vulkan and Metal** run the same WGSL after the count of its turns was put in,
+    in one render pass for each pass. A texture an effect gave is drawn by the
+    compositor of the same device. The other filters run on the processor there,
+    so one placed after an effect has the picture read back.
+
+## Memory
+
+- A pass gives its texture back as soon as the next has read it. Free textures are
+  shared by all effects of a view, by size.
+- Free textures no recent frame used hold 64 MiB at most, and go after two seconds.
+  When no layer has a filter, everything goes.
+- A CPU picture that stands still under an effect that moves is uploaded once, after
+  the same frame was met eight times.
+
 ## Measured
 
 `cargo test -p openrecord-gpu --test d3d11_effect -- --include-ignored --nocapture`
@@ -54,9 +109,11 @@ never done on the thread that draws.
 
 - A slower card takes longer on a loop without end. An effect whose time on the
   card stays over its share has to be turned off, with the reason shown.
-- One pass more is one texture more of the source's size: 32 MiB at 3840 x 2160.
-  Passes swap two textures of the pool, and an effect that is off holds none.
+- An effect costs one to three textures of the source's size, whatever the number
+  of its passes: 32 MiB each at 3840 x 2160. One that is off holds none.
 - The processor's compositor cannot run WGSL. It shows the source without the
   effect and the inspector says so.
-- Linux and macOS run the filters of Open Record on the processor today. Their
-  effects need a pass in `wgpu` first, and are not offered there until then.
+- On Vulkan and Metal the driver compiles a shader when it is first drawn, on the
+  thread that draws: that frame is late.
+- The calls of the functions a shader is offered count as turns too: `picture(uv)`
+  takes 6 of the 1,024, `pixel(at)` 2, `param(i)` 1.

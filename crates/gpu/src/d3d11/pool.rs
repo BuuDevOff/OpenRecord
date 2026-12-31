@@ -2,12 +2,13 @@
 //! every clone of a frame is gone (ADR-0017).
 
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use openrecord_media_core::{GpuTextureHandle, PixelFormat};
 use windows::core::Interface;
 use windows::Win32::Graphics::Direct3D11::{
-    ID3D11Texture2D, D3D11_BIND_SHADER_RESOURCE, D3D11_TEXTURE2D_DESC,
+    ID3D11RenderTargetView, ID3D11ShaderResourceView, ID3D11Texture2D, D3D11_BIND_SHADER_RESOURCE,
+    D3D11_TEXTURE2D_DESC,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12, DXGI_FORMAT_R8G8B8A8_UNORM,
@@ -96,6 +97,14 @@ pub struct TexturePool {
     inner: Arc<PoolInner>,
 }
 
+/// The views filters read and write a texture through, made on first use and
+/// kept with it: a texture reused is not given new ones at each frame.
+#[derive(Default)]
+pub(super) struct Views {
+    pub(super) read: OnceLock<ID3D11ShaderResourceView>,
+    pub(super) write: OnceLock<ID3D11RenderTargetView>,
+}
+
 struct PoolInner {
     device: Arc<D3d11Device>,
     config: TexturePoolConfig,
@@ -113,7 +122,7 @@ struct PoolState {
     width: u32,
     height: u32,
     generation: u64,
-    free: Vec<ID3D11Texture2D>,
+    free: Vec<(ID3D11Texture2D, Views)>,
     /// Textures of the current generation that exist: free or in use.
     live: usize,
     in_use: usize,
@@ -224,7 +233,7 @@ impl TexturePool {
         match created {
             Ok(texture) => {
                 state.created += 1;
-                Ok(self.wrap(texture, generation, width, height))
+                Ok(self.wrap((texture, Views::default()), generation, width, height))
             }
             Err(error) => {
                 if state.generation == generation {
@@ -253,13 +262,14 @@ impl TexturePool {
 
     fn wrap(
         &self,
-        texture: ID3D11Texture2D,
+        (texture, views): (ID3D11Texture2D, Views),
         generation: u64,
         width: u32,
         height: u32,
     ) -> PooledTexture {
         PooledTexture {
             texture,
+            views,
             device: self.inner.device.id(),
             width,
             height,
@@ -284,7 +294,7 @@ impl PoolInner {
     }
 
     /// Take back `texture` of `generation` from a dropped [`PooledTexture`].
-    fn give_back(&self, texture: ID3D11Texture2D, generation: u64) {
+    fn give_back(&self, texture: (ID3D11Texture2D, Views), generation: u64) {
         let mut state = self.lock();
         if state.generation != generation {
             // Its size is no longer handed out: release it.
@@ -307,6 +317,7 @@ impl PoolInner {
 /// returns it to its pool.
 pub struct PooledTexture {
     texture: ID3D11Texture2D,
+    views: Views,
     device: DeviceId,
     width: u32,
     height: u32,
@@ -341,6 +352,7 @@ impl PooledTexture {
         unsafe { texture.GetDesc(&raw mut desc) };
         Ok(Self {
             texture,
+            views: Views::default(),
             device: device.id(),
             width: desc.Width,
             height: desc.Height,
@@ -369,6 +381,10 @@ impl PooledTexture {
     #[must_use]
     pub fn texture(&self) -> &ID3D11Texture2D {
         &self.texture
+    }
+
+    pub(super) fn views(&self) -> &Views {
+        &self.views
     }
 
     /// The device the texture belongs to.
@@ -433,7 +449,8 @@ impl PooledTexture {
 impl Drop for PooledTexture {
     fn drop(&mut self) {
         if let Some(pool) = self.pool.upgrade() {
-            pool.give_back(self.texture.clone(), self.generation);
+            let views = std::mem::take(&mut self.views);
+            pool.give_back((self.texture.clone(), views), self.generation);
         }
         drop(self.lender.take());
     }

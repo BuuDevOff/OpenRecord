@@ -83,16 +83,11 @@ pub(crate) fn transitions(clock: Arc<dyn MediaClock>) -> Arc<dyn PreviewTransiti
     drawing_on(CARD, clock)
 }
 
-/// The filters of a preview: on the card for a capture that is there, on
-/// the CPU otherwise, as every capture is outside Windows.
-#[cfg(windows)]
+/// The filters of a preview: on the card for a capture that is there and for
+/// the effects of plugins, on the CPU otherwise, as every capture is outside
+/// Windows.
 pub(crate) fn filters() -> Arc<dyn SceneFilterer> {
     Arc::new(openrecord_compositor::SharedDeviceFilterer::new(CARD))
-}
-
-#[cfg(not(windows))]
-pub(crate) fn filters() -> Arc<dyn SceneFilterer> {
-    Arc::new(openrecord_compositor::CpuSceneFilterer::new())
 }
 
 fn drawing(clock: Arc<dyn MediaClock>) -> Arc<dyn PreviewRenderer> {
@@ -129,14 +124,14 @@ fn drawing_on(
 ) -> Arc<openrecord_compositor::RecoveringPreviewRenderer<openrecord_compositor::WgpuPreviewFactory>>
 {
     use openrecord_compositor::{
-        CpuPreviewRenderer, RecoveringPreviewRenderer, WgpuPreviewFactory,
+        ReadBackPreviewRenderer, RecoveringPreviewRenderer, WgpuPreviewFactory,
     };
     use openrecord_gpu::RecoveryPolicy;
 
     Arc::new(RecoveringPreviewRenderer::new(
         WgpuPreviewFactory { preference },
         RecoveryPolicy::DEFAULT,
-        Box::new(CpuPreviewRenderer::new()),
+        Box::new(ReadBackPreviewRenderer::new(preference)),
         clock,
     ))
 }

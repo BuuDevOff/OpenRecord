@@ -56,6 +56,8 @@ mod cpu_scene;
 #[cfg(windows)]
 mod d3d11;
 #[cfg(windows)]
+mod d3d11_effects;
+#[cfg(windows)]
 mod d3d11_filters;
 #[cfg(windows)]
 mod d3d11_hdr;
@@ -63,13 +65,12 @@ mod d3d11_hdr;
 mod d3d11_preview;
 #[cfg(windows)]
 mod d3d11_uploads;
-#[cfg(windows)]
+mod effect_room;
 mod effects;
 mod engine_params;
 pub mod filters;
 pub mod hdr;
 mod kept_uploads;
-#[cfg(windows)]
 mod on_the_card;
 mod preview;
 mod preview_effects;
@@ -79,12 +80,15 @@ mod program_transition;
 mod recovering_preview;
 mod sampling;
 mod scene;
+mod stills;
 mod stinger;
 mod stinger_loader;
 mod text;
 mod transition;
 #[cfg(not(windows))]
 mod wgpu_compositor;
+#[cfg(not(windows))]
+mod wgpu_effects;
 #[cfg(not(windows))]
 mod wgpu_preview;
 #[cfg(not(windows))]
@@ -93,6 +97,8 @@ mod wrap;
 
 #[cfg(windows)]
 pub use effects::D3d11EffectCompiler;
+#[cfg(not(windows))]
+pub use effects::WgpuEffectCompiler;
 
 pub use alert_widget::SystemFontAlertWidget;
 pub use blend::LayerBlend;
@@ -102,12 +108,11 @@ pub use cpu_scene::CpuSceneCompositor;
 #[cfg(windows)]
 pub use d3d11::{D3d11Compositor, DEFAULT_OUTPUT_TEXTURES, MAX_OUTPUT_TEXTURES};
 #[cfg(windows)]
-pub use d3d11_filters::{D3d11SourceFilters, MAX_FILTER_OUTPUTS};
+pub use d3d11_filters::{D3d11SourceFilters, FilterTextures, MAX_FILTER_OUTPUTS};
 #[cfg(windows)]
 pub use d3d11_hdr::{p010_params, D3d11HdrConverter};
 #[cfg(windows)]
 pub use d3d11_preview::{D3d11PreviewRenderer, D3d11PreviewStats};
-#[cfg(windows)]
 pub use on_the_card::{ReadBackPreviewRenderer, SharedDeviceFilterer};
 #[cfg(windows)]
 pub use openrecord_gpu::d3d11::{GpuPassTimes, PreviewStats, PreviewTicket, ReadWait};
