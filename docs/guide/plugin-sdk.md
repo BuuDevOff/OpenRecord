@@ -219,7 +219,7 @@ files to what the engines give. Names are written `likeThis` in JavaScript and
 
 `settings` lists what the user can set on each source. `host` has `notify`,
 `store`, `load`, `log`, `holds`, `readText`, `readBytes`, `listen` and
-`stopListening`.
+`stopListening` and `offerActions`.
 
 **What a script has, and has not.** Its language and the files of its package.
 No network, file, process, environment or timer: no `fetch`, `setTimeout` or
@@ -726,7 +726,7 @@ what it asks. An older Open Record does not install one that says 0.1.4.
 | [settings](#numbers-colors-texts-files-and-sounds) | `video-source` | `settings` | `offer_settings` | `Plugin.Settings` |
 | [a sound](#a-sound-of-the-mixer) | `audio-analysis` | `host.listen`, `spectrum` | `listen`, `Event::Spectrum` | `Host.Listen`, `Spectrum` |
 | [what plays](#what-the-computer-plays) | `media-session` | `nowPlaying` | `Event::NowPlaying` | `NowPlaying` |
-| [actions](#actions-with-a-shortcut) | `hotkeys` | `host.offerActions`, `action` | `offer_actions`, `Event::Action` | `Host.OfferActions`, `Action` |
+| [actions](#actions-with-a-shortcut) | `hotkeys` | `actions` or `host.offerActions`, `action` | `offer_actions`, `Event::Action` | `Host.OfferActions`, `Action` |
 | [scenes](#the-scene-on-air) | `read-scenes` | `scenes` | `Event::Scenes` | `Scenes` |
 | [inputs](#the-keyboard-the-mouse-and-the-gamepads) | `input-events` | no | `watch_inputs`, `Event::Inputs`, `Event::InputsPaused` | `Host.WatchInputs`, `Inputs`, `InputsPaused` |
 
@@ -854,7 +854,8 @@ export default definePlugin({
 You offer actions, 16 at most; the user gives each a shortcut in Settings > Hotkeys,
 or presses its button in the menu of the source. None has a shortcut at first, and
 you are told no key ([ADR-0462](../adr/0462-actions-and-scenes-for-plugins.md)).
-Offering again replaces those offered before.
+A script whose actions never change lists them in `actions`, as its `settings`.
+`host.offerActions` replaces them, once a second at most.
 
 ```js
 import { definePlugin } from "openrecord";
