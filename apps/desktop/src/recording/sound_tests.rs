@@ -89,6 +89,8 @@ const SLEPT_NS: i64 = 60_000_000_000;
 
 /// Classic MP4 and MOV recordings finished in place (ADR-0264).
 mod finish;
+/// One track by default, and a second one wired by hand (ADR-0471).
+mod one_track;
 /// Tracks recorded in Opus (ADR-0310).
 mod opus;
 /// Tracks and the streamed mix that read a strip before its effects.

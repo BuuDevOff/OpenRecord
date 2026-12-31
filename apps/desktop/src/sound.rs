@@ -67,7 +67,7 @@ use openrecord_audio::{AudioEngine, AudioEngineConfig};
 use openrecord_audio_codecs::opus::OPUS_BACKEND;
 use openrecord_domain::audio_routing::limits::{MAX_DEVICE_OUTPUTS, MAX_MONITOR_DEVICES};
 use openrecord_domain::audio_routing::{
-    default_document, validate, AudioCodecChoice, ValidatedRouting,
+    single_track_document, validate, AudioCodecChoice, ValidatedRouting,
 };
 use openrecord_domain::canvas::MAX_CANVASES;
 use openrecord_domain::source_recording::MAX_SOURCE_RECORDINGS;
@@ -350,7 +350,7 @@ fn encode_as(audio: &mut ProgramAudio, wanted: AudioProfile) {
 
 /// The default routing, validated.
 fn default_routing() -> Option<ValidatedRouting> {
-    validate(&default_document()).ok()
+    validate(&single_track_document()).ok()
 }
 
 impl AppAudio {
@@ -704,7 +704,7 @@ impl AppAudio {
     pub fn recorded_codecs(&self, tracks: &RecordedTracks) -> Vec<AudioCodec> {
         let mut codecs = match &self.routing {
             Some(routing) => kept_codecs(&routing.document(), tracks),
-            None => kept_codecs(&default_document(), tracks),
+            None => kept_codecs(&single_track_document(), tracks),
         };
         if self.encoders.aac.is_none() {
             for codec in codecs.iter_mut().filter(|codec| **codec == AudioCodec::Aac) {
@@ -1152,8 +1152,8 @@ mod tests {
     use openrecord_audio::testing::fake_backend::{default_format, FakeDeviceBackend, FakeStream};
     use openrecord_audio_codecs::AudioCodecRegistry;
     use openrecord_domain::audio_routing::{
-        AudioRoutingState, BusKind, ChannelLayout, CustomMixEntry, DestinationMix, InputKind,
-        MixRef, NodeRef, RoutingDocument, Strip, TapPoint,
+        default_document, AudioRoutingState, BusKind, ChannelLayout, CustomMixEntry,
+        DestinationMix, InputKind, MixRef, NodeRef, RoutingDocument, Strip, TapPoint,
     };
     use openrecord_domain::ids::DestinationId;
     use openrecord_media_core::SystemMediaClock;

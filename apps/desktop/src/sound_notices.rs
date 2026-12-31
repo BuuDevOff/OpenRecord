@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use openrecord_application::services::audio_routing::AudioRoutingService;
-use openrecord_domain::audio_routing::default_document;
+use openrecord_domain::audio_routing::single_track_document;
 use openrecord_ui::{BackgroundEvent, InputNews, NotificationInbox};
 
 use crate::recording::sound_watch::{SoundNews, SoundWatch};
@@ -35,7 +35,7 @@ pub fn sound_watch(
         Box::new(move || {
             routing
                 .as_ref()
-                .map_or_else(default_document, |routing| routing.document())
+                .map_or_else(single_track_document, |routing| routing.document())
         }),
         Box::new(move |live| {
             // Never waits. An engine still starting is not missing yet: a
