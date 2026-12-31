@@ -8,8 +8,9 @@
 //! the stream mutations change the JSON of one frame and write its
 //! length again, so they reach the message decoder rather than stopping
 //! at a broken length. Each input must be read or refused without a
-//! panic or a hang, and a frame never makes the reader hold more than a
-//! few times [`MAX_FRAME_BYTES`].
+//! panic or a hang, and a frame never makes the reader hold more than 32
+//! times [`MAX_FRAME_BYTES`]: a list of short values takes more room read
+//! than written.
 
 #[path = "../../../tests/fuzz/alloc.rs"]
 mod alloc;
@@ -310,7 +311,7 @@ fn fuzz_plugin_messages_read_by_the_host() {
             }
         },
         |input| {
-            alloc::bounded("plugin frames", 4 * MAX_FRAME_BYTES, || {
+            alloc::bounded("plugin frames", 32 * MAX_FRAME_BYTES, || {
                 for message in read_all::<PluginMessage>(input) {
                     if let PluginMessage::Request { call, .. } = message {
                         let _ = call.is_well_formed();
