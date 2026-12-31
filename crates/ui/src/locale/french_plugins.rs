@@ -35,6 +35,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Un script. S’exécute dans un bac à sable, avec les seules autorisations ci-dessous.",
     ),
     (
+        Key::PluginsRunsOnTheCard,
+        "S’exécute sur votre carte graphique, vérifié par Open Record",
+    ),
+    (
         Key::PluginsRollback,
         "La version {version} est gardée pour revenir en arrière.",
     ),

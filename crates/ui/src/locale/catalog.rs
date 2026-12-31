@@ -1766,6 +1766,8 @@ keys! {
     PluginsRunsSandboxed = "settings.plugins.runs_sandboxed",
     /// A script: Open Record runs it in a sandbox, in a process of its own.
     PluginsRunsAsScript = "settings.plugins.runs_as_script",
+    /// How an effect runs.
+    PluginsRunsOnTheCard = "settings.plugins.runs_on_the_card",
     /// The `{version}` a rollback returns to.
     PluginsRollback = "settings.plugins.rollback",
     /// The title of a plugin's granted permissions.

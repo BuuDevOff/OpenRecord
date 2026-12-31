@@ -479,6 +479,7 @@ fn row(plugin: &InstalledPlugin, palette: &Palette, language: Language) -> Div {
             PluginKind::MediaProcess => Key::PluginsRunsAsProgram,
             PluginKind::Component => Key::PluginsRunsSandboxed,
             PluginKind::Script => Key::PluginsRunsAsScript,
+            PluginKind::Effect => Key::PluginsRunsOnTheCard,
         },
         language,
     );

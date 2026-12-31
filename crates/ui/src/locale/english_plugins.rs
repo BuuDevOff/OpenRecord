@@ -57,6 +57,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "A script. Runs in a sandbox, with only the permissions below.",
     ),
     (
+        Key::PluginsRunsOnTheCard,
+        "Runs on your graphics card, checked by Open Record",
+    ),
+    (
         Key::PluginsRollback,
         "Version {version} is kept to go back to.",
     ),
