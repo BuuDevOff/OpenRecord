@@ -5,6 +5,7 @@ use std::time::Duration;
 use openrecord_domain::canvas::Size;
 use openrecord_domain::scene::{Keyframe, Vec2};
 use openrecord_domain::source::SourceKindTag;
+use openrecord_domain::studio::CanvasTarget;
 
 use super::*;
 use crate::in_memory::InMemorySceneRepository;
@@ -47,8 +48,12 @@ fn left(scenes: &SceneService) -> f64 {
 }
 
 fn moves(scenes: &SceneService) -> bool {
+    moves_on(scenes, PC)
+}
+
+fn moves_on(scenes: &SceneService, canvas: StudioCanvas) -> bool {
     let (active, on_air) = CollectionOnAir::live(scenes);
-    on_air.moves(active.unwrap())
+    on_air.moves(active.unwrap(), canvas)
 }
 
 #[test]
@@ -103,8 +108,8 @@ fn a_timeline_ends_and_a_nested_one_counts() {
         let now = start + Duration::from_millis(ms);
         PlayClock::new(now, vec![(one, start)], Arc::default())
     };
-    assert!(after(10).moves(&collection, one));
-    assert!(!after(600_000).moves(&collection, one));
+    assert!(after(10).moves(&collection, one, PC));
+    assert!(!after(600_000).moves(&collection, one, PC));
     // It is the scene shown that starts, not the one inside.
     let inside = collection.item(two, item).unwrap();
     assert_eq!(after(10).elapsed(one, inside), Some(10.0));
@@ -135,4 +140,52 @@ fn a_timeline_nobody_sees_keeps_no_picture_moving() {
     scenes.set_item_visible(two, group, true).unwrap();
     scenes.set_item_visible(two, item, false).unwrap();
     assert!(!moves(&scenes));
+}
+
+#[test]
+fn a_timeline_of_one_canvas_keeps_the_other_still() {
+    const MOBILE: StudioCanvas = StudioCanvas::Mobile;
+    let scenes = Arc::new(SceneService::in_memory());
+    let [one, two] = ["One", "Two"].map(|name| scenes.add_scene(Some(name)).unwrap());
+    let color = SourceKindTag::Color.default_kind();
+    let only = |canvas| CanvasTarget::One(canvas);
+    // A scene whose Mobile canvas has its own item, which alone moves.
+    scenes.add_source(two, color.clone(), None).unwrap();
+    let (_, placed) = scenes
+        .add_source_to(two, only(MOBILE), color.clone(), None)
+        .unwrap();
+    let item = placed.mobile.unwrap();
+    scenes
+        .set_item_timeline_on(two, MOBILE, item, Some(line(true)))
+        .unwrap();
+    scenes.set_active(one).unwrap();
+    scenes.set_active(two).unwrap();
+    assert!(moves_on(&scenes, MOBILE));
+    assert!(!moves_on(&scenes, PC), "the PC picture is still");
+    // The other way round: only the PC canvas moves.
+    scenes
+        .set_item_timeline_on(two, MOBILE, item, None)
+        .unwrap();
+    let (_, placed) = scenes
+        .add_source_to(two, only(PC), color.clone(), None)
+        .unwrap();
+    let item = placed.pc.unwrap();
+    scenes
+        .set_item_timeline_on(two, PC, item, Some(line(true)))
+        .unwrap();
+    assert!(moves_on(&scenes, PC));
+    assert!(!moves_on(&scenes, MOBILE), "the Mobile picture is still");
+    // Nested, each canvas still reads its own list of the scene inside.
+    scenes.add_nested_scene(one, two).unwrap();
+    scenes.set_active(one).unwrap();
+    assert!(moves_on(&scenes, PC));
+    assert!(!moves_on(&scenes, MOBILE));
+}
+
+#[test]
+fn a_mobile_canvas_that_follows_moves_with_the_pc_one() {
+    let (scenes, [_, two], _) = scenes(true);
+    scenes.set_active(two).unwrap();
+    assert!(moves_on(&scenes, PC));
+    assert!(moves_on(&scenes, StudioCanvas::Mobile));
 }

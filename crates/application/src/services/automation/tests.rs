@@ -741,8 +741,26 @@ impl Programs {
     }
 }
 
+/// The project, and how many times it was read.
+struct Counted {
+    world: ProjectWorld,
+    looks: Arc<AtomicU32>,
+}
+
+impl World for Counted {
+    fn look(&self, needs: &Needs) -> ProjectNow {
+        self.looks.fetch_add(1, Ordering::SeqCst);
+        self.world.look(needs)
+    }
+
+    fn changes(&self) -> futures::stream::BoxStream<'static, ()> {
+        self.world.changes()
+    }
+}
+
 struct Live {
     service: AutomationService,
+    looks: Arc<AtomicU32>,
     actions: Arc<Written>,
     programs: Arc<Programs>,
     kept: Arc<Kept>,
@@ -769,10 +787,15 @@ fn service_on(rules: Automation, studio: &Arc<StudioService>) -> Live {
     let kept = Arc::new(Kept::default());
     let told = Arc::new(Mutex::new(Vec::new()));
     let tripped = Arc::clone(&told);
+    let looks = Arc::new(AtomicU32::new(0));
+    let world = Counted {
+        world: ProjectWorld::new(Arc::clone(studio), None, levels, wall),
+        looks: Arc::clone(&looks),
+    };
     let service = AutomationService::new(AutomationParts {
         rules,
         store: Arc::clone(&kept) as _,
-        world: Arc::new(ProjectWorld::new(Arc::clone(studio), None, levels, wall)),
+        world: Arc::new(world),
         actions: Arc::clone(&actions) as _,
         programs: Arc::clone(&programs) as _,
         tripped: Arc::new(move |name| lock(&tripped).push(name.to_owned())),
@@ -781,6 +804,7 @@ fn service_on(rules: Automation, studio: &Arc<StudioService>) -> Live {
     });
     Live {
         service,
+        looks,
         actions,
         programs,
         kept,
@@ -938,4 +962,81 @@ fn the_thread_sees_the_scenes_change() {
     until(|| live.service.status().rules.len() == 1);
     studio.put_on_air(CanvasTarget::Both, chat).unwrap();
     until(|| !lock(&live.actions.done).is_empty());
+}
+
+/// Whether the rules' thread runs.
+fn runs(live: &Live) -> bool {
+    lock(&live.service.shared.told).started
+}
+
+#[test]
+fn the_thread_ends_with_the_last_rule_and_the_scenes_wake_nothing() {
+    let studio = Arc::new(StudioService::new(Arc::new(SceneService::in_memory())));
+    let scenes = Arc::clone(studio.scenes());
+    let mut rule = Rule::new(RuleId::from_raw(1), "Count");
+    rule.enabled = true;
+    rule.when = live();
+    rule.then = vec![add("score")];
+    let mut rules = rules_of(rule);
+    rules.variables.push(VariableStart {
+        name: "score".into(),
+        value: "0".into(),
+    });
+    let live = service_on(rules, &studio);
+    let on_air = |live| OutputsNow {
+        live,
+        ..OutputsNow::default()
+    };
+    let score = || live.service.status().variables.get("score").cloned();
+    live.service.follow();
+    until(|| live.service.status().rules.len() == 1);
+    live.service.set_outputs(on_air(true));
+    until(|| score().as_deref() == Some("1"));
+    // The last rule that was on is off: nothing is left to follow.
+    live.service
+        .edit(|rules| rules.rules[0].enabled = false)
+        .unwrap();
+    until(|| !runs(&live));
+    let before = live.looks.load(Ordering::SeqCst);
+    for number in 0..50 {
+        scenes.add_scene(Some(&format!("Scene {number}"))).unwrap();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    live.service.set_outputs(on_air(false));
+    let looks = live.looks.load(Ordering::SeqCst) - before;
+    println!("looks at the project for 50 changes of the scenes with no rule on: {looks}");
+    assert_eq!(looks, 0);
+    assert!(!runs(&live));
+    // On again, it goes on from what it counted, with what it was told.
+    live.service
+        .edit(|rules| rules.rules[0].enabled = true)
+        .unwrap();
+    let followed = || {
+        let status = live.service.status();
+        status.rules.values().next().map(|rule| rule.standing) == Some(Standing::Followed)
+    };
+    until(|| runs(&live) && followed());
+    live.service.set_outputs(on_air(true));
+    until(|| score().as_deref() == Some("2"));
+    assert_eq!(live.service.status().history.len(), 2);
+    live.service.stop();
+    assert!(!runs(&live) || lock(&live.service.shared.told).stop);
+}
+
+#[test]
+fn the_thread_ends_after_a_run_by_hand_and_a_draft() {
+    let mut rule = Rule::new(RuleId::from_raw(1), "Record");
+    rule.then = vec![Action::Do(Command::StartRecording), animate("after")];
+    let live = service(rules_of(rule));
+    live.service.run_now(RuleId::from_raw(1));
+    // The slow step comes back to the thread that waits for it.
+    until(|| lock(&live.actions.done).len() == 2);
+    until(|| !runs(&live));
+    assert_eq!(live.service.status().history.len(), 1);
+    live.service.preview(Some(self::live()));
+    until(|| live.service.status().draft.is_some());
+    assert!(runs(&live));
+    live.service.preview(None);
+    until(|| !runs(&live));
+    assert_eq!(live.service.status().history.len(), 1);
 }

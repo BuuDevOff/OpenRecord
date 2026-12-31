@@ -100,15 +100,22 @@ impl PlayClock {
         last.plays.then_some(elapsed.as_secs_f64() * 1000.0)
     }
 
-    /// Whether an item of `root`, nested ones included, is on its way.
-    /// Asked at each round of a view: nothing is allocated for a scene
-    /// that nests none.
-    pub(crate) fn moves(&self, collection: &SceneCollection, root: SceneId) -> bool {
+    /// Whether an item `canvas` draws of `root`, nested ones included, is
+    /// on its way: a timeline of the other canvas's own items keeps no
+    /// picture of this one drawn again. Asked at each round of a view:
+    /// nothing is allocated for a scene that nests none.
+    pub(crate) fn moves(
+        &self,
+        collection: &SceneCollection,
+        root: SceneId,
+        canvas: StudioCanvas,
+    ) -> bool {
         let mut seen: Vec<SceneId> = Vec::new();
         let mut waiting: Vec<SceneId> = Vec::new();
         let mut next = Some(root);
         while let Some(scene) = next {
-            for item in collection.scene(scene).into_iter().flat_map(shown) {
+            let drawn = collection.scene(scene).into_iter();
+            for item in drawn.flat_map(|scene| shown(scene, canvas)) {
                 if self.item_moves(root, item) {
                     return true;
                 }
@@ -132,21 +139,14 @@ impl PlayClock {
     }
 }
 
-/// The items of `scene` a canvas draws: neither a hidden one nor a member
-/// of a hidden group, whose timeline would keep a still picture drawn
-/// again.
-fn shown(scene: &Scene) -> impl Iterator<Item = &SceneItem> + '_ {
-    let pc = scene.items_on(StudioCanvas::Pc);
-    let mobile = scene.items_on(StudioCanvas::Mobile);
-    // While the Mobile canvas follows, both are one list.
-    let mobile = if scene.has_own_mobile_items() {
-        mobile
-    } else {
-        &[]
-    };
+/// The items of `scene` that `canvas` draws, as the render list picks them
+/// ([`Scene::items_on`], ADR-0419): neither a hidden one nor a member of a
+/// hidden group, whose timeline would keep a still picture drawn again.
+fn shown(scene: &Scene, canvas: StudioCanvas) -> impl Iterator<Item = &SceneItem> + '_ {
     let visible = |item: &&SceneItem| item.visible;
-    pc.iter()
-        .chain(mobile)
+    scene
+        .items_on(canvas)
+        .iter()
         .filter(visible)
         .flat_map(move |item| std::iter::once(item).chain(item.members().iter().filter(visible)))
 }

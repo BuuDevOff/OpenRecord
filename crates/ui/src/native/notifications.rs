@@ -12,16 +12,20 @@
 //!
 //! The views post on the UI thread with [`post`]. Code on other threads,
 //! such as the composition root's automatic remux, posts through a
-//! [`NotificationInbox`], which the centre empties every
-//! [`INBOX_PERIOD`]. [`Centre`] is pure, so its rules are tested without
-//! a window. Nothing here logs what a notification says.
+//! [`NotificationInbox`], which wakes the centre as something is posted:
+//! an inbox nobody posts to wakes nothing. [`Centre`] is pure, so its
+//! rules are tested without a window. Nothing here logs what a
+//! notification says.
 //!
 //! A notification of a [`BackgroundEvent`] is told outside the window
 //! too while the window is not in front ([`super::system_notices`],
 //! ADR-0247).
 
 use std::collections::VecDeque;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::task::{Context as TaskContext, Poll, Waker};
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -51,7 +55,9 @@ pub(crate) const MAX_TOASTS: usize = 3;
 pub(crate) const TOAST_FOR: Duration = Duration::from_secs(6);
 /// How long a toast for a failure stays: longer, to be read.
 pub(crate) const FAILURE_TOAST_FOR: Duration = Duration::from_secs(12);
-/// How often the centre takes what other threads posted.
+/// How often the window looks at what tells it nothing when it changes,
+/// such as the events of the plugins (`super::plugin_watch`). The inbox is
+/// not one of them: it wakes the centre.
 pub(crate) const INBOX_PERIOD: Duration = Duration::from_millis(500);
 /// The shortcut that opens and closes the notification centre, in GPUI
 /// syntax: Ctrl+Shift+N (Cmd+Shift+N on macOS). The centre's button is
@@ -267,6 +273,38 @@ impl Centre {
 #[derive(Debug, Default)]
 pub struct NotificationInbox {
     waiting: Mutex<Vec<Waiting>>,
+    /// Whether something was posted since the window last looked, and
+    /// what wakes the window that waits for it.
+    wake: Mutex<Wake>,
+    /// How many times the window looked in.
+    #[cfg(test)]
+    looks: std::sync::atomic::AtomicU64,
+}
+
+/// What tells the window that something was posted.
+#[derive(Debug, Default)]
+struct Wake {
+    posted: bool,
+    waker: Option<Waker>,
+}
+
+/// Over once something is posted to the inbox, at once if something was
+/// since the last one was over. Many posts before a look are one wake.
+struct Woken(Arc<NotificationInbox>);
+
+impl Future for Woken {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<()> {
+        let mut wake = self.0.wake.lock().unwrap_or_else(PoisonError::into_inner);
+        if wake.posted {
+            wake.posted = false;
+            wake.waker = None;
+            return Poll::Ready(());
+        }
+        wake.waker = Some(cx.waker().clone());
+        Poll::Pending
+    }
 }
 
 /// What waits in the inbox.
@@ -283,14 +321,14 @@ enum Waiting {
 }
 
 impl NotificationInbox {
-    /// Post `notification`; the window shows it within [`INBOX_PERIOD`].
-    /// Never blocks on the UI.
+    /// Post `notification`; the window shows it at once. Never blocks on
+    /// the UI.
     pub fn post(&self, notification: Notification) {
         self.push(Waiting::Notification(notification));
     }
 
     /// Post `event`, such as a recording the disk space guard stopped:
-    /// the window shows it in its language within [`INBOX_PERIOD`], and
+    /// the window shows it in its language at once, and
     /// tells the system too while it is not in front (ADR-0247). Never
     /// blocks on the UI.
     pub fn post_event(&self, event: BackgroundEvent) {
@@ -331,11 +369,30 @@ impl NotificationInbox {
             queue.remove(0);
         }
         queue.push(waiting);
+        drop(queue);
+        let waker = {
+            let mut wake = self.wake.lock().unwrap_or_else(PoisonError::into_inner);
+            wake.posted = true;
+            wake.waker.take()
+        };
+        // Woken outside the lock; a window that already knows is not.
+        if let Some(waker) = waker {
+            waker.wake();
+        }
     }
 
     /// Everything posted since the last call, oldest first.
     fn take(&self) -> Vec<Waiting> {
+        #[cfg(test)]
+        self.looks
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         std::mem::take(&mut *self.waiting.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// How many times the window looked in.
+    #[cfg(test)]
+    pub(crate) fn looks(&self) -> u64 {
+        self.looks.load(std::sync::atomic::Ordering::Relaxed)
     }
 }
 
@@ -348,7 +405,7 @@ pub(crate) struct Notifications {
     outside: Outside,
     /// Redraws when the next toast goes.
     expiry: Option<Task<()>>,
-    /// Empties the inbox now and then.
+    /// Empties the inbox as something is posted.
     _inbox: Option<Task<()>>,
     /// Reads the stream's statuses for channels that drop.
     stream_watch: Option<Task<()>>,
@@ -387,7 +444,9 @@ impl Notifications {
         cx.set_global(NotificationsHandle(cx.entity()));
         let poll = inbox.map(|inbox| {
             cx.spawn(async move |this, cx| loop {
-                cx.background_executor().timer(INBOX_PERIOD).await;
+                // Asleep until something is posted, and awake at once for
+                // what was posted before the window: nothing is polled.
+                Woken(Arc::clone(&inbox)).await;
                 let waiting = inbox.take();
                 if waiting.is_empty() {
                     continue;

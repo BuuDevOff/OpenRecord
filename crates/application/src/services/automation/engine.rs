@@ -208,6 +208,17 @@ impl Engine {
         needs
     }
 
+    /// Whether nothing is followed, done or read: no rule is on, no run
+    /// goes on, none was just turned off and no condition is being edited.
+    /// Nothing happens then until the rules are changed or one is run by
+    /// hand, whatever the project does.
+    #[must_use]
+    pub fn rests(&self) -> bool {
+        let follows =
+            self.rules.on && !self.resting && self.rules.rules.iter().any(|rule| rule.enabled);
+        !follows && self.runs.is_empty() && self.draft.is_none() && self.tripped.is_empty()
+    }
+
     /// The slow step of run `run` is done.
     pub fn done(&mut self, run: u64, result: Result<(), StepProblem>) {
         let Some((&rule, held)) = self.runs.iter_mut().find(|(_, held)| held.id == run) else {

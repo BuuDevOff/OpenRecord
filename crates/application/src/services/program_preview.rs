@@ -1128,8 +1128,9 @@ impl Inner {
             };
             (shot, collection)
         };
-        // An item on its way: the next tick draws again.
-        shot.moving |= shot.laid_out().any(|scene| collection.moves(scene));
+        // An item on its way on the canvas shown: the next tick draws again.
+        let canvas = StudioCanvas::of_shape(self.config.canvas);
+        shot.moving |= shot.laid_out().any(|scene| collection.moves(scene, canvas));
         (shot, collection)
     }
 

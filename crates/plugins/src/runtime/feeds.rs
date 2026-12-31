@@ -3,7 +3,9 @@
 //!
 //! The thread that polls the plugins looks here at each poll, so there is
 //! no other thread, and nothing is watched unless a plugin that may know
-//! it runs. Changes between two polls are told as one.
+//! it runs. Changes between two polls are told as one. A poll at which
+//! nothing changed allocates nothing: the lists it looks through are kept
+//! from one poll to the next, and what plays is copied only to be told.
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -64,12 +66,32 @@ pub(super) struct Feeds {
     unavailable: bool,
     played: Told<u64>,
     scenes: Told<(u64, u64)>,
+    /// The media of the host at the poll being done; empty between two.
+    media: Vec<Arc<PluginMedia>>,
+    /// The plugins a poll looks at, as [`place`] tells them apart.
+    places: Vec<usize>,
 }
 
-/// Each of `media`, told apart by its place in memory: the host keeps them.
-fn places(media: &[Arc<PluginMedia>]) -> Vec<usize> {
-    let place = |one: &Arc<PluginMedia>| Arc::as_ptr(one).addr();
-    media.iter().map(place).collect()
+/// `one`, told apart by its place in memory: the host keeps them.
+fn place(one: &Arc<PluginMedia>) -> usize {
+    Arc::as_ptr(one).addr()
+}
+
+/// Whether `told` is `state` told to the plugins at `places`.
+fn is_told<T: PartialEq>(told: Option<&(T, Vec<usize>)>, state: &T, places: &[usize]) -> bool {
+    matches!(told, Some((known, at)) if known == state && at == places)
+}
+
+/// Note in `told` that `state` was told to the plugins at `places`.
+fn note<T>(told: &mut Told<T>, state: T, places: &[usize]) {
+    match told {
+        Some((known, at)) => {
+            *known = state;
+            at.clear();
+            at.extend_from_slice(places);
+        }
+        None => *told = Some((state, places.to_vec())),
+    }
 }
 
 impl Feeds {
@@ -83,37 +105,47 @@ impl Feeds {
     /// Tell the plugins of `host` what changed. `true` the first time what
     /// plays is asked of a system that does not tell it.
     pub(super) fn follow(&mut self, host: &PackageHost, now: Instant) -> bool {
-        let media = host.all_media();
+        let mut media = std::mem::take(&mut self.media);
+        host.media_into(&mut media);
         self.follow_scenes(&media);
-        self.follow_playing(&media, now)
+        let refused = self.follow_playing(&media, now);
+        media.clear();
+        self.media = media;
+        refused
+    }
+
+    /// Keep in `self.places` those of `media` that `asks` holds for.
+    fn look_at(&mut self, media: &[Arc<PluginMedia>], asks: impl Fn(&PluginMedia) -> bool) {
+        self.places.clear();
+        let asking = media.iter().filter(|one| asks(one));
+        self.places.extend(asking.map(place));
     }
 
     fn follow_scenes(&mut self, media: &[Arc<PluginMedia>]) {
-        let Some(source) = &self.sources.scenes else {
+        let Some(source) = self.sources.scenes.clone() else {
             return;
         };
-        let readers: Vec<_> = media.iter().filter(|one| one.reads_scenes()).collect();
-        if readers.is_empty() {
+        self.look_at(media, PluginMedia::reads_scenes);
+        if self.places.is_empty() {
             self.scenes = None;
             return;
         }
-        let readers: Vec<_> = readers.into_iter().cloned().collect();
         // Read first: a change since is seen at the next poll.
-        let state = Some((source.revision(), places(&readers)));
-        if self.scenes == state {
+        let revision = source.revision();
+        if is_told(self.scenes.as_ref(), &revision, &self.places) {
             return;
         }
         let now = Arc::new(source.now());
-        for reader in &readers {
+        let readers = media.iter().filter(|one| self.places.contains(&place(one)));
+        for reader in readers {
             reader.tell_scenes(&now);
         }
-        self.scenes = state;
+        note(&mut self.scenes, revision, &self.places);
     }
 
     fn follow_playing(&mut self, media: &[Arc<PluginMedia>], now: Instant) -> bool {
-        let hearers = media.iter().filter(|one| one.hears_playing());
-        let hearers: Vec<_> = hearers.cloned().collect();
-        if hearers.is_empty() {
+        self.look_at(media, PluginMedia::hears_playing);
+        if self.places.is_empty() {
             if self.watch.is_some() {
                 self.stop(media);
             }
@@ -121,17 +153,19 @@ impl Feeds {
             return false;
         }
         let refused = self.watch.is_none() && self.start(now);
-        let (times, playing) = {
+        let news = {
             let heard = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
-            (heard.times, heard.playing.clone())
+            // Nothing is said until the system told once.
+            let said = heard.times > 0 || self.unavailable;
+            let news = said && !is_told(self.played.as_ref(), &heard.times, &self.places);
+            news.then(|| (heard.times, heard.playing.clone()))
         };
-        let state = Some((times, places(&hearers)));
-        // Nothing is said until the system told once.
-        if self.played != state && (times > 0 || self.unavailable) {
-            for hearer in &hearers {
+        if let Some((times, playing)) = news {
+            let hearers = media.iter().filter(|one| self.places.contains(&place(one)));
+            for hearer in hearers {
                 hearer.tell_playing(playing.as_ref());
             }
-            self.played = state;
+            note(&mut self.played, times, &self.places);
         }
         refused
     }

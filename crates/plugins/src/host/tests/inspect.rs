@@ -205,3 +205,32 @@ fn files_an_uninstall_could_not_remove_are_told_and_the_data_still_goes() {
     rig.host.uninstall(&id(), false).unwrap();
     assert!(!rig.data().join("installed").join(id().as_str()).exists());
 }
+
+#[test]
+fn listing_the_plugins_again_opens_no_manifest() {
+    let rig = Rig::new("inspect-listed");
+    rig.install(0);
+    assert_eq!(rig.only().manifest.version, v(0));
+    let before = rig.host.manifest_reads();
+    // What an inspector left open asks in a minute.
+    for _ in 0..60 {
+        assert_eq!(rig.only().manifest.version, v(0));
+    }
+    let opened = rig.host.manifest_reads() - before;
+    println!("manifests opened by 60 lists of one plugin: {opened}");
+    assert_eq!(opened, 0);
+    // One changed from outside is read again, at the next list.
+    let file = rig.version_folder("1.0.0").join(MANIFEST_FILE_NAME);
+    let whole = fs::read(&file).unwrap();
+    fs::write(&file, b"{").unwrap();
+    assert_eq!(rig.host.installed().unwrap(), []);
+    fs::write(&file, whole).unwrap();
+    assert_eq!(rig.only().manifest.version, v(0));
+    // An update is another folder: read once, then kept.
+    rig.install(1);
+    let before = rig.host.manifest_reads();
+    for _ in 0..60 {
+        assert_eq!(rig.only().manifest.version, v(1));
+    }
+    assert_eq!(rig.host.manifest_reads(), before);
+}

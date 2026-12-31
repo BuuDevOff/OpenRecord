@@ -48,9 +48,11 @@ impl HeldLayers {
         };
         let under = Under::of(shot.scene, shot.playing.as_ref());
         let on_air = (&*collection.scenes, collection.opened);
-        let shown = over.follow(on_air, StudioCanvas::of_shape(canvas), under, now);
+        let canvas = StudioCanvas::of_shape(canvas);
+        let shown = over.follow(on_air, canvas, under, now);
         shot.moving |= over.moving();
-        shot.moving |= shown.iter().any(|layer| collection.moves(layer.scene));
+        let moves = |layer: &Shown| collection.moves(layer.scene, canvas);
+        shot.moving |= shown.iter().any(moves);
         shown
     }
 

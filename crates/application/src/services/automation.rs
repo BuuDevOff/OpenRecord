@@ -8,6 +8,11 @@
 //! until the time a rule waits for. Only a rule that listens to a sound
 //! makes it look ten times a second.
 //!
+//! The thread ends once no rule is on, no run goes on and no condition is
+//! edited ([`Engine::rests`]): a change of the scenes then wakes nothing
+//! and reads nothing. The engine outlives it, so the next thread finds the
+//! variables, the history and the rules turned off as they were.
+//!
 //! What it is told merges: many changes of the scenes while it works are one
 //! look. Events are kept in order, [`MOST_EVENTS`] at most.
 //!
@@ -140,6 +145,8 @@ struct Shared {
     status: Mutex<Arc<AutomationStatus>>,
     subscribers: Mutex<Vec<mpsc::Sender<()>>>,
     slow: AtomicUsize,
+    /// What the rules went through. The thread holds it while it runs.
+    engine: Mutex<Engine>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -276,8 +283,10 @@ impl AutomationService {
     #[must_use]
     pub fn new(parts: AutomationParts) -> Self {
         let rules = Mutex::new(Arc::new(parts.rules.clone()));
+        let engine = Mutex::new(Engine::new(parts.resting));
         Self {
             shared: Arc::new(Shared {
+                engine,
                 parts,
                 rules,
                 saving: Mutex::new(()),
@@ -311,12 +320,20 @@ impl AutomationService {
         let spawned = std::thread::Builder::new()
             .name("openrecord-automation".to_owned())
             .spawn(move || run(&shared));
-        match spawned {
+        let before = match spawned {
             Ok(handle) => {
                 told.started = true;
-                *thread = Some(handle);
+                thread.replace(handle)
             }
-            Err(error) => error!(%error, "the rules are not followed: no thread"),
+            Err(error) => {
+                error!(%error, "the rules are not followed: no thread");
+                None
+            }
+        };
+        drop(told);
+        // One that rested has ended, or does now: it waits for nothing.
+        if before.is_some_and(|before| before.join().is_err()) {
+            error!("the rules' thread panicked");
         }
     }
 
@@ -499,10 +516,11 @@ impl Wake for LookAgain {
     }
 }
 
-/// The rules' thread.
+/// The rules' thread, until it is stopped or nothing is left to follow.
 fn run(shared: &Arc<Shared>) {
     info!("the rules are followed");
-    let mut engine = Engine::new(shared.parts.resting);
+    // As the thread before left it; that one is gone once this is held.
+    let mut engine = lock(&shared.engine);
     engine.set_rules(&lock(&shared.rules).clone());
     let mut watching = Watching::default();
     let mut changes = shared.parts.world.changes();
@@ -510,7 +528,12 @@ fn run(shared: &Arc<Shared>) {
     let mut needs = engine.needs();
     watching.follow(&needs, shared);
     let mut wait = Some(Duration::ZERO);
-    while let Some(mut told) = heard(shared, wait) {
+    loop {
+        // A slow step still tells how it went: it needs this thread.
+        let rests = wait.is_none() && engine.rests() && shared.slow.load(Ordering::Acquire) == 0;
+        let Some(mut told) = heard(shared, wait, rests) else {
+            break;
+        };
         // Taken before the look, so that a change during it is another one.
         let mut context = Context::from_waker(&waker);
         while let Poll::Ready(Some(())) = changes.poll_next_unpin(&mut context) {}
@@ -542,10 +565,16 @@ fn run(shared: &Arc<Shared>) {
 }
 
 /// Wait for something told, or for `wait`, and take it. `None` once the
-/// thread has to end.
-fn heard(shared: &Shared, wait: Option<Duration>) -> Option<Told> {
-    let told = lock(&shared.told);
+/// thread has to end: it is stopped, or the engine `rests` and nothing was
+/// told since its last look. Whoever tells something after that starts
+/// another thread, as the first one was.
+fn heard(shared: &Shared, wait: Option<Duration>, rests: bool) -> Option<Told> {
+    let mut told = lock(&shared.told);
     let quiet = |told: &mut Told| !told.changed && !told.stop;
+    if rests && quiet(&mut told) {
+        told.started = false;
+        return None;
+    }
     let mut told = match wait {
         Some(wait) => {
             shared
