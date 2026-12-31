@@ -19,8 +19,8 @@ use openrecord_domain::audio_routing::node_editor::{
     link_activity, Activity, Camera, Item, LinkCurve, Minimap, NodeCategory, Rect, Scene,
     SceneNode, Selection, Sink, Size,
 };
-use openrecord_domain::ids::DestinationId;
 use openrecord_domain::audio_routing::{BusKind, NodeRef, Point, Rgb, TapPoint, Viewport};
+use openrecord_domain::ids::DestinationId;
 
 use super::linking::Verdict;
 use super::lit::LitPath;

@@ -176,7 +176,7 @@ impl SimpleRoutingView {
             .border_1()
             .border_color(palette.border)
             .child(first)
-            .child(tracks)
+            .when(!row.reach.is_empty(), |source| source.child(tracks))
     }
 
     /// The volume slider of the source at `index`.

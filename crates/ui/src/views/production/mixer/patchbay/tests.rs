@@ -132,7 +132,10 @@ pub(super) fn reopen(repository: Arc<InMemoryAudioRoutingRepository>) -> Rig {
 
 /// The patchbay of `document` with the recording and the channels of
 /// `services` drawn, as the mixer's dock makes it.
-pub(super) fn open_with_sinks(document: RoutingDocument, services: &crate::services::UiServices) -> Rig {
+pub(super) fn open_with_sinks(
+    document: RoutingDocument,
+    services: &crate::services::UiServices,
+) -> Rig {
     let state = AudioRoutingState {
         document,
         presets: Vec::new(),
@@ -159,7 +162,11 @@ fn reopen_with(
     let levels = Arc::clone(&meters) as Arc<dyn AudioMeterLevels>;
     let sinks = sinks.map(|services| {
         let destinations = Arc::clone(&services.destinations);
-        (destinations, Arc::clone(&services.recorder), Arc::clone(&services.live))
+        (
+            destinations,
+            Arc::clone(&services.recorder),
+            Arc::clone(&services.live),
+        )
     });
     let window = app.open_window(size(px(VIEW.width), px(VIEW.height)), move |_, cx| {
         let view = PatchbayView::new(shared, levels, cx);

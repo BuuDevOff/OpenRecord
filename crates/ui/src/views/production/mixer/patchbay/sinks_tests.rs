@@ -32,7 +32,11 @@ fn two_tracks() -> (RoutingDocument, NodeRef, NodeRef) {
     add.apply(&mut document).expect("a track");
     let first = NodeRef::Track(document.tracks[0].id);
     let second = NodeRef::Track(document.tracks[1].id);
-    let placed = document.editor.positions.iter().find(|(node, _)| *node == first);
+    let placed = document
+        .editor
+        .positions
+        .iter()
+        .find(|(node, _)| *node == first);
     let at = placed.expect("the first is placed").1;
     let under = point(at.x, at.y + 128.0);
     document.editor.positions.push((second, under));
@@ -74,7 +78,9 @@ fn words(rig: &Rig) -> String {
 /// The centre of the box of `item`.
 fn centre(rig: &Rig, item: Item) -> Point {
     rig.view
-        .read_with(&rig.cx, |v, _| v.scene().node(item).map(|n| n.rect.center()))
+        .read_with(&rig.cx, |v, _| {
+            v.scene().node(item).map(|n| n.rect.center())
+        })
         .expect("the box is drawn")
 }
 

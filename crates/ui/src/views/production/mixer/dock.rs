@@ -123,8 +123,12 @@ impl DockTabs {
                     let recorder = Arc::clone(&services.recorder);
                     let live = Arc::clone(&services.live);
                     self.patchbay = Some(cx.new(|cx| {
-                        PatchbayView::new(routing, levels, cx)
-                            .with_sinks(destinations, recorder, live, cx)
+                        PatchbayView::new(routing, levels, cx).with_sinks(
+                            destinations,
+                            recorder,
+                            live,
+                            cx,
+                        )
                     }));
                 }
             }

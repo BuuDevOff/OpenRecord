@@ -1039,7 +1039,8 @@ impl PatchbayView {
                 // its box, or from the menu of the box.
                 let target = over.map(|to| match self.link_verdict(from, to) {
                     linking::Verdict::Unwire => {
-                        let wired = openrecord_domain::audio_routing::node_editor::SinkError::AlreadyWired;
+                        let wired =
+                            openrecord_domain::audio_routing::node_editor::SinkError::AlreadyWired;
                         (to, linking::Verdict::Refused(wired.to_string()))
                     }
                     verdict => (to, verdict),

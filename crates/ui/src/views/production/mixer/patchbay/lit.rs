@@ -256,7 +256,9 @@ impl PatchbayView {
         let name = |end| self.end_name(end, language);
         let joined = |key, from: NodeRef, to: End| {
             let slots = [("from", name(End::Node(from))), ("to", name(to))];
-            let slots = slots.each_ref().map(|(slot, value)| (*slot, value.as_str()));
+            let slots = slots
+                .each_ref()
+                .map(|(slot, value)| (*slot, value.as_str()));
             (fill(key, language, &slots), palette.text)
         };
         let refused = |reason: &str| {
