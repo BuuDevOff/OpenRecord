@@ -86,7 +86,7 @@ impl<'a> List<'a> {
     }
 
     /// The identifier, in this list, of the item the canvas showed as `id`.
-    fn id(&self, id: SceneItemId) -> Result<SceneItemId, SceneError> {
+    pub(super) fn id(&self, id: SceneItemId) -> Result<SceneItemId, SceneError> {
         match self.renamed {
             Some(renamed) => renamed.get(&id).copied(),
             None => find(self.items(), id).map(|item| item.id),
@@ -176,7 +176,7 @@ impl<'a> List<'a> {
 
 /// A collection in which the Mobile canvas of a scene has a list of its
 /// own.
-struct Opened {
+pub(super) struct Opened {
     collection: SceneCollection,
     scene: SceneId,
     /// The list, when it was made here because the canvas followed.
@@ -186,7 +186,11 @@ struct Opened {
 
 impl Opened {
     /// `collection`, with the list of `scene` made if it has none.
-    fn of(collection: &SceneCollection, scene: SceneId, ids: &mut Ids) -> Result<Self, SceneError> {
+    pub(super) fn of(
+        collection: &SceneCollection,
+        scene: SceneId,
+        ids: &mut Ids,
+    ) -> Result<Self, SceneError> {
         let host = scene_of(collection, scene)?;
         let mut opened = Self {
             collection: collection.clone(),
@@ -219,7 +223,7 @@ impl Opened {
 
     /// `edits`, which apply to the opened collection, after the one that
     /// makes the list if it had none.
-    fn finish(self, edits: Vec<Edit>) -> Edit {
+    pub(super) fn finish(self, edits: Vec<Edit>) -> Edit {
         let made = self.made.map(|items| Edit::ReplaceMobileItems {
             scene: self.scene,
             items: Some(items),
@@ -260,7 +264,7 @@ fn mobile_copy(collection: &SceneCollection, items: &[SceneItem], ids: &mut Ids)
     items
         .iter()
         .map(|item| {
-            let mut copy = items::with_fresh_ids(item, ids);
+            let mut copy = items::made_for_the_other_canvas(item, ids);
             settle(collection, &mut copy);
             copy
         })
@@ -274,57 +278,15 @@ fn mobile_copy(collection: &SceneCollection, items: &[SceneItem], ids: &mut Ids)
 /// the canvas did not get a list between the two.
 #[must_use]
 pub fn copied_ids(before: &Scene, after: &Scene) -> HashMap<SceneItemId, SceneItemId> {
-    let none = HashMap::new();
     if before.has_own_mobile_items() || !after.has_own_mobile_items() {
-        return none;
+        return HashMap::new();
     }
-    let shown: Vec<&SceneItem> = walk(&before.items).collect();
-    let own: HashMap<u64, &SceneItem> = walk(after.items_on(StudioCanvas::Mobile))
-        .map(|item| (item.id.get(), item))
-        .collect();
-    let Some(lowest) = own.keys().min() else {
-        return none;
-    };
-    // A copy is numbered in the order of the list, before anything the edit
-    // adds. Its first items may be the ones the edit removed.
-    let alike = |one: &SceneItem, other: &SceneItem| {
-        one.content == other.content || (one.is_group() && other.is_group())
-    };
-    // With the number of items the edit left as they were.
-    let copies = |first: u64| -> Option<(usize, HashMap<SceneItemId, SceneItemId>)> {
-        let mut copies = HashMap::new();
-        let mut same = 0;
-        for (item, id) in shown.iter().zip(first..) {
-            if let Some(copy) = own.get(&id) {
-                if !alike(item, copy) {
-                    return None;
-                }
-                let untouched = SceneItem {
-                    id: item.id,
-                    ..(*copy).clone()
-                };
-                same += usize::from(untouched == **item);
-                copies.insert(item.id, copy.id);
-            }
-        }
-        Some((same, copies))
-    };
-    // When several items show the same source, those left alone tell which
-    // one was removed.
-    let removed = (shown.len() as u64).saturating_sub(own.len() as u64);
-    let mut best: Option<(usize, HashMap<SceneItemId, SceneItemId>)> = None;
-    for gone in 0..shown.len() as u64 {
-        if gone > removed && best.is_some() {
-            break;
-        }
-        let found = lowest.checked_sub(gone).and_then(copies);
-        if let Some(found) = found {
-            if best.as_ref().is_none_or(|best| found.0 > best.0) {
-                best = Some(found);
-            }
-        }
-    }
-    best.map_or(none, |(_, copies)| copies)
+    let shown: HashSet<SceneItemId> = walk(&before.items).map(|item| item.id).collect();
+    // Each copy says which item it was made for.
+    walk(after.items_on(StudioCanvas::Mobile))
+        .filter_map(|copy| Some((copy.stands_for?, copy.id)))
+        .filter(|(original, _)| shown.contains(original))
+        .collect()
 }
 
 /// The identifiers the items the Mobile canvas showed in `before` have in
@@ -433,25 +395,12 @@ pub(super) fn removal(
     Ok(edits)
 }
 
-/// The item of the other canvas's list that stands for `item`: it shows the
-/// same source or scene under the same name. When several do, the one that
-/// comes in the same order among them.
+/// The item of the other canvas's list that stands for `item`
+/// ([`Scene::paired`]), when it has the same name.
 pub(super) fn twin(scene: &Scene, item: SceneItemId) -> Option<SceneItemId> {
-    if !scene.has_own_mobile_items() {
-        return None;
-    }
-    let canvas = scene.canvas_of(item)?;
     let named = scene.item(item)?;
-    if named.is_group() {
-        return None;
-    }
-    let alike = |canvas| {
-        walk(scene.items_on(canvas))
-            .filter(|other| other.content == named.content && other.name == named.name)
-            .map(|other| other.id)
-    };
-    let order = alike(canvas).position(|id| id == item)?;
-    alike(canvas.other()).nth(order)
+    let other = scene.item(scene.paired(named)?)?;
+    (other.name == named.name).then_some(other.id)
 }
 
 impl SceneService {
@@ -459,7 +408,7 @@ impl SceneService {
     /// the list and returns the edit, its key and the result. A Mobile
     /// canvas that follows gets its list in the same entry, unless the edit
     /// changes nothing: then nothing is made and the result is `same`.
-    fn arrange_on<T>(
+    pub(super) fn arrange_on<T>(
         &self,
         label: EditLabel,
         scene: SceneId,
@@ -539,10 +488,12 @@ impl SceneService {
     /// name, blend mode and filters of its original, is visible and
     /// unlocked, and starts where a new one does, without its crop.
     ///
-    /// What `to` shows already stays as it is: its item is returned, and
-    /// when that is so for all of them, or while the Mobile canvas follows,
-    /// nothing changes. A group is always copied, with its members, scaled
-    /// as a whole to fit in the middle of the canvas.
+    /// An item that has its own on `to` already ([`Scene::paired`]) stays as
+    /// it is: that one is returned, and when it is so for all of them, or
+    /// while the Mobile canvas follows, nothing changes. Another instance of
+    /// the same source is put there apart (ADR-0458). A group is always
+    /// copied, with its members, scaled as a whole to fit in the middle of
+    /// the canvas.
     ///
     /// Returns the items of `to`, once each, in the draw order of the
     /// originals.
@@ -562,11 +513,8 @@ impl SceneService {
             let mut placed = host.items_on(to).to_vec();
             let mut shown: Vec<SceneItemId> = Vec::with_capacity(originals.len());
             for (original, _) in originals {
-                let there = walk(&placed)
-                    .find(|item| !item.is_group() && item.content == original.content)
-                    .map(|item| item.id);
-                let id = there.unwrap_or_else(|| {
-                    let new = items::with_fresh_ids(&arriving_on(to, original), ids);
+                let id = host.paired(original).unwrap_or_else(|| {
+                    let new = items::made_for_the_other_canvas(&arriving_on(to, original), ids);
                     let id = new.id;
                     placed.push(new);
                     id
@@ -798,7 +746,7 @@ impl SceneService {
 impl Opened {
     /// The edits that put a new item showing `content` in front of every
     /// item of the canvases of `target`, and those items.
-    fn placing(
+    pub(super) fn placing(
         &self,
         target: CanvasTarget,
         content: &ItemContent,
@@ -814,6 +762,8 @@ impl Opened {
             let mut items = self.list(canvas)?.items().to_vec();
             items.push(SceneItem {
                 transform: start_on(canvas),
+                // The PC canvas comes first.
+                stands_for: placed.pc,
                 ..SceneItem::new(id, content.clone())
             });
             edits.push(replace(self.scene, canvas, items));

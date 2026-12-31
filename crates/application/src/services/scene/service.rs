@@ -577,12 +577,13 @@ impl SceneService {
                     .map(|item| items::with_fresh_ids(item, ids))
                     .collect()
             };
-            let copy = Scene {
+            let mut copy = Scene {
                 id,
                 name,
                 items: copied(&original.items),
                 mobile_items: original.mobile_items.as_deref().map(copied),
             };
+            items::link_as(original, &mut copy.items, copy.mobile_items.as_deref_mut());
             Ok((
                 Edit::InsertScene {
                     index: index + 1,

@@ -10,8 +10,8 @@ use std::ops::RangeInclusive;
 
 use gpui::SharedString;
 use openrecord_domain::scene::{
-    BlendMode, ChromaKey, ColorCorrection, ImageMask, MaskChannel, SceneCollection, SceneItem,
-    SourceFilter,
+    BlendMode, ChromaKey, ColorCorrection, ImageMask, ItemContent, MaskChannel, SceneCollection,
+    SceneItem, SourceFilter,
 };
 
 use super::plugin_filters::{self, FilterPlugin};
@@ -405,6 +405,18 @@ pub(super) struct KnobRow {
     pub(super) spoken: SharedString,
 }
 
+impl KnobRow {
+    fn new(knob: Knob, value: f32, spoken: impl Into<SharedString>) -> Self {
+        Self {
+            knob,
+            value,
+            position: knob.position(value),
+            readout: knob.readout(value),
+            spoken: spoken.into(),
+        }
+    }
+}
+
 /// An image mask's settings, as shown.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct MaskRow {
@@ -439,6 +451,10 @@ pub(super) struct Shown {
     /// Whether it shows a source: only those take a blend mode or a
     /// filter.
     pub(super) source: bool,
+    /// "This source is used in 3 places…", when it is in several.
+    pub(super) instances: Option<SharedString>,
+    /// The opacity of the item, apart from its filters (ADR-0458).
+    pub(super) opacity: KnobRow,
     pub(super) blend: BlendMode,
     pub(super) filters: Vec<FilterRow>,
     /// The chain as stored, for the edits.
@@ -454,6 +470,18 @@ fn file_name(path: &str) -> SharedString {
         .into()
 }
 
+/// In how many places the source of `item` is used, when in several.
+fn used_in(collection: &SceneCollection, item: &SceneItem) -> Option<SharedString> {
+    let ItemContent::Source(source) = &item.content else {
+        return None;
+    };
+    let count = *collection.source_instances().get(source)?;
+    (count > 1).then(|| {
+        let count = count.to_string();
+        fill(Key::InspectInstances, current(), &[("count", &count)]).into()
+    })
+}
+
 /// What the inspector shows of `item`, placed in `collection`, in the
 /// language of the moment, with the `plugins` that filter pictures once they
 /// are read.
@@ -462,8 +490,6 @@ pub(super) fn shown(
     item: &SceneItem,
     plugins: Option<&[FilterPlugin]>,
 ) -> Shown {
-    use openrecord_domain::scene::ItemContent;
-
     let language = current();
     let say = |key| text(key, language).to_owned();
     let (fallback, source) = match &item.content {
@@ -502,18 +528,12 @@ pub(super) fn shown(
                 .iter()
                 .filter_map(|&knob| {
                     let value = knob.get(filter)?;
-                    Some(KnobRow {
-                        knob,
-                        value,
-                        position: knob.position(value),
-                        readout: knob.readout(value),
-                        spoken: fill(
-                            Key::InspectorKnobName,
-                            language,
-                            &[("filter", &title), ("knob", &knob.label().to_lowercase())],
-                        )
-                        .into(),
-                    })
+                    let spoken = fill(
+                        Key::InspectorKnobName,
+                        language,
+                        &[("filter", &title), ("knob", &knob.label().to_lowercase())],
+                    );
+                    Some(KnobRow::new(knob, value, spoken))
                 })
                 .collect();
             let (key, mask) = match filter {
@@ -555,6 +575,8 @@ pub(super) fn shown(
     Shown {
         name: item.name.clone().unwrap_or(fallback).into(),
         source,
+        instances: used_in(collection, item),
+        opacity: KnobRow::new(Knob::Opacity, item.opacity, say(Key::InspectItemOpacity)),
         blend: item.blend,
         filters,
         chain: item.filters.clone(),
@@ -565,7 +587,7 @@ pub(super) fn shown(
 mod tests {
     use openrecord_domain::canvas::Size;
     use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
-    use openrecord_domain::scene::{DisabledFilters, ItemContent, Scene};
+    use openrecord_domain::scene::{DisabledFilters, Scene};
     use openrecord_domain::source::{Source, SourceKind};
 
     use super::*;

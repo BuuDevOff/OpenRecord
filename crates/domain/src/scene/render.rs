@@ -34,9 +34,9 @@
 //! canvas's own, that layout gives only its size: the item says where.
 //!
 //! [`render_list_with_effects`] also gives, for each layer, the blend
-//! mode and filter chain of the item that placed it (ADR-0127): only items
-//! showing a source carry them, so a layer's effects are its own item's.
-//! A layer's opacity is part of its effects ([`LayerEffects::opacity`]).
+//! mode, filter chain and opacity of the item that placed it (ADR-0127,
+//! ADR-0458): only items showing a source carry them, so a layer's effects
+//! are its own item's.
 //!
 //! An item with a blurred background gives two layers: the background, then
 //! the item. The background is left out where the item covers the whole
@@ -322,6 +322,7 @@ impl Walker<'_> {
         let effects = LayerEffects {
             blend: item.blend,
             filters: item.enabled_filters().cloned().collect(),
+            item_opacity: item.opacity,
         };
         let layer = RenderLayer {
             path: path.to_vec(),

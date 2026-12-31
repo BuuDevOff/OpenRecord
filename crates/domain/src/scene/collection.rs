@@ -1,6 +1,6 @@
 //! The scene collection and its atomic mutators (ADR-0026).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::ids::{SceneId, SceneItemId, SourceId};
@@ -8,7 +8,7 @@ use crate::source::{Source, SourceKind, SourceRegion};
 
 use super::check::{self, SceneError};
 use super::effects::{BlendMode, DisabledFilters, EffectProblem, SourceFilter};
-use super::item::{ItemContent, Scene, SceneItem};
+use super::item::{walk, ItemContent, Scene, SceneItem};
 use super::scale_filter::ScaleFilter;
 use super::transform::Transform;
 
@@ -145,12 +145,17 @@ impl SceneCollection {
         self.scenes.iter().map(|scene| scene.item_count()).sum()
     }
 
-    /// Largest identifier in use, or 0 when the collection is empty.
+    /// Largest identifier in use, or 0 when the collection is empty. One
+    /// that only a link names ([`SceneItem::stands_for`]) counts, so that no
+    /// new item takes it.
     #[must_use]
     pub fn max_id(&self) -> u64 {
         let sources = self.sources.iter().map(|source| source.id.get());
         let scenes = self.scenes.iter().flat_map(|scene| {
-            std::iter::once(scene.id.get()).chain(scene.walk().map(|item| item.id.get()))
+            let items = scene
+                .walk()
+                .flat_map(|item| [Some(item.id), item.stands_for]);
+            std::iter::once(scene.id.get()).chain(items.flatten().map(SceneItemId::get))
         });
         sources.chain(scenes).max().unwrap_or(0)
     }
@@ -165,6 +170,35 @@ impl SceneCollection {
     #[must_use]
     pub fn references_to_source(&self, id: SourceId) -> Vec<Placement> {
         self.placements(|content| matches!(content, ItemContent::Source(source) if *source == id))
+    }
+
+    /// How many instances each placed source has in every scene together. An
+    /// item of the PC canvas and the one of the Mobile canvas that stands
+    /// for it are one instance, seen on two canvases (ADR-0458).
+    #[must_use]
+    pub fn source_instances(&self) -> HashMap<SourceId, usize> {
+        fn count(items: &[SceneItem]) -> HashMap<SourceId, usize> {
+            let mut found = HashMap::new();
+            for item in walk(items) {
+                if let ItemContent::Source(source) = item.content {
+                    *found.entry(source).or_default() += 1;
+                }
+            }
+            found
+        }
+        let mut all: HashMap<SourceId, usize> = HashMap::new();
+        for scene in &self.scenes {
+            let mut here = count(&scene.items);
+            // Every instance of the canvas that has fewer is paired.
+            for (source, own) in count(scene.mobile_items.as_deref().unwrap_or_default()) {
+                let most = here.entry(source).or_default();
+                *most = own.max(*most);
+            }
+            for (source, instances) in here {
+                *all.entry(source).or_default() += instances;
+            }
+        }
+        all
     }
 
     /// Whether any item places the source `id`.
@@ -516,6 +550,25 @@ impl SceneCollection {
             }
         })?;
         Ok(std::mem::replace(&mut target.blurred_background, blurred))
+    }
+
+    /// Set how much of the item shows, 0 to 1; returns the previous opacity.
+    /// A group or a nested scene stays opaque (ADR-0458).
+    pub fn set_item_opacity(
+        &mut self,
+        scene: SceneId,
+        item: SceneItemId,
+        opacity: f32,
+    ) -> Result<f32, SceneError> {
+        let target = self.item_mut(scene, item, |current| {
+            check::opacity(opacity)?;
+            if opacity >= 1.0 || matches!(current.content, ItemContent::Source(_)) {
+                Ok(())
+            } else {
+                Err(SceneError::InvalidEffect(EffectProblem::NotASource))
+            }
+        })?;
+        Ok(std::mem::replace(&mut target.opacity, opacity))
     }
 
     /// Replace the filter chain of the item, every filter switched on;

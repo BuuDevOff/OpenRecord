@@ -8,7 +8,7 @@
 use std::collections::HashSet;
 
 use openrecord_application::services::scene::SaveState;
-use openrecord_domain::ids::{SceneId, SceneItemId};
+use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::scene::limits::{MAX_NAME_CHARS, MAX_NESTING_DEPTH};
 use openrecord_domain::scene::{
     ItemContent, ItemLocation, NameProblem, Scene, SceneCollection, SceneError, SceneItem,
@@ -153,6 +153,10 @@ pub struct SourceRow {
     pub canvas: StudioCanvas,
     /// Whether the other canvas shows it too, or all its members.
     pub on_both: bool,
+    /// In how many places its source is used in the collection, both
+    /// canvases of a scene counting for one; 0 when it shows no source
+    /// (ADR-0458).
+    pub instances: usize,
     /// The group holding it, `None` at the root.
     pub group: Option<SceneItemId>,
     /// What it shows.
@@ -202,6 +206,7 @@ pub fn source_rows(
     selection: &Selection,
 ) -> Vec<SourceRow> {
     let items = scene.items_on(canvas);
+    let instances = collection.source_instances();
     let row = |item: &SceneItem, group, parent_shown, expanded| {
         let kind = match &item.content {
             ItemContent::Source(id) => collection
@@ -217,6 +222,10 @@ pub fn source_rows(
             item: item.id,
             canvas,
             on_both: scene.is_shown_on(canvas.other(), item),
+            instances: match &item.content {
+                ItemContent::Source(id) => instances.get(id).copied().unwrap_or_default(),
+                ItemContent::Scene(_) | ItemContent::Group(_) => 0,
+            },
             group,
             kind,
             name: item_name(collection, item),
@@ -519,6 +528,44 @@ pub fn nest_choices(collection: &SceneCollection, host: SceneId) -> Vec<NestChoi
         .collect()
 }
 
+/// A source offered in the add-source menu, to place once more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlacedSource {
+    /// The source.
+    pub source: SourceId,
+    /// Its name, with the number of places it is used in past the first.
+    pub label: String,
+}
+
+/// The sources of `collection`, in the order they were added.
+pub fn placed_sources(collection: &SceneCollection) -> Vec<PlacedSource> {
+    let instances = collection.source_instances();
+    collection
+        .sources()
+        .iter()
+        .map(|source| PlacedSource {
+            source: source.id,
+            label: match instances.get(&source.id) {
+                Some(count) if *count > 1 => fill(
+                    Key::RailInCollectionUsed,
+                    current(),
+                    &[("name", &source.name), ("count", &count.to_string())],
+                ),
+                _ => source.name.clone(),
+            },
+        })
+        .collect()
+}
+
+/// In how many other places the source of `item` is used.
+fn other_places(collection: &SceneCollection, item: &SceneItem) -> usize {
+    let ItemContent::Source(source) = item.content else {
+        return 0;
+    };
+    let instances = collection.source_instances();
+    instances.get(&source).map_or(0, |count| count - 1)
+}
+
 /// The question asked before a scene is removed. `hosts` is the number of
 /// other scenes that place it.
 pub fn scene_removal_question(name: &str, hosts: usize) -> String {
@@ -552,10 +599,21 @@ pub fn item_removal_question(
         })
         .sum();
     let language = current();
+    let mut count = found.len();
     let (key, name) = match found.as_slice() {
         [one] => (
             match inside {
-                0 => Key::ScenesRemoveItem,
+                0 => match other_places(collection, one) {
+                    0 => Key::ScenesRemoveItem,
+                    others => {
+                        count = others;
+                        if others == 1 {
+                            Key::ScenesRemoveInstanceOne
+                        } else {
+                            Key::ScenesRemoveInstanceMany
+                        }
+                    }
+                },
                 1 => Key::ScenesRemoveGroupOne,
                 _ => Key::ScenesRemoveGroupMany,
             },
@@ -575,7 +633,7 @@ pub fn item_removal_question(
         language,
         &[
             ("name", &name),
-            ("count", &found.len().to_string()),
+            ("count", &count.to_string()),
             ("inside", &inside.to_string()),
         ],
     )

@@ -540,6 +540,31 @@ fn an_edit_and_a_filter_are_composed() {
     opened.session.stop().unwrap();
 }
 
+/// Two more instances of the source, one of them half through, are drawn
+/// from its one frame, and a still scene of them is composed once.
+#[test]
+fn a_still_scene_of_instances_is_composed_once() {
+    let rig = rig();
+    let color = SourceKindTag::Color.default_kind();
+    let (source, _) = rig.scenes.add_source(rig.scene, color, None).unwrap();
+    let mut opened = start(&rig.canvas);
+    composed_again(&rig, &opened, || {
+        rig.scenes.place_source(rig.scene, source).unwrap();
+    });
+    let last = rig.scenes.place_source(rig.scene, source).unwrap();
+    composed_again(&rig, &opened, || {
+        rig.scenes
+            .set_item_opacity_on(rig.scene, StudioCanvas::Pc, last, 0.5, None)
+            .unwrap();
+    });
+    stands_still(&rig, &opened, 10);
+    let composed = rig.counts.scenes();
+    let sent = opened.frames.len();
+    wait_for("many more frames", || opened.frames.len() >= sent + 40);
+    assert_eq!(rig.counts.scenes(), composed);
+    opened.session.stop().unwrap();
+}
+
 /// The filterer lets go of the graphics card's memory once no layer has a
 /// filter, still scene or not, and not while one has.
 #[test]

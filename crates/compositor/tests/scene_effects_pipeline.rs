@@ -155,6 +155,8 @@ fn a_scene_items_effects_reach_the_compositor_layer_by_layer() {
                 SourceFilter::ImageMask(domain::ImageMask::default()),
                 SourceFilter::ColorCorrection(warm()),
             ],
+            // Of the item, not of its filters (ADR-0458).
+            opacity: 0.5,
             ..item(15, 2, at(36.0, 16.0))
         },
     ];
@@ -207,6 +209,7 @@ fn a_scene_items_effects_reach_the_compositor_layer_by_layer() {
         );
         scene.layers.push(Layer {
             blend: BlendMode::from(effect.blend),
+            opacity: effect.opacity(),
             ..Layer::new(source, rect)
         });
         chains.push(
@@ -235,6 +238,7 @@ fn a_scene_items_effects_reach_the_compositor_layer_by_layer() {
             },
             Layer {
                 blend: BlendMode::Multiply,
+                opacity: 0.5,
                 ..Layer::new(1, Rect::new(36.0, 16.0, 24.0, 16.0))
             },
         ],

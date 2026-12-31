@@ -365,6 +365,7 @@ supersede an earlier one; we never edit history.
 | [0455](0455-effects-of-plugins-on-the-graphics-card.md) | Effects of plugins on the graphics card | Proposed |
 | [0456](0456-a-small-crate-for-plugins.md) | A small crate for plugins | Proposed |
 | [0457](0457-report-of-an-import-from-obs.md) | The report of an import from OBS Studio | Proposed |
+| [0458](0458-instances-of-a-source.md) | Instances of a source: placed again, an opacity, and which item stands for which | Proposed |
 
 ## Writing a new ADR
 

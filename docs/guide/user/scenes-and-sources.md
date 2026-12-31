@@ -84,7 +84,9 @@ With a Mobile canvas on in the settings, the Sources panel has two lists,
 Without a Mobile canvas there is one list and one **Add** button. Each menu
 lists the kinds of source, then, under **Scene**, the other scenes of the collection,
 which can be placed in the current one as a **Nested scene** (a scene
-cannot contain itself, and scenes nest only so deep). A source that needs
+cannot contain itself, and scenes nest only so deep). Last, under **Already in
+this collection**, come the sources you have, to show one of them again
+([Using a source several times](#using-a-source-several-times)). A source that needs
 a choice (a display, a window, a file, an address) opens its menu as soon
 as it is added, and a text or a network stream opens the field to type in;
 Esc leaves it for later.
@@ -177,12 +179,29 @@ The settings of a source, such as its text or its camera, are the same on
 both canvases. In studio mode the Mobile list is that of the scene prepared
 for the Mobile canvas.
 
+## Using a source several times
+
+One camera can be shown whole and, beside it, close on your face. Each of them
+is an **instance** of the same source. The source is opened once, however many
+there are.
+
+To add one, choose the source under **Already in this collection** in an **Add**
+menu, or **Duplicate as an instance** in the menu of the item. An instance has its
+own place, size, rotation, crop, opacity, blend mode, filters and mask, and can be
+on one canvas or both. The settings of the source, such as its camera, its text or
+its file, are the same for all.
+
+From two on, the line under the source says **used in 2 places**. The same source
+on PC and on Mobile counts for one place in its scene. Removing an instance keeps
+the others; the question says how many are left. The source leaves the
+collection with the last one.
+
 ## Organising items
 
 Items can be grouped and ungrouped, shown or hidden (Ctrl+Shift+H),
 locked (Ctrl+L), renamed (F2), duplicated, moved up or down the stack
 (Alt+Up, Alt+Down), and removed after a question (Delete). Removing an
-item also removes its source when no other scene uses it. Shift+F10 or
+item also removes its source when nothing else shows it. Shift+F10 or
 the Menu key opens the menu of the focused row. Every edit can be undone
 with Ctrl+Z and redone with Ctrl+Y or Ctrl+Shift+Z.
 
@@ -268,9 +287,13 @@ recording.
 
 **Blend modes and filters.** Alt+Enter on a selected item opens the
 **source inspector**: the item's **Blend mode** (**Normal**, **Add**,
-**Multiply**, **Screen**) and its filters, in the order they apply.
+**Multiply**, **Screen**), its **Opacity**, from 0 to 100 %, and its filters,
+in the order they apply. The opacity needs no filter. A drag of its slider is one
+undo step, and a double click puts it back to 100 %. Set for the Mobile canvas, it
+leaves the PC one as it is. A group or a nested scene has none: set it on the
+sources inside.
 **Add color correction** (brightness, contrast, saturation, gamma, hue
-shift, and the **Opacity** of the item), **Add chroma key** (key colour, similarity, smoothness, spill
+shift, and an **Opacity** on top of that of the item), **Add chroma key** (key colour, similarity, smoothness, spill
 reduction) and **Add image mask** (an image, its **Alpha** or **Luma**
 channel, and invert). Each filter has its own switch and can be moved up
 or down or removed. Esc closes the inspector.

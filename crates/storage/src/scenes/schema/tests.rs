@@ -47,7 +47,7 @@ fn a_rich_document_round_trips_exactly() {
 fn the_file_spells_every_field_as_documented() {
     let value = to_value(&rich_document());
     assert_eq!(value["format"], "openrecord.scenes");
-    assert_eq!(value["version"], 20);
+    assert_eq!(value["version"], 21);
     assert_eq!(value["next_id"], 100);
     assert_eq!(value["active_scene"], 2);
     let collection = &value["collection"];
@@ -435,8 +435,8 @@ fn deeply_nested_groups_stop_at_the_parser_limit() {
 
 #[test]
 fn newer_versions_are_reported_with_their_number() {
-    let bytes = b"{\"format\":\"openrecord.scenes\",\"version\":21,\"collection\":7}";
-    assert_eq!(decode(bytes), Err(DecodeError::Newer(21)));
+    let bytes = b"{\"format\":\"openrecord.scenes\",\"version\":22,\"collection\":7}";
+    assert_eq!(decode(bytes), Err(DecodeError::Newer(22)));
     let bytes = changed(|v| v["version"] = json!(u64::MAX));
     assert_eq!(decode(&bytes), Err(DecodeError::Newer(u64::MAX)));
 }
@@ -445,7 +445,7 @@ fn newer_versions_are_reported_with_their_number() {
 fn unknown_fields_are_ignored() {
     let bytes = changed(|v| {
         v["comment"] = json!("added by hand");
-        v["collection"]["scenes"][0]["items"][0]["opacity"] = json!(0.5);
+        v["collection"]["scenes"][0]["items"][0]["shadow"] = json!(0.5);
         v["collection"]["sources"][0]["kind"]["gradient"] = json!(true);
     });
     assert_eq!(decoded(&bytes), small_document());

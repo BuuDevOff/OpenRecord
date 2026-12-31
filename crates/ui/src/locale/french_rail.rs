@@ -11,6 +11,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     // The menu of a scene, of an item and of the canvas.
     (Key::RailRename, "Renommer"),
     (Key::RailDuplicate, "Dupliquer"),
+    (Key::RailDuplicateInstance, "Dupliquer comme instance"),
     (Key::RailMoveUp, "Monter"),
     (Key::RailAlreadyFirst, "Déjà en premier"),
     (Key::RailMoveDown, "Descendre"),
@@ -42,6 +43,15 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::RailResetTransform, "Réinitialiser la transformation"),
     (Key::RailSource, "Source"),
     (Key::RailScene, "Scène"),
+    (Key::RailInCollection, "Déjà dans cette collection"),
+    (
+        Key::RailInCollectionUsed,
+        "{name} (utilisée à {count}\u{a0}endroits)",
+    ),
+    (
+        Key::RailWithInstances,
+        "{line} · utilisée à {count}\u{a0}endroits",
+    ),
     (
         Key::RailShowInPreview,
         "Les écrans, fenêtres, périphériques vidéo, images, couleurs, textes, diaporamas, \
@@ -70,6 +80,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::RailEditRenameScene, "le nouveau nom de la scène"),
     (Key::RailEditMoveScene, "le déplacement de la scène"),
     (Key::RailEditAddSource, "l’ajout de la source"),
+    (Key::RailEditPlaceSource, "le placement de la source"),
     (Key::RailEditAddNestedScene, "l’ajout de la scène imbriquée"),
     (Key::RailEditRemoveItems, "la suppression de l’élément"),
     (Key::RailEditRenameItem, "le nouveau nom de l’élément"),
@@ -101,6 +112,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::RailEditBackgroundItem,
         "le changement d’arrière-plan flou",
     ),
+    (Key::RailEditOpacityItem, "le changement d’opacité"),
     (Key::RailEditPasteItems, "le collage de l’élément"),
     (Key::RailEditPasteFilters, "le collage des filtres"),
     (Key::RailEditPutOnCanvas, "l’ajout sur l’autre canevas"),
@@ -309,7 +321,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::RailRefusedEffect,
-        "Un réglage du mode de fusion ou d’un filtre dépasse les limites.",
+        "Un réglage de l’opacité, du mode de fusion ou d’un filtre dépasse les limites.",
     ),
     (
         Key::RailRefusedTooMany,

@@ -171,15 +171,18 @@ fn the_render_list_gives_each_layer_its_own_items_effects() {
             LayerEffects {
                 blend: BlendMode::Multiply,
                 filters: vec![warm(), key()],
+                ..LayerEffects::default()
             },
             LayerEffects::default(),
             LayerEffects {
                 blend: BlendMode::Additive,
                 filters: vec![mask("m.png")],
+                ..LayerEffects::default()
             },
             LayerEffects {
                 blend: BlendMode::Screen,
                 filters: Vec::new(),
+                ..LayerEffects::default()
             },
         ]
     );
@@ -521,4 +524,70 @@ fn a_switched_off_filter_keeps_its_place_and_leaves_the_render_list() {
     grouped.disabled_filters = switches(&[0]);
     assert_eq!(refused(vec![grouped]), past);
     assert_ne!(past.to_string(), "");
+}
+
+#[test]
+fn an_items_opacity_is_its_own_and_times_that_of_its_filters() {
+    let faded = SceneItem {
+        opacity: 0.5,
+        ..placed(11, 1)
+    };
+    let mut both = with_effects(placed(12, 1), BlendMode::Normal, vec![warm()]);
+    both.opacity = 0.5;
+    let collection = SceneCollection::from_parts(
+        "Show".into(),
+        vec![color(1)],
+        vec![scene(10, vec![faded, both, placed(13, 1)])],
+    )
+    .unwrap();
+    let (_, effects) =
+        render_list_with_effects(&collection, SceneId::from_raw(10), CANVAS, &|_| None).unwrap();
+    let drawn: Vec<f32> = effects.iter().map(LayerEffects::opacity).collect();
+    assert_eq!(drawn, [0.5, 0.4, 1.0]);
+    assert!(!effects[0].is_plain());
+    assert_eq!(effects[0].filters, []);
+}
+
+#[test]
+fn the_opacity_of_an_item_is_checked_and_given_back() {
+    let (main, item) = (SceneId::from_raw(10), SceneItemId::from_raw(11));
+    let group = SceneItem::new(
+        SceneItemId::from_raw(12),
+        ItemContent::Group(vec![placed(13, 1)]),
+    );
+    let mut collection = SceneCollection::from_parts(
+        "Show".into(),
+        vec![color(1)],
+        vec![scene(10, vec![placed(11, 1), group.clone()])],
+    )
+    .unwrap();
+    assert_eq!(collection.set_item_opacity(main, item, 0.25), Ok(1.0));
+    assert_eq!(collection.set_item_opacity(main, item, 0.0), Ok(0.25));
+    let before = collection.clone();
+    for (value, problem) in [
+        (-0.1, EffectProblem::Opacity),
+        (1.1, EffectProblem::Opacity),
+        (f32::NAN, EffectProblem::NotFinite),
+    ] {
+        let refused_here = Err(SceneError::InvalidEffect(problem));
+        assert_eq!(collection.set_item_opacity(main, item, value), refused_here);
+        let bad = SceneItem {
+            opacity: value,
+            ..placed(11, 1)
+        };
+        assert_eq!(refused(vec![bad]), SceneError::InvalidEffect(problem));
+    }
+    // The render list is flat: a group has no picture of its own to fade.
+    let not_a_source = SceneError::InvalidEffect(EffectProblem::NotASource);
+    assert_eq!(
+        collection.set_item_opacity(main, group.id, 0.5),
+        Err(not_a_source.clone())
+    );
+    assert_eq!(collection.set_item_opacity(main, group.id, 1.0), Ok(1.0));
+    let faded = SceneItem {
+        opacity: 0.5,
+        ..group
+    };
+    assert_eq!(refused(vec![faded]), not_a_source);
+    assert_eq!(collection, before);
 }

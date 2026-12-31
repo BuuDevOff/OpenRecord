@@ -232,6 +232,14 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Remove “{name}”? Sources used nowhere else go too. You can undo.",
     ),
     (
+        Key::ScenesRemoveInstanceOne,
+        "Remove “{name}”? Its source stays in {count} other place. You can undo.",
+    ),
+    (
+        Key::ScenesRemoveInstanceMany,
+        "Remove “{name}”? Its source stays in {count} other places. You can undo.",
+    ),
+    (
         Key::ScenesRemoveGroupOne,
         "Remove “{name}” and the item in it? Sources used nowhere else go too. You can undo.",
     ),

@@ -11,6 +11,7 @@ pub(super) const FRAGMENTS: &[Key] = &[
     Key::RailEditRenameScene,
     Key::RailEditMoveScene,
     Key::RailEditAddSource,
+    Key::RailEditPlaceSource,
     Key::RailEditAddNestedScene,
     Key::RailEditRemoveItems,
     Key::RailEditRenameItem,
@@ -36,6 +37,7 @@ pub(super) const FRAGMENTS: &[Key] = &[
     Key::RailEditDisableFilter,
     Key::RailEditScaleItem,
     Key::RailEditBackgroundItem,
+    Key::RailEditOpacityItem,
     Key::RailEditPasteItems,
     Key::RailEditPasteFilters,
     Key::RailEditPutOnCanvas,
@@ -46,6 +48,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     // The menu of a scene, of an item and of the canvas.
     (Key::RailRename, "Rename"),
     (Key::RailDuplicate, "Duplicate"),
+    (Key::RailDuplicateInstance, "Duplicate as an instance"),
     (Key::RailMoveUp, "Move up"),
     (Key::RailAlreadyFirst, "Already first"),
     (Key::RailMoveDown, "Move down"),
@@ -74,6 +77,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::RailResetTransform, "Reset transform"),
     (Key::RailSource, "Source"),
     (Key::RailScene, "Scene"),
+    (Key::RailInCollection, "Already in this collection"),
+    (Key::RailInCollectionUsed, "{name} (used in {count} places)"),
+    (Key::RailWithInstances, "{line} · used in {count} places"),
     (
         Key::RailShowInPreview,
         "Display, Window, Video device, Image, Color, Text, Slideshow, Video file and Browser \
@@ -102,6 +108,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::RailEditRenameScene, "rename scene"),
     (Key::RailEditMoveScene, "move scene"),
     (Key::RailEditAddSource, "add source"),
+    (Key::RailEditPlaceSource, "place source"),
     (Key::RailEditAddNestedScene, "add nested scene"),
     (Key::RailEditRemoveItems, "remove item"),
     (Key::RailEditRenameItem, "rename item"),
@@ -127,6 +134,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::RailEditDisableFilter, "turn filter off"),
     (Key::RailEditScaleItem, "change scale filter"),
     (Key::RailEditBackgroundItem, "change blurred background"),
+    (Key::RailEditOpacityItem, "change opacity"),
     (Key::RailEditPasteItems, "paste item"),
     (Key::RailEditPasteFilters, "paste filters"),
     (Key::RailEditPutOnCanvas, "put on the other canvas"),
@@ -314,7 +322,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::RailRefusedEffect,
-        "A setting of the blend mode or of a filter is out of range.",
+        "A setting of the opacity, the blend mode or a filter is out of range.",
     ),
     (
         Key::RailRefusedTooMany,

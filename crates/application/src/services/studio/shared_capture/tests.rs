@@ -418,7 +418,10 @@ impl StillImageLoader for NoImages {
     }
 }
 
-fn preview(scenes: &Arc<SceneService>, capture: &Arc<SharedCapturePort>) -> ProgramPreviewService {
+fn preview(
+    scenes: &Arc<SceneService>,
+    capture: &Arc<impl VideoCapturePort + 'static>,
+) -> ProgramPreviewService {
     ProgramPreviewService::new(
         Arc::clone(scenes),
         PreviewPorts {
@@ -589,6 +592,82 @@ fn a_source_is_captured_for_the_canvases_that_show_it() {
     wide.stop();
     tall.stop();
     assert_eq!(port.0.counts(), [2, 2, 2]);
+}
+
+/// A view opens one capture for all the instances of a source by itself, with
+/// no port that shares sessions under it.
+#[test]
+fn a_view_opens_a_source_once_whatever_its_instances() {
+    let scenes = Arc::new(SceneService::in_memory());
+    let scene = scenes.add_scene(Some("Live")).unwrap();
+    scenes.set_active(scene).unwrap();
+    capture_source(&scenes, scene, DISPLAY);
+    let source = scenes.snapshot().sources()[0].id;
+    scenes.place_source(scene, source).unwrap();
+    let port = Port::default();
+    let view = preview(&scenes, &Arc::new(port.clone()));
+    view.start(160, 90);
+    wait_for("two instances", || drew_sources(&view, 1));
+    // One more while it runs, then one less.
+    let third = scenes.place_source(scene, source).unwrap();
+    // Drawn from a scene that has `count` instances.
+    let drawn = |count| {
+        view.drawn()
+            .is_some_and(|drawn| drawn.collection.source_instances().get(&source) == Some(&count))
+    };
+    wait_for("three instances", || drawn(3));
+    scenes.remove_items(scene, &[third]).unwrap();
+    wait_for("two again", || drawn(2));
+    assert_eq!(port.0.counts(), [1, 1, 0]);
+    view.stop();
+    assert_eq!(port.0.counts(), [1, 1, 1]);
+}
+
+/// Two instances of a source in a view, and more on the other canvas, read
+/// one capture, which closes with the last of them (ADR-0458).
+#[test]
+fn the_instances_of_a_source_read_one_capture_on_both_canvases() {
+    let (pc, mobile) = (StudioCanvas::Pc, StudioCanvas::Mobile);
+    let scenes = Arc::new(SceneService::in_memory());
+    let scene = scenes.add_scene(Some("Live")).unwrap();
+    scenes.set_active(scene).unwrap();
+    capture_source(&scenes, scene, DISPLAY);
+    let source = scenes.snapshot().sources()[0].id;
+    scenes.place_source(scene, source).unwrap();
+    let (port, shared) = shared();
+    let shared = Arc::new(shared);
+    let wide = preview(&scenes, &shared);
+    wide.start(160, 90);
+    wait_for("both instances", || drew_sources(&wide, 1));
+    assert_eq!(port.0.counts(), [1, 1, 0], "one for two instances");
+
+    // Two more on the Mobile canvas, which has a list of its own then.
+    scenes
+        .place_source_to(scene, CanvasTarget::Both, source)
+        .unwrap();
+    assert_eq!(items_on(&scenes, scene, pc).len(), 3);
+    assert_eq!(items_on(&scenes, scene, mobile).len(), 3);
+    let studio = Arc::new(StudioService::new(Arc::clone(&scenes)));
+    let tall = preview(&scenes, &shared)
+        .with_canvas(mobile.stage())
+        .with_prepared(studio, mobile);
+    tall.start(90, 160);
+    wait_for("the Mobile canvas", || drew_sources(&tall, 1));
+    assert_eq!(port.0.counts(), [1, 1, 0], "one for both canvases");
+
+    // All but one gone, it goes on; without the last, it stops.
+    let gone = items_on(&scenes, scene, mobile);
+    scenes.remove_items_on(scene, mobile, &gone).unwrap();
+    let items = items_on(&scenes, scene, pc);
+    scenes.remove_items_on(scene, pc, &items[1..]).unwrap();
+    wait_for("the Mobile canvas empty", || drew_sources(&tall, 0));
+    assert!(drew_sources(&wide, 1));
+    assert_eq!(port.0.counts(), [1, 1, 0]);
+    scenes.remove_items_on(scene, pc, &items[..1]).unwrap();
+    assert!(scenes.snapshot().source(source).is_none());
+    wait_for("the display closed", || port.0.counts() == [1, 1, 1]);
+    wide.stop();
+    tall.stop();
 }
 
 /// A recording or a stream of the Mobile canvas opens only what that canvas

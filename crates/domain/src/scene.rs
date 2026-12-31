@@ -12,8 +12,9 @@
 //!   source, another scene, or a group of items; it carries a
 //!   [`Transform`], a visibility flag and a lock flag; an item showing a
 //!   source also carries a [`BlendMode`] and a chain of
-//!   [`SourceFilter`]s (ADR-0127), and the [`ScaleFilter`] it is scaled
-//!   with (ADR-0293).
+//!   [`SourceFilter`]s (ADR-0127), the [`ScaleFilter`] it is scaled
+//!   with (ADR-0293) and an opacity (ADR-0458). Several items may show one
+//!   source: they are its instances.
 //! - [`render_list`] flattens a scene into ordered layers;
 //!   [`render_list_with_effects`] also gives each layer's blend mode and
 //!   filters.
@@ -26,6 +27,7 @@ mod collection;
 mod effects;
 mod item;
 pub mod limits;
+mod pairs;
 mod render;
 mod scale_filter;
 mod transform;

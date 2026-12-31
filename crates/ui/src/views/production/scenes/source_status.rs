@@ -28,6 +28,7 @@ use super::browser_settings::page_reason;
 use super::menus::{entry_unless, Command, MenuLine};
 use super::model::SourceRow;
 use super::plugin_settings::plugin_reason;
+use super::source_tree::with_instances;
 use super::widgets::{ICON, ROW_BUTTON};
 use super::ScenesRail;
 use crate::components::{icon, pointer_tooltip, IconName};
@@ -220,6 +221,7 @@ impl ScenesRail {
             || row.caption.clone(),
             |places| format!("{places}. {}", row.caption),
         );
+        let caption = with_instances(caption, row);
         match self.item_status(row.on()) {
             Some((_, status)) if status.is_notable() => {
                 format!("{caption}. {}", words(status).line()).into()

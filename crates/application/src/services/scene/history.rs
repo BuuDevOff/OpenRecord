@@ -68,6 +68,8 @@ pub enum EditLabel {
     MoveScene,
     /// A source was added to a scene.
     AddSource,
+    /// A source already in the collection was placed again (ADR-0458).
+    PlaceSource,
     /// A scene was placed in another scene.
     AddNestedScene,
     /// Items were removed.
@@ -118,6 +120,8 @@ pub enum EditLabel {
     ScaleItem,
     /// A blurred background was given to an item, or taken away.
     BackgroundItem,
+    /// The opacity of an item changed (ADR-0458).
+    OpacityItem,
     /// Items were copied to a scene.
     PasteItems,
     /// The filters of an item were copied to others.
@@ -155,6 +159,7 @@ impl EditLabel {
             Self::RenameScene => "Rename scene",
             Self::MoveScene => "Move scene",
             Self::AddSource => "Add source",
+            Self::PlaceSource => "Place source",
             Self::AddNestedScene => "Add nested scene",
             Self::RemoveItems => "Remove item",
             Self::RenameItem => "Rename item",
@@ -180,6 +185,7 @@ impl EditLabel {
             Self::DisableFilter => "Turn filter off",
             Self::ScaleItem => "Change scale filter",
             Self::BackgroundItem => "Change blurred background",
+            Self::OpacityItem => "Change opacity",
             Self::PasteItems => "Paste item",
             Self::PasteFilters => "Paste filters",
             Self::PutOnCanvas => "Put on the other canvas",

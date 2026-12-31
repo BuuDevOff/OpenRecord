@@ -1,7 +1,7 @@
 //! How the source inspector is drawn (ADR-0144).
 //!
 //! An opaque panel, as a menu is: a heading with the item's name and a
-//! Close button; the blend mode as four choices; the buttons that add a
+//! Close button; the blend mode as four choices and the opacity; the buttons that add a
 //! filter; then one card per filter in the order they apply. Every
 //! control is a Tab stop with the shared focus ring, and Tab and
 //! Shift+Tab go round the panel's controls in the order they are drawn.
@@ -487,7 +487,7 @@ impl SourceInspector {
     #[allow(clippy::too_many_arguments)]
     fn slider(
         &mut self,
-        slot: usize,
+        slot: Option<usize>,
         row: &KnobRow,
         dimmed: bool,
         order: &mut Vec<Stop>,
@@ -500,7 +500,10 @@ impl SourceInspector {
             knob: row.knob,
         };
         let range = row.knob.range();
-        let name = format!("inspector-knob-{slot}-{}", row.knob.label());
+        let name = slot.map_or_else(
+            || "inspector-opacity".to_owned(),
+            |slot| format!("inspector-knob-{slot}-{}", row.knob.label()),
+        );
         let selector = name.clone();
         let track = self.track(control);
         let pressed = std::rc::Rc::clone(&track);
@@ -855,7 +858,8 @@ impl SourceInspector {
             );
         }
         for knob in &row.knobs {
-            card = card.child(self.slider(slot, knob, !row.enabled, order, palette, window, cx));
+            card =
+                card.child(self.slider(Some(slot), knob, !row.enabled, order, palette, window, cx));
         }
         if let Some(mask) = &row.mask {
             let file_row =
@@ -921,16 +925,33 @@ impl Render for SourceInspector {
         let status = self.status_line(&mut order, &palette, window, cx);
         let status_rows = usize::from(status.is_some());
         panel = panel.children(status);
+        let instances = shown.instances.clone().map(|words| {
+            caption(words, palette.text_muted)
+                .id("inspector-instances")
+                .debug_selector(|| "inspector-instances".to_owned())
+                .role(Role::Status)
+        });
+        let instance_rows = usize::from(instances.is_some());
+        panel = panel.children(instances);
         if shown.source {
             let full = shown.filters.len() >= openrecord_domain::scene::limits::MAX_FILTERS;
             panel = panel
                 .child(self.blend_row(shown.blend, &mut order, &palette, window, cx))
+                .child(self.slider(
+                    None,
+                    &shown.opacity,
+                    false,
+                    &mut order,
+                    &palette,
+                    window,
+                    cx,
+                ))
                 .child(caption(say(Key::InspectFilters), palette.text_muted))
                 .child(self.add_row(full, &mut order, &palette, window, cx));
             let plugins = self.add_plugins(full, &mut order, &palette, window, cx);
-            // Heading, status, blend mode, caption and Add buttons come
-            // first.
-            self.first_card = 4 + status_rows + usize::from(plugins.is_some());
+            // Heading, status, instances, blend mode, opacity, caption and
+            // Add buttons come first.
+            self.first_card = 5 + status_rows + instance_rows + usize::from(plugins.is_some());
             panel = panel.children(plugins);
             if shown.filters.is_empty() {
                 panel = panel.child(caption(say(Key::InspectNoFilter), palette.text_muted));

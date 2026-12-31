@@ -32,6 +32,12 @@ use crate::views::production::ProductionView;
 /// One display frame at 60 Hz.
 const FRAME: Duration = Duration::from_micros(16_667);
 
+/// The slider of the opacity of the item.
+const ITEM_OPACITY: Stop = Stop::Knob(Control {
+    slot: None,
+    knob: Knob::Opacity,
+});
+
 /// The window's view: the inspector, and how often it said it closed.
 struct Host {
     inspector: Entity<SourceInspector>,
@@ -345,7 +351,7 @@ fn a_slider_drag_and_a_held_key_are_one_undo_step_each() {
     assert_eq!(
         focused(&mut rig),
         Some(Stop::Knob(Control {
-            slot: 0,
+            slot: Some(0),
             knob: Knob::Brightness,
         })),
         "a press takes the focus"
@@ -430,9 +436,10 @@ fn every_control_is_reached_with_tab_and_works_from_the_keyboard() {
     // Opening focuses the current blend mode.
     assert_eq!(focused(&mut rig), Some(Stop::Blend(BlendMode::Normal)));
 
-    // Tab walks the blend modes, the Add buttons, and round to Close.
+    // Tab walks the blend modes, the opacity, the Add buttons, and round to
+    // Close.
     let mut walk = Vec::new();
-    for _ in 0..8 {
+    for _ in 0..9 {
         press(&mut rig, "tab");
         walk.push(focused(&mut rig).expect("a stop has the focus"));
     }
@@ -442,6 +449,7 @@ fn every_control_is_reached_with_tab_and_works_from_the_keyboard() {
             Stop::Blend(BlendMode::Additive),
             Stop::Blend(BlendMode::Multiply),
             Stop::Blend(BlendMode::Screen),
+            ITEM_OPACITY,
             Stop::Add(FilterKind::ColorCorrection),
             Stop::Add(FilterKind::ChromaKey),
             Stop::Add(FilterKind::ImageMask),
@@ -454,15 +462,15 @@ fn every_control_is_reached_with_tab_and_works_from_the_keyboard() {
 
     // Space picks Screen; Enter adds a chroma key, whose switch takes the
     // focus.
-    press(&mut rig, "shift-tab");
-    press(&mut rig, "shift-tab");
-    press(&mut rig, "shift-tab");
-    press(&mut rig, "shift-tab");
+    for _ in 0..5 {
+        press(&mut rig, "shift-tab");
+    }
     assert_eq!(focused(&mut rig), Some(Stop::Blend(BlendMode::Screen)));
     press(&mut rig, "space");
     assert_eq!(item(&rig).blend, BlendMode::Screen);
-    press(&mut rig, "tab");
-    press(&mut rig, "tab");
+    for _ in 0..3 {
+        press(&mut rig, "tab");
+    }
     assert_eq!(focused(&mut rig), Some(Stop::Add(FilterKind::ChromaKey)));
     press(&mut rig, "enter");
     assert_eq!(
@@ -478,7 +486,12 @@ fn every_control_is_reached_with_tab_and_works_from_the_keyboard() {
         press(&mut rig, "tab");
         card.push(focused(&mut rig).expect("a stop has the focus"));
     }
-    let knob = |knob| Stop::Knob(Control { slot: 0, knob });
+    let knob = |knob| {
+        Stop::Knob(Control {
+            slot: Some(0),
+            knob,
+        })
+    };
     assert_eq!(
         card,
         [
@@ -779,4 +792,93 @@ fn a_collection_switch_closes_the_inspector() {
     press(&mut rig, "right");
     assert_eq!(item(&rig), before);
     assert_eq!(rig.service.undo_depth(), 0);
+}
+
+#[test]
+fn the_opacity_slider_of_an_item_is_one_step_and_no_filter() {
+    let mut rig = open();
+    let depth = rig.service.undo_depth();
+    let at = on_slider(&mut rig, "inspector-opacity");
+    rig.cx
+        .simulate_mouse_down(at(1.0), MouseButton::Left, Modifiers::none());
+    for step in 1..=5_u8 {
+        let position = 1.0 - f32::from(step) / 10.0;
+        rig.cx
+            .simulate_mouse_move(at(position), MouseButton::Left, Modifiers::none());
+        rig.cx.run_until_parked();
+    }
+    rig.cx
+        .simulate_mouse_up(at(0.5), MouseButton::Left, Modifiers::none());
+    frames(&mut rig.cx, 2);
+    let item = |rig: &Rig| {
+        let snapshot = rig.service.snapshot();
+        snapshot.item(rig.scene, rig.item).unwrap().clone()
+    };
+    assert!((item(&rig).opacity - 0.5).abs() < 1e-6);
+    assert_eq!(item(&rig).filters, []);
+    assert_eq!(rig.service.undo_depth(), depth + 1, "the drag is one step");
+    assert_eq!(rig.service.undo_label(), Some(EditLabel::OpacityItem));
+
+    // The keys move it too, and undo gives back the whole of it.
+    press(&mut rig, "left");
+    assert!((item(&rig).opacity - 0.49).abs() < 1e-6);
+    assert_eq!(rig.service.undo_depth(), depth + 2);
+    rig.service.undo().unwrap();
+    rig.service.undo().unwrap();
+    frames(&mut rig.cx, 1);
+    assert!((item(&rig).opacity - 1.0).abs() < f32::EPSILON);
+}
+
+#[test]
+fn an_opacity_set_on_the_mobile_canvas_is_of_that_canvas_alone() {
+    let mut rig = open();
+    let (scene, item) = (rig.scene, ItemOn::new(StudioCanvas::Mobile, rig.item));
+    rig.cx.update(|window, cx| {
+        rig.inspector
+            .update(cx, |inspector, cx| inspector.open(scene, item, window, cx));
+    });
+    frames(&mut rig.cx, 2);
+    let depth = rig.service.undo_depth();
+    let at = on_slider(&mut rig, "inspector-opacity");
+    rig.cx
+        .simulate_mouse_down(at(0.8), MouseButton::Left, Modifiers::none());
+    for position in [0.6, 0.4, 0.2] {
+        rig.cx
+            .simulate_mouse_move(at(position), MouseButton::Left, Modifiers::none());
+        rig.cx.run_until_parked();
+    }
+    rig.cx
+        .simulate_mouse_up(at(0.2), MouseButton::Left, Modifiers::none());
+    frames(&mut rig.cx, 2);
+    assert_eq!(rig.service.undo_depth(), depth + 1);
+    let snapshot = rig.service.snapshot();
+    let main = snapshot.scene(scene).unwrap();
+    assert!((main.items[0].opacity - 1.0).abs() < f32::EPSILON);
+    let own = &main.items_on(StudioCanvas::Mobile)[0];
+    assert!((own.opacity - 0.2).abs() < 1e-6);
+    // It goes on with the item the canvas has now, and back by an undo.
+    let target = |rig: &Rig| rig.inspector.read_with(&rig.cx, |i, _| i.target());
+    assert_eq!(target(&rig), Some((scene, own.id)));
+    rig.service.undo().unwrap();
+    frames(&mut rig.cx, 1);
+    assert_eq!(target(&rig), Some((scene, rig.item)));
+}
+
+#[test]
+fn the_inspector_says_in_how_many_places_its_source_is_used() {
+    let mut rig = open();
+    let said = |rig: &Rig| {
+        rig.inspector.read_with(&rig.cx, |inspector, _| {
+            inspector.shown.as_ref().unwrap().instances.clone()
+        })
+    };
+    assert_eq!(said(&rig), None);
+    let copy = rig.service.duplicate_item(rig.scene, rig.item).unwrap();
+    frames(&mut rig.cx, 1);
+    let words = "This source is used in 2 places. What you set here is for this one only.";
+    assert_eq!(said(&rig).as_deref(), Some(words));
+    assert!(rig.cx.debug_bounds("inspector-instances").is_some());
+    rig.service.remove_items(rig.scene, &[copy]).unwrap();
+    frames(&mut rig.cx, 1);
+    assert_eq!(said(&rig), None);
 }

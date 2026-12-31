@@ -14,7 +14,7 @@ use openrecord_domain::scene::{ItemContent, Scene, SceneCollection, SceneError, 
 use openrecord_domain::source::Source;
 
 use super::edit::Edit;
-use super::items::{next_free_name, Ids};
+use super::items::{link_as, next_free_name, Ids};
 
 struct Remap {
     sources: HashMap<SourceId, SourceId>,
@@ -103,17 +103,18 @@ pub(super) fn plan(
     }
     for scene in incoming.scenes() {
         let host = remap.scenes[&scene.id];
-        if !scene.items.is_empty() {
-            edits.push(Edit::ReplaceItems {
-                scene: host,
-                items: remap.items(&scene.items, ids)?,
-            });
+        let mut items = remap.items(&scene.items, ids)?;
+        let own = scene.mobile_items.as_deref();
+        let mut own = own.map(|own| remap.items(own, ids)).transpose()?;
+        link_as(scene, &mut items, own.as_deref_mut());
+        if !items.is_empty() {
+            edits.push(Edit::ReplaceItems { scene: host, items });
         }
         // A list of the Mobile canvas's own is kept even when it is empty.
-        if let Some(own) = &scene.mobile_items {
+        if own.is_some() {
             edits.push(Edit::ReplaceMobileItems {
                 scene: host,
-                items: Some(remap.items(own, ids)?),
+                items: own,
             });
         }
     }

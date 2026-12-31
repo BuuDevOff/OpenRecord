@@ -665,3 +665,70 @@ fn a_mobile_only_source_is_renamed_grouped_and_copied() {
     o.run(Command::PasteItems(SCENE, PC));
     assert_eq!(o.items(PC).len(), pc.len() + 1);
 }
+
+#[test]
+fn a_source_placed_again_is_told_apart_and_counted() {
+    let mut o = open();
+    let ItemContent::Source(camera) = o.found(ItemOn::pc(CAMERA)).content else {
+        panic!("a source");
+    };
+    let sources = o.service.snapshot().sources().len();
+    let count = |o: &Opened, item: ItemOn| {
+        o.rail.read_with(&o.cx, |rail, _| {
+            let rows = rail.rows_on(item.canvas).unwrap();
+            let row = rows.iter().find(|row| row.item == item.id).unwrap();
+            (row.instances, rail.row_description(row).to_string())
+        })
+    };
+    let before = count(&o, ItemOn::pc(CAMERA)).0;
+
+    // On the PC canvas alone, with nothing to choose: no menu opens.
+    o.run(Command::PlaceSource(CanvasTarget::One(PC), camera));
+    let second = ItemOn::pc(o.selected(PC)[0]);
+    assert_ne!(second.id, CAMERA);
+    assert_eq!(o.menu_kind(), None);
+    assert_eq!(o.service.snapshot().sources().len(), sources);
+    assert_eq!(o.place(second), Some("PC only"));
+    assert_eq!(o.place(ItemOn::pc(CAMERA)), Some("PC and Mobile"));
+    let (instances, said) = count(&o, second);
+    assert_eq!(instances, before + 1);
+    assert!(
+        said.contains(&format!("used in {instances} places")),
+        "{said}"
+    );
+
+    // The menu of the Mobile list offers that instance, not the other.
+    o.run(Command::PutOnOther(second));
+    assert_eq!(o.place(second), Some("PC and Mobile"));
+    assert_eq!(count(&o, second).0, instances, "a pair is one place");
+    let mobile = o.items(MOBILE).len();
+    o.run(Command::KeepHereOnly(second));
+    assert_eq!(o.items(MOBILE).len(), mobile - 1);
+    assert_eq!(o.place(second), Some("PC only"));
+    assert_eq!(o.place(ItemOn::pc(CAMERA)), Some("PC and Mobile"));
+
+    // Removing it says what stays, and keeps the others.
+    let question = o
+        .rail
+        .read_with(&o.cx, |rail, _| rail.items_question(PC, &[second.id]));
+    assert!(question.contains("Its source stays in"), "{question}");
+    o.select(second);
+    o.run(Command::RemoveItems);
+    o.rail.update(&mut o.cx, ScenesRail::confirm_removal);
+    o.frames(1);
+    assert!(o.service.snapshot().source(camera).is_some());
+    assert_eq!(count(&o, ItemOn::pc(CAMERA)).0, before);
+}
+
+#[test]
+fn without_a_mobile_canvas_a_source_placed_again_makes_no_list() {
+    let mut o = open_with(CanvasSetup::PcOnly, 1440.0, 900.0);
+    let ItemContent::Source(camera) = o.found(ItemOn::pc(CAMERA)).content else {
+        panic!("a source");
+    };
+    let before = o.items(PC).len();
+    o.run(Command::PlaceSource(CanvasTarget::Both, camera));
+    assert_eq!(o.items(PC).len(), before + 1);
+    assert_eq!(o.selected(PC).len(), 1);
+    assert!(o.follows());
+}

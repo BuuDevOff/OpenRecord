@@ -1,10 +1,12 @@
 //! Pure operations on item lists and names, used by the intents.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::scene::limits::MAX_NAME_CHARS;
-use openrecord_domain::scene::{walk, ItemContent, ItemLocation, SceneError, SceneItem, Transform};
+use openrecord_domain::scene::{
+    walk, ItemContent, ItemLocation, Scene, SceneError, SceneItem, Transform,
+};
 
 /// Hands out identifiers. Only grows; the service commits it only when an
 /// edit succeeds.
@@ -36,13 +38,25 @@ impl Ids {
 }
 
 /// `item` with fresh identifiers for itself and its members, depth first.
+/// The copies are instances of their own: they stand for no item of the
+/// other canvas (ADR-0458).
 pub(super) fn with_fresh_ids(item: &SceneItem, ids: &mut Ids) -> SceneItem {
+    copy(item, ids, false)
+}
+
+/// [`with_fresh_ids`] for a copy that goes on the other canvas: it, and each
+/// of its members, stands for the one it is copied from.
+pub(super) fn made_for_the_other_canvas(item: &SceneItem, ids: &mut Ids) -> SceneItem {
+    copy(item, ids, true)
+}
+
+fn copy(item: &SceneItem, ids: &mut Ids, linked: bool) -> SceneItem {
     let id = ids.item();
     let content = match &item.content {
         ItemContent::Group(members) => ItemContent::Group(
             members
                 .iter()
-                .map(|member| with_fresh_ids(member, ids))
+                .map(|member| copy(member, ids, linked))
                 .collect(),
         ),
         other => other.clone(),
@@ -50,7 +64,34 @@ pub(super) fn with_fresh_ids(item: &SceneItem, ids: &mut Ids) -> SceneItem {
     SceneItem {
         id,
         content,
+        stands_for: linked.then_some(item.id),
         ..item.clone()
+    }
+}
+
+/// Link `items` and `mobile`, copies of the lists of `original` in the same
+/// order, to each other as the items of `original` are.
+pub(super) fn link_as(original: &Scene, items: &mut [SceneItem], mobile: Option<&mut [SceneItem]>) {
+    fn each(items: &mut [SceneItem], change: &mut dyn FnMut(&mut SceneItem)) {
+        for item in items {
+            change(item);
+            if let ItemContent::Group(members) = &mut item.content {
+                each(members, change);
+            }
+        }
+    }
+    let mut lists: Vec<&mut [SceneItem]> = std::iter::once(items).chain(mobile).collect();
+    let copies: HashMap<SceneItemId, SceneItemId> = original
+        .walk()
+        .map(|item| item.id)
+        .zip(lists.iter().flat_map(|list| walk(list)).map(|copy| copy.id))
+        .collect();
+    let mut links = original.walk().map(|item| item.stands_for);
+    for list in &mut lists {
+        each(list, &mut |copy| {
+            let link = links.next().flatten();
+            copy.stands_for = link.and_then(|link| copies.get(&link).copied());
+        });
     }
 }
 

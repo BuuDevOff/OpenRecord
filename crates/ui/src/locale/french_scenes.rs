@@ -236,6 +236,16 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          partent aussi. Vous pourrez annuler.",
     ),
     (
+        Key::ScenesRemoveInstanceOne,
+        "Supprimer «\u{a0}{name}\u{a0}»\u{a0}? Sa source reste à {count}\u{a0}autre endroit. \
+         Vous pourrez annuler.",
+    ),
+    (
+        Key::ScenesRemoveInstanceMany,
+        "Supprimer «\u{a0}{name}\u{a0}»\u{a0}? Sa source reste à {count}\u{a0}autres endroits. \
+         Vous pourrez annuler.",
+    ),
+    (
         Key::ScenesRemoveGroupOne,
         "Supprimer «\u{a0}{name}\u{a0}» et l’élément qu’il contient\u{a0}? Les sources \
          utilisées nulle part ailleurs partent aussi. Vous pourrez annuler.",

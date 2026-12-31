@@ -1,7 +1,8 @@
 //! The source inspector (TASK.md 5.4, ADR-0144): the blend mode and the
 //! filter chain of one scene item.
 //!
-//! It shows the item's blend mode as four choices, then its filters in
+//! It shows the item's opacity (ADR-0458), its blend mode as four choices,
+//! then its filters in
 //! the order they apply: each with a switch, buttons that move it up or
 //! down and take it out, and its parameters as sliders over the ranges
 //! the scene model accepts; a chroma key adds colour swatches, an image
@@ -153,10 +154,11 @@ pub(super) fn inspect_selection(
     true
 }
 
-/// One slider: the filter it belongs to, by index, and its knob.
+/// One slider: the filter it belongs to, by index, or `None` for the item
+/// itself, and its knob.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct Control {
-    slot: usize,
+    slot: Option<usize>,
     knob: Knob,
 }
 
@@ -198,7 +200,7 @@ impl Stop {
             | Self::Invert(slot)
             | Self::Choose(slot)
             | Self::Clear(slot) => Some(slot),
-            Self::Knob(control) => Some(control.slot),
+            Self::Knob(control) => control.slot,
         }
     }
 }
@@ -399,7 +401,8 @@ impl SourceInspector {
         let count = shown.filters.len();
         self.stops
             .retain(|stop, _| stop.slot().is_none_or(|slot| slot < count));
-        self.tracks.retain(|control, _| control.slot < count);
+        self.tracks
+            .retain(|control, _| control.slot.is_none_or(|slot| slot < count));
         if self.shown.as_ref() != Some(&shown) {
             self.shown = Some(shown);
             cx.notify();
@@ -613,12 +616,42 @@ impl SourceInspector {
         }
         let gesture = self.gesture_of(control);
         let value = control.knob.value_at(position);
-        self.edit_filter(
-            control.slot,
-            Some(gesture),
-            |filter| control.knob.set(filter, value),
-            cx,
-        );
+        self.set_knob(control, value, Some(gesture), cx);
+    }
+
+    /// Give `control` the value `value`, in `gesture` if any.
+    fn set_knob(
+        &mut self,
+        control: Control,
+        value: f32,
+        gesture: Option<GestureId>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        match control.slot {
+            Some(slot) => {
+                self.edit_filter(slot, gesture, |filter| control.knob.set(filter, value), cx);
+            }
+            None => self.set_opacity(value, gesture, cx),
+        }
+    }
+
+    /// Set the opacity of the item on the canvas it is inspected on. A
+    /// Mobile canvas that followed gets its list by it: the inspector goes
+    /// on with the item it has there.
+    fn set_opacity(
+        &mut self,
+        opacity: f32,
+        gesture: Option<GestureId>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some((scene, item)) = self.target else {
+            return;
+        };
+        let result = self
+            .service
+            .set_item_opacity_on(scene, self.canvas, item, opacity, gesture)
+            .map(|item| self.target = Some((scene, item)));
+        self.report(result, cx);
     }
 
     /// The drag or the held key is over.
@@ -638,12 +671,10 @@ impl SourceInspector {
         held: bool,
         cx: &mut Context<'_, Self>,
     ) -> bool {
-        let Some(value) = self
-            .shown
-            .as_ref()
-            .and_then(|shown| shown.chain.get(control.slot))
-            .and_then(|filter| control.knob.get(filter))
-        else {
+        let Some(value) = self.shown.as_ref().and_then(|shown| match control.slot {
+            Some(slot) => control.knob.get(shown.chain.get(slot)?),
+            None => Some(shown.opacity.value),
+        }) else {
             return false;
         };
         let Some(next) = control.knob.value_for_key(value, key) else {
@@ -653,25 +684,16 @@ impl SourceInspector {
             self.end_gesture();
         }
         let gesture = self.gesture_of(control);
-        self.edit_filter(
-            control.slot,
-            Some(gesture),
-            |filter| control.knob.set(filter, next),
-            cx,
-        );
+        self.set_knob(control, next, Some(gesture), cx);
         true
     }
 
-    /// Put the slider of `control` back to a new filter's value.
+    /// Put the slider of `control` back to the value of a new filter, or of a
+    /// new item.
     fn reset_knob(&mut self, control: Control, cx: &mut Context<'_, Self>) {
         self.end_gesture();
         let value = control.knob.default_value();
-        self.edit_filter(
-            control.slot,
-            None,
-            |filter| control.knob.set(filter, value),
-            cx,
-        );
+        self.set_knob(control, value, None, cx);
     }
 
     fn set_key_colour(&mut self, slot: usize, key: [u8; 3], cx: &mut Context<'_, Self>) {

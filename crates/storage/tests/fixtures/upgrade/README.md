@@ -77,6 +77,7 @@ with that version's encoder. Nothing of today's code took part.
 | scenes | `v17.json` | 17 | the code of `f8a042dc`, the last before version 18, given its `rich_document()` |
 | scenes | `v18.json` | 18 | the code of `fe54d66a`, the last before version 19, given its `rich_document()` |
 | scenes | `v19.json` | 19 | the code of `50d7a577`, the last before version 20, given its `rich_document()` |
+| scenes | `v20.json` | 20 | the code of `fe52d95d`, the last before version 21, given its `rich_document()` |
 | destinations | `v1.json` to `v3.json` | 1 to 3 | `cf5898ed`, `82d9abf6`, `bf676ad0` |
 | destinations | `v4.json` | 4 | the code that introduced version 4 (ADR-0452): version 3's file, its second destination made a plugin; saving it again with that code gives the same bytes |
 | workspace | `v1.json`, `v2.json` | 1, 2 | `53120744`, `a106ca0b` |

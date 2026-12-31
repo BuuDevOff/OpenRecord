@@ -217,6 +217,36 @@ fn a_canvas_taller_than_wide_draws_the_mobile_items_at_any_size() {
     assert_eq!(on(1920, 1080), [(0.0, 0.0, 960.0, 540.0)]);
 }
 
+/// Each instance of a source is a layer with its own place and opacity, and
+/// all of them draw the one frame the canvas has of it.
+#[test]
+fn the_instances_of_a_source_are_layers_of_one_frame() {
+    let (scenes, scene) = on_air();
+    let (source, first) = scenes.add_source(scene, colour(960, 540), None).unwrap();
+    let second = scenes.place_source(scene, source).unwrap();
+    let moved = openrecord_domain::scene::Transform {
+        position: openrecord_domain::scene::Vec2::new(480.0, 270.0),
+        ..openrecord_domain::scene::Transform::IDENTITY
+    };
+    scenes
+        .set_item_transform(scene, second, moved, None)
+        .unwrap();
+    for (item, opacity) in [(first, 1.0), (second, 0.25)] {
+        scenes
+            .set_item_opacity_on(scene, StudioCanvas::Pc, item, opacity, None)
+            .unwrap();
+    }
+    let drawn = first_on(&scenes, (1920, 1080), true);
+    assert_eq!(
+        rects(&drawn),
+        [(0.0, 0.0, 960.0, 540.0), (480.0, 270.0, 960.0, 540.0)]
+    );
+    let sources: Vec<usize> = drawn.layers.iter().map(|layer| layer.source).collect();
+    assert_eq!(sources, [0, 0]);
+    let opacities: Vec<f32> = drawn.layers.iter().map(|layer| layer.opacity).collect();
+    assert_eq!(opacities, [1.0, 0.25]);
+}
+
 /// Both scenes of a fade are drawn from what the Mobile canvas shows of
 /// them.
 #[test]

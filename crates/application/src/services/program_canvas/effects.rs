@@ -161,10 +161,12 @@ mod tests {
             LayerEffects {
                 blend: SceneBlend::Screen,
                 filters: Vec::new(),
+                ..LayerEffects::default()
             },
             LayerEffects {
                 blend: SceneBlend::Additive,
                 filters: vec![SourceFilter::ColorCorrection(ColorCorrection::default())],
+                ..LayerEffects::default()
             },
             LayerEffects {
                 blend: SceneBlend::Multiply,
@@ -172,6 +174,7 @@ mod tests {
                     SourceFilter::ColorCorrection(brighter()),
                     SourceFilter::ChromaKey(ChromaKey::default()),
                 ],
+                ..LayerEffects::default()
             },
         ];
         let built = effect_scene(
@@ -207,6 +210,7 @@ mod tests {
                 opacity: 0.25,
                 ..ColorCorrection::default()
             })],
+            ..LayerEffects::default()
         }];
         let built = effect_scene(
             &list(vec![layer(1), layer(3)]),
@@ -230,6 +234,7 @@ mod tests {
         let effects = [LayerEffects {
             blend: SceneBlend::Additive,
             filters: vec![mask],
+            ..LayerEffects::default()
         }];
         let built = effect_scene(
             &list(vec![layer(1), layer(3)]),
@@ -256,6 +261,7 @@ mod tests {
                 channel: MaskChannel::Luma,
                 invert: true,
             })],
+            ..LayerEffects::default()
         }];
         let built = effect_scene(
             &list(vec![layer(1)]),
