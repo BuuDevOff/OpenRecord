@@ -207,6 +207,18 @@ mod tests {
     }
 
     #[test]
+    fn too_many_pairs_are_refused_in_the_language_of_the_user() {
+        for error in [StudioError::TooManyPairs, StudioError::TooManyPairsInAll] {
+            let english = refusal(error, Language::English);
+            let french = refusal(error, Language::French);
+            assert!(english.contains("pairs of scenes"), "{english}");
+            assert!(french.contains("paires") && french != english, "{french}");
+        }
+        let all = refusal(StudioError::TooManyPairsInAll, Language::French);
+        assert!(all.contains("5000"), "{all}");
+    }
+
+    #[test]
     fn a_refusal_says_what_to_do() {
         assert_eq!(
             refusal(
