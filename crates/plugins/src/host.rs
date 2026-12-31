@@ -58,8 +58,9 @@ pub(crate) use marketplace::{asked, port_error};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use openrecord_application::ports::audio::{NoRealtimeThreads, RealtimeThreads};
 use openrecord_application::ports::plugin_host::{
@@ -264,6 +265,31 @@ pub struct PackageHost {
     /// The effects last read of the plugins that are off, with the folder of
     /// the version each is of.
     read: Mutex<HashMap<PluginId, (String, Arc<CardEffect>)>>,
+    /// The manifests last read of the active versions, so that listing the
+    /// plugins again opens no file.
+    manifests: Mutex<HashMap<PluginId, KeptManifest>>,
+    /// How many times a manifest of an installed version was opened.
+    manifest_reads: AtomicU64,
+}
+
+/// A manifest as last read, with what its file looked like then.
+#[derive(Debug)]
+struct KeptManifest {
+    /// The folder of the version it is of.
+    folder: String,
+    stamp: Stamp,
+    manifest: PluginManifest,
+}
+
+/// The size of a file and when it was last written: another one after any
+/// change the file system dates.
+type Stamp = (u64, SystemTime);
+
+/// The stamp of the file at `path`; `None` when it is not there, or on a
+/// file system that keeps no date.
+fn stamp_of(path: &Path) -> Option<Stamp> {
+    let known = fs::metadata(path).ok()?;
+    Some((known.len(), known.modified().ok()?))
 }
 
 /// The version of `id` installed in `plugins`, the folder of the plugins,
@@ -325,6 +351,8 @@ impl PackageHost {
             media: Mutex::default(),
             viewers: Mutex::default(),
             read: Mutex::default(),
+            manifests: Mutex::default(),
+            manifest_reads: AtomicU64::new(0),
         })
     }
 
@@ -792,10 +820,46 @@ impl PackageHost {
         })
     }
 
+    /// The manifest of the version `installed` of `id`, as its file says
+    /// now. The file is opened and decoded only when it is not the one read
+    /// last: the lists of plugins are asked for every second by what shows
+    /// them, and a manifest changes only at an install. A file changed
+    /// from outside has another size or date, and is read again.
     fn manifest_of(&self, id: &PluginId, installed: &Installed) -> Option<PluginManifest> {
-        let bytes = fs::read(self.version_folder(id, installed).join(MANIFEST_FILE_NAME)).ok()?;
+        let path = self.version_folder(id, installed).join(MANIFEST_FILE_NAME);
+        let stamp = stamp_of(&path);
+        let mut kept = self
+            .manifests
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let same =
+            |known: &&KeptManifest| known.folder == installed.folder && Some(known.stamp) == stamp;
+        if let Some(known) = kept.get(id).filter(same) {
+            return Some(known.manifest.clone());
+        }
+        kept.remove(id);
+        self.manifest_reads.fetch_add(1, Ordering::Relaxed);
+        let bytes = fs::read(&path).ok()?;
         let manifest = decode(&bytes).ok()?.into_manifest();
-        (manifest.id == *id && manifest.version == installed.version).then_some(manifest)
+        if manifest.id != *id || manifest.version != installed.version {
+            return None;
+        }
+        if let Some(stamp) = stamp {
+            let known = KeptManifest {
+                folder: installed.folder.clone(),
+                stamp,
+                manifest: manifest.clone(),
+            };
+            kept.insert(id.clone(), known);
+        }
+        Some(manifest)
+    }
+
+    /// How many times a manifest of an installed version was opened since
+    /// the host was.
+    #[cfg(test)]
+    pub(crate) fn manifest_reads(&self) -> u64 {
+        self.manifest_reads.load(Ordering::Relaxed)
     }
 
     fn describe(&self, inner: &Inner, entry: &Entry) -> Option<InstalledPlugin> {
