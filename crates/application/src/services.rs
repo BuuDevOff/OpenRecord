@@ -10,6 +10,7 @@ pub mod audio_plan;
 pub mod audio_routing;
 pub mod automation;
 pub mod bound_encoder;
+pub mod breadcrumbs;
 pub mod browser_pages;
 pub mod canvas_loop;
 pub mod canvas_previews;
