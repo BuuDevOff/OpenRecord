@@ -32,7 +32,7 @@ The per-crate data is also in [`dependencies.csv`](dependencies.csv).
 
 <!-- generated:summary -->
 
-- Made from the `Cargo.lock` whose SHA-256 is `b2749761896c1740…` (line ends as LF).
+- Made from the `Cargo.lock` whose SHA-256 is `862e3194b6049e04…` (line ends as LF).
 - It holds 963 packages: 29 workspace crates and 934 third-party crates, 792 of them built for at least one of the six targets.
 - **654 third-party crates are linked** into what ships on at least one target: 449 on win-x64, 449 on win-arm64, 573 on linux-x64, 570 on linux-arm64, 495 on mac-x64, 492 on mac-arm64.
 - Crates whose only licence is a GPL, LGPL or AGPL one: none. Crates of the six targets that offer one beside another licence: `self_cell` 1.3.0.
@@ -793,7 +793,7 @@ tool that requires strict SPDX expressions may reject them.
 | windows-core | 0.57.0 | `MIT OR Apache-2.0` | not built | Windows | windows |
 | windows-core | 0.61.2 | `MIT OR Apache-2.0` | not built | Windows | windows, windows-collections, windows-future, windows-numerics |
 | windows-core | 0.62.2 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform |
-| windows-sys | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | dirs, fs4 |
+| windows-sys | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | direct, dirs, fs4 |
 | windows-sys | 0.52.0 | `MIT OR Apache-2.0` | linked | Windows arm64 | ring, rustls, rustls-platform-verifier, ureq |
 | windows-sys | 0.61.2 | `MIT OR Apache-2.0` | linked | Windows | rustls-platform-verifier, tracing-subscriber, ureq, wasmtime, +1 |
 | windows-targets | 0.52.6 | `MIT OR Apache-2.0` | linked | Windows arm64 | ring, rustls, rustls-platform-verifier, ureq |
@@ -830,7 +830,7 @@ tool that requires strict SPDX expressions may reject them.
 | gpui_platform | 0.3.0 | `Apache-2.0` | `openrecord-ui` | all six | 424 | 88 |
 | image | 0.25.10 | `MIT OR Apache-2.0` | `openrecord-capture`, `openrecord-ui` | all six | 44 | 0 |
 | keyring-core | 1.1.0 | `MIT OR Apache-2.0` | `openrecord-storage` | all six | 3 | 0 |
-| libc | 0.2.191 | `MIT OR Apache-2.0` | `openrecord-audio-devices`, `openrecord-capture`, `openrecord-encoding`, `openrecord-platform`, `openrecord-virtual-camera` | all six | 1 | 0 |
+| libc | 0.2.191 | `MIT OR Apache-2.0` | `openrecord-audio-devices`, `openrecord-capture`, `openrecord-encoding`, `openrecord-platform`, `openrecord-telemetry`, `openrecord-virtual-camera` | all six | 1 | 0 |
 | libloading | 0.8.9 | `ISC` | `openrecord-capture`, `openrecord-encoding`, `openrecord-nvenc`, `openrecord-platform` | Linux, macOS | 2 | 0 |
 | mach2 | 0.6.0 | `BSD-2-Clause OR MIT OR Apache-2.0` | `openrecord-platform` | macOS | 1 | 0 |
 | mlua | 0.12.3 | `MIT` | `openrecord-plugin-scripts` | all six | 19 | 4 |
@@ -890,6 +890,7 @@ tool that requires strict SPDX expressions may reject them.
 | windows | 0.101.0 | `MIT OR Apache-2.0` | `openrecord-audio-codecs`, `openrecord-audio-devices`, `openrecord-capture`, `openrecord-encoding`, `openrecord-gpu`, `openrecord-nvenc`, `openrecord-platform`, `openrecord-virtual-camera`, `openrecord-virtual-camera-source` | Windows | 11 | 7 |
 | windows-core | 0.101.0 | `MIT OR Apache-2.0` | `openrecord-audio-devices`, `openrecord-capture`, `openrecord-platform`, `openrecord-virtual-camera-source` | Windows | 4 | 0 |
 | windows-native-keyring-store | 1.1.0 | `MIT OR Apache-2.0` | `openrecord-storage` | Windows | 8 | 1 |
+| windows-sys | 0.101.0 | `MIT OR Apache-2.0` | `openrecord-telemetry` | Windows | 2 | 0 |
 | x11rb | 0.13.2 | `MIT OR Apache-2.0` | `openrecord-capture`, `openrecord-platform` | Linux | 9 | 0 |
 | zbus | 6.11.0 | `MIT` | `openrecord-platform` | Linux | 28 | 0 |
 | zbus-secret-service-keyring-store | 1.0.1 | `MIT OR Apache-2.0` | `openrecord-storage` | Linux | 89 | 2 |
@@ -1695,7 +1696,7 @@ dependency (the tables say "direct"). `in_cargo_deny_graph` says whether
 | windows-implement | 0.60.2 | `MIT OR Apache-2.0` | proc-macro | Windows | gpui, gpui_platform |
 | windows-interface | 0.101.0 | `MIT OR Apache-2.0` | proc-macro | Windows | windows, windows-core |
 | windows-interface | 0.59.3 | `MIT OR Apache-2.0` | proc-macro | Windows | gpui, gpui_platform |
-| windows-link | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | dirs, fs4, windows, windows-core |
+| windows-link | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | dirs, fs4, windows, windows-core, +1 |
 | windows-link | 0.2.1 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform, mlua, rustls-platform-verifier, +4 |
 | windows-native-keyring-store | 1.1.0 | `MIT OR Apache-2.0` | linked | Windows | direct |
 | windows-numerics | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | windows |
@@ -1706,7 +1707,7 @@ dependency (the tables say "direct"). `in_cargo_deny_graph` says whether
 | windows-result | 0.4.1 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform |
 | windows-strings | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | windows, windows-core |
 | windows-strings | 0.5.1 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform |
-| windows-sys | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | dirs, fs4 |
+| windows-sys | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | direct, dirs, fs4 |
 | windows-sys | 0.52.0 | `MIT OR Apache-2.0` | linked | Windows arm64 | ring, rustls, rustls-platform-verifier, ureq |
 | windows-sys | 0.61.2 | `MIT OR Apache-2.0` | linked | Windows | rustls-platform-verifier, tracing-subscriber, ureq, wasmtime, +1 |
 | windows-targets | 0.52.6 | `MIT OR Apache-2.0` | linked | Windows arm64 | ring, rustls, rustls-platform-verifier, ureq |
