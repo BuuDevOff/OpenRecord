@@ -290,3 +290,50 @@ fn the_clips_of_the_mobile_canvas_come_from_its_pipeline() {
     assert_eq!(made.len(), 1);
     assert_eq!(made[0].1, CanvasMode::Mobile);
 }
+
+#[test]
+fn a_recording_with_layers_of_its_own_has_a_pipeline_beside_the_stream_s() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::pipelines::RecordingLaunchers;
+
+    let mut rig = rig();
+    let (pc, mobile) = ids();
+    let differ = Arc::new(AtomicBool::new(false));
+    let read = Arc::clone(&differ);
+    let made = Arc::new(Mutex::new(0));
+    let count = Arc::clone(&made);
+    rig.pipelines = rig.pipelines.with_recording_launchers(RecordingLaunchers {
+        differ: Arc::new(move |canvas| canvas.id() == pc && read.load(Ordering::Relaxed)),
+        make: Arc::new(move |_| {
+            *count.lock().unwrap() += 1;
+            Some(Arc::new(FakeLauncher::new(VideoCodec::H264)))
+        }),
+    });
+    // The same layers: nothing is made, and nothing more runs.
+    assert!(rig.pipelines.recording_apart(None).is_none());
+    assert!(rig.pipelines.recording_apart(Some(pc)).is_none());
+    assert_eq!(*made.lock().unwrap(), 0);
+
+    differ.store(true, Ordering::Relaxed);
+    let apart = rig.pipelines.recording_apart(None).unwrap();
+    assert_eq!(apart.canvas, pc);
+    assert!(!Arc::ptr_eq(&apart.outputs, &rig.primary_outputs));
+    // One for the canvas, whichever way it is asked for, and none for a
+    // canvas whose layers are the same.
+    let again = rig.pipelines.recording_apart(Some(pc)).unwrap();
+    assert!(Arc::ptr_eq(&apart.outputs, &again.outputs));
+    assert!(rig.pipelines.recording_apart(Some(mobile)).is_none());
+    assert_eq!(*made.lock().unwrap(), 1);
+    // A stream goes on being the program's.
+    let stream = rig.pipelines.outputs(pc).unwrap();
+    assert!(Arc::ptr_eq(&stream, &rig.primary_outputs));
+
+    apart.outputs.start_recording(target()).unwrap();
+    assert_eq!(apart.launcher.launches(), [ProgramRate::Recording]);
+    assert!(rig.primary.launches().is_empty(), "the program stays off");
+    let beside = rig.pipelines.beside();
+    assert!(beside.iter().any(|one| Arc::ptr_eq(one, &apart.outputs)));
+    apart.launcher.capture.feed(3);
+    apart.outputs.stop_recording().unwrap();
+}

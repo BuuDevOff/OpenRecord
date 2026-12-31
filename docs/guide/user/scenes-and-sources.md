@@ -403,3 +403,25 @@ not come back at the next start. The mouse pointer stays visible over
 them.
 
 Not checked by hand: projectors have only been tested without a display.
+
+## Layers over all scenes
+
+A layer shows one of your scenes in front of all the others: a logo, a webcam, a
+chat, alerts. It stays there when the scene changes.
+
+- In the Scenes panel, under **Layers over all scenes**, choose **Add**, then a
+  scene or **New empty scene**. The first layer of the list is the front one.
+- The eye shows or hides a layer. It comes and goes by its own cut, fade or slide.
+- The arrow opens its settings: transition, PC and Mobile canvas, recording, stream,
+  and the scenes it is not drawn over.
+- **Open its scene** arranges what the layer shows. Outside studio mode, this puts
+  that scene on air, so use studio mode while you are live.
+- On the Hotkeys page, you can give keys to the first nine layers of the list.
+
+To record without your overlays while you stream with them, turn **Recording** off
+in the settings of the layer before you start recording. While you record and stream
+together, the picture is then composed and encoded a second time. The previews, the
+virtual camera and the clips show what the stream shows.
+
+In studio mode, the eye acts on air at once. Every other change waits for the next
+transition.

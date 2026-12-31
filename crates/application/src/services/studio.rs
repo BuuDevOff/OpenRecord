@@ -224,9 +224,17 @@ impl StudioService {
     /// Preview, so edits made since stay off it. `None` outside studio
     /// mode, where the Program is composed from the scene service's live
     /// collection. Taking or dropping a copy raises
-    /// [`revision`](Self::revision).
+    /// [`revision`](Self::revision). A layer over all scenes is on or off
+    /// in it as it is now (ADR-0464), which raises the scene service's.
     pub fn program_scenes(&self, canvas: StudioCanvas) -> Option<Arc<SceneCollection>> {
-        self.state().frozen.get(canvas)
+        let (_, live, opened) = self.scenes.on_air();
+        let mut state = self.state();
+        if state.opened == opened {
+            state.frozen.switched_as(canvas, &live)
+        } else {
+            // Of a collection that is closed: its scenes are others.
+            state.frozen.get(canvas)
+        }
     }
 
     /// The scene service's [`SceneService::opened`] the studio's scenes are

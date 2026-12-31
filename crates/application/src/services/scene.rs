@@ -23,6 +23,7 @@ mod history;
 mod import;
 mod instances;
 mod items;
+mod layers;
 mod notify;
 pub mod playlists;
 mod scale_filter;

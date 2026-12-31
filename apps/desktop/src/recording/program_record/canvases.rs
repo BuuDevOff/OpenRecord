@@ -31,6 +31,13 @@ pub trait CanvasRecording: Send + Sync {
     ///
     /// Why the canvas is not recorded.
     fn beside(&self, canvas: CanvasId) -> Result<Option<Beside>, CanvasRefusal>;
+
+    /// What `canvas` records on, the program's own canvas without one, when
+    /// its layers over the scenes are not those of the stream (ADR-0464);
+    /// `None` when it records where every recording does.
+    fn apart(&self, _canvas: Option<CanvasId>) -> Option<Beside> {
+        None
+    }
 }
 
 impl<L: ProgramLauncher + ProgramSide + 'static> CanvasRecording for CanvasPipelines<L> {
@@ -44,6 +51,11 @@ impl<L: ProgramLauncher + ProgramSide + 'static> CanvasRecording for CanvasPipel
             pipeline.outputs,
         )))
     }
+
+    fn apart(&self, canvas: Option<CanvasId>) -> Option<Beside> {
+        let pipeline = self.recording_apart(canvas)?;
+        Some((pipeline.launcher as Arc<dyn ProgramSide>, pipeline.outputs))
+    }
 }
 
 impl ProgramRecorder {
@@ -56,7 +68,8 @@ impl ProgramRecorder {
     }
 
     /// What `choice` records on when it is not the program: the canvas's
-    /// own pipeline; `None` for the program's picture.
+    /// own pipeline, or one for the recording alone when its picture is not
+    /// the stream's; `None` for the program's picture.
     ///
     /// # Errors
     ///
@@ -74,6 +87,9 @@ impl ProgramRecorder {
                 Err(LaunchError::Failed(ONLY_PC_CANVAS.into()))
             };
         };
+        if let Some(apart) = canvases.apart(choice.canvas.as_ref().map(|canvas| canvas.id)) {
+            return Ok(Some(apart));
+        }
         let Some(canvas) = &choice.canvas else {
             return Ok(None);
         };

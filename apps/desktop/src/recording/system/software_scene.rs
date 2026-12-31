@@ -22,6 +22,7 @@ use openrecord_application::services::bound_encoder::BoundEncoding;
 use openrecord_application::services::program_canvas::{
     CanvasConfig, CanvasPorts, FollowedProgram, ProgramCanvas,
 };
+use openrecord_domain::scene::LayerOutput;
 use openrecord_encoding::Rav1eBackend;
 use openrecord_media_core::MediaClock;
 use tracing::error;
@@ -36,8 +37,8 @@ use super::{
 };
 use crate::recording::graphics::Device;
 
-/// The scene composed on `device` at `shape`, its frames handed on the CPU
-/// to rav1e at the size the shape encodes.
+/// [`assemble_showing`] with the layers over the scenes of the stream.
+#[cfg(test)]
 pub(super) fn assemble(
     device: &Arc<Device>,
     captures: Captures,
@@ -45,6 +46,21 @@ pub(super) fn assemble(
     scene: &SceneSource,
     program: Option<&FollowedProgram>,
     shape: SceneShape,
+) -> (Assembly, Arc<ProgramCanvas>) {
+    let shown = (shape, LayerOutput::Stream);
+    assemble_showing(device, captures, clock, scene, program, shown)
+}
+
+/// The scene composed on `device` at `shape`, under the layers over the scenes
+/// that `layers_of` has, its frames handed on the CPU
+/// to rav1e at the size the shape encodes.
+pub(super) fn assemble_showing(
+    device: &Arc<Device>,
+    captures: Captures,
+    clock: &Arc<dyn MediaClock>,
+    scene: &SceneSource,
+    program: Option<&FollowedProgram>,
+    (shape, layers_of): (SceneShape, LayerOutput),
 ) -> (Assembly, Arc<ProgramCanvas>) {
     let (composing, mixing) = (Arc::clone(device), Arc::clone(device));
     let ports = CanvasPorts {
@@ -74,6 +90,7 @@ pub(super) fn assemble(
     .with_transitions(Arc::new(move |format| {
         read_back(&mixing, format).map(|composer| Box::new(composer) as Box<dyn TransitionComposer>)
     }))
+    .with_layers_of(layers_of)
     // Frame time and capture to output, for the Stats panel (ADR-0267).
     .with_render_metrics(Arc::clone(crate::stats::media_metrics()) as _);
     let canvas = Arc::new(with_scene_inputs(canvas, scene, captures.regions));

@@ -6,7 +6,9 @@
 //! (Windows). Record writes a chosen canvas on its pipeline,
 //! and Go Live ([`canvas_live`]) streams each destination from the
 //! canvas its profile takes, every canvas's statuses read together, with
-//! an encode of its own when it asks for one (ADR-0321).
+//! an encode of its own when it asks for one (ADR-0321). While the layers over
+//! the scenes of a canvas are not the same in both, Record writes a picture
+//! of its own, on a pipeline of its own (ADR-0464).
 //! Without them, or on a build that composes one canvas, everything runs
 //! on the program as before.
 //!
@@ -65,7 +67,10 @@ pub fn canvases(
         Arc::clone(&program.outputs),
         super::system::canvases::launchers_beside(Arc::clone(&program.system)),
     )
-    .with_stream_launchers(super::system::stream_launchers(Arc::clone(&program.system)));
+    .with_stream_launchers(super::system::stream_launchers(Arc::clone(&program.system)))
+    .with_recording_launchers(super::system::canvases::recording_launchers(Arc::clone(
+        &program.system,
+    )));
     let pipelines = Arc::new(pipelines);
     Some(Arc::new(Canvases {
         outputs: Arc::clone(&pipelines) as Arc<dyn CanvasOutputs>,

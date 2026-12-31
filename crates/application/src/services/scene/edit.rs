@@ -10,7 +10,7 @@
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::scene::{
     BlendMode, DisabledFilters, ScaleFilter, Scene, SceneCollection, SceneError, SceneItem,
-    SourceFilter, Transform,
+    SceneLayer, SourceFilter, Transform,
 };
 use openrecord_domain::source::{Source, SourceKind, SourceRegion};
 
@@ -184,6 +184,11 @@ pub enum Edit {
     },
     /// Several edits applied in order, all or none.
     Batch(Vec<Edit>),
+    /// Replace the layers over all scenes (ADR-0464).
+    SetLayers {
+        /// The new layers, back to front.
+        layers: Vec<SceneLayer>,
+    },
 }
 
 impl Edit {
@@ -346,6 +351,10 @@ impl Edit {
                 inverses.reverse();
                 *collection = work;
                 Self::Batch(inverses)
+            }
+            Self::SetLayers { layers } => {
+                let layers = collection.set_layers(layers)?;
+                Self::SetLayers { layers }
             }
         })
     }

@@ -128,6 +128,18 @@ pub enum EditLabel {
     PasteFilters,
     /// Items of one canvas were put on the other (ADR-0419).
     PutOnCanvas,
+    /// A scene was made a layer over the others (ADR-0464).
+    AddLayer,
+    /// A layer was taken away; its scene stays.
+    RemoveLayer,
+    /// A layer was moved in front of another or behind it.
+    MoveLayer,
+    /// A layer was switched on.
+    ShowLayer,
+    /// A layer was switched off.
+    HideLayer,
+    /// Where a layer shows or how it comes and goes changed.
+    EditLayer,
 }
 
 impl EditLabel {
@@ -189,6 +201,12 @@ impl EditLabel {
             Self::PasteItems => "Paste item",
             Self::PasteFilters => "Paste filters",
             Self::PutOnCanvas => "Put on the other canvas",
+            Self::AddLayer => "Add layer",
+            Self::RemoveLayer => "Remove layer",
+            Self::MoveLayer => "Move layer",
+            Self::ShowLayer => "Show layer",
+            Self::HideLayer => "Hide layer",
+            Self::EditLayer => "Edit layer",
         }
     }
 }

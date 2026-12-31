@@ -15,6 +15,7 @@ use openrecord_domain::source::Source;
 
 use super::edit::Edit;
 use super::items::{link_as, next_free_name, Ids};
+use super::layers;
 
 struct Remap {
     sources: HashMap<SourceId, SourceId>,
@@ -118,5 +119,8 @@ pub(super) fn plan(
             });
         }
     }
+    edits.extend(layers::imported(current, incoming, |scene| {
+        remap.scenes[&scene]
+    }));
     Ok((Edit::Batch(edits), created))
 }

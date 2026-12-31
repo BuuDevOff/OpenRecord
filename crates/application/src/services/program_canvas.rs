@@ -67,6 +67,9 @@ mod masks;
 mod mix;
 #[cfg(test)]
 mod mix_tests;
+mod over;
+#[cfg(test)]
+mod over_tests;
 mod program;
 #[cfg(test)]
 mod program_tests;
@@ -91,7 +94,7 @@ use async_trait::async_trait;
 use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::SourceId;
-use openrecord_domain::scene::SceneCollection;
+use openrecord_domain::scene::{LayerOutput, SceneCollection};
 use openrecord_domain::source::SourceKind;
 use openrecord_media_core::{FrameRate, MediaClock, Timestamp, VideoFrame};
 use tracing::{info, warn};
@@ -125,6 +128,7 @@ use crate::services::scene_sources::inputs::alert_widget::AlertPorts;
 use crate::services::scene_sources::inputs::chat_widget::{system_wall_clock, ChatPorts};
 use crate::services::scene_sources::inputs::{InputPorts, Inputs};
 use crate::services::scene_sources::layers::Skipped;
+use crate::services::scene_sources::over::{LaidOver, Over, OverTrack};
 use crate::services::scene_sources::stage::Layout;
 use crate::services::scene_sources::{frame_interval, reasons, LATE_WAKE};
 use crate::services::studio::CollectionOnAir;
@@ -262,6 +266,8 @@ pub struct ProgramCanvas {
     /// How much its videos' sound matters beside the other views' of the
     /// same videos (ADR-0333).
     sound_rank: SoundRank,
+    /// The output whose layers over all scenes it shows (ADR-0464).
+    layers_of: LayerOutput,
     /// How long the picture of a still scene is sent again (ADR-0429).
     kept_for: Duration,
     /// How long the filterer keeps what it holds on the graphics card once
@@ -317,6 +323,7 @@ impl ProgramCanvas {
             shown: Arc::default(),
             game: None,
             sound_rank: SoundRank::Program,
+            layers_of: LayerOutput::Stream,
             kept_for: still::KEPT_FOR,
             filterer_kept_for: FILTERER_KEPT_FOR,
         }
@@ -576,6 +583,7 @@ impl VideoCapturePort for ProgramCanvas {
             metrics: Arc::clone(&self.metrics),
             composer,
             still: Still::new(self.kept_for),
+            over: OverTrack::new(self.layers_of),
             filtered_at: None,
             filterer_kept_for: self.filterer_kept_for,
             frames: frames_tx,
@@ -631,6 +639,8 @@ struct Runner {
     metrics: Arc<dyn RenderMetrics>,
     composer: Composer,
     still: Still,
+    /// The layers over all scenes (ADR-0464).
+    over: OverTrack,
     /// When the filterer last filtered, until it is told to rest.
     filtered_at: Option<Instant>,
     filterer_kept_for: Duration,
@@ -782,9 +792,13 @@ impl Runner {
                     (Shot::of(active), collection)
                 };
             inputs.follow_collection(collection.opened);
-            let shown = (&showing, &*collection.scenes);
+            let on_air = OnAir {
+                shot: &showing,
+                collection: &collection,
+                now: pts,
+            };
             let (mut laid, waiting) =
-                self.lay_out(&mut inputs, &mut masks, holding.is_some(), shown);
+                self.lay_out(&mut inputs, &mut masks, holding.is_some(), on_air);
             if let Some(until) = holding {
                 if waiting > 0 && Instant::now() < until {
                     // The first frame waits for the sources still opening.
@@ -799,7 +813,7 @@ impl Runner {
                     warn!(waiting, "the program canvas starts without every source");
                     // Laid out again, so the missing sources are said not
                     // drawn from the first frame on.
-                    (laid, _) = self.lay_out(&mut inputs, &mut masks, false, shown);
+                    (laid, _) = self.lay_out(&mut inputs, &mut masks, false, on_air);
                 }
             }
             // Drawn over nothing of the scene, its transition included.
@@ -873,17 +887,16 @@ impl Runner {
         });
     }
 
-    /// `laid` with its layers' sources passed through their filters, or
+    /// The scene given with its layers' sources passed through their filters, or
     /// unfiltered without a filterer or when it fails; `failed` keeps the
     /// failure logged once until it filters again. A filterer with nothing to
     /// filter for a while is told to rest.
-    fn filtered(&mut self, laid: Laid, failed: &mut bool) -> (Scene, Vec<VideoFrame>) {
-        let Laid {
-            scene,
-            chains,
-            sources,
-            ..
-        } = laid;
+    fn filtered(
+        &mut self,
+        (scene, chains): (Scene, Vec<Vec<LayerFilter>>),
+        sources: Vec<VideoFrame>,
+        failed: &mut bool,
+    ) -> (Scene, Vec<VideoFrame>) {
         let Some(filterer) = &self.filterer else {
             return (scene, sources);
         };
@@ -940,13 +953,19 @@ impl Runner {
     /// waiting; after, not drawn. The sources of the other scene of a
     /// stinger playing stay open; the outgoing scene of a fade or a wipe is
     /// laid out too, over the same sources.
+    ///
+    /// The layers over all scenes are laid out over the same sources too
+    /// (ADR-0464).
     fn lay_out(
-        &self,
+        &mut self,
         inputs: &mut Inputs,
         masks: &mut Masks,
         holding: bool,
-        (shot, collection): (&Shot, &SceneCollection),
+        on_air: OnAir<'_>,
     ) -> (Laid, usize) {
+        let OnAir { shot, .. } = on_air;
+        let collection = &*on_air.collection.scenes;
+        let over = self.over_now(inputs, on_air);
         let background = Laid {
             scene: Scene {
                 background: self.config.background,
@@ -955,6 +974,7 @@ impl Runner {
             chains: Vec::new(),
             sources: Vec::new(),
             outgoing: None,
+            over: Over::default(),
         };
         let Some(active) = shot.scene else {
             inputs.reconcile(collection, &HashSet::new());
@@ -982,19 +1002,21 @@ impl Runner {
         let mut needed: HashSet<SourceId> = list.sources().collect();
         let other = Other::of(collection, shot, canvas, &|source| inputs.size_of(source));
         needed.extend(other.iter().flat_map(Other::sources));
+        needed.extend(over.iter().flat_map(|layer| layer.list.sources()));
         if let Some(reconnects) = &self.reconnects {
             // Closed here, opened again just below.
             lock(reconnects).close_asked(inputs, collection, &needed);
         }
         inputs.reconcile(collection, &needed);
         let drawn = Other::drawn(other.as_ref(), (&list, &layer_effects));
-        let (mut sources, placed) = inputs.frames_for(drawn);
-        masks.want(&Other::masked(other.as_ref(), &layer_effects));
+        let (mut sources, placed) = inputs.frames_for(drawn.chain(LaidOver::drawn(&over)));
+        let masked = Other::masked(other.as_ref(), &layer_effects);
+        masks.want(&over::masked(masked, &over));
         let mask_indices = masks.append(&mut sources);
         let effects::EffectScene {
             scene,
             chains,
-            skipped,
+            mut skipped,
         } = effects::effect_scene(
             &list,
             &layer_effects,
@@ -1002,6 +1024,12 @@ impl Runner {
             self.config.background,
             &|source, effects| placed.of(source, effects),
             &|path| mask_indices.get(path).copied(),
+        );
+        let drawn_over = self.drawn_over(
+            &over,
+            &|source, effects| placed.of(source, effects),
+            &|path| mask_indices.get(path).copied(),
+            &mut skipped,
         );
         let outgoing = other.and_then(|other| {
             other.outgoing(
@@ -1011,8 +1039,39 @@ impl Runner {
                 &|path| mask_indices.get(path).copied(),
             )
         });
-        let mut not_drawn = reasons(inputs, &skipped);
-        let not_sized = list.unsized_sources.iter().copied();
+        let not_sized = over.iter().map(|layer| &layer.list);
+        let not_sized = std::iter::once(&list)
+            .chain(not_sized)
+            .flat_map(|list| list.unsized_sources.iter().copied());
+        let waiting = self.say_shown(
+            (inputs, collection),
+            (scene.layers.len(), &skipped, not_sized),
+            holding,
+        );
+        let laid = Laid {
+            scene,
+            chains,
+            sources,
+            outgoing,
+            over: Over::default(),
+        };
+        (over::with(laid, drawn_over, shot), waiting)
+    }
+
+    /// Say what a frame shows: `layers` drawn, those `skipped`, and the
+    /// sources `not_sized` yet. While `holding`, sources still opening are
+    /// said to be waiting; after, not drawn. Returns how many are opening.
+    fn say_shown(
+        &self,
+        (inputs, collection): (&Inputs, &SceneCollection),
+        (layers, skipped, not_sized): (
+            usize,
+            &[(SourceId, Skipped)],
+            impl Iterator<Item = SourceId>,
+        ),
+        holding: bool,
+    ) -> usize {
+        let mut not_drawn = reasons(inputs, skipped);
         let unframed = skipped
             .iter()
             .filter(|(_, why)| *why == Skipped::NoFrame)
@@ -1032,20 +1091,21 @@ impl Runner {
             }));
         }
         *lock(&self.shown) = CanvasShown {
-            layers: scene.layers.len(),
+            layers,
             not_drawn,
             waiting: if holding { waiting } else { 0 },
         };
-        (
-            Laid {
-                scene,
-                chains,
-                sources,
-                outgoing,
-            },
-            waiting,
-        )
+        waiting
     }
+}
+
+/// What is on air for one frame.
+#[derive(Clone, Copy)]
+struct OnAir<'a> {
+    shot: &'a Shot,
+    collection: &'a CollectionOnAir,
+    /// The time of the frame, which transitions follow.
+    now: Timestamp,
 }
 
 /// Whether `source` is an audio file, heard and never drawn: the canvas
@@ -1128,6 +1188,9 @@ struct Laid {
     sources: Vec<VideoFrame>,
     /// The outgoing scene of a fade or a wipe, naming `sources` too.
     outgoing: Option<Outgoing>,
+    /// The layers over all scenes, naming `sources` too, while a transition
+    /// plays (ADR-0464); they are among those of `scene` otherwise.
+    over: Over,
 }
 
 /// The program pipeline's converter over the canvas: the frames are

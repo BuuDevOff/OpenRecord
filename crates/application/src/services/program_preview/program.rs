@@ -37,6 +37,8 @@ pub(super) struct ProgramSource {
 pub(super) struct Shot {
     /// The scene drawn, if any.
     pub scene: Option<SceneId>,
+    /// The other scene of a transition that plays.
+    pub other: Option<SceneId>,
     /// A stinger frame drawn over the whole canvas.
     pub overlay: Option<VideoFrame>,
     /// Whether a stinger, a fade or a wipe is playing, so the next tick
@@ -101,6 +103,7 @@ impl ProgramSource {
                     TransitionKind::Fade | TransitionKind::Wipe
                 );
                 if mixing && mixed {
+                    shot.other = Some(from);
                     shot.mix = Some(Mix {
                         from,
                         transition,
@@ -116,7 +119,12 @@ impl ProgramSource {
                 if let Some(stinger) = stinger {
                     match stinger.moment(start, now) {
                         Ok(moment) => {
-                            shot.scene = Some(if moment.incoming { to } else { from });
+                            let (shown, other) = if moment.incoming {
+                                (to, from)
+                            } else {
+                                (from, to)
+                            };
+                            (shot.scene, shot.other) = (Some(shown), Some(other));
                             shot.overlay = moment.overlay;
                             shot.moving = true;
                         }

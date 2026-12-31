@@ -22,10 +22,10 @@ const CANVAS: CanvasFormat = crate::services::program_output::fakes::CANVAS;
 
 /// Media time set by the test.
 #[derive(Debug, Default)]
-struct Clock(Mutex<i64>);
+pub(super) struct Clock(Mutex<i64>);
 
 impl Clock {
-    fn set_ms(&self, ms: i64) {
+    pub(super) fn set_ms(&self, ms: i64) {
         *self.0.lock().unwrap() = ms * 1_000_000;
     }
 }
@@ -38,7 +38,7 @@ impl MediaClock for Clock {
 
 /// What the composer was asked.
 #[derive(Debug, Clone)]
-enum Call {
+pub(super) enum Call {
     /// One scene.
     Scene(Scene),
     /// A transition frame.
@@ -52,7 +52,7 @@ enum Call {
     },
 }
 
-type Calls = Arc<Mutex<Vec<Call>>>;
+pub(super) type Calls = Arc<Mutex<Vec<Call>>>;
 
 #[derive(Debug)]
 struct Mixer {
@@ -112,7 +112,7 @@ impl TransitionComposer for Mixer {
 }
 
 /// A one-second stinger cutting at 500 ms, of one blank frame.
-struct Stinger;
+pub(super) struct Stinger;
 
 impl StingerOverlay for Stinger {
     fn moment(&self, start: Timestamp, now: Timestamp) -> Result<StingerMoment, CompositorError> {
@@ -132,13 +132,13 @@ impl StillImageLoader for NoImages {
     }
 }
 
-struct Rig {
-    second: SceneId,
-    studio: Arc<StudioService>,
-    program: FollowedProgram,
-    clock: Arc<Clock>,
-    calls: Calls,
-    canvas: ProgramCanvas,
+pub(super) struct Rig {
+    pub(super) second: SceneId,
+    pub(super) studio: Arc<StudioService>,
+    pub(super) program: FollowedProgram,
+    pub(super) clock: Arc<Clock>,
+    pub(super) calls: Calls,
+    pub(super) canvas: ProgramCanvas,
 }
 
 /// A scene of one colour on air, a second of three, a studio over them
@@ -150,7 +150,7 @@ fn rig(transition: Transition, fails: bool) -> Rig {
 }
 
 /// An active scene of one colour, then a second of three, returned.
-fn two_scenes() -> (SceneService, SceneId) {
+pub(super) fn two_scenes() -> (SceneService, SceneId) {
     let scenes = SceneService::in_memory();
     let color = SourceKindTag::Color.default_kind();
     let first = scenes.add_scene(Some("First")).unwrap();
@@ -163,7 +163,7 @@ fn two_scenes() -> (SceneService, SceneId) {
     (scenes, second)
 }
 
-fn rig_over(
+pub(super) fn rig_over(
     scenes: &Arc<SceneService>,
     second: SceneId,
     transition: Transition,
@@ -206,7 +206,7 @@ fn rig_over(
     }
 }
 
-fn open(rig: &Rig) -> VideoCaptureOpenResult {
+pub(super) fn open(rig: &Rig) -> VideoCaptureOpenResult {
     let config = VideoCaptureConfig {
         frame_rate: FrameRate { num: 200, den: 1 },
         frame_queue_capacity: 4_096,
@@ -233,7 +233,11 @@ fn next_calls(rig: &Rig, count: usize) -> Vec<Call> {
 
 /// Wait for `count` more frames of `opened`, and return the calls made
 /// meanwhile: none for a scene that stands still (ADR-0429).
-fn calls_of_frames(rig: &Rig, opened: &VideoCaptureOpenResult, count: usize) -> Vec<Call> {
+pub(super) fn calls_of_frames(
+    rig: &Rig,
+    opened: &VideoCaptureOpenResult,
+    count: usize,
+) -> Vec<Call> {
     let from = opened.frames.len();
     rig.calls.lock().unwrap().clear();
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -245,7 +249,7 @@ fn calls_of_frames(rig: &Rig, opened: &VideoCaptureOpenResult, count: usize) -> 
 }
 
 /// Wait until a call passes `found`, and return it.
-fn call_where(rig: &Rig, found: impl Fn(&Call) -> bool) -> Call {
+pub(super) fn call_where(rig: &Rig, found: impl Fn(&Call) -> bool) -> Call {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let call = rig
@@ -268,7 +272,7 @@ fn call_where(rig: &Rig, found: impl Fn(&Call) -> bool) -> Call {
     }
 }
 
-fn is_scene_of(call: &Call, layers: usize) -> bool {
+pub(super) fn is_scene_of(call: &Call, layers: usize) -> bool {
     matches!(call, Call::Scene(scene) if scene.layers.len() == layers)
 }
 

@@ -51,7 +51,7 @@ pub use captures::{
 pub use encode::StreamEncode;
 pub use pipelines::{
     CanvasOutputs, CanvasPipeline, CanvasPipelines, CanvasRefusal, LauncherFactory,
-    StreamLauncherFactory,
+    RecordingLaunchers, StreamLauncherFactory,
 };
 pub use plan::{
     captures_in, plan, CanvasDemand, CanvasPlan, CanvasRun, CaptureNeed, EncoderSession, OutputId,

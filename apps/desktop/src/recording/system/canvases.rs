@@ -33,11 +33,12 @@ use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::services::multi_canvas::canvas_capture::fastest_enabled;
 use openrecord_application::services::multi_canvas::canvas_capture::FastestRate;
 use openrecord_application::services::multi_canvas::{
-    CanvasCapturePort, CanvasRegionPort, LauncherFactory,
+    CanvasCapturePort, CanvasRegionPort, LauncherFactory, RecordingLaunchers,
 };
 use openrecord_application::services::program_canvas::FollowedProgram;
 use openrecord_domain::canvas::{CanvasSet, CanvasSettings, ConfiguredCanvas};
 use openrecord_domain::ids::CanvasId;
+use openrecord_domain::scene::LayerOutput;
 use openrecord_domain::studio::StudioCanvas;
 use openrecord_media_core::MediaClock;
 use tracing::info;
@@ -148,6 +149,7 @@ impl SystemProgram {
         beside.canvas_id = Some(canvas.id());
         beside.shared_capture.clone_from(&self.shared_capture);
         beside.vp9.clone_from(&self.vp9);
+        beside.layers_of = self.layers_of;
         info!(
             canvas = canvas.id().get(),
             "a canvas is composed beside the program"
@@ -194,9 +196,10 @@ impl SystemProgram {
         let Some(id) = self.canvas_id else {
             return Ok(());
         };
-        // A stream of the program's own canvas shows what the program
-        // does (ADR-0321).
-        let own = self.encode.is_some() && self.is_primary(id);
+        // A stream or a recording of the program's own canvas shows what
+        // the program does (ADR-0321, ADR-0464).
+        let own = (self.encode.is_some() || self.layers_of == LayerOutput::Recording)
+            && self.is_primary(id);
         if !own && self.scene_in_use(prepared).is_none() {
             return Err(NO_SCENE_BESIDE.to_owned());
         }
@@ -242,6 +245,41 @@ fn settings_of(preferences: Option<&dyn PreferencesStore>, id: CanvasId) -> Opti
 pub(super) fn saved_set(preferences: Option<&dyn PreferencesStore>) -> Option<CanvasSet> {
     let set = preferences?.canvas_set().ok()?;
     Some(set.unwrap_or_else(CanvasSet::standard))
+}
+
+impl SystemProgram {
+    /// Whether the recording and the stream of `canvas` have different
+    /// layers over the scenes (ADR-0464), in the scenes on air or in those
+    /// of the Preview, which may go on air during the recording.
+    fn outputs_differ(&self, canvas: &ConfiguredCanvas) -> bool {
+        let Some(scene) = &self.scene else {
+            return false;
+        };
+        let canvas = StudioCanvas::of_mode(canvas.settings().mode);
+        let on_air = self
+            .program
+            .as_ref()
+            .and_then(|program| program.on(canvas).scenes());
+        on_air
+            .into_iter()
+            .chain([scene.scenes.snapshot()])
+            .any(|scenes| scenes.outputs_differ(canvas))
+    }
+}
+
+/// Makes, for the recording of a canvas whose layers over the scenes are not
+/// the stream's, a program beside `program` that shows the recording's.
+#[must_use]
+pub fn recording_launchers(program: Arc<SystemProgram>) -> RecordingLaunchers<SystemProgram> {
+    let differing = Arc::clone(&program);
+    RecordingLaunchers {
+        differ: Arc::new(move |canvas| differing.outputs_differ(canvas)),
+        make: Arc::new(move |canvas: &ConfiguredCanvas| {
+            let mut recording = program.beside(canvas)?;
+            recording.layers_of = LayerOutput::Recording;
+            Some(Arc::new(recording))
+        }),
+    }
 }
 
 /// Makes, for each canvas other than the primary one, a program beside

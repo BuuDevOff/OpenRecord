@@ -20,6 +20,7 @@ use super::history::{
 };
 use super::import;
 use super::items::{self, Ids};
+use super::layers;
 use super::notify::{Notifier, SceneSubscription};
 use super::playlists::PlaylistBoard;
 use super::sounds::SoundBoard;
@@ -102,6 +103,7 @@ impl fmt::Debug for SceneService {
 
 pub(super) fn unchanged(before: &SceneCollection, after: &SceneCollection) -> bool {
     before.name() == after.name()
+        && before.layers() == after.layers()
         && before.sources() == after.sources()
         && before.scenes().len() == after.scenes().len()
         && before
@@ -584,22 +586,24 @@ impl SceneService {
                 mobile_items: original.mobile_items.as_deref().map(copied),
             };
             items::link_as(original, &mut copy.items, copy.mobile_items.as_deref_mut());
-            Ok((
-                Edit::InsertScene {
-                    index: index + 1,
-                    scene: copy,
-                },
-                id,
-            ))
+            let insert = Edit::InsertScene {
+                index: index + 1,
+                scene: copy,
+            };
+            let edit = match layers::copied(collection, scene, id) {
+                Some(left_out) => Edit::Batch(vec![insert, left_out]),
+                None => insert,
+            };
+            Ok((edit, id))
         })
     }
 
-    /// Remove `scene`, the items that place it in other scenes, and the
-    /// sources only it placed. One undo restores all of it in place.
+    /// Remove `scene`, the items that place it in other scenes, the layer
+    /// it is, and the sources only it placed. One undo restores all of it in place.
     pub fn remove_scene(&self, scene: SceneId) -> Result<(), SceneError> {
         self.run(EditLabel::RemoveScene, None, |collection, _| {
             let target = scene_of(collection, scene)?;
-            let mut edits = Vec::new();
+            let mut edits: Vec<Edit> = layers::without(collection, scene).into_iter().collect();
             for host in collection.scenes() {
                 if host.id == scene || !host.nested_scenes().any(|nested| nested == scene) {
                     continue;

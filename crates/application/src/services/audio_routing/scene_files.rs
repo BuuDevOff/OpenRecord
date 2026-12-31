@@ -16,7 +16,8 @@
 //!   pseudo-endpoint, with the input's trim and sync offset;
 //! - the source is heard while the scene on air on the PC canvas shows it,
 //!   or the one on air on the Mobile canvas when that canvas has items of
-//!   its own for it (ADR-0419), and muted otherwise; a source that restarts when shown plays from the
+//!   its own for it (ADR-0419), or while a layer over that scene does
+//!   (ADR-0464), and muted otherwise; a source that restarts when shown plays from the
 //!   start of its file each time it becomes heard;
 //! - a video or a playlist is heard as it is shown: its input reads the
 //!   sound that follows the picture, from the scenes' [`SoundBoard`].
@@ -207,11 +208,15 @@ impl SceneFiles {
 }
 
 /// The sources `canvas` shows of `scene`, visible, nested scenes and groups
-/// included.
+/// included, and of the layers over it (ADR-0464).
 fn shown(collection: &SceneCollection, scene: SceneId, canvas: StudioCanvas) -> BTreeSet<SourceId> {
-    // Sizes do not matter here: unsized sources are listed too.
-    render_list(collection, scene, canvas.stage(), &|_| None)
-        .map_or_else(|_| BTreeSet::new(), |list| list.sources().collect())
+    let over = collection.layers_over(scene, canvas);
+    std::iter::once(scene)
+        .chain(over.map(|layer| layer.scene))
+        // Sizes do not matter here: unsized sources are listed too.
+        .filter_map(|shown| render_list(collection, shown, canvas.stage(), &|_| None).ok())
+        .flat_map(|list| list.sources().collect::<Vec<_>>())
+        .collect()
 }
 
 /// What `source` plays, `sounds` being what the pictures say they play;

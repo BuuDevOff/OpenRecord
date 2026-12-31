@@ -21,6 +21,10 @@
 //!   the live collection again, so edits made in the Preview go on air
 //!   then.
 //!
+//! The layers over all scenes (ADR-0464) are part of a copy, but for one
+//! thing: switching one on or off is a command given on air, as a
+//! Transition is, so it reaches the Program at once.
+//!
 //! Every copy is a shared snapshot of the scene service's collection, so
 //! taking one costs a reference count. The outgoing scene of a fade or a
 //! wipe is laid out from the canvas's copy as it is after the change.
@@ -60,6 +64,20 @@ impl FrozenPrograms {
     /// studio mode, where the live collection is.
     pub(super) fn get(&self, canvas: StudioCanvas) -> Option<Arc<SceneCollection>> {
         self.copies[index(canvas)].clone()
+    }
+
+    /// [`get`](Self::get), its layers on or off as those of `live`, the
+    /// collection the copies were taken of as it is now.
+    pub(super) fn switched_as(
+        &mut self,
+        canvas: StudioCanvas,
+        live: &SceneCollection,
+    ) -> Option<Arc<SceneCollection>> {
+        let copy = self.copies[index(canvas)].as_mut()?;
+        if let Some(switched) = copy.switched_as(live) {
+            *copy = Arc::new(switched);
+        }
+        Some(Arc::clone(copy))
     }
 
     /// Follow a command that left the studio as `followed` says, with

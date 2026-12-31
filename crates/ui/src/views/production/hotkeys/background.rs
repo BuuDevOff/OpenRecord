@@ -42,7 +42,7 @@ use crate::views::production::actions::{
 };
 use crate::views::production::delay_control::DelayShortcut;
 use crate::views::production::studio::StudioBar;
-use crate::views::production::{scene_shortcuts, ProductionView};
+use crate::views::production::{layer_shortcuts, scene_shortcuts, ProductionView};
 use crate::views::settings::telemetry_consent::access_closed;
 
 /// How soon the presses are read again when the registration was at work.
@@ -60,7 +60,7 @@ enum Read {
 
 /// The shortcuts the tab can run in the background: they act without
 /// the window (Record, Save clip, the studio commands, the Instant Delay shortcuts
-/// and the scenes). The panels and the preview-only layout change the window,
+/// the scenes and the layers over them). The panels and the preview-only layout change the window,
 /// which is behind.
 pub fn offered(id: &str) -> bool {
     [
@@ -77,6 +77,7 @@ pub fn offered(id: &str) -> bool {
     .contains(&id)
         || delay_shortcut(id).is_some()
         || scene_shortcuts::place(id).is_some()
+        || layer_shortcuts::place(id).is_some()
 }
 
 /// The Instant Delay shortcut of the action `id`, if it is one.
@@ -140,6 +141,8 @@ fn run(view: &mut ProductionView, id: &str, cx: &mut Context<'_, ProductionView>
             .update(cx, |control, cx| control.background_shortcut(shortcut, cx));
     } else if let Some(place) = scene_shortcuts::place(id) {
         scene_shortcuts::show(&view.scenes, place, cx);
+    } else if let Some(place) = layer_shortcuts::place(id) {
+        layer_shortcuts::toggle(place, cx);
     }
 }
 

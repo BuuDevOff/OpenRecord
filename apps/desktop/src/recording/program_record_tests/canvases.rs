@@ -287,3 +287,48 @@ fn both_canvases_chosen_record_two_files_from_one_start() {
         );
     }
 }
+
+/// A canvas whose recording has layers of its own (ADR-0464).
+struct Apart(MobileBeside);
+
+impl CanvasRecording for Apart {
+    fn beside(&self, canvas: CanvasId) -> Result<Option<Beside>, CanvasRefusal> {
+        self.0.beside(canvas)
+    }
+
+    fn apart(&self, _canvas: Option<CanvasId>) -> Option<Beside> {
+        Some((
+            Arc::clone(&self.0.program) as Arc<dyn ProgramSide>,
+            Arc::clone(&self.0.outputs),
+        ))
+    }
+}
+
+#[test]
+fn a_recording_with_layers_of_its_own_leaves_the_program_to_the_stream() {
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let apart = Arc::new(Apart(MobileBeside::new(&clock)));
+    let mut rig = rig(TestProgram::new(&clock));
+    rig.recorder = rig
+        .recorder
+        .with_canvases(Arc::clone(&apart) as Arc<dyn CanvasRecording>);
+    let (pc, _) = ids();
+    let scratch = Scratch::new("layers-apart");
+    let unnamed = RecordingChoice {
+        canvas: None,
+        tracks: RecordedTracks::All,
+    };
+    for (name, choice) in [("named", choice(pc, CanvasMode::Pc)), ("unnamed", unnamed)] {
+        let path = scratch.0.join(format!("{name}.mkv"));
+        let run = rig
+            .recorder
+            .launch_selected(&path, RecordingContainer::Matroska, None, &choice)
+            .expect("it records");
+        assert!(apart.0.outputs.is_recording() && !rig.outputs.is_recording());
+        wait_for_a_picture(&path);
+        let file = run.stop().expect("it stops");
+        assert!(file.complete && file.frames > 0, "{file:?}");
+    }
+    assert_eq!(apart.0.program.launches.load(Ordering::SeqCst), 2);
+    assert_eq!(rig.program.launches.load(Ordering::SeqCst), 0);
+}

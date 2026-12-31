@@ -47,8 +47,9 @@ impl Made {
             chains,
             sources,
             outgoing,
+            over,
         } = laid;
-        if outgoing.is_some() || !chains.iter().flatten().all(timeless) {
+        if outgoing.is_some() || !over.is_empty() || !chains.iter().flatten().all(timeless) {
             return None;
         }
         Some(Self {
