@@ -36,8 +36,14 @@ impl Host for Heard {
         Ok(true)
     }
     fn request(&self, name: &str, asked: serde_json::Value) -> Result<bool, String> {
-        self.asked.borrow_mut().push(asked::read(name, asked)?);
-        Ok(true)
+        let call = asked::read(name, asked).ok();
+        let taken = call.is_some();
+        self.asked.borrow_mut().extend(call);
+        Ok(taken)
+    }
+    fn listen(&self, call: Option<Call>) -> Result<bool, String> {
+        let well_formed = call.is_some_and(|call| call.is_well_formed());
+        Ok(well_formed)
     }
     fn load(&self, _: &str) -> Option<String> {
         None
@@ -121,14 +127,6 @@ fn events() -> Vec<Event> {
             data: vec![1],
         }),
         Event::StreamEnd,
-        Event::Spectrum(Spectrum {
-            listener: 1,
-            time_us: 2,
-            peak: vec![1, 2],
-            rms: vec![1, 2],
-            bands: vec![65_535],
-            wave: vec![32_768],
-        }),
         Event::NowPlaying {
             playing: Some(playing()),
             art: vec![7],
@@ -144,6 +142,14 @@ fn events() -> Vec<Event> {
             names: vec!["Game".into(), "Break".into()],
         },
         Event::Stop,
+        Event::Spectrum(Spectrum {
+            listener: 1,
+            time_us: 2,
+            peak: vec![3, 4],
+            rms: vec![5, 6],
+            bands: vec![7, 8],
+            wave: vec![32_768],
+        }),
     ]
 }
 
@@ -246,8 +252,14 @@ export default definePlugin({
     if (packet.ptsUs !== -5 || packet.dtsUs !== -6) throw new Error("the times");
   },
   spectrum(host, heard) {
-    say(host, "Heard", heard);
-    if (heard.bands[0] !== 65535) throw new Error("the bands");
+    say(host, "Spectrum", heard);
+    if (heard.bands.join() !== "7,8" || heard.wave[0] !== 32768) throw new Error("the numbers");
+    const most = { sound: "input-3", bands: 128, wave: 512, perSecond: 60 };
+    if (!host.listen(1) || !host.listen(7, most) || !host.stopListening(1)) throw new Error("refused");
+    for (const wrong of [{ bands: 129 }, { bands: 1.5 }, { wave: -1 }, { perSecond: 0 }, { bands: "x" }]) {
+      if (host.listen(1, wrong)) throw new Error(`taken: ${JSON.stringify(wrong)}`);
+    }
+    if (host.listen(8) || host.stopListening(NaN)) throw new Error("a ninth listener");
   },
   nowPlaying(host, now) {
     say(host, "NowPlaying", now);
@@ -265,15 +277,10 @@ export default definePlugin({
   scenes(host, scenes) {
     say(host, "Scenes", scenes);
     if (scenes.names[1] !== "Break") throw new Error("the names");
-    host.listen(1, { sound: "bus-3", bands: 32 });
-    host.stopListening(1);
     host.watchInputs({ keyboard: true });
     host.offerActions([{ id: "start", label: { en: "Start", fr: "Lancer" } }]);
-    let refused = 0;
-    for (const wrong of [() => host.listen(9), () => host.offerActions([{ id: "A", label: "A" }])]) {
-      try { wrong(); } catch { refused += 1; }
-    }
-    if (refused !== 2) throw new Error("what breaks a rule is refused");
+    if (host.offerActions([{ id: "A", label: "A" }])) throw new Error("a wrong id");
+    if (host.watchInputs({ mouse: 1 })) throw new Error("no boolean");
   },
 });
 "#;
@@ -315,8 +322,14 @@ return {
     assert(packet.pts_us == -5 and packet.dts_us == -6 and packet.data:read() == "\1")
   end,
   spectrum = function(host, heard)
-    say(host, "Heard", heard)
-    assert(heard.bands[1] == 65535)
+    say(host, "Spectrum", heard)
+    assert(heard.bands[2] == 8 and heard.wave[1] == 32768)
+    assert(host.listen(1) and host.listen(7, { sound = "bus-2", bands = 128, wave = 512, per_second = 60 }))
+    assert(host.stop_listening(1))
+    for _, wrong in ipairs({ { bands = 129 }, { bands = 1.5 }, { wave = -1 }, { per_second = 0 } }) do
+      assert(not host.listen(1, wrong))
+    end
+    assert(not host.listen(8))
   end,
   now_playing = function(host, now)
     say(host, "NowPlaying", now)
@@ -334,12 +347,10 @@ return {
   scenes = function(host, scenes)
     say(host, "Scenes", scenes)
     assert(scenes.names[2] == "Break")
-    host.listen(1, { sound = "bus-3", bands = 32 })
-    host.stop_listening(1)
     host.watch_inputs({ keyboard = true })
     host.offer_actions({ { id = "start", label = { en = "Start", fr = "Lancer" } } })
-    assert(not pcall(host.listen, 9))
-    assert(not pcall(host.offer_actions, { { id = "A", label = "A" } }))
+    assert(not host.offer_actions({ { id = "A", label = "A" } }))
+    assert(not host.watch_inputs({ mouse = 1 }))
   end,
 }
 "#;
@@ -348,14 +359,6 @@ return {
 fn requests() -> Vec<Call> {
     let label = [("en", "Start"), ("fr", "Lancer")];
     vec![
-        Call::Listen {
-            listener: 1,
-            sound: "bus-3".into(),
-            bands: 32,
-            wave: 0,
-            per_second: 30,
-        },
-        Call::StopListening { listener: 1 },
         Call::WatchInputs {
             keyboard: true,
             mouse: false,

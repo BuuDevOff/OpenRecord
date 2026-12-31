@@ -66,6 +66,7 @@ use openrecord_application::ports::plugin_host::{
     PluginStatus, PluginTrust, SignatureState, StagedPackage,
 };
 use openrecord_application::ports::plugin_process::PluginLauncher;
+use openrecord_application::ports::sound_analysis::{NoSoundAnalysis, SoundAnalysis};
 use openrecord_application::ports::viewers::PlatformViewers;
 use openrecord_domain::plugin::{Capability, PluginId, PluginKind, PluginManifest, PluginVersion};
 use thiserror::Error;
@@ -120,6 +121,9 @@ pub struct HostConfig {
     /// The program that runs scripts, `or`, with its command
     /// `script-host` (ADR-0454). Without it no script is turned on.
     pub script_host: Option<PathBuf>,
+    /// What the plugins hear of the sounds of the mixer (ADR-0459); by
+    /// default nothing.
+    pub analysis: Arc<dyn SoundAnalysis>,
 }
 
 impl HostConfig {
@@ -137,6 +141,7 @@ impl HostConfig {
             launcher: Arc::new(UnconfinedLauncher),
             realtime: Arc::new(NoRealtimeThreads),
             script_host: None,
+            analysis: Arc::new(NoSoundAnalysis),
         }
     }
 
@@ -152,6 +157,14 @@ impl HostConfig {
     #[must_use]
     pub fn with_realtime(mut self, realtime: Arc<dyn RealtimeThreads>) -> Self {
         self.realtime = realtime;
+        self
+    }
+
+    /// Let the plugins listen to the sounds of the mixer through
+    /// `analysis`.
+    #[must_use]
+    pub fn with_analysis(mut self, analysis: Arc<dyn SoundAnalysis>) -> Self {
+        self.analysis = analysis;
         self
     }
 
@@ -670,7 +683,8 @@ impl PackageHost {
             .with_policy(self.config.restart.clone())
             .with_launcher(Arc::clone(&self.config.launcher))
             .with_media(self.media(&entry.id))
-            .with_realtime(Arc::clone(&self.config.realtime));
+            .with_realtime(Arc::clone(&self.config.realtime))
+            .with_analysis(Arc::clone(&self.config.analysis));
         // A new supervisor is installed, and may always be enabled.
         let _ = supervisor.enable();
         Ok(supervisor)

@@ -40,14 +40,14 @@ declare module "openrecord" {
     filterEnd?(host: Host, instance: number): void | Promise<void>;
     /** How many people watch, when it changed. Needs `read-viewers`. */
     viewers?(host: Host, platforms: Audience[]): void | Promise<void>;
+    /** What was heard of a sound asked for with `host.listen`. Not called while it is silent, but once as it falls silent. Needs `audio-analysis`. */
+    spectrum?(host: Host, heard: Spectrum): void | Promise<void>;
     /** A stream starts. Needs `stream-output`. */
     streamStart?(host: Host, stream: Stream): void | Promise<void>;
     /** One encoded packet of the stream. */
     packet?(host: Host, packet: Packet): void | Promise<void>;
     /** The stream ended. */
     streamEnd?(host: Host): void | Promise<void>;
-    /** What was heard of a sound asked for with `host.listen`. Needs `audio-analysis`. */
-    spectrum?(host: Host, heard: Heard): void | Promise<void>;
     /** What the computer plays, when it changed. Needs `media-session`. */
     nowPlaying?(host: Host, now: NowPlaying): void | Promise<void>;
     /** What the user did, of what was asked for with `host.watchInputs`. Needs `input-events`. */
@@ -74,6 +74,10 @@ declare module "openrecord" {
     store(key: string, value: string): boolean;
     /** What was stored under `key`, or `null`. */
     load(key: string): string | null;
+    /** Listen to a sound of the mixer as number `listener`, 0 to 7, or change what is asked of it. `false` when it is refused; the log says why. Needs `audio-analysis`. */
+    listen(listener: number, wanted?: Listen): boolean;
+    /** Stop listening. */
+    stopListening(listener: number): boolean;
     /** Write a log line, as `console.log` does. */
     log(...values: unknown[]): void;
     /** Whether the plugin holds a permission. */
@@ -86,13 +90,9 @@ declare module "openrecord" {
     recolor(picture: { rgba: Uint8Array }, tables: ColorTables): void;
     /** Mix the colors of a picture, much faster than a loop. 12 numbers: for each of red, green and blue, how much of red, green and blue it takes, and what is added, from 0 to 255. */
     colorMatrix(picture: { rgba: Uint8Array }, matrix: ArrayLike<number>): void;
-    /** Listen to a sound as number `listener`, 0 to 7: `spectrum` is told of it. Asking again changes it. `false` when it is refused; throws when a number is out of range. Needs `audio-analysis`. */
-    listen(listener: number, wanted?: Listen): boolean;
-    /** Stop listening. */
-    stopListening(listener: number): boolean;
     /** Be told of these kinds of inputs, and of no other. None stops it. Needs `input-events`. */
     watchInputs(wanted: { keyboard?: boolean; mouse?: boolean; gamepads?: boolean }): boolean;
-    /** Let the user give each action a shortcut: at most 16. Throws when an `id` or a label breaks a rule. Needs `hotkeys`. */
+    /** Let the user give each action a shortcut: at most 16. `false` when it is refused; the log says why. Needs `hotkeys`. */
     offerActions(actions: OfferedAction[]): boolean;
   }
 
@@ -146,39 +146,11 @@ declare module "openrecord" {
   /** Show a setting only while another one, before it in the list, has a value: `["key", "value"]`. */
   export type OnlyWhen = [key: string, value: string];
 
-  /** What to be told of a sound. */
-  export interface Listen {
-    /** The value of a setting of the type `sound`; empty for the whole mix. */
-    sound?: string;
-    /** Bands for each side, 0 to 128. */
-    bands?: number;
-    /** Points of the wave, 0 to 512. */
-    wave?: number;
-    /** How many times a second at most, 1 to 60; 30 when it is left out. */
-    perSecond?: number;
-  }
-
   /** Something the user can ask of the plugin, by a shortcut of their choice. */
   export interface OfferedAction {
     /** What `action` is given: `a-z`, `0-9`, `-` and `_`. */
     id: string;
     label: Label;
-  }
-
-  /** What was heard of a sound. Levels are 0 to 65535, for full scale. */
-  export interface Heard {
-    /** The number given to `host.listen`. */
-    listener: number;
-    /** When, on the clock of `DrawAsk`. */
-    timeUs: number;
-    /** The highest sample of the left and of the right. */
-    peak: number[];
-    /** The level of the left and of the right. */
-    rms: number[];
-    /** The bands, low to high, left then right: 0 for -90 dBFS or less, evenly in decibels. */
-    bands: number[];
-    /** The points of the wave, both sides mixed: 32768 is silence. */
-    wave: number[];
   }
 
   /** What the computer plays. */
@@ -337,6 +309,34 @@ declare module "openrecord" {
     state: "live" | "offline" | "unknown";
     /** Only when it is `live`. */
     viewers?: number;
+  }
+
+  /** What to listen to. */
+  export interface Listen {
+    /** The value of a setting of the type `sound`; the whole mix without one. */
+    sound?: string;
+    /** Bands for each side, 0 to 128, from 20 Hz to 20 kHz; 0 without it. */
+    bands?: number;
+    /** Points of the wave, 0 to 512; 0 without it. */
+    wave?: number;
+    /** Times a second at most, 1 to 60; 30 without it. */
+    perSecond?: number;
+  }
+
+  /** What was heard: numbers from 0 to 65535, never the sound itself. */
+  export interface Spectrum {
+    /** The number given to `host.listen`. */
+    listener: number;
+    /** When it was heard, on the clock of `draw`. */
+    timeUs: number;
+    /** The highest sample of the left and of the right, 65535 for full scale. */
+    peak: number[];
+    /** The level (RMS) of the left and of the right. */
+    rms: number[];
+    /** The bands of the left, low to high, then of the right: 0 for -90 dBFS, 65535 for full scale. */
+    bands: number[];
+    /** The wave, both sides mixed: 32768 is silence. */
+    wave: number[];
   }
 
   /** The tracks of a stream. */

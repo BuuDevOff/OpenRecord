@@ -22,10 +22,10 @@
 ---@field filter? fun(host: openrecord.Host, picture: openrecord.FilterPicture) Change the pixels of `picture` in place. Needs `video-filter`.
 ---@field filter_end? fun(host: openrecord.Host, instance: integer) This source is not filtered any more: forget what you kept of it.
 ---@field viewers? fun(host: openrecord.Host, platforms: openrecord.Audience[]) How many people watch, when it changed. Needs `read-viewers`.
+---@field spectrum? fun(host: openrecord.Host, heard: openrecord.Spectrum) What was heard of a sound asked for with `host.listen`. Not called while it is silent, but once as it falls silent. Needs `audio-analysis`.
 ---@field stream_start? fun(host: openrecord.Host, stream: openrecord.Stream) A stream starts. Needs `stream-output`.
 ---@field packet? fun(host: openrecord.Host, packet: openrecord.Packet) One encoded packet of the stream.
 ---@field stream_end? fun(host: openrecord.Host) The stream ended.
----@field spectrum? fun(host: openrecord.Host, heard: openrecord.Heard) What was heard of a sound asked for with `host.listen`. Needs `audio-analysis`.
 ---@field now_playing? fun(host: openrecord.Host, now: openrecord.NowPlaying) What the computer plays, when it changed. Needs `media-session`.
 ---@field inputs? fun(host: openrecord.Host, inputs: openrecord.Inputs) What the user did, of what was asked for with `host.watch_inputs`. Needs `input-events`.
 ---@field inputs_paused? fun(host: openrecord.Host, paused: boolean) Nothing is told until it is called again with false: let go of every key shown.
@@ -40,6 +40,8 @@
 ---@field notify fun(text: string): boolean Show a notification of at most 256 characters, on one line. False when it is refused; the log says why. Needs `notify`.
 ---@field store fun(key: string, value: string): boolean Keep a text under a key of `a-z`, `0-9`, `-`, `_` and `.`, for the next runs too. False when it is refused. Needs `storage`.
 ---@field load fun(key: string): string? What was stored under `key`.
+---@field listen fun(listener: integer, wanted?: openrecord.Listen): boolean Listen to a sound of the mixer as number `listener`, 0 to 7, or change what is asked of it. False when it is refused; the log says why. Needs `audio-analysis`.
+---@field stop_listening fun(listener: integer): boolean Stop listening.
 ---@field log fun(...: any) Write a log line, as `print` does.
 ---@field holds fun(capability: openrecord.Capability): boolean Whether the plugin holds a permission.
 ---@field read_text fun(path: string): string A text file of the plugin's own package. An error when it is not there.
@@ -48,10 +50,8 @@
 ---@field samples fun(count: integer): openrecord.Samples New samples, all 0: count those of every channel.
 ---@field recolor fun(picture: {rgba: openrecord.Pixels}, tables: openrecord.ColorTables) Replace each value of a picture by the one its channel's table gives, much faster than a loop.
 ---@field color_matrix fun(picture: {rgba: openrecord.Pixels}, matrix: number[]) Mix the colors of a picture, much faster than a loop. 12 numbers: for each of red, green and blue, how much of red, green and blue it takes, and what is added, from 0 to 255.
----@field listen fun(listener: integer, wanted?: openrecord.Listen): boolean Listen to a sound as number `listener`, 0 to 7: `spectrum` is told of it. Asking again changes it. False when it is refused; an error when a number is out of range. Needs `audio-analysis`.
----@field stop_listening fun(listener: integer): boolean Stop listening.
 ---@field watch_inputs fun(wanted: {keyboard?: boolean, mouse?: boolean, gamepads?: boolean}): boolean Be told of these kinds of inputs, and of no other. None stops it. Needs `input-events`.
----@field offer_actions fun(actions: openrecord.OfferedAction[]): boolean Let the user give each action a shortcut: at most 16. An error when an `id` or a label breaks a rule. Needs `hotkeys`.
+---@field offer_actions fun(actions: openrecord.OfferedAction[]): boolean Let the user give each action a shortcut: at most 16. False when it is refused; the log says why. Needs `hotkeys`.
 
 ---Each table has 256 numbers, the first for the value 0. A channel without one stays.
 ---@class openrecord.ColorTables
@@ -82,26 +82,10 @@
 ---@field extensions? string[] For a file: the ends of name taken, in lower case. A script reads no file: this kind is for programs.
 ---@field only_when? {[1]: string, [2]: string} Show it only while the setting of this key, before it in the list, has this value: `{ "key", "value" }`. Not for a choice, a toggle, a picture nor a sound.
 
----What to be told of a sound.
----@class openrecord.Listen
----@field sound? string The value of a setting of the type "sound"; empty for the whole mix.
----@field bands? integer Bands for each side, 0 to 128.
----@field wave? integer Points of the wave, 0 to 512.
----@field per_second? integer How many times a second at most, 1 to 60; 30 when it is left out.
-
 ---Something the user can ask of the plugin, by a shortcut of their choice.
 ---@class openrecord.OfferedAction
 ---@field id string What `action` is given: `a-z`, `0-9`, `-` and `_`.
 ---@field label openrecord.Label
-
----What was heard of a sound. Levels are 0 to 65535, for full scale.
----@class openrecord.Heard
----@field listener integer The number given to `host.listen`.
----@field time_us integer When, on the clock of `DrawAsk`.
----@field peak integer[] The highest sample of the left and of the right.
----@field rms integer[] The level of the left and of the right.
----@field bands integer[] The bands, low to high, left then right: 0 for -90 dBFS or less, evenly in decibels.
----@field wave integer[] The points of the wave, both sides mixed: 32768 is silence.
 
 ---What the computer plays.
 ---@class openrecord.NowPlaying
@@ -223,6 +207,22 @@
 ---@field platform string `twitch`, `youtube`, `kick` and so on.
 ---@field state "live"|"offline"|"unknown"
 ---@field viewers? integer Only when it is `live`.
+
+---What to listen to.
+---@class openrecord.Listen
+---@field sound? string The value of a setting of the type `sound`; the whole mix without one.
+---@field bands? integer Bands for each side, 0 to 128, from 20 Hz to 20 kHz; 0 without it.
+---@field wave? integer Points of the wave, 0 to 512; 0 without it.
+---@field per_second? integer Times a second at most, 1 to 60; 30 without it.
+
+---What was heard: numbers from 0 to 65535, never the sound itself.
+---@class openrecord.Spectrum
+---@field listener integer The number given to `host.listen`.
+---@field time_us integer When it was heard, on the clock of `draw`.
+---@field peak integer[] The highest sample of the left and of the right, 65535 for full scale.
+---@field rms integer[] The level (RMS) of the left and of the right.
+---@field bands integer[] The bands of the left, low to high, then of the right: 0 for -90 dBFS, 65535 for full scale.
+---@field wave integer[] The wave, both sides mixed: 32768 is silence.
 
 ---The tracks of a stream.
 ---@class openrecord.Stream
