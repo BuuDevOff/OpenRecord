@@ -163,11 +163,11 @@ const BAD_LABEL: &str =
 /// from 1.
 fn line_of(text: &str, name: &str, before: usize) -> Option<usize> {
     let quoted = format!("\"{name}\"");
-    let fields = text.match_indices(&quoted).filter(|(at, found)| {
+    let mut fields = text.match_indices(&quoted).filter(|(at, found)| {
         let after = text.get(at + found.len()..).unwrap_or_default();
         after.trim_start().starts_with(':')
     });
-    let (at, _) = fields.into_iter().nth(before)?;
+    let (at, _) = fields.nth(before)?;
     Some(text.get(..at)?.matches('\n').count() + 1)
 }
 
@@ -202,15 +202,15 @@ fn whose(
             }
             "settings"
         }
-        EffectError::BadPasses | EffectError::LastPassTooSmall | EffectError::BadPassCondition => {
-            "passes"
-        }
+        EffectError::BadPasses
+        | EffectError::LastPassTooSmall
+        | EffectError::BadPassCondition
+        | EffectError::BadUserShader => "passes",
         EffectError::BadPresets => "presets",
         EffectError::BadGrow => "grow",
         EffectError::BadMoves => "moves",
         EffectError::BadMemory => "remembers",
         EffectError::BadActions => "actions",
-        EffectError::BadUserShader => "passes",
     };
     (at(field, 0), error.to_string())
 }

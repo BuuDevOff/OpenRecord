@@ -231,7 +231,7 @@ impl SourceInspector {
         let Some(pictures) = services.plugin_pictures.clone() else {
             return;
         };
-        let routing = services.routing.clone();
+        let routing = services.audio.routing.clone();
         self.settings.reading = cx.spawn(async move |this, cx| loop {
             let shows = this.read_with(cx, |inspector, _| inspector.shows_plugin(&inspector.read));
             let Ok(shows) = shows else {
