@@ -1,0 +1,12 @@
+{
+  "format": "openrecord.plugin",
+  "version": 6,
+  "id": "org.openrecord.example.effect",
+  "name": "Example effect",
+  "plugin_version": "1.0.0",
+  "publisher": "Open Record examples",
+  "license": "MIT",
+  "kind": "effect",
+  "host_api": "0.1.4",
+  "capabilities": ["gpu-filter"]
+}

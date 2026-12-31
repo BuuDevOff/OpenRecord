@@ -143,6 +143,30 @@ fn a_program_goes_from_a_template_to_a_file_open_record_reads() {
 }
 
 #[test]
+fn an_effect_goes_from_the_template_to_a_file_open_record_reads() {
+    let rig = Rig::new("effect");
+    let text = rig.start("My Glow", "wgsl", "effect").unwrap();
+    assert!(text.contains("or plugin check \""), "{text}");
+    let project = rig.project("My Glow");
+    let text = said(|out| check(&project, out)).unwrap();
+    assert!(text.contains("Nothing was drawn."), "{text}");
+    rig.pack(&project).unwrap();
+    let package = read_package(&rig.0.join("My Glow/org.example.my-glow-1.0.0.orplugin"));
+    assert_eq!(package.file.manifest().kind, PluginKind::Effect);
+    assert_eq!(package.entry.as_str(), "effect.json");
+
+    let shader = fs::read_to_string(rig.0.join("My Glow/main.wgsl")).unwrap();
+    rig.write("My Glow/main.wgsl", &shader.replace("picture(uv)", "photo(uv)"));
+    let line = shader.lines().position(|line| line.contains("picture(uv)"));
+    let line = line.unwrap() + 1;
+    let error = said(|out| check(&project, out)).unwrap_err();
+    assert!(error.starts_with(&format!("main.wgsl:{line}: ")), "{error}");
+    let mut project = project;
+    project.programs.push((None, rig.key()));
+    assert!(said(|out| check(&project, out)).is_err());
+}
+
+#[test]
 fn a_plugin_in_go_takes_the_kit_that_is_published() {
     let rig = Rig::new("go");
     let text = rig.start("notes", "go", "widget").unwrap();

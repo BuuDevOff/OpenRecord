@@ -7,6 +7,10 @@ use openrecord_domain::plugin::effect::color_of;
 use openrecord_domain::plugin::settings::{
     may_be_offered, LocalText, SettingKind, SettingOption, SourceSetting,
 };
+use openrecord_domain::plugin::PluginVersion;
+
+use super::Refusal;
+use crate::compatibility::{CONTROLS_HOST_API, SETTINGS_HOST_API};
 
 pub use openrecord_plugin_kit::protocol::settings::{Audience, Choice, Label, OnAir, Setting};
 
@@ -91,6 +95,30 @@ pub fn read_settings(settings: &[Setting]) -> Option<Vec<SourceSetting>> {
     let read = settings.iter().cloned().map(read);
     let read: Vec<SourceSetting> = read.collect::<Option<_>>()?;
     may_be_offered(&read).then_some(read)
+}
+
+/// `settings` as a plugin built for `host_api` may offer them; `hears` says
+/// that it holds `audio-analysis`.
+///
+/// # Errors
+///
+/// Why it may not. Those of host API 0.1.4 are refused to a plugin that says
+/// an earlier one: it would not run on the Open Record it names.
+pub(crate) fn offered(
+    settings: &[Setting],
+    host_api: PluginVersion,
+    hears: bool,
+) -> Result<Vec<SourceSetting>, Refusal> {
+    let read = read_settings(settings).filter(|_| host_api >= SETTINGS_HOST_API);
+    let read = read.ok_or(Refusal::Invalid)?;
+    if host_api < CONTROLS_HOST_API && read.iter().any(SourceSetting::is_of_0_1_4) {
+        return Err(Refusal::Invalid);
+    }
+    // A sound is chosen to be listened to.
+    if !hears && read.iter().any(|one| one.kind == SettingKind::Sound) {
+        return Err(Refusal::NotGranted);
+    }
+    Ok(read)
 }
 
 /// The viewers of a platform, as a plugin is told them.

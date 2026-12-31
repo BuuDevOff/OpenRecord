@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use openrecord_application::ports::plugin_host::PluginHostError;
 use openrecord_domain::plugin::effect::{
-    color_of, EffectAction, EffectControl, EffectDescription, EffectGrow, EffectMoves, EffectPass,
+    color_of, EffectAction, EffectControl, EffectDescription, EffectError, EffectGrow, EffectMoves, EffectPass,
     EffectPreset, EffectSetting,
 };
 use openrecord_domain::plugin::settings::{LocalText, SettingOption};
@@ -147,19 +147,104 @@ pub struct CardEffect {
     pub shaders: Vec<Arc<str>>,
 }
 
+/// What is wrong with the description of an effect, for who writes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EffectProblem {
+    /// The line of the description, from 1, when it is known.
+    pub line: Option<usize>,
+    /// What is wrong, in English and without a point.
+    pub what: String,
+}
+
+const BAD_LABEL: &str =
+    "a label needs a text in English, `en`, and each is 1 to 64 characters on one line";
+
+/// The line of the field `name` of `text` that comes after `before` others,
+/// from 1.
+fn line_of(text: &str, name: &str, before: usize) -> Option<usize> {
+    let quoted = format!("\"{name}\"");
+    let fields = text.match_indices(&quoted).filter(|(at, found)| {
+        let after = text.get(at + found.len()..).unwrap_or_default();
+        after.trim_start().starts_with(':')
+    });
+    let (at, _) = fields.into_iter().nth(before)?;
+    Some(text.get(..at)?.matches('\n').count() + 1)
+}
+
+/// The line of what breaks the rule `error` says, and the words for it.
+fn whose(
+    effect: &EffectDescription,
+    error: EffectError,
+    at: impl Fn(&str, usize) -> Option<usize>,
+) -> (Option<usize>, String) {
+    let field = match error {
+        EffectError::BadSettings | EffectError::BadCondition => {
+            // The first setting that is wrong with those before it alone.
+            let wrong = (1..=effect.settings.len()).find(|&count| {
+                let some = EffectDescription {
+                    shaders: 1,
+                    passes: vec![EffectPass {
+                        shader: 0,
+                        shrink: 1,
+                        only_when: None,
+                    }],
+                    settings: effect.settings[..count].to_vec(),
+                    ..EffectDescription::default()
+                };
+                some.validate() == Err(error)
+            });
+            if let Some(count) = wrong {
+                let key = &effect.settings[count - 1].key;
+                return (at("key", count - 1), format!("the setting `{key}`: {error}"));
+            }
+            "settings"
+        }
+        EffectError::BadPasses | EffectError::LastPassTooSmall | EffectError::BadPassCondition => {
+            "passes"
+        }
+        EffectError::BadPresets => "presets",
+        EffectError::BadGrow => "grow",
+        EffectError::BadMoves => "moves",
+        EffectError::BadMemory => "remembers",
+        EffectError::BadActions => "actions",
+        EffectError::BadUserShader => "passes",
+    };
+    (at(field, 0), error.to_string())
+}
+
 /// What a shader named `@key` begins with: the file of that setting.
 const OF_THE_USER: char = '@';
 
 impl CardEffect {
     /// The effect described by `bytes`, whose shaders `read` gives by their
     /// path in the package. `None` when it breaks a rule.
-    pub fn read(bytes: &[u8], mut read: impl FnMut(&str) -> Option<Vec<u8>>) -> Option<Self> {
-        let written: Description = serde_json::from_slice(bytes).ok()?;
+    pub fn read(bytes: &[u8], read: impl FnMut(&str) -> Option<Vec<u8>>) -> Option<Self> {
+        Self::read_or_why(bytes, read).ok()
+    }
+
+    /// The same, for who writes it.
+    ///
+    /// # Errors
+    ///
+    /// The first rule it breaks, and where.
+    pub fn read_or_why(
+        bytes: &[u8],
+        mut read: impl FnMut(&str) -> Option<Vec<u8>>,
+    ) -> Result<Self, EffectProblem> {
+        let problem = |line, what: String| EffectProblem { line, what };
+        let written: Description = serde_json::from_slice(bytes).map_err(|error| {
+            let said = error.to_string();
+            // The place is given on its own.
+            let what = said.split(" at line ").next().unwrap_or(&said);
+            problem(Some(error.line()).filter(|line| *line > 0), what.to_owned())
+        })?;
+        let text = String::from_utf8_lossy(bytes);
+        let at = |field: &str, place: usize| line_of(&text, field, place);
         let mut places: HashMap<String, usize> = HashMap::new();
         let mut shaders = Vec::new();
         let mut passes = Vec::new();
         let mut user_shaders = BTreeMap::new();
-        for pass in written.passes {
+        for (number, pass) in written.passes.into_iter().enumerate() {
             let shader = if let Some(&place) = places.get(&pass.shader) {
                 place
             } else {
@@ -167,7 +252,14 @@ impl CardEffect {
                     user_shaders.insert(shaders.len(), key.to_owned());
                     shaders.push(Arc::from(""));
                 } else {
-                    shaders.push(Arc::from(String::from_utf8(read(&pass.shader)?).ok()?));
+                    let wrong = |what: &str| {
+                        let what = format!("the shader `{}` {what}", pass.shader);
+                        problem(at("shader", number), what)
+                    };
+                    let bytes = read(&pass.shader).ok_or_else(|| wrong("is not there"))?;
+                    let source = String::from_utf8(bytes);
+                    let source = source.map_err(|_| wrong("is not a UTF-8 text"))?;
+                    shaders.push(Arc::from(source));
                 }
                 places.insert(pass.shader, shaders.len() - 1);
                 shaders.len() - 1
@@ -178,17 +270,29 @@ impl CardEffect {
                 only_when: pass.only_when,
             });
         }
-        let actions = written.actions.into_iter().map(|action| {
-            Some(EffectAction {
+        let actions = written.actions.into_iter().enumerate();
+        let actions = actions.map(|(number, action)| {
+            let what = format!("the action `{}`: {BAD_LABEL}", action.id);
+            Ok(EffectAction {
+                label: LocalText::new(action.label)
+                    .ok_or_else(|| problem(at("id", number), what))?,
                 id: action.id,
-                label: LocalText::new(action.label)?,
             })
         });
-        let presets = written.presets.into_iter().map(|preset| {
-            Some(EffectPreset {
-                label: LocalText::new(preset.label)?,
+        let presets = written.presets.into_iter().enumerate();
+        let presets = presets.map(|(number, preset)| {
+            let what = format!("a preset: {BAD_LABEL}");
+            Ok(EffectPreset {
+                label: LocalText::new(preset.label)
+                    .ok_or_else(|| problem(at("values", number), what))?,
                 values: preset.values,
             })
+        });
+        let settings = written.settings.into_iter().enumerate();
+        let settings = settings.map(|(number, written)| {
+            let key = written.key.clone();
+            setting(written)
+                .map_err(|what| problem(at("key", number), format!("the setting `{key}`: {what}")))
         });
         let description = EffectDescription {
             shaders: shaders.len(),
@@ -199,12 +303,8 @@ impl CardEffect {
                 Some(Remembers::Pass(pass)) => Some(pass),
             },
             passes,
-            settings: written
-                .settings
-                .into_iter()
-                .map(setting)
-                .collect::<Option<_>>()?,
-            presets: presets.collect::<Option<_>>()?,
+            settings: settings.collect::<Result<_, _>>()?,
+            presets: presets.collect::<Result<_, _>>()?,
             moves: match written.moves {
                 None | Some(Moves::Said(false)) => EffectMoves::Never,
                 Some(Moves::Said(true)) => EffectMoves::Always,
@@ -215,10 +315,13 @@ impl CardEffect {
                 Some(Grow::Pixels(pixels)) => EffectGrow::Fixed(pixels),
                 Some(Grow::By(by)) => EffectGrow::Setting(by.setting),
             },
-            actions: actions.collect::<Option<_>>()?,
+            actions: actions.collect::<Result<_, _>>()?,
         };
-        description.validate().ok()?;
-        Some(Self {
+        if let Err(error) = description.validate() {
+            let (line, what) = whose(&description, error, at);
+            return Err(problem(line, what));
+        }
+        Ok(Self {
             description,
             shaders,
         })
@@ -284,7 +387,7 @@ pub(crate) fn check_package(
     Ok(())
 }
 
-fn setting(written: Setting) -> Option<EffectSetting> {
+fn setting(written: Setting) -> Result<EffectSetting, &'static str> {
     let control = match written.control {
         Control::Number {
             min,
@@ -298,28 +401,29 @@ fn setting(written: Setting) -> Option<EffectSetting> {
             default,
         },
         Control::Color { default } => EffectControl::Color {
-            default: color_of(&default)?,
+            default: color_of(&default).ok_or("its color is not written `#rrggbbaa`")?,
         },
         Control::Toggle { default } => EffectControl::Toggle { default },
         Control::Choice { options, default } => {
-            let default = options.iter().position(|option| option.value == default)?;
+            let default = options.iter().position(|option| option.value == default);
+            let default = default.ok_or("its first value is not one of its options")?;
             let options = options.into_iter().map(|option| {
-                Some(SettingOption {
+                Ok(SettingOption {
                     value: option.value,
-                    label: LocalText::new(option.label)?,
+                    label: LocalText::new(option.label).ok_or(BAD_LABEL)?,
                 })
             });
             EffectControl::Choice {
-                options: options.collect::<Option<_>>()?,
+                options: options.collect::<Result<_, &str>>()?,
                 default,
             }
         }
         Control::Picture {} => EffectControl::Picture,
         Control::Shader {} => EffectControl::Shader,
     };
-    Some(EffectSetting {
+    Ok(EffectSetting {
         key: written.key,
-        label: LocalText::new(written.label)?,
+        label: LocalText::new(written.label).ok_or(BAD_LABEL)?,
         control,
         only_when: written.only_when,
     })

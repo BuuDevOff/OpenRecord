@@ -30,7 +30,6 @@ use std::time::{Duration, Instant};
 use openrecord_application::ports::audio::{NoRealtimeThreads, RealtimeThreads};
 use openrecord_application::ports::plugin_process::{LimitHit, PluginLauncher, ProcessLimits};
 use openrecord_application::ports::sound_analysis::{NoSoundAnalysis, SoundAnalysis};
-use openrecord_domain::plugin::settings::{SettingKind, SourceSetting};
 use openrecord_domain::plugin::{Capability, PluginId, PluginKind, PluginManifest};
 use thiserror::Error;
 
@@ -48,7 +47,7 @@ use crate::media::{PluginMedia, Roles};
 use crate::process::{
     Inbound, Launch, PluginProcess, SendError, UnconfinedLauncher, PROCESSOR_PERCENT,
 };
-use crate::protocol::settings::read_settings;
+use crate::protocol::settings::offered;
 use crate::protocol::{
     is_text, Call, HostMessage, Outcome, PluginMessage, Refusal, PROTOCOL_VERSION,
 };
@@ -575,20 +574,11 @@ impl Supervisor {
                 if !self.gate.permits(Capability::VideoSource) {
                     return Outcome::Refused(Refusal::NotGranted);
                 }
-                // Well formed, as checked above.
-                let Some(settings) = read_settings(settings).filter(|_| self.roles().sets) else {
-                    return Outcome::Refused(Refusal::Invalid);
+                let hears = self.gate.permits(Capability::AudioAnalysis);
+                let settings = match offered(settings, self.manifest.host_api.min(), hears) {
+                    Ok(settings) => settings,
+                    Err(refusal) => return Outcome::Refused(refusal),
                 };
-                // One that says an earlier host API would not run on it.
-                let newer = settings.iter().any(SourceSetting::is_of_0_1_4);
-                if newer && self.manifest.host_api.min() < CONTROLS_HOST_API {
-                    return Outcome::Refused(Refusal::Invalid);
-                }
-                // A sound is chosen to be listened to.
-                let listens = settings.iter().any(|one| one.kind == SettingKind::Sound);
-                if listens && !self.gate.permits(Capability::AudioAnalysis) {
-                    return Outcome::Refused(Refusal::NotGranted);
-                }
                 if meter.admit_offer(now).is_err() {
                     return Outcome::Refused(Refusal::OverQuota);
                 }

@@ -147,3 +147,30 @@ fn what_is_read_is_what_was_offered() {
     assert_eq!(read[1].only_when, Some(("size".into(), "true".into())));
     assert!(read.iter().all(SourceSetting::is_of_0_1_4));
 }
+
+#[test]
+fn a_plugin_that_says_an_earlier_host_api_is_refused_the_new_kinds() {
+    let on = Setting::Toggle {
+        key: "on".into(),
+        label: label(),
+        default: true,
+    };
+    let (earlier, now) = (SETTINGS_HOST_API, CONTROLS_HOST_API);
+    let refused = |setting: &Setting, host_api, hears| {
+        offered(std::slice::from_ref(setting), host_api, hears).err()
+    };
+    assert_eq!(refused(&on, PluginVersion::new(0, 1, 2), true), Some(Refusal::Invalid));
+    assert_eq!(refused(&on, earlier, false), None);
+    for new in [
+        number([0.0, 1.0, 0.1, 0.5]),
+        color("#000000"),
+        text("", 9),
+        file(&["ttf"]),
+        sound("heard"),
+    ] {
+        assert_eq!(refused(&new, earlier, true), Some(Refusal::Invalid));
+        assert_eq!(refused(&new, now, true), None, "{new:?}");
+    }
+    let refusal = refused(&sound("heard"), now, false);
+    assert_eq!(refusal, Some(Refusal::NotGranted));
+}
