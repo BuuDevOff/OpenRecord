@@ -46,6 +46,13 @@ pub(super) struct BranchCounters {
     pub(super) stalled: AtomicBool,
 }
 
+impl BranchCounters {
+    /// Whether the fan-out cut the recording off.
+    pub(super) fn is_cut(&self) -> bool {
+        self.lost_muxer.load(Ordering::Acquire) || self.stalled.load(Ordering::Acquire)
+    }
+}
+
 /// What to send to a recording's muxer, outside the branches' lock.
 pub(super) struct Delivery {
     pub(super) sender: Sender<EncodedPacket>,

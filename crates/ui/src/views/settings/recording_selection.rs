@@ -130,9 +130,7 @@ impl SelectionSection {
 }
 
 /// The tracks the routing records, in file order: identifier and name.
-pub(in crate::views::settings) fn routed_tracks(
-    document: &RoutingDocument,
-) -> Vec<(AudioTrackId, String)> {
+pub(in crate::views) fn routed_tracks(document: &RoutingDocument) -> Vec<(AudioTrackId, String)> {
     document
         .routes
         .recording

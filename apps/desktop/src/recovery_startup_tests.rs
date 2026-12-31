@@ -75,7 +75,7 @@ fn turned_off_nothing_is_scanned_until_the_user_asks() {
     let port = Arc::new(Port::default());
     let (recovery, scan) = start_over(
         Arc::clone(&port) as _,
-        Some(folder()),
+        (Some(folder()), Vec::new()),
         Arc::new(OutputsInUse::default()),
         &switched(false),
     );
@@ -99,7 +99,7 @@ fn turned_on_or_never_chosen_the_folder_is_scanned_at_startup() {
         let port = Arc::new(Port::default());
         let (recovery, scan) = start_over(
             Arc::clone(&port) as _,
-            Some(folder()),
+            (Some(folder()), Vec::new()),
             Arc::new(OutputsInUse::default()),
             &preferences,
         );
@@ -138,6 +138,7 @@ fn the_app_s_own_recovery_honours_the_switch() {
     let preferences = switched(false);
     let recovery = start(
         Some(&directory),
+        Vec::new(),
         Arc::new(OutputsInUse::default()),
         &preferences,
     );

@@ -80,6 +80,7 @@ pub(crate) mod scene_sources;
 pub mod screenshot;
 pub mod shutdown;
 pub mod software_encoding;
+pub mod source_recordings;
 pub mod source_status;
 pub mod startup_recovery;
 pub mod stay_awake;

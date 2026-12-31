@@ -79,6 +79,7 @@ pub mod scenes;
 pub mod screenshot;
 pub mod screenshot_library;
 pub mod settings_archive;
+pub mod source_recordings;
 pub mod studio_state;
 pub mod upload_settings;
 pub mod volume_space;
@@ -108,6 +109,7 @@ pub use scenes::{JsonSceneFiles, JsonSceneRepository, OpenedScenes, SceneFileErr
 pub use screenshot::FsScreenshotWriter;
 pub use screenshot_library::FsScreenshotLibrary;
 pub use settings_archive::{apply_pending, FsSettingsArchive, PENDING_SETTINGS_FILE};
+pub use source_recordings::{JsonSourceRecordings, OpenedSourceRecordings, SOURCE_RECORDINGS_FILE};
 pub use studio_state::{JsonStudioStateStore, OpenedStudioState, STUDIO_STATE_FILE};
 pub use upload_settings::{JsonUploadSettingsStore, OpenedUploadSettings, UPLOAD_SETTINGS_FILE};
 pub use volume_space::FsVolumeSpace;

@@ -117,7 +117,7 @@ impl Rig {
             Arc::clone(&control.recorder),
             Arc::clone(&services.live),
             Box::new(|| None),
-            None,
+            (None, None),
             Arc::new(InMemoryKeepAwake::default()),
             Duration::from_millis(1),
         );

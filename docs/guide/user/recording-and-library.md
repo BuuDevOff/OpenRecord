@@ -235,6 +235,53 @@ Recycle Bin when a new one is saved past the limit, after a warning. It leaves
 out favorites, clips you moved or changed, and clips saved before this
 setting existed. The Recycle Bin still uses the disk until you empty it.
 
+## Recordings of sources
+
+Besides the main recording, up to eight other recordings can run at once, each in
+a file of its own: a source with or without its filters, a group, a scene (on air
+or not), or a canvas. Open the **Recordings** panel of Production, or
+**Settings > Recording**, and press **Add a recording**.
+
+- Each has its own size, pictures a second, codec, encoder, bitrate, format, sound
+  tracks, folder, file name and shortcut.
+- A display, a window, a game or a camera is recorded once it is a source of a
+  scene. It is captured once, however many recordings show it at the pictures a
+  second of your canvases or fewer.
+- **Start and stop with the main recording** makes it follow Record. Otherwise it
+  starts by itself, with its button, **Start all** or its shortcut.
+- Two that show the same thing with the same picture settings share one encoder.
+- One that cannot start, or whose disk is full, says why in its row. The others, the
+  main recording and the stream go on.
+- Settings change once it is stopped. A pause of the main recording does not pause
+  it.
+- The sound is that of the recorded tracks of the mixer, not of the source alone. To
+  record one source's sound, give it a track of its own and choose **Some tracks**.
+- Stop them before you open another scene collection: one that runs goes on with an
+  empty picture.
+- A rule of Advanced Automation on the recording means the main one.
+- If the graphics card refuses one more encoder, choose **Processor**. AV1 on the
+  processor is recorded smaller, at 640 x 360 pixels at most.
+- The animation of an item does not play in the recording of a scene, a group or a
+  source: the items stay at their own places. The recording of a canvas shows it.
+- Splitting into parts, automatic conversion and VP9 are for the main recording only.
+- Each recording that runs keeps its own reserve of free space in its folder.
+
+What it costs: nothing while none runs, with one exception: one that follows the
+main recording and asks for more pictures a second than every canvas makes the
+displays and windows be captured at its rate from the launch. Each recording that shows another picture
+draws that picture and runs one more encoder; two with the same picture and the
+same picture settings add only a file. Keep their pictures a second at or under
+those of your canvases: a faster one, started by itself, has its displays and
+windows captured a second time.
+
+Measured once, on an RTX 3090 Ti, with still pictures in H.264 at 1920 x 1080 and 60
+pictures a second: one more recording of another picture took about 60 MiB of the
+graphics card's memory and 81 to 85 MiB of the computer's; one more of the same picture
+took none on the card. Sources that move were not measured.
+
+Files in a folder outside the recordings folder are not listed in the Library. If
+Open Record is cut short, the recovery report looks in those folders too.
+
 ## The Library tab
 
 **Library**, between Production and Settings, shows what Open Record made

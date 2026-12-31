@@ -40,18 +40,20 @@ use tracing::{info, warn};
 const SCAN_THREAD: &str = "recovery-scan";
 
 /// The recovery report for the recordings in `folder` (`None` when no
-/// folder was chosen and the system names no Videos folder), leaving the
+/// folder was chosen and the system names no Videos folder) and in the
+/// folders `more` of the recordings of sources (ADR-0465), leaving the
 /// files `outputs` lists alone, with its first scan started in the
 /// background when `preferences` ask for one at startup (ADR-0249).
 pub fn start(
     folder: Option<&Path>,
+    more: Vec<PathBuf>,
     outputs: Arc<OutputsInUse>,
     preferences: &Arc<dyn PreferencesStore>,
 ) -> Arc<dyn StartupRecovery> {
     let space = Arc::new(RepairSpace(Arc::clone(preferences)));
     let port = Arc::new(FileRecovery::default().with_space_probe(space));
     let folder = folder.map(Path::to_path_buf);
-    start_over(port, folder, outputs, preferences).0
+    start_over(port, (folder, more), outputs, preferences).0
 }
 
 /// The free space a repair works in: it leaves the stop level of the disk
@@ -76,15 +78,18 @@ impl SpaceProbe for RepairSpace {
     }
 }
 
+/// The recordings folder, and the others scanned with it.
+type Folders = (Option<PathBuf>, Vec<PathBuf>);
+
 /// [`start`] over `port`, with the thread of the first scan: `None` when
 /// the user turned it off, or it could not be started.
 fn start_over(
     port: Arc<dyn RecoveryPort>,
-    folder: Option<PathBuf>,
+    folders: Folders,
     outputs: Arc<OutputsInUse>,
     preferences: &Arc<dyn PreferencesStore>,
 ) -> (Arc<dyn StartupRecovery>, Option<JoinHandle<()>>) {
-    let recovery = wire(port, folder, outputs, preferences);
+    let recovery = wire(port, folders, outputs, preferences);
     if !scans_at_start(preferences.as_ref()) {
         info!("the startup recovery scan is turned off");
         return (recovery, None);
@@ -103,7 +108,7 @@ fn start_over(
 /// is read yet.
 fn wire(
     port: Arc<dyn RecoveryPort>,
-    folder: Option<PathBuf>,
+    (folder, more): Folders,
     outputs: Arc<OutputsInUse>,
     preferences: &Arc<dyn PreferencesStore>,
 ) -> Arc<dyn StartupRecovery> {
@@ -115,6 +120,7 @@ fn wire(
     Arc::new(
         StartupRecoveryService::new(port, folder, outputs)
             .with_chosen_folder(chosen)
+            .with_more_folders(more)
             .with_copies_folder(crate::upkeep::copies_folder(Arc::clone(preferences))),
     )
 }
@@ -611,7 +617,7 @@ mod tests {
         let port = Arc::new(Port::default());
         let recovery = wire(
             Arc::clone(&port) as _,
-            Some(PathBuf::from(FOLDER)),
+            (Some(PathBuf::from(FOLDER)), Vec::new()),
             Arc::new(OutputsInUse::default()),
             &preferences(),
         );
@@ -634,6 +640,29 @@ mod tests {
         );
     }
 
+    /// ADR-0465: a crash may have left a recording of a source in a folder
+    /// of its own.
+    #[test]
+    fn the_folders_of_the_sources_are_scanned_with_the_recordings_folder() {
+        let port = Arc::new(Port::default());
+        let elsewhere = PathBuf::from("D:/Cameras");
+        let inside = PathBuf::from(FOLDER).join("Record");
+        let more = vec![inside, elsewhere.clone(), elsewhere.join("One")];
+        let recovery = wire(
+            Arc::clone(&port) as _,
+            (Some(PathBuf::from(FOLDER)), more),
+            Arc::new(OutputsInUse::default()),
+            &preferences(),
+        );
+        recovery.scan().unwrap();
+        let scanned: Vec<PathBuf> = port
+            .scans()
+            .into_iter()
+            .map(|call| call.directory)
+            .collect();
+        assert_eq!(scanned, [PathBuf::from(FOLDER), elsewhere], "each once");
+    }
+
     #[test]
     fn a_later_scan_leaves_the_recording_being_written_alone() {
         let port = Arc::new(Port::default());
@@ -642,7 +671,7 @@ mod tests {
         let recorder = RecorderService::new(launcher, Arc::new(Folder));
         let recovery = wire(
             Arc::clone(&port) as _,
-            Some(PathBuf::from(FOLDER)),
+            (Some(PathBuf::from(FOLDER)), Vec::new()),
             Arc::clone(&outputs),
             &preferences(),
         );
@@ -663,7 +692,7 @@ mod tests {
         let port = Arc::new(Port::default());
         let recovery = wire(
             Arc::clone(&port) as _,
-            None,
+            (None, Vec::new()),
             Arc::new(OutputsInUse::default()),
             &preferences(),
         );

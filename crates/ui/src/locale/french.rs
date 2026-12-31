@@ -61,6 +61,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::french_upload::TABLE,
     super::french_setup::TABLE,
     super::french_welcome::TABLE,
+    super::french_source_recordings::TABLE,
     super::french_automation::TABLE,
     super::french_layers::TABLE,
 ];
@@ -80,6 +81,7 @@ pub(super) const MORE_SAME_AS_ENGLISH: &[&[Key]] = &[
     super::french_shell::SAME_AS_ENGLISH,
     super::french_stats::SAME_AS_ENGLISH,
     super::french_widgets::SAME_AS_ENGLISH,
+    super::french_source_recordings::SAME_AS_ENGLISH,
     super::french_motion::SAME_AS_ENGLISH,
     super::french_notices::SAME_AS_ENGLISH,
     super::french_output::SAME_AS_ENGLISH,

@@ -57,6 +57,11 @@ fn refusal_text(refusal: &Refusal, keys: &str, language: Language) -> String {
             language,
             &[("keys", keys), ("name", name)],
         ),
+        Refusal::TakenBySource(name) => fill(
+            Key::SourceRecKeysHeld,
+            language,
+            &[("keys", keys), ("name", name)],
+        ),
         Refusal::TakenByPlugin { plugin, action } => fill(
             Key::HotkeysTakenByPlugin,
             language,

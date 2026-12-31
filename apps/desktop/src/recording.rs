@@ -69,6 +69,9 @@ mod replay;
 mod silent_stream;
 #[cfg(all(test, windows))]
 mod sound_tests;
+pub mod sources;
+#[cfg(all(test, windows))]
+mod sources_tests;
 mod stamp;
 mod system;
 

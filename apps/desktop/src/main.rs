@@ -161,6 +161,7 @@ mod settings_backup;
 mod sign_in_apps;
 mod sound;
 mod sound_notices;
+mod source_recordings;
 mod stats;
 mod stream_titles;
 mod studio_wiring;
@@ -310,9 +311,9 @@ fn main() {
         studio_wiring::scene_on_air(&services),
         notices::stop_notices(&inbox),
     );
-    remux_jobs.when_failed(notices::remux_failed_notice(Arc::clone(&inbox)));
-    remux_jobs.when_remuxed(notices::remux_notice(Arc::clone(&inbox)));
-    hand_recorder(&mut services, &recorder, meters);
+    let sources = source_recordings::compose(&mut services, &program, &recordings, &outputs, &run);
+    let recorder = sources.followed(recorder);
+    hand_recorder(&mut services, &recorder, meters, &remux_jobs);
     // The outputs beside a recording (TASK.md 8.7): the replay save, the
     // screenshot, the recordings library with its remux and delete, in
     // the recordings folder, each keeping the critical disk space level
@@ -337,6 +338,7 @@ fn main() {
     // Not at startup when Settings > Recovery turned that off (ADR-0249).
     services.recovery = recovery::start(
         recordings.current().as_deref(),
+        sources.folders(),
         outputs,
         &services.preferences,
     );
@@ -364,8 +366,7 @@ fn main() {
         routing_conditions(&mut services, &recorder, &live, &audio, &program, &inbox);
     let background = keep_clips(&mut services, &program, canvases.as_deref(), &shelf, &run);
     let readers = start_readers(&run, &mut services, program.outputs, canvases.as_deref());
-    let saved_scenes = (services.scenes.persistence == ScenePersistence::Saved)
-        .then(|| Arc::clone(&services.scenes.service));
+    let saved_scenes = saved_scenes(&services);
     automation::compose(&mut services, &rules, &run, &inbox);
     list_camera(&services, run.mode());
     services.startup = run.window_opens();
@@ -397,16 +398,27 @@ fn run_window(
 }
 
 /// Give `services` the Record control, and the disk space left, in the
-/// transport bar while recording (ADR-0162), when something reads it.
+/// transport bar while recording (ADR-0162), when something reads it. The
+/// end of each automatic remux of `remux_jobs` is said to the user.
 fn hand_recorder(
     services: &mut UiServices,
     recorder: &Arc<dyn Recorder>,
     meters: Option<Arc<dyn OutputMeters>>,
+    remux_jobs: &recording::RemuxJobs,
 ) {
+    let inbox = notices::hand_inbox(services);
+    remux_jobs.when_failed(notices::remux_failed_notice(Arc::clone(&inbox)));
+    remux_jobs.when_remuxed(notices::remux_notice(inbox));
     services.recorder = Arc::clone(recorder);
     if let Some(meters) = meters {
         services.output_meters = meters;
     }
+}
+
+/// The scenes the exit saves once more: those kept in a file.
+fn saved_scenes(services: &UiServices) -> Option<Arc<SceneService>> {
+    (services.scenes.persistence == ScenePersistence::Saved)
+        .then(|| Arc::clone(&services.scenes.service))
 }
 
 /// Give `services` the outputs of `media`, their saves counted. Returned is
@@ -615,6 +627,7 @@ fn routing_conditions(
 ) -> (recording::ConditionWatch, automation::RulesSlot) {
     let rules = automation::RulesSlot::default();
     let told = automation::outputs_told(Arc::clone(&rules), Arc::clone(&services.stream_status));
+    let told = source_recordings::told_of_main(told, Arc::clone(recorder));
     let sound = sound_notices::sound_watch(
         audio,
         services.audio.routing.clone(),
@@ -623,7 +636,7 @@ fn routing_conditions(
     );
     let audio = Arc::clone(audio);
     let watch = recording::follow_conditions(
-        Arc::clone(recorder),
+        services.every_recorder(recorder),
         Arc::clone(live) as _,
         Box::new(move || {
             // Never waits: an engine still starting is told once it runs.
@@ -634,6 +647,10 @@ fn routing_conditions(
         told,
         recording::CONDITIONS_POLL,
     );
+    if let Some(sources) = &services.source_recordings {
+        let arm = watch.arm();
+        sources.when_started(move || arm.wake());
+    }
     services.recorder = Arc::new(recording::ArmedRecorder::new(
         Arc::clone(recorder),
         watch.arm(),
@@ -1750,7 +1767,11 @@ fn keep_clips(
     shelf: &clip_shelf::ClipShelf,
     run: &lifecycle::Run,
 ) -> Option<openrecord_ui::BackgroundServices> {
-    let background = background::services(media::on_air(program, canvases));
+    let on_air = media::on_air(program, canvases);
+    let sources = services.source_recordings.clone();
+    let background = background::services(move || {
+        on_air() || sources.as_ref().is_some_and(|sources| sources.any_runs())
+    });
     if run.mode().is_safe() {
         return background;
     }

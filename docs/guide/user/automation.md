@@ -23,7 +23,7 @@ another rule.
 | Condition | Met |
 |---|---|
 | Scene on air | while the scene is on air on that canvas |
-| Stream, Recording | while the stream is live, reconnecting or has a channel that stopped; while a recording runs or is paused |
+| Stream, Recording | while the stream is live, reconnecting or has a channel that stopped; while the main recording runs or is paused; those of sources do not count |
 | Source on air, Source shown in its scene | while the source is visible, on air or not |
 | Sound level | while an input, a bus or a track is above or below a level. Below -40 dB for 3 seconds is a silence |
 | Window in front | while a window of the program is in front, or one whose title contains a text |

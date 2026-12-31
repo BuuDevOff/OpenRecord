@@ -28,6 +28,7 @@
 //! account name.
 
 mod copies;
+mod more_folders;
 #[cfg(test)]
 mod tests;
 
@@ -81,6 +82,8 @@ pub const CHOSEN_FOLDER_GONE: &str =
 pub struct StartupRecoveryService {
     recovery: RecoveryService,
     folder: Result<PathBuf, String>,
+    /// The other folders recordings went to (ADR-0465).
+    more: Vec<PathBuf>,
     /// The user chose the folder, so it was there once.
     chosen: bool,
     outputs: Arc<dyn ActiveOutputs>,
@@ -178,6 +181,7 @@ impl StartupRecoveryService {
         Self {
             recovery: RecoveryService::new(port),
             folder,
+            more: Vec::new(),
             chosen: false,
             outputs,
             copies: None,
@@ -266,7 +270,7 @@ impl StartupRecovery for StartupRecoveryService {
             state.busy = true;
             state.phase = Phase::Scanning;
         }
-        let outcome = self.scan_folder(folder);
+        let outcome = self.with_more(self.scan_folder(folder));
         let mut state = self.lock();
         state.scans += 1;
         let scan = state.scans;

@@ -27,6 +27,7 @@ use openrecord_domain::stream::delay::StreamDelay;
 use super::parts::{self, Part};
 use super::plugins::PluginShortcut;
 use super::production;
+use super::sources::SourceShortcut;
 use crate::locale::{Key, Sentence};
 use crate::native::notifications;
 use crate::views::production::actions;
@@ -218,6 +219,8 @@ pub enum Refusal {
     Notifications,
     /// The user's delay preset named here has these keys.
     TakenByPreset(String),
+    /// The recording of a source named so has these keys.
+    TakenBySource(String),
     /// An action of a plugin has these keys (ADR-0462).
     TakenByPlugin {
         /// The name of the plugin.
@@ -244,12 +247,13 @@ impl Refusal {
             Self::Mixer => Key::HotkeysHeldByMixer,
             Self::Notifications => Key::HotkeyOpensNotifications,
             Self::TakenByPreset(_) => Key::HotkeysTakenByPreset,
+            Self::TakenBySource(_) => Key::SourceRecKeysHeld,
             Self::TakenByPlugin { .. } => Key::HotkeysTakenByPlugin,
         };
         let said = Sentence::new(key).with_shortcut("keys", keys);
         match self {
             Self::Taken(action) => said.with_said("action", *action),
-            Self::TakenByPreset(name) => said.with("name", name),
+            Self::TakenByPreset(name) | Self::TakenBySource(name) => said.with("name", name),
             Self::TakenByPlugin { plugin, action } => {
                 said.with("name", plugin).with("action", action)
             }
@@ -487,6 +491,8 @@ pub struct ShortcutTable {
     overrides: HotkeyOverrides,
     /// The delay presets' shortcuts that work.
     presets: Vec<PresetShortcut>,
+    /// Those of the recordings of sources that work (ADR-0465).
+    pub(super) sources: Vec<SourceShortcut>,
     /// The shortcuts of the actions of plugins that work.
     pub(super) plugins: Vec<PluginShortcut>,
 }
@@ -503,6 +509,7 @@ impl ShortcutTable {
             tab,
             overrides: HotkeyOverrides::new(),
             presets: Vec::new(),
+            sources: Vec::new(),
             plugins: Vec::new(),
         }
     }
@@ -602,12 +609,8 @@ impl ShortcutTable {
     pub fn check_preset(&self, index: usize, keys: &str) -> Result<String, Refusal> {
         let keystroke = parse(keys).ok_or(Refusal::Unreadable)?;
         let keys = canonical(&keystroke);
-        if let Some(row) = self
-            .rows
-            .iter()
-            .find(|row| self.all_keys(row.id).contains(&keys.as_str()))
-        {
-            return Err(Refusal::Taken(row.action));
+        if let Some(action) = self.held_by(&keys) {
+            return Err(Refusal::Taken(action));
         }
         self.free_of_presets(&keys, Some(index))?;
         self.free_of_plugins(&keys, None)?;
@@ -615,8 +618,20 @@ impl ShortcutTable {
         Ok(keys)
     }
 
-    /// Whether no delay preset but the one at `except` has `keys`.
+    /// The action of the tab, the rail or the preview that has `keys`.
+    pub(super) fn held_by(&self, keys: &str) -> Option<Key> {
+        self.rows
+            .iter()
+            .find(|row| self.all_keys(row.id).contains(&keys))
+            .map(|row| row.action)
+    }
+
+    /// Whether no delay preset but the one at `except` has `keys`, nor a
+    /// recording of a source.
     pub(super) fn free_of_presets(&self, keys: &str, except: Option<usize>) -> Result<(), Refusal> {
+        if let Some(source) = self.sources.iter().find(|source| source.keys == keys) {
+            return Err(Refusal::TakenBySource(source.name.clone()));
+        }
         self.presets
             .iter()
             .find(|preset| Some(preset.index) != except && preset.keys == keys)

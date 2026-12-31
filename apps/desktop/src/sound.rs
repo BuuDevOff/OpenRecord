@@ -70,6 +70,7 @@ use openrecord_domain::audio_routing::{
     default_document, validate, AudioCodecChoice, ValidatedRouting,
 };
 use openrecord_domain::canvas::MAX_CANVASES;
+use openrecord_domain::source_recording::MAX_SOURCE_RECORDINGS;
 use openrecord_domain::stream::profile::{AudioChannels, AudioProfile};
 use openrecord_media_core::{ChannelLayout, MediaClock};
 use openrecord_ui::UiServices;
@@ -309,12 +310,12 @@ const LIVE_PARTS: usize = 8;
 
 /// The taps the engine needs for `per_pipeline` on every canvas a set
 /// may run at once, each on a pipeline of its own (ADR-0276), on every
-/// stream with an encode of its own (ADR-0321), one for each device of the
-/// monitoring bus (ADR-0361) and each device output (ADR-0323), [`LIVE_PARTS`],
-/// and one for each sound plugins listen to (ADR-0459). A closed tap costs an
-/// empty slot.
+/// stream with an encode of its own (ADR-0321) and every recording of a
+/// source (ADR-0465), one for each device of the monitoring bus (ADR-0361)
+/// and each device output (ADR-0323), [`LIVE_PARTS`], and one for each sound
+/// plugins listen to (ADR-0459). A closed tap costs an empty slot.
 fn engine_taps(per_pipeline: usize) -> usize {
-    per_pipeline * (MAX_CANVASES + MAX_STREAMS_BESIDE)
+    per_pipeline * (MAX_CANVASES + MAX_STREAMS_BESIDE + MAX_SOURCE_RECORDINGS)
         + MAX_MONITOR_DEVICES
         + MAX_DEVICE_OUTPUTS
         + LIVE_PARTS
@@ -671,6 +672,23 @@ impl AppAudio {
         // A routing with no streamed mix still records its tracks: Go
         // Live then streams without sound, as from a program of its own.
         let program = self.audio(wait, true)?;
+        program
+            .audio
+            .plan
+            .validate()
+            .map_err(|_| NoSound::Routing)?;
+        Ok(program)
+    }
+
+    /// The audio of a pipeline that records sources (ADR-0465): the
+    /// recorded tracks alone, of which each of its files keeps those it
+    /// chose.
+    ///
+    /// # Errors
+    ///
+    /// Why the recording has no sound.
+    pub fn source_audio(&self, wait: Duration) -> Result<ProgramAudio, NoSound> {
+        let program = self.audio(wait, false)?;
         program
             .audio
             .plan

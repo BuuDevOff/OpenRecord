@@ -57,6 +57,9 @@ mod program_facts;
 mod rail;
 mod recording;
 mod recording_names;
+pub(in crate::views) use self::recording::routed_tracks;
+pub(in crate::views) use self::recording_names::template_error_key;
+use crate::views::production::source_recordings::SourceRecordingsView;
 mod recording_space;
 mod recovery_settings;
 #[cfg(test)]
@@ -129,6 +132,8 @@ pub struct SettingsView {
     hotkeys: hotkeys::HotkeysPage,
     /// The Recording page: the recordings folder.
     recording: RecordingPage,
+    /// The Recording page: the recordings of sources (ADR-0465).
+    sources: Entity<SourceRecordingsView>,
     /// The Recording page: the file name pattern.
     names: recording_names::NamesSection,
     /// The Recording page: the disk space levels.
@@ -224,6 +229,7 @@ impl SettingsView {
             updates: updates::UpdatesPage::default(),
             hotkeys: hotkeys::HotkeysPage::default(),
             recording: RecordingPage::default(),
+            sources: cx.new(SourceRecordingsView::new),
             names: recording_names::NamesSection::default(),
             space: recording_space::SpaceSection::default(),
             encoder: output_encoder::EncoderSection::default(),

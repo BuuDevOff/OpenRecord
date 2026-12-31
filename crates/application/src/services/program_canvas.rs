@@ -60,6 +60,9 @@ mod edit_tests;
 mod effects;
 #[cfg(test)]
 mod filtered_tests;
+mod fixed;
+#[cfg(test)]
+mod fixed_tests;
 mod game;
 #[cfg(test)]
 mod game_tests;
@@ -498,6 +501,10 @@ impl ProgramCanvas {
     /// (TASK.md 5.7b, ADR-0141).
     #[must_use]
     pub fn with_program(mut self, program: FollowedProgram) -> Self {
+        if program.is_fixed() {
+            // The sound of a video is the main recording's and the stream's.
+            self.sound_rank = SoundRank::Alone;
+        }
         self.program = Some(program);
         self
     }

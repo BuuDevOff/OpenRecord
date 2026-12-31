@@ -76,6 +76,15 @@ pub struct ApplyDelayPreset {
     pub seconds: u32,
 }
 
+/// Start or stop a recording of a source: the shortcut the user gave it
+/// (ADR-0465), bound by `hotkeys` as [`ApplyDelayPreset`] is.
+#[derive(Debug, Clone, PartialEq, Eq, Action)]
+#[action(namespace = production, no_json)]
+pub struct ToggleSourceRecording {
+    /// The recording's identifier.
+    pub id: u64,
+}
+
 /// Key context set by the Production view's root element.
 pub const KEY_CONTEXT: &str = "Production";
 

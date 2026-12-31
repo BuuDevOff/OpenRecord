@@ -59,6 +59,7 @@ mod output_tests;
 // on the catalog (ADR-0191).
 #[path = "recording_selection.rs"]
 mod selection;
+pub(in crate::views) use self::selection::routed_tracks;
 /// The title of the canvases and tracks section, which Settings search
 /// finds.
 pub(super) use self::selection::TITLE as SELECTION_TITLE;
@@ -436,6 +437,12 @@ impl SettingsView {
             .children(self.clips_section(palette, cx))
             .child(self.split_section(palette, cx))
             .child(self.selection_section(palette, cx))
+            .children(
+                self.sources
+                    .read(cx)
+                    .is_offered()
+                    .then(|| settings_panel(palette).child(self.sources.clone())),
+            )
             .into_any_element()
     }
 

@@ -127,7 +127,8 @@ fn unfinished(path: &Path) {
 
 /// The copy the app makes of the one unfinished recording of `recordings`.
 fn repaired(recordings: &Path, preferences: &Arc<dyn PreferencesStore>) -> RepairedCopy {
-    let recovery = crate::recovery::start(Some(recordings), Arc::default(), preferences);
+    let recovery =
+        crate::recovery::start(Some(recordings), Vec::new(), Arc::default(), preferences);
     recovery.scan().unwrap();
     let list = |status| match status {
         RecoveryStatus::Scanned(list) => list.recordings,

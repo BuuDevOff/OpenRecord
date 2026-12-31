@@ -30,6 +30,7 @@ mod plugins_tests;
 mod preset_tests;
 #[cfg(test)]
 mod shown_tests;
+mod sources;
 
 #[cfg(test)]
 pub(crate) use self::background::chord as chord_of;
@@ -40,8 +41,8 @@ pub use self::background::{
 pub use self::custom::{captured, Captured, Changeable, Refusal, ShortcutTable};
 pub use self::keymap::{
     bind as bind_shortcuts, observe as observe_shortcuts, set as set_shortcuts,
-    set_presets as set_preset_shortcuts, shown as shown_shortcut, shown_preset,
-    table as shortcut_table,
+    set_presets as set_preset_shortcuts, set_sources as set_source_shortcuts,
+    shown as shown_shortcut, shown_preset, table as shortcut_table,
 };
 pub(crate) use self::parts::{
     follow as follow_part_shortcuts, is_pressed as is_part_shortcut, named as part_keys,
@@ -51,6 +52,7 @@ pub use self::plugins::{
     ask as ask_plugin, offered as offered_by_plugins, saved as plugin_shortcuts,
     set as set_plugin_shortcuts, AskPlugin,
 };
+pub use self::sources::toggle as toggle_source_recording;
 pub(crate) use crate::locale::shortcut_label;
 
 use crate::locale::Key;

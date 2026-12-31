@@ -25,7 +25,7 @@ const SCENE_WAIT: Duration = Duration::from_secs(1);
 impl Outputs {
     /// Whether Clips is the only thing the pipeline would run for.
     pub(super) fn clips_alone(&self) -> bool {
-        self.clipping && self.recording.is_none() && self.stream.is_none()
+        self.clipping && self.recording.is_none() && self.beside.is_empty() && self.stream.is_none()
     }
 }
 

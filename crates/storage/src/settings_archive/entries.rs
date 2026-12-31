@@ -20,6 +20,7 @@ use crate::automation::AUTOMATION_FILE;
 use crate::browser_switch::BROWSER_SWITCH_FILE;
 use crate::paths::{DESTINATIONS_FILE, PREFERENCES_FILE, SCENES_FILE, SCENE_COLLECTIONS_DIR};
 use crate::scenes::CURRENT_FILE;
+use crate::source_recordings::SOURCE_RECORDINGS_FILE;
 use crate::studio_state::STUDIO_STATE_FILE;
 use crate::upload_settings::UPLOAD_SETTINGS_FILE;
 use crate::workspace::WORKSPACE_FILE;
@@ -59,12 +60,13 @@ impl std::fmt::Debug for Entry {
 /// collections (ADR-0273), the buffer sizes inputs of the routing
 /// (ADR-0285), and the relay forwards to the destinations (ADR-0179). The
 /// switch of the browser sources (ADR-0313) is a preference in a file of
-/// its own. The rules of Advanced Automation (ADR-0466) name scenes of the
-/// collections too.
-const COMPANIONS: [(SettingsFile, &str); 5] = [
+/// its own. The rules of Advanced Automation (ADR-0466) and the
+/// recordings of sources (ADR-0465) name scenes of the collections too.
+const COMPANIONS: [(SettingsFile, &str); 6] = [
     (SettingsFile::Preferences, BROWSER_SWITCH_FILE),
     (SettingsFile::SceneCollections, STUDIO_STATE_FILE),
     (SettingsFile::SceneCollections, AUTOMATION_FILE),
+    (SettingsFile::SceneCollections, SOURCE_RECORDINGS_FILE),
     (SettingsFile::AudioRouting, AUDIO_BUFFERS_FILE),
     (SettingsFile::Destinations, UPLOAD_SETTINGS_FILE),
 ];
@@ -163,7 +165,7 @@ pub(super) fn read_capped(path: &Path, cap: u64) -> io::Result<Option<Vec<u8>>> 
 }
 
 /// The names of the files of `kind` saved in `dir`, in name order, without
-/// its companion.
+/// its companions.
 pub(super) fn names_in(dir: &Path, kind: SettingsFile) -> io::Result<Vec<String>> {
     if let Some((_, name)) = SINGLE_FILES.iter().find(|(file, _)| *file == kind) {
         return Ok(if is_file(&dir.join(name))? {

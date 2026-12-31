@@ -161,7 +161,7 @@ fn finish_outputs(cx: &mut App) {
     let Some(services) = cx.try_global::<UiServices>() else {
         return;
     };
-    let recorder = Arc::clone(&services.recorder);
+    let recorder = services.every_recorder(&services.recorder);
     let live = Arc::clone(&services.live);
     cx.set_global(Finishing(true));
     cx.spawn(async move |cx| {

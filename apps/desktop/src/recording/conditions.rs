@@ -116,7 +116,8 @@ enum Wake {
 pub struct Arm(Sender<Wake>);
 
 impl Arm {
-    fn wake(&self) {
+    /// Read the statuses now: something started.
+    pub fn wake(&self) {
         // A watch already stopped has nothing left to tell.
         let _ = self.0.send(Wake::Arm);
     }
@@ -188,11 +189,11 @@ pub fn follow_conditions_awake(
     recorder: Arc<dyn Recorder>,
     live: Arc<dyn GoLive>,
     engine: EngineOf,
-    sound: Option<SoundWatch>,
+    (sound, told): (Option<SoundWatch>, Option<OutputsTold>),
     keep_awake: Arc<dyn KeepAwake>,
     every: Duration,
 ) -> ConditionWatch {
-    follow_all(recorder, live, engine, (sound, None), keep_awake, every)
+    follow_all(recorder, live, engine, (sound, told), keep_awake, every)
 }
 
 fn follow_all(

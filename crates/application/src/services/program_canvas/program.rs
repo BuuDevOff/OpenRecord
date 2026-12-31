@@ -22,6 +22,7 @@ use openrecord_domain::studio::{StudioCanvas, Transition, TransitionKind};
 use openrecord_media_core::{Timestamp, VideoFrame};
 use tracing::warn;
 
+use super::fixed::FixedPicture;
 use super::lock;
 use crate::ports::compositor::StingerOverlay;
 use crate::services::studio::motion::Playing;
@@ -37,6 +38,8 @@ pub struct FollowedProgram {
     studio: Arc<StudioService>,
     canvas: StudioCanvas,
     stingers: Arc<Mutex<Stingers>>,
+    /// What is shown instead of the Program, whatever is on air (ADR-0465).
+    fixed: Option<Arc<FixedPicture>>,
 }
 
 /// The stinger of each canvas, PC first.
@@ -67,7 +70,20 @@ impl FollowedProgram {
             studio,
             canvas,
             stingers: Arc::default(),
+            fixed: None,
         }
+    }
+
+    /// Whether it shows one picture whatever is on air (ADR-0465).
+    #[must_use]
+    pub const fn is_fixed(&self) -> bool {
+        self.fixed.is_some()
+    }
+
+    /// The same, showing `picture` whatever is on air.
+    pub(super) fn showing(mut self, picture: Arc<FixedPicture>) -> Self {
+        self.fixed = Some(picture);
+        self
     }
 
     /// The Program of `canvas` in the same studio, sharing the stingers:
@@ -79,6 +95,7 @@ impl FollowedProgram {
             studio: Arc::clone(&self.studio),
             canvas,
             stingers: Arc::clone(&self.stingers),
+            fixed: self.fixed.clone(),
         }
     }
 
@@ -91,7 +108,10 @@ impl FollowedProgram {
     /// The scene on air on the canvas now.
     #[must_use]
     pub fn scene(&self) -> Option<SceneId> {
-        self.studio.scene_now(self.canvas)
+        match &self.fixed {
+            Some(fixed) => fixed.now().0.map(|(scene, _)| scene),
+            None => self.studio.scene_now(self.canvas),
+        }
     }
 
     /// The collection this canvas's Program is composed from in studio
@@ -100,7 +120,10 @@ impl FollowedProgram {
     /// where the live collection is.
     #[must_use]
     pub fn scenes(&self) -> Option<Arc<SceneCollection>> {
-        self.studio.program_scenes(self.canvas)
+        match &self.fixed {
+            Some(fixed) => fixed.now().0.map(|(_, scenes)| scenes),
+            None => self.studio.program_scenes(self.canvas),
+        }
     }
 
     /// Play `stinger` over this canvas's stinger transitions from the next
@@ -128,6 +151,9 @@ impl FollowedProgram {
         now: Timestamp,
         mixes: bool,
     ) -> (Shot, CollectionOnAir) {
+        if let Some(fixed) = &self.fixed {
+            return fixed.on_air();
+        }
         self.studio
             .on_air(self.canvas, || self.shot(track, now, mixes))
     }

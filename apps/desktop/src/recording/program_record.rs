@@ -40,13 +40,13 @@ use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::recorder::{
     LaunchError, LaunchedRecording, RecordedFile, RecordedTracks, RecordingChoice, RecordingCodec,
-    RecordingContainer, RecordingLauncher, SplitRequest,
+    RecordingContainer, RecordingLauncher, SplitRequest, CANNOT_PAUSE,
 };
 use openrecord_application::services::mux_loop::{MuxLoopExit, SyncPolicy};
 use openrecord_application::services::pause::PauseError;
 use openrecord_application::services::program_output::{
-    OutputError, ProgramLauncher, ProgramOutputs, ProgramRate, ProgramRecordingReport,
-    RecordingClock, RecordingSplit, RecordingTarget,
+    BesideId, OutputError, ProgramLauncher, ProgramOutputs, ProgramRate, ProgramRecordingReport,
+    RecordingClock, RecordingEnd, RecordingSplit, RecordingTarget,
 };
 use openrecord_application::services::recorder_space::SpaceValve;
 use openrecord_application::services::recording::{PartFiles, RecordingOutput};
@@ -71,6 +71,10 @@ pub const START_FAILED: &str = "The recording could not start.";
 
 /// Why a recording is not paused while live.
 pub const NO_PAUSE_LIVE: &str = "Pause is not available while live.";
+
+/// Why one of the recordings that share an encoder was cut off.
+pub const STALLED_BESIDE: &str =
+    "Its disk stopped taking data, so it stopped for the others to go on; what was recorded was kept.";
 
 /// What the Record launcher asks of the program it records on.
 pub trait ProgramSide: Send + Sync {
@@ -144,7 +148,8 @@ impl ProgramSide for SystemProgram {
     /// H.264; the AV1 of a canvas beside the program without an encoder
     /// for it.
     fn video_codec(&self) -> VideoCodec {
-        self.path().encoder(ProgramRate::Recording).1.codec
+        self.pictured_codec()
+            .unwrap_or_else(|| self.path().encoder(ProgramRate::Recording).1.codec)
     }
 
     fn encode(&self) -> ProgramEncode {
@@ -166,7 +171,7 @@ impl ProgramSide for SystemProgram {
     }
 
     fn encoder_note(&self) -> Option<String> {
-        self.fallback_note()
+        self.pictured_note().or_else(|| self.fallback_note())
     }
 
     fn codec_launcher(
@@ -209,6 +214,8 @@ pub struct ProgramRecorder {
     /// Where the codec chosen for recordings is read at each start
     /// (ADR-0343); `None`: the program's, always.
     codecs: Option<Arc<dyn PreferencesStore>>,
+    /// Its recordings run beside others on one encoder (ADR-0465).
+    beside: bool,
     /// Tests: the volume each recording's file and journal are written
     /// on, around the files the launch created, the later parts of a
     /// split recording's included.
@@ -239,6 +246,7 @@ impl ProgramRecorder {
             valve: None,
             canvases: None,
             codecs: None,
+            beside: false,
             #[cfg(test)]
             volume: None,
         }
@@ -251,6 +259,14 @@ impl ProgramRecorder {
     #[must_use]
     pub fn with_valve(mut self, valve: SpaceValve) -> Self {
         self.valve = Some(valve);
+        self
+    }
+
+    /// Start each recording beside those that run on the outputs, each with
+    /// a file of its own (ADR-0465). None can pause.
+    #[must_use]
+    pub fn beside_others(mut self) -> Self {
+        self.beside = true;
         self
     }
 
@@ -405,7 +421,7 @@ impl ProgramRecorder {
     /// beside it, into `path` in `container`, split into parts by `split`
     /// when there is one, the file holding the recorded tracks `tracks`
     /// keeps.
-    fn launch_with(
+    pub(super) fn launch_with(
         &self,
         (program, outputs): &canvases::Beside,
         path: &Path,
@@ -480,8 +496,14 @@ impl ProgramRecorder {
                 }
             },
         );
-        let started = outputs.start_recording_of(target, split, tracks);
-        let clock = started.map_err(|error| launch_failure(&error))?;
+        let started = if self.beside {
+            let started = outputs.start_recording_beside(target, split, tracks);
+            started.map(|(id, clock)| (Some(id), clock))
+        } else {
+            let started = outputs.start_recording_of(target, split, tracks);
+            started.map(|clock| (None, clock))
+        };
+        let (beside, clock) = started.map_err(|error| launch_failure(&error))?;
         created.keep();
         // The pipeline may have started before, for a stream: its sound
         // is the one the recording gets.
@@ -499,6 +521,7 @@ impl ProgramRecorder {
             program: Arc::clone(program),
             outputs: Arc::clone(outputs),
             clock,
+            beside,
             note,
         }))
     }
@@ -511,6 +534,8 @@ struct ProgramRecording {
     program: Arc<dyn ProgramSide>,
     outputs: Arc<ProgramOutputs>,
     clock: RecordingClock,
+    /// Which one it is of those that share the encoder.
+    beside: Option<BesideId>,
     /// Why it has no sound.
     note: Option<NoSound>,
 }
@@ -535,7 +560,10 @@ impl LaunchedRecording for ProgramRecording {
     /// outputs' lock, so the recorder may ask under its own lock while a
     /// stream joins.
     fn ended(&self) -> Option<String> {
-        self.clock.ended().map(|end| end.sentence().to_owned())
+        self.clock.ended().map(|end| match end {
+            RecordingEnd::Stalled if self.beside.is_some() => STALLED_BESIDE.to_owned(),
+            end => end.sentence().to_owned(),
+        })
     }
 
     fn is_paused(&self) -> bool {
@@ -545,6 +573,9 @@ impl LaunchedRecording for ProgramRecording {
     }
 
     fn pause(&mut self) -> Result<(), String> {
+        if self.beside.is_some() {
+            return Err(CANNOT_PAUSE.to_owned());
+        }
         self.outputs.pause_recording().map_err(|error| match error {
             OutputError::PauseWhileLive => NO_PAUSE_LIVE.to_owned(),
             OutputError::Pause(PauseError::NotStarted) => PAUSE_FAILED.to_owned(),
@@ -563,7 +594,11 @@ impl LaunchedRecording for ProgramRecording {
     }
 
     fn stop(self: Box<Self>) -> Result<RecordedFile, String> {
-        let report = self.outputs.stop_recording().map_err(|error| {
+        let stopped = match self.beside {
+            Some(id) => self.outputs.stop_recording_beside(id),
+            None => self.outputs.stop_recording(),
+        };
+        let report = stopped.map_err(|error| {
             warn!(%error, "the recording on the program did not stop");
             STOP_FAILED.to_owned()
         })?;

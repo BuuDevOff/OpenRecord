@@ -37,6 +37,7 @@ use super::keymap::{on_change, table};
 use super::parts::Part;
 use super::plugins;
 use super::shortcut_label;
+use super::sources;
 use crate::locale::{say_with, Key, Sentence};
 use crate::services::UiServices;
 use crate::views::input_sign;
@@ -149,6 +150,8 @@ fn run(view: &mut ProductionView, id: &str, cx: &mut Context<'_, ProductionView>
     } else if let Some(shortcut) = delay_shortcut(id) {
         view.delay
             .update(cx, |control, cx| control.background_shortcut(shortcut, cx));
+    } else if let Some(recording) = sources::at(&table(cx), id) {
+        sources::toggle(recording, cx);
     } else if let Some(place) = scene_shortcuts::place(id) {
         scene_shortcuts::show(&view.scenes, place, cx);
     } else if let Some(place) = layer_shortcuts::place(id) {
@@ -540,6 +543,13 @@ impl BackgroundShortcuts {
                 Err(unfit) => {
                     standing.insert(id, Standing::Unfit(unfit));
                 }
+            }
+        }
+        // Those of the recordings of sources have no switch: one was given
+        // keys to be started from anywhere (ADR-0465).
+        for (place, source) in sources::PLACES.iter().zip(&keys.sources) {
+            if let Ok(chord) = chord(&source.keys) {
+                asked.push(((*place).into(), chord));
             }
         }
         if asked == self.asked {

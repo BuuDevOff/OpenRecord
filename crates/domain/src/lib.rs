@@ -29,6 +29,7 @@ pub mod projector;
 pub mod recording;
 pub mod scene;
 pub mod source;
+pub mod source_recording;
 pub mod stream;
 pub mod studio;
 pub mod version;

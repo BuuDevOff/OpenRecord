@@ -166,6 +166,12 @@ pub(super) fn microsofts(
     Some((SOFTWARE, device, controls))
 }
 
+/// What Microsoft's encoder offers on `device`; `None` when it is not
+/// listed.
+pub(super) fn microsofts_controls(device: &Device) -> Option<EncoderControls> {
+    candidate(device.adapter().luid, false)
+}
+
 /// The first graphics card of `adapters`, the default one first, for which
 /// `encoder` lists an H.264 encoder and `open` makes a device. Why there is
 /// none, or why an earlier one is not used, is added to `passed`.
