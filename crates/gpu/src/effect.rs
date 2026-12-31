@@ -70,6 +70,7 @@ fn original(uv: vec2f) -> vec4f { return or_smooth(or_original, uv, or_frame.mar
 fn before(uv: vec2f) -> vec4f { return or_smooth(or_before, uv, 0); }
 fn image(uv: vec2f) -> vec4f { return or_smooth(or_image, uv, 0); }
 fn pixel(at: vec2i) -> vec4f { return or_load(or_picture, at, or_frame.margins.x); }
+fn original_pixel(at: vec2i) -> vec4f { return or_load(or_original, at, or_frame.margins.y); }
 fn before_pixel(at: vec2i) -> vec4f { return or_load(or_before, at, 0); }
 ";
 

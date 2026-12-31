@@ -271,8 +271,8 @@ mod tests {
         let later = |seconds, moves| {
             let actions = at(seconds).actions;
             EffectRun {
-                actions,
                 moves,
+                actions,
                 ..first.clone()
             }
         };

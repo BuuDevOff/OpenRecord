@@ -42,8 +42,8 @@ those sources, at their full size.
 
 6. **Room around the source is read, not drawn.** An effect may ask for up to
    512 transparent pixels on each side (`grow`, a number or a setting).
-   `picture`, `original` and `pixel` count that margin themselves, so there is
-   no larger copy of the source and no pass to make one. The layer's crop and
+   `picture`, `original`, `pixel` and `original_pixel` count that margin
+   themselves, so there is no larger copy of the source and no pass to make one. The layer's crop and
    rectangle then grow by as much: the source stays where it was, turned, leaning
    or mirrored. On a side the layer crops, the room does not show. A blurred
    background is still that of the source alone. An image mask after such an
@@ -102,8 +102,28 @@ on an RTX 3090 Ti, Windows 11, 2026-12-31, median of 60 passes, time on the card
 | blur of 17 texels | 0.05 ms | 0.07 ms | 0.14 ms |
 | loop without end | 2.35 ms | 3.94 ms | 9.77 ms |
 
-Reading and compiling took 8 to 16 ms, on the processor, once per shader. It is
-never done on the thread that draws.
+Reading and compiling took 8 to 37 ms, on the processor, once per shader; the
+longest while other programs were being built. It is never done on the thread that
+draws on Windows.
+
+`cargo test -p openrecord-compositor --test plugin_effects -- --ignored
+--nocapture`, same computer and day, a texture as the source, another at each
+frame, 300 frames, fastest of the last eight times. The textures are those the
+filters hold after the last frame, without the source:
+
+| Effect | 1920 x 1080 | 3840 x 2160 | Textures |
+|---|---|---|---|
+| copy | 0.02 ms | 0.08 ms | 1: 7 and 31 MiB |
+| trail, which remembers | 0.03 ms | 0.13 ms | 2: 15 and 63 MiB |
+| glow of 6 passes, room of 64 | 0.11 ms | 0.37 ms | 4: 12 and 45 MiB |
+| 12 passes at full size | 0.27 ms | 0.93 ms | 2: 15 and 63 MiB |
+
+Queueing them took 0.09 to 0.21 ms of the processor a frame, in a build without
+optimization, on a computer busy with other builds.
+
+Two sources of different sizes under twelve passes of eleven sizes, a margin and a
+past hold 28 textures, and make none from the fifth frame to the sixtieth. 125
+scenes without an effect later, none is held.
 
 ## Consequences
 

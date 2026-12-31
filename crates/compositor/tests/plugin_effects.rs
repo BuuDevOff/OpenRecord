@@ -111,8 +111,8 @@ fn program(
     })
 }
 
-fn at(owner: u64, moment: u64) -> Option<EffectMemory> {
-    Some(EffectMemory { owner, moment })
+fn at(owner: u64, moment: u64) -> EffectMemory {
+    EffectMemory { owner, moment }
 }
 
 struct Rig {
@@ -202,7 +202,8 @@ fn an_effect_is_given_room_around_its_source() {
         let inside = all(uv > edge()) && all(uv < vec2f(1.0) - edge());
         let sizes = all(original_size() == vec2f(28.0, 20.0)) && all(picture_size() == original_size())
             && all(size() == original_size());
-        return vec4f(original(uv).r, f32(inside), f32(sizes), 1.0);
+        let same = all(original_pixel(vec2i(uv * size())) == original(uv));
+        return vec4f(original(uv).r, f32(inside), f32(sizes && same), 1.0);
     }";
     for mut rig in Rig::all() {
         let source = [grey(16, 8, 255)];
@@ -358,7 +359,7 @@ fn the_past_of_an_effect_moves_on_once_for_each_frame() {
         let source = [grey(8, 8, 9)];
         let mut see = |owner, moment| {
             let run = EffectRun {
-                memory: at(owner, moment),
+                memory: Some(at(owner, moment)),
                 ..EffectRun::new(Arc::clone(&count), NONE)
             };
             rig.see(&source, run).pixel(4, 4)[0]
@@ -370,7 +371,7 @@ fn the_past_of_an_effect_moves_on_once_for_each_frame() {
         // Another view keeps its own.
         let mut other = Rig::on(Arc::clone(&rig.device));
         let run = EffectRun {
-            memory: at(1, 14),
+            memory: Some(at(1, 14)),
             ..EffectRun::new(Arc::clone(&count), NONE)
         };
         assert_eq!(other.see(&source, run.clone()).pixel(4, 4)[0], 1);
@@ -386,7 +387,7 @@ fn a_pass_is_remembered_at_its_own_size_and_kept_when_left_out() {
         let source = [grey(16, 16, 200)];
         let mut see = |moment, left_out| {
             let run = EffectRun {
-                memory: at(3, moment),
+                memory: Some(at(3, moment)),
                 left_out,
                 ..EffectRun::new(Arc::clone(&two), NONE)
             };
@@ -417,21 +418,21 @@ fn a_picture_kept_for_a_thousand_frames_does_not_change() {
     for mut rig in Rig::all() {
         let source = [picture(32, 32, noise)];
         let mut run = EffectRun {
-            memory: at(1, 0),
+            memory: Some(at(1, 0)),
             ..EffectRun::new(Arc::clone(&hold), NONE)
         };
         rig.see(&source, run.clone());
         run.actions[0] = pressed(true, Duration::ZERO, 1);
-        run.memory = at(1, 1);
+        run.memory = Some(at(1, 1));
         let first = rig.see(&source, run.clone()).data;
         for moment in 2..1000 {
-            run.memory = at(1, moment);
+            run.memory = Some(at(1, moment));
             rig.filter(
                 &[grey(32, 32, 7)],
                 &[vec![LayerFilter::Effect(Box::new(run.clone()))]],
             );
         }
-        run.memory = at(1, 1000);
+        run.memory = Some(at(1, 1000));
         assert!(first == rig.see(&source, run).data);
     }
 }
@@ -467,7 +468,7 @@ fn nothing_is_made_once_an_effect_is_drawn_and_nothing_is_held_once_it_is_not() 
             let run = |owner| {
                 vec![LayerFilter::Effect(Box::new(EffectRun {
                     grow: 10,
-                    memory: at(owner, moment),
+                    memory: Some(at(owner, moment)),
                     ..EffectRun::new(Arc::clone(&long), NONE)
                 }))]
             };
@@ -490,7 +491,7 @@ fn nothing_is_made_once_an_effect_is_drawn_and_nothing_is_held_once_it_is_not() 
         // Then a scene without an effect, for two seconds.
         let plain = vec![LayerFilter::ColorCorrection(ColorCorrection::default())];
         for _ in 0..125 {
-            rig.filter(&[grey(16, 16, 1)], &[plain.clone()]);
+            rig.filter(&[grey(16, 16, 1)], std::slice::from_ref(&plain));
         }
         assert_eq!(held(&rig.compositor).0, 0);
     }
@@ -621,7 +622,7 @@ fn what_effects_cost() {
             let mut spent = Duration::ZERO;
             for moment in 0..300_u64 {
                 let run = EffectRun {
-                    memory: at(1, moment),
+                    memory: Some(at(1, moment)),
                     ..first.clone()
                 };
                 let source = &sources[usize::from(moment % 2 == 1)];

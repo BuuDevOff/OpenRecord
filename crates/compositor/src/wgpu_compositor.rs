@@ -169,7 +169,7 @@ impl WgpuCompositor {
                 if !has_effect(chain) {
                     return Ok(None);
                 }
-                match effects {
+                match &mut *effects {
                     Some(effects) => effects,
                     empty => empty.insert(WgpuEffects::new(Arc::clone(device))?),
                 }
