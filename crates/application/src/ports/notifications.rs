@@ -24,11 +24,13 @@ pub enum NoticeTopic {
     Replay,
     /// What is recorded or streamed misses some of its sound.
     Sound,
+    /// A rule of Advanced Automation was turned off (ADR-0466).
+    Automation,
 }
 
 impl NoticeTopic {
     /// Stable tag handed to the system: "recording", "stream",
-    /// "storage", "recovery", "replay", "sound".
+    /// "storage", "recovery", "replay", "sound", "automation".
     #[must_use]
     pub const fn tag(self) -> &'static str {
         match self {
@@ -38,6 +40,7 @@ impl NoticeTopic {
             Self::Recovery => "recovery",
             Self::Replay => "replay",
             Self::Sound => "sound",
+            Self::Automation => "automation",
         }
     }
 }

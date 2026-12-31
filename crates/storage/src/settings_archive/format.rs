@@ -1,7 +1,7 @@
 //! The archive file and the pending request, as JSON.
 //!
 //! An archive is
-//! `{"format": "openrecord.settings-export", "version": 2, "files": {...},
+//! `{"format": "openrecord.settings-export", "version": 3, "files": {...},
 //! "not_included": [...]}`: each settings file's text under its name,
 //! byte for byte as it was saved, so that nothing (key order, a float's
 //! last digit) changes on the way through. `not_included` lists the
@@ -13,7 +13,7 @@
 //! read.
 //!
 //! The pending request, `pending-settings.json` in the settings folder, is
-//! `{"format": "openrecord.pending-settings", "version": 2, "action":
+//! `{"format": "openrecord.pending-settings", "version": 3, "action":
 //! "import", "files": {...}}` or `{..., "action": "reset", "reset":
 //! ["preferences", ...]}`, with the versions of the archive.
 
@@ -25,13 +25,15 @@ use openrecord_application::ports::settings_archive::{
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use crate::automation::AUTOMATION_FILE;
+
 use super::entries::{is_companion, kind_of, Entry, MAX_COLLECTIONS};
 
 /// The archive's `format`.
 pub(super) const FORMAT: &str = "openrecord.settings-export";
 /// The newest archive version this build writes and reads; it reads every
 /// one since 1.
-pub(super) const VERSION: u64 = 2;
+pub(super) const VERSION: u64 = 3;
 /// Largest archive read or written, in bytes.
 pub(super) const MAX_ARCHIVE_BYTES: u64 = MAX_ARCHIVE_MIB * 1024 * 1024;
 
@@ -39,7 +41,7 @@ pub(super) const MAX_ARCHIVE_BYTES: u64 = MAX_ARCHIVE_MIB * 1024 * 1024;
 pub(super) const PENDING_FORMAT: &str = "openrecord.pending-settings";
 /// The newest pending request version this build writes and reads; it
 /// reads every one since 1.
-pub(super) const PENDING_VERSION: u64 = 2;
+pub(super) const PENDING_VERSION: u64 = 3;
 /// Largest pending request read, in bytes: an archive's files, escaped
 /// once more at worst.
 pub(super) const MAX_PENDING_BYTES: u64 = 2 * MAX_ARCHIVE_BYTES;
@@ -58,11 +60,15 @@ struct ArchiveOut<'a> {
 /// The version of an archive or a request holding the files `names`: the
 /// oldest one that knows them all.
 pub(super) fn version_of<'a>(names: impl IntoIterator<Item = &'a str>) -> u64 {
-    if names.into_iter().any(is_companion) {
-        2
-    } else {
-        1
-    }
+    names
+        .into_iter()
+        .map(|name| match name {
+            AUTOMATION_FILE => 3,
+            name if is_companion(name) => 2,
+            _ => 1,
+        })
+        .max()
+        .unwrap_or(1)
 }
 
 /// The archive holding `entries`.
@@ -281,10 +287,10 @@ mod tests {
             Err(SettingsArchiveError::NotArchive)
         );
         assert_eq!(
-            decode_archive(br#"{"format": "openrecord.settings-export", "version": 3}"#),
+            decode_archive(br#"{"format": "openrecord.settings-export", "version": 4}"#),
             Err(SettingsArchiveError::NewerArchive {
-                found: 3,
-                supported: 2
+                found: 4,
+                supported: 3
             })
         );
         assert_eq!(

@@ -16,6 +16,7 @@ use openrecord_application::ports::settings_archive::SettingsFile;
 
 use crate::audio_buffers::AUDIO_BUFFERS_FILE;
 use crate::audio_routing::AUDIO_ROUTING_FILE;
+use crate::automation::AUTOMATION_FILE;
 use crate::browser_switch::BROWSER_SWITCH_FILE;
 use crate::paths::{DESTINATIONS_FILE, PREFERENCES_FILE, SCENES_FILE, SCENE_COLLECTIONS_DIR};
 use crate::scenes::CURRENT_FILE;
@@ -53,15 +54,17 @@ impl std::fmt::Debug for Entry {
     }
 }
 
-/// The file saved beside each of these kinds that only means something
-/// with it, and goes where it goes: the studio mode names scenes of the
+/// The files saved beside each of these kinds that only mean something
+/// with it, and go where it goes: the studio mode names scenes of the
 /// collections (ADR-0273), the buffer sizes inputs of the routing
 /// (ADR-0285), and the relay forwards to the destinations (ADR-0179). The
 /// switch of the browser sources (ADR-0313) is a preference in a file of
-/// its own.
-const COMPANIONS: [(SettingsFile, &str); 4] = [
+/// its own. The rules of Advanced Automation (ADR-0466) name scenes of the
+/// collections too.
+const COMPANIONS: [(SettingsFile, &str); 5] = [
     (SettingsFile::Preferences, BROWSER_SWITCH_FILE),
     (SettingsFile::SceneCollections, STUDIO_STATE_FILE),
+    (SettingsFile::SceneCollections, AUTOMATION_FILE),
     (SettingsFile::AudioRouting, AUDIO_BUFFERS_FILE),
     (SettingsFile::Destinations, UPLOAD_SETTINGS_FILE),
 ];
@@ -72,14 +75,15 @@ pub(super) fn is_companion(name: &str) -> bool {
     COMPANIONS.iter().any(|(_, file)| *file == name)
 }
 
-/// The companion of `kind` saved in `dir`, if there is one.
-pub(super) fn companion_in(dir: &Path, kind: SettingsFile) -> io::Result<Option<&'static str>> {
+/// The companions of `kind` saved in `dir`.
+pub(super) fn companions_in(dir: &Path, kind: SettingsFile) -> io::Result<Vec<&'static str>> {
+    let mut found = Vec::new();
     for (of, name) in COMPANIONS {
         if of == kind && is_file(&dir.join(name))? {
-            return Ok(Some(name));
+            found.push(name);
         }
     }
-    Ok(None)
+    Ok(found)
 }
 
 /// The kind of settings the file `name` holds, if an archive may hold it.
@@ -231,7 +235,7 @@ pub(super) fn gather(dir: &Path) -> io::Result<Gathered> {
             continue;
         }
         if !names.is_empty() {
-            names.extend(companion_in(dir, kind)?.map(str::to_owned));
+            names.extend(companions_in(dir, kind)?.into_iter().map(str::to_owned));
         }
         for name in names {
             let Some(bytes) = read_capped(&path_of(dir, &name), MAX_FILE_BYTES)? else {

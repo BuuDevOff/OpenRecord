@@ -247,7 +247,7 @@ fn open_the_picker_from_the_rail(
     let rail = view.read_with(cx, |view, _| view.rail_focus.clone());
     cx.update(|window, cx| window.focus(&rail, cx));
     frame(cx);
-    for _ in 0..4 {
+    for _ in 0..5 {
         press(cx, "down");
     }
     assert_eq!(

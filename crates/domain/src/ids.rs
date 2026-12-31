@@ -60,3 +60,7 @@ define_id!(
     /// Opaque recording-session identifier.
     RecordingSessionId
 );
+define_id!(
+    /// Opaque identifier of an automation rule (ADR-0466).
+    RuleId
+);

@@ -47,7 +47,7 @@
 mod files;
 mod import;
 mod library;
-mod schema;
+pub(crate) mod schema;
 
 use std::fmt;
 use std::fs::File;

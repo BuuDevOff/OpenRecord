@@ -43,6 +43,8 @@
 //!   Windows or the CPU one (ADR-0028, ADR-0030).
 //! - Give the fullscreen projectors their pictures: the Program of a
 //!   canvas, the Preview or one scene (ADR-0334, [`projectors`]).
+//! - Follow the user's rules of Advanced Automation, with the window or
+//!   without it (ADR-0466, [`automation`]).
 //! - Wire the Record control (ADR-0027): on Windows the primary display,
 //!   NVENC H.264 or the software AV1 encoder, with the routed audio tracks
 //!   in AAC (ADR-0074), into the folder chosen in Settings or the user's
@@ -122,6 +124,7 @@
 
 mod accounts;
 mod adaptive;
+mod automation;
 mod background;
 mod browser_pages;
 mod card_effects;
@@ -357,18 +360,18 @@ fn main() {
         clips,
         stream_service,
     );
-    let conditions = routing_conditions(&mut services, &recorder, &live, &audio, &program, &inbox);
+    let (conditions, rules) =
+        routing_conditions(&mut services, &recorder, &live, &audio, &program, &inbox);
     let background = keep_clips(&mut services, &program, canvases.as_deref(), &shelf, &run);
     let readers = start_readers(&run, &mut services, program.outputs, canvases.as_deref());
     let saved_scenes = (services.scenes.persistence == ScenePersistence::Saved)
         .then(|| Arc::clone(&services.scenes.service));
+    automation::compose(&mut services, &rules, &run, &inbox);
     list_camera(&services, run.mode());
     services.startup = run.window_opens();
     services.startup.background = background;
     send_reports(&run, &first);
-    alone.hand_to(&mut services);
-    run.window_ran(openrecord_ui::run(services));
-    alone.window_closed();
+    run_window(&run, services, &alone, &rules);
     // The threads that only read first, then the followers, in order.
     end_readers(&run, readers);
     end_followers(&run, replay_settings, conditions);
@@ -376,6 +379,21 @@ fn main() {
     // phases within one budget (ADR-0265).
     run.exit(live, remux_jobs, camera, recorder, saved_scenes, audio);
     info!("openrecord desktop exiting");
+}
+
+/// Run the window until it closes; another start brings it forward
+/// meanwhile. The rules act no more then, before the recording is stopped:
+/// one could start it again (ADR-0466).
+fn run_window(
+    run: &lifecycle::Run,
+    mut services: UiServices,
+    alone: &one_instance::Alone,
+    rules: &automation::RulesSlot,
+) {
+    alone.hand_to(&mut services);
+    run.window_ran(openrecord_ui::run(services));
+    automation::end(rules);
+    alone.window_closed();
 }
 
 /// Give `services` the Record control, and the disk space left, in the
@@ -585,7 +603,8 @@ fn record_control(
 /// them. The controls of `services` become theirs woken by a start, so
 /// nothing is read before one. Until the returned watch is dropped. The
 /// sound that is missing meanwhile, all of it in what `program` streams
-/// included, is said in `inbox`.
+/// included, is said in `inbox`. The rules put in the returned slot see
+/// both too (ADR-0466).
 fn routing_conditions(
     services: &mut UiServices,
     recorder: &Arc<dyn Recorder>,
@@ -593,7 +612,9 @@ fn routing_conditions(
     audio: &Arc<sound::AppAudio>,
     program: &recording::Program,
     inbox: &Arc<NotificationInbox>,
-) -> recording::ConditionWatch {
+) -> (recording::ConditionWatch, automation::RulesSlot) {
+    let rules = automation::RulesSlot::default();
+    let told = automation::outputs_told(Arc::clone(&rules), Arc::clone(&services.stream_status));
     let sound = sound_notices::sound_watch(
         audio,
         services.audio.routing.clone(),
@@ -610,6 +631,7 @@ fn routing_conditions(
             Some(engine as Arc<dyn AudioEnginePort>)
         }),
         sound,
+        told,
         recording::CONDITIONS_POLL,
     );
     services.recorder = Arc::new(recording::ArmedRecorder::new(
@@ -620,7 +642,7 @@ fn routing_conditions(
         Arc::clone(live) as _,
         watch.arm(),
     ));
-    watch
+    (watch, rules)
 }
 
 /// A streaming service over every protocol a destination may use: RTMP

@@ -110,6 +110,7 @@ pub(super) fn notice(
         | C::Video
         | C::VirtualCamera
         | C::Hotkeys
+        | C::Automation
         | C::Plugins
         | C::Advanced
         | C::Privacy => None,
