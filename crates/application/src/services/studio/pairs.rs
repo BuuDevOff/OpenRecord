@@ -106,8 +106,9 @@ impl StudioService {
 
     /// Show `to` after `from` with `transition` on the `target` canvases,
     /// or with those of the canvases again for `None`. Returns whether it
-    /// changed. Refused for a scene not in the collection, a stinger, and
-    /// more pairs than [`PairTransitions::MAX`].
+    /// changed. Refused for a scene not in the collection, a stinger, more
+    /// pairs than [`PairTransitions::MAX`], and more in all the collections
+    /// than [`PairTransitions::MAX_IN_ALL`].
     pub fn set_pair_transition(
         &self,
         target: CanvasTarget,
@@ -134,6 +135,14 @@ impl StudioService {
                     })?,
                     None => pairs.remove(canvas, from, to),
                 };
+            }
+            // No more than are kept between runs: those over it would be
+            // gone at the next start.
+            let count = |pairs: &PairTransitions| pairs.iter().count();
+            let others: usize = known.others.iter().map(|other| count(&other.pairs)).sum();
+            let more = count(&pairs) > count(&known.open);
+            if more && others + count(&pairs) > PairTransitions::MAX_IN_ALL {
+                return Err(StudioError::TooManyPairsInAll);
             }
             // Both canvases, or neither when one is refused.
             known.open = pairs;

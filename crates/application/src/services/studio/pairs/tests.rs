@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::in_memory::InMemorySceneLibrary;
+use crate::ports::scenes::CollectionKey;
 use crate::services::scene::SceneCollections;
 use crate::services::studio::saved::SavedStudio;
 
@@ -115,4 +116,54 @@ fn the_pairs_come_back_after_a_restart_without_those_of_removed_scenes() {
     assert_eq!(again.pair_transition(MOBILE, one, two), Some(fade()));
     assert_eq!(again.pair_transition(PC, one, three), None);
     assert_eq!(again.saved(Some(key)), saved);
+}
+
+/// As many collections full of pairs as are kept between runs.
+fn full() -> Vec<CollectionPairs> {
+    let collections = PairTransitions::MAX_IN_ALL / PairTransitions::MAX;
+    let pairs_of = |collection: usize| {
+        let mut pairs = PairTransitions::default();
+        for to in 0..PairTransitions::MAX {
+            let pair = PairTransition {
+                canvas: PC,
+                from: SceneId::from_raw(1),
+                to: SceneId::from_raw(2 + u64::try_from(to).unwrap()),
+                transition: fade(),
+            };
+            pairs.set(pair).unwrap();
+        }
+        CollectionPairs {
+            collection: CollectionKey::new(format!("{collection:032}")),
+            pairs,
+        }
+    };
+    (0..collections).map(pairs_of).collect()
+}
+
+#[test]
+fn no_more_pairs_are_taken_than_are_kept_between_runs() {
+    let (_, studio, [one, two]) = collections();
+    studio.put_back_pairs(&full());
+    let mobile = CanvasTarget::One(MOBILE);
+    assert_eq!(
+        studio.set_pair_transition(mobile, (one, two), Some(fade())),
+        Err(StudioError::TooManyPairsInAll)
+    );
+    assert!(studio.pair_transitions().is_empty());
+    // Removing one that is not there is no change, and no refusal.
+    assert_eq!(
+        studio.set_pair_transition(mobile, (one, two), None),
+        Ok(false)
+    );
+    // A collection that goes makes room, for both canvases or for neither.
+    let first = full().remove(0).collection;
+    studio.forget_pairs(|key| *key != first);
+    let both = CanvasTarget::Both;
+    assert_eq!(
+        studio.set_pair_transition(both, (one, two), Some(fade())),
+        Ok(true)
+    );
+    let kept = studio.saved(None).pairs;
+    let all: usize = kept.iter().map(|kept| kept.pairs.iter().count()).sum();
+    assert_eq!(all, PairTransitions::MAX_IN_ALL - PairTransitions::MAX + 2);
 }
