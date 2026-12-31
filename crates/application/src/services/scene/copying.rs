@@ -59,18 +59,11 @@ pub(super) fn out_of_groups(
 ) -> Result<Vec<SceneItem>, SceneError> {
     items
         .iter()
-        .map(|&(item, group)| {
-            let transform = match group {
-                Some(frame) => item
-                    .transform
-                    .leave_group(frame)
-                    .ok_or(SceneError::GroupNotUniform)?,
-                None => item.transform,
-            };
-            Ok(SceneItem {
-                transform,
-                ..item.clone()
-            })
+        .map(|&(item, group)| match group {
+            Some(frame) => item
+                .moved_by(|transform| transform.leave_group(frame))
+                .ok_or(SceneError::GroupNotUniform),
+            None => Ok(item.clone()),
         })
         .collect()
 }

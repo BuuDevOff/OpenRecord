@@ -89,6 +89,7 @@ pub struct Choice {
     label: Option<SharedString>,
     shape: Shape,
     fills: bool,
+    listing: Option<Rc<Cell<bool>>>,
 }
 
 impl std::fmt::Debug for Choice {
@@ -106,6 +107,15 @@ impl Choice {
     #[must_use]
     pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    /// Set `listing` while the list is open. Whatever closes on a press
+    /// outside it, and draws this control, lets that press close the list
+    /// alone; it puts `listing` back to `false` each time it is drawn.
+    #[must_use]
+    pub fn telling(mut self, listing: Rc<Cell<bool>>) -> Self {
+        self.listing = Some(listing);
         self
     }
 
@@ -142,6 +152,7 @@ pub fn choice(
         label: None,
         shape: Shape::Fitting,
         fills: false,
+        listing: None,
     }
 }
 
@@ -327,6 +338,9 @@ impl Choice {
             control = control.child(focus_ring(radius::MD, 1.0, &palette));
         }
         if let Some(highlighted) = open {
+            if let Some(listing) = &self.listing {
+                listing.set(true);
+            }
             control = control.child(self.list(highlighted, &state, trigger, window, cx));
         }
         // As narrow as its row at most, and as MAX_WIDTH: each limit needs

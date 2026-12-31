@@ -11,7 +11,8 @@
 //! [`PreviewTransitionRenderer`](crate::ports::compositor::PreviewTransitionRenderer)
 //! draws both scenes mixed by it on every tick (ADR-0195); one without
 //! shows the incoming Program at once, as a cut, while the outputs draw
-//! the transition.
+//! the transition. A motion gives one scene, its sources between two places
+//! (ADR-0463), which any renderer draws.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -21,6 +22,7 @@ use openrecord_media_core::{MediaClock, Timestamp, VideoFrame};
 use tracing::warn;
 
 use crate::ports::compositor::StingerOverlay;
+use crate::services::studio::motion::Playing;
 use crate::services::studio::{CollectionOnAir, ProgramFrame, ProgramTrack, StudioService};
 
 /// The Program a preview follows.
@@ -39,11 +41,13 @@ pub(super) struct Shot {
     pub scene: Option<SceneId>,
     /// A stinger frame drawn over the whole canvas.
     pub overlay: Option<VideoFrame>,
-    /// Whether a stinger, a fade or a wipe is playing, so the next tick
+    /// Whether a stinger, a fade, a wipe or a motion is playing, so the next tick
     /// draws again.
     pub moving: bool,
     /// A fade or a wipe from another scene to `scene`.
     pub mix: Option<Mix>,
+    /// The transition drawn, unless it is drawn as a cut.
+    pub playing: Option<Playing>,
 }
 
 /// A fade or a wipe drawn by the preview's transition renderer.
@@ -57,6 +61,28 @@ pub(super) struct Mix {
     pub start: Timestamp,
     /// Media time of this frame.
     pub now: Timestamp,
+}
+
+impl Shot {
+    /// The scenes to lay out: the outgoing one of a fade, a wipe or a motion
+    /// first, then the one shown; none when nothing is.
+    pub(super) fn laid_out(&self) -> impl Iterator<Item = SceneId> {
+        let motion = self.playing.filter(|_| self.is_motion());
+        let outgoing = self
+            .mix
+            .map(|mix| mix.from)
+            .or(motion.map(|motion| motion.from));
+        outgoing
+            .filter(|_| self.scene.is_some())
+            .into_iter()
+            .chain(self.scene)
+    }
+
+    /// Whether the sources move from one scene to another (ADR-0463).
+    pub(super) fn is_motion(&self) -> bool {
+        self.playing
+            .is_some_and(|playing| playing.transition.kind() == TransitionKind::Motion)
+    }
 }
 
 impl ProgramSource {
@@ -96,6 +122,19 @@ impl ProgramSource {
                     scene: Some(to),
                     ..Shot::default()
                 };
+                let playing = Some(Playing {
+                    from,
+                    to,
+                    transition,
+                    start,
+                    now,
+                });
+                if transition.kind() == TransitionKind::Motion {
+                    // One scene to draw: nothing is mixed.
+                    shot.playing = playing;
+                    shot.moving = true;
+                    return shot;
+                }
                 let mixed = matches!(
                     transition.kind(),
                     TransitionKind::Fade | TransitionKind::Wipe
@@ -108,6 +147,7 @@ impl ProgramSource {
                         now,
                     });
                     shot.moving = true;
+                    shot.playing = playing;
                     return shot;
                 }
                 let stinger = self
@@ -118,6 +158,7 @@ impl ProgramSource {
                         Ok(moment) => {
                             shot.scene = Some(if moment.incoming { to } else { from });
                             shot.overlay = moment.overlay;
+                            shot.playing = playing;
                             shot.moving = true;
                         }
                         Err(error) => warn!(%error, "the stinger could not be placed"),

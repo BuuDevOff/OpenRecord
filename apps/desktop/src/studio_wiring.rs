@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 use openrecord_application::ports::recorder::SceneOnAir;
 use openrecord_application::services::program_preview::PreviewPorts;
-use openrecord_application::services::scene::SceneService;
+use openrecord_application::services::scene::{SceneCollections, SceneService};
 use openrecord_application::services::studio::saved::{
     OpenCollection, SavedStudio, StudioSaver, StudioStateStore,
 };
@@ -179,6 +179,7 @@ fn keep_studio_in(services: &UiServices, dir: &Path) -> Option<KeptStudio> {
     }
     let store: Arc<dyn StudioStateStore> = Arc::new(opened.store);
     let library = services.scenes.library().cloned();
+    let collections = library.clone();
     let open: OpenCollection = Arc::new(move || library.as_ref().map(|library| library.open_key()));
     let loaded = store.load().unwrap_or_else(|error| {
         warn!(%error, "the saved studio mode was not read; it starts off");
@@ -192,6 +193,7 @@ fn keep_studio_in(services: &UiServices, dir: &Path) -> Option<KeptStudio> {
             missing = restored.missing,
             "studio mode put back"
         );
+        forget_deleted(studio, collections.as_deref());
     }
     let stingers = services.studio.stingers.as_ref();
     if let (Some(stingers), Some(saved)) = (stingers, &loaded) {
@@ -210,6 +212,14 @@ fn keep_studio_in(services: &UiServices, dir: &Path) -> Option<KeptStudio> {
         warn!(%error, "studio mode is kept at exit only");
     }
     Some(KeptStudio { saver })
+}
+
+/// Forget the transitions of the pairs of scenes of the collections that are
+/// no longer in the library.
+fn forget_deleted(studio: &StudioService, collections: Option<&SceneCollections>) {
+    if let Some(Ok(listed)) = collections.map(SceneCollections::list) {
+        studio.forget_pairs(|key| listed.iter().any(|entry| &entry.key == key));
+    }
 }
 
 /// Take back the stingers of `saved`, and read the images of those the

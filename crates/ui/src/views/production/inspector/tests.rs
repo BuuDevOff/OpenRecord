@@ -95,6 +95,12 @@ fn press(rig: &mut Rig, key: &'static str) {
     frames(&mut rig.cx, 1);
 }
 
+fn press_times(rig: &mut Rig, key: &'static str, times: usize) {
+    for _ in 0..times {
+        press(rig, key);
+    }
+}
+
 /// The inspector over a fresh scene, open on the color source's item.
 fn open() -> Rig {
     open_on(Arc::new(SceneService::in_memory()))
@@ -448,10 +454,10 @@ fn every_control_is_reached_with_tab_and_works_from_the_keyboard() {
     // Opening focuses the current blend mode.
     assert_eq!(focused(&mut rig), Some(Stop::Blend(BlendMode::Normal)));
 
-    // Tab walks the blend modes, the opacity, the Add buttons, and round to
-    // Close.
+    // Tab walks the blend modes, the opacity, the Add buttons, the animation, and
+    // round to Close.
     let mut walk = Vec::new();
-    for _ in 0..9 {
+    for _ in 0..10 {
         press(&mut rig, "tab");
         walk.push(focused(&mut rig).expect("a stop has the focus"));
     }
@@ -465,6 +471,7 @@ fn every_control_is_reached_with_tab_and_works_from_the_keyboard() {
             Stop::Add(FilterKind::ColorCorrection),
             Stop::Add(FilterKind::ChromaKey),
             Stop::Add(FilterKind::ImageMask),
+            Stop::Animation(0),
             Stop::Close,
             Stop::Blend(BlendMode::Normal),
         ]
@@ -474,9 +481,7 @@ fn every_control_is_reached_with_tab_and_works_from_the_keyboard() {
 
     // Space picks Screen; Enter adds a chroma key, whose switch takes the
     // focus.
-    for _ in 0..5 {
-        press(&mut rig, "shift-tab");
-    }
+    press_times(&mut rig, "shift-tab", 6);
     assert_eq!(focused(&mut rig), Some(Stop::Blend(BlendMode::Screen)));
     press(&mut rig, "space");
     assert_eq!(item(&rig).blend, BlendMode::Screen);
@@ -893,4 +898,89 @@ fn the_inspector_says_in_how_many_places_its_source_is_used() {
     rig.service.remove_items(rig.scene, &[copy]).unwrap();
     frames(&mut rig.cx, 1);
     assert_eq!(said(&rig), None);
+}
+
+fn timeline(rig: &Rig, item: SceneItemId) -> Option<openrecord_domain::scene::Timeline> {
+    let collection = rig.service.snapshot();
+    collection.item(rig.scene, item).unwrap().timeline.clone()
+}
+
+/// Press Tab until the animation's stop `index` has the focus.
+fn tab_to_animation(rig: &mut Rig, index: usize) {
+    for _ in 0..80 {
+        let there = rig.cx.update(|window, cx| {
+            let inspector = rig.inspector.read(cx);
+            let stop = inspector.stops.get(&Stop::Animation(index));
+            stop.is_some_and(|focus| focus.is_focused(window))
+        });
+        if there {
+            return;
+        }
+        press(rig, "tab");
+    }
+    panic!("Tab never reached the animation's stop {index}");
+}
+
+/// An animation made with the keyboard: a first key, a second one between it
+/// and the end, its numbers, then gone again (ADR-0463).
+#[test]
+fn an_animation_is_made_and_removed_with_the_keyboard() {
+    let mut rig = open();
+    let item = rig.item;
+    tab_to_animation(&mut rig, 0);
+    press(&mut rig, "enter");
+    let made = timeline(&rig, item).expect("an animation");
+    assert_eq!(made.keys.len(), 1);
+    assert!(made.keys[0].opacity.abs() < f32::EPSILON, "it appears");
+    assert!(made.on_start);
+
+    // Play, then Add a key: half way to the end, where the item is then.
+    tab_to_animation(&mut rig, 1);
+    press(&mut rig, "enter");
+    let made = timeline(&rig, item).unwrap();
+    let times: Vec<u32> = made.keys.iter().map(|key| key.at_ms).collect();
+    assert_eq!(times, [0, 500]);
+    assert!((made.keys[1].opacity - 0.5).abs() < 1e-3);
+
+    // The keys, then the time and the way right of the second one.
+    tab_to_animation(&mut rig, 4);
+    rig.cx.simulate_input("5");
+    press(&mut rig, "enter");
+    let made = timeline(&rig, item).unwrap();
+    assert!((made.keys[1].offset.x - 5.0).abs() < 1.0 || made.keys[1].offset.x > 5.0);
+
+    // One undo step each.
+    assert_eq!(rig.service.undo_label(), Some(EditLabel::AnimateItem));
+    rig.service.undo().unwrap();
+    frames(&mut rig.cx, 2);
+    assert!(timeline(&rig, item).unwrap().keys[1].offset.x.abs() < f32::EPSILON);
+
+    // The last stop removes the animation.
+    let last = rig.inspector.read_with(&rig.cx, |inspector, cx| {
+        inspector.animation.read(cx).stops(cx).len() - 1
+    });
+    tab_to_animation(&mut rig, last);
+    press(&mut rig, "enter");
+    assert_eq!(timeline(&rig, item), None);
+    assert!(rig.cx.debug_bounds("animation-keys").is_none());
+}
+
+/// A nested scene has no opacity: its first key is of its size, and the
+/// opacity is not offered.
+#[test]
+fn a_nested_scene_grows_and_has_no_opacity() {
+    let mut rig = open();
+    let (nested, scene) = (rig.nested, rig.scene);
+    rig.cx.update(|window, cx| {
+        rig.inspector.update(cx, |inspector, cx| {
+            inspector.open(scene, ItemOn::new(StudioCanvas::Pc, nested), window, cx);
+        });
+    });
+    frames(&mut rig.cx, 2);
+    tab_to_animation(&mut rig, 0);
+    press(&mut rig, "enter");
+    let made = timeline(&rig, nested).expect("an animation");
+    assert!(made.keys[0].size.abs() < f32::EPSILON);
+    assert!(rig.cx.debug_bounds("animation-Size").is_some());
+    assert!(rig.cx.debug_bounds("animation-Opacity").is_none());
 }

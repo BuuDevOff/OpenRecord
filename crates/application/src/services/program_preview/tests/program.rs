@@ -408,3 +408,29 @@ fn an_edit_made_in_the_preview_shows_in_the_program_with_the_transition_only() {
     drawn_from(&s, s.f.scene, 2);
     s.preview.stop();
 }
+
+#[test]
+fn a_motion_is_drawn_on_every_tick_and_once_at_its_end() {
+    let motion = openrecord_domain::studio::Motion::default();
+    let s = studio(Transition::motion(1_000, motion).unwrap());
+    s.preview.start(192, 108);
+    drawn_from(&s, s.f.scene, 1);
+    s.clock.set_ms(10);
+    s.service.pick_scene(CanvasTarget::Both, s.second).unwrap();
+    wait_for("the motion", || {
+        s.preview.drawn().unwrap().scene == Some(s.second)
+    });
+    s.clock.set_ms(510);
+    // The source of the first scene leaves while the three others come.
+    let scene = drawn_from(&s, s.second, 4);
+    assert!(scene.layers.iter().all(|layer| layer.opacity < 1.0));
+    let drawn = s.f.renderer.count();
+    wait_for("more frames", || s.f.renderer.count() >= drawn + 3);
+    s.clock.set_ms(1_010);
+    let scene = drawn_from(&s, s.second, 3);
+    assert!(scene.layers.iter().all(|layer| close(layer.opacity, 1.0)));
+    let drawn = s.f.renderer.count();
+    std::thread::sleep(Duration::from_millis(30));
+    assert_eq!(s.f.renderer.count(), drawn, "nothing moves any more");
+    s.preview.stop();
+}

@@ -196,7 +196,9 @@ impl From<openrecord_domain::studio::Transition> for Transition {
     fn from(studio: openrecord_domain::studio::Transition) -> Self {
         use openrecord_domain::studio::TransitionKind as Studio;
         match studio.kind() {
-            Studio::Cut => Self::cut(),
+            // The sources of a motion move in one scene (ADR-0463): there is
+            // nothing to mix.
+            Studio::Cut | Studio::Motion => Self::cut(),
             Studio::Fade => Self::fade(studio.duration()),
             Studio::Wipe => Self::wipe(
                 studio.wipe_direction().unwrap_or_default().into(),

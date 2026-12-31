@@ -113,6 +113,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "le changement d’arrière-plan flou",
     ),
     (Key::RailEditOpacityItem, "le changement d’opacité"),
+    (Key::RailEditAnimateItem, "le changement d’animation"),
     (Key::RailEditPasteItems, "le collage de l’élément"),
     (Key::RailEditPasteFilters, "le collage des filtres"),
     (Key::RailEditPutOnCanvas, "l’ajout sur l’autre canevas"),

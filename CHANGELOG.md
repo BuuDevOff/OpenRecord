@@ -11,6 +11,14 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ## [Unreleased]
 
+### Added
+
+- **Motion**, a transition that moves the sources both scenes show from one
+  place to the other, and a transition of its own for two given scenes
+  (ADR-0463). Checked by automated tests, not yet seen on screen by a person.
+- The animation of an item: keys of position, rotation, size and opacity, played
+  when its scene starts or on demand (ADR-0463). Checked in the same way.
+
 ## [1.0.0-beta.1] - 2026-12-31
 
 The first beta of version 1.0. The versions before it were used by several people on different

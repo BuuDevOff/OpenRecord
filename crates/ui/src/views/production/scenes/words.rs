@@ -4,7 +4,7 @@
 //! words for the log.
 
 use openrecord_application::services::scene::EditLabel;
-use openrecord_domain::scene::{SceneError, SourceProblem};
+use openrecord_domain::scene::{SceneError, SourceProblem, TimelineProblem};
 use openrecord_domain::source::TextAlign;
 
 use crate::locale::{say, text, Key, Language};
@@ -45,6 +45,7 @@ pub(super) fn edit_words(edit: EditLabel) -> &'static str {
         EditLabel::ScaleItem => Key::RailEditScaleItem,
         EditLabel::BackgroundItem => Key::RailEditBackgroundItem,
         EditLabel::OpacityItem => Key::RailEditOpacityItem,
+        EditLabel::AnimateItem => Key::RailEditAnimateItem,
         EditLabel::PasteItems => Key::RailEditPasteItems,
         EditLabel::PasteFilters => Key::RailEditPasteFilters,
         EditLabel::PutOnCanvas => Key::RailEditPutOnCanvas,
@@ -82,6 +83,13 @@ pub(in crate::views::production) fn refusal_key(error: &SceneError) -> Key {
         SceneError::InvalidSource(SourceProblem::NetworkAddress(_)) => Key::NetworkRefused,
         SceneError::InvalidSource(_) => Key::RailRefusedSource,
         SceneError::InvalidEffect(_) => Key::RailRefusedEffect,
+        SceneError::InvalidTimeline(problem) => match problem {
+            TimelineProblem::TooManyKeys => Key::RefusedTooManyKeys,
+            TimelineProblem::Length => Key::RefusedAnimationLength,
+            TimelineProblem::Order => Key::RefusedKeyOrder,
+            TimelineProblem::Value => Key::RefusedKeyValue,
+            TimelineProblem::NotASource => Key::RefusedKeyOpacity,
+        },
         SceneError::TooMany(_) => Key::RailRefusedTooMany,
         SceneError::SceneInUse | SceneError::SourceInUse => Key::RailRefusedInUse,
         SceneError::NothingSelected => Key::RailRefusedNothing,
@@ -137,6 +145,7 @@ mod tests {
             EditLabel::DisableFilter,
             EditLabel::PlaceSource,
             EditLabel::OpacityItem,
+            EditLabel::AnimateItem,
         ] {
             assert_eq!(edit_words(edit), edit.text().to_lowercase());
         }
