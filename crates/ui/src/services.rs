@@ -75,6 +75,7 @@ use openrecord_application::services::encoder_settings::output_plan::{
 };
 use openrecord_application::services::live::relay::UploadService;
 use openrecord_application::services::oauth::accounts::AccountLinks;
+use openrecord_application::services::plugin_actions::PluginActions;
 use openrecord_application::services::plugin_catalog::PluginCatalog;
 use openrecord_application::services::profile_import::ProfileImport;
 use openrecord_application::services::scene::{SceneCollections, SceneService};
@@ -504,6 +505,9 @@ pub struct UiServices {
     /// What the plugins that run show, and let the user set on each source
     /// (ADR-0450); `None` without plugins.
     pub plugin_pictures: Option<Arc<dyn PluginPictures>>,
+    /// What the user can ask of the plugins, by a shortcut or a button
+    /// (ADR-0462); empty without plugins.
+    pub plugin_actions: Arc<PluginActions>,
     /// The filters plugins offer for the sources, and how they go
     /// (ADR-0451).
     pub source_filters: Arc<dyn SourceFilterOffers>,
@@ -674,6 +678,7 @@ impl UiServices {
             playback_devices: Arc::new(NoPlaybackDevices),
             audio_inputs: Arc::new(NoAudioInputOffers),
             plugin_pictures: None,
+            plugin_actions: Arc::default(),
             source_filters: NoSourceFilters::shared(),
             media: MediaServices::none(),
             notifications: None,
