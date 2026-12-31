@@ -524,8 +524,8 @@ mod tests {
     fn the_badge_follows_the_version() {
         for (version, badge) in [
             ("0.9.0-alpha.4", Some(Key::TitleBarAlpha)),
-            ("0.9.0-beta.1", Some(Key::TitleBarBeta)),
-            ("0.9.0-beta.1+build-alpha", Some(Key::TitleBarBeta)),
+            ("1.0.0-beta.1", Some(Key::TitleBarBeta)),
+            ("1.0.0-beta.1+build-alpha", Some(Key::TitleBarBeta)),
             ("1.0.0-rc.1", None),
             ("1.0.0", None),
         ] {

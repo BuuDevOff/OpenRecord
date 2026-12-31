@@ -285,7 +285,7 @@ mod tests {
             v("0.1.0-alpha.3"),
             v("0.8.3-alpha.3"),
             v("0.9.0-alpha.4"),
-            v("0.9.0-beta.1"),
+            v("1.0.0-beta.1"),
         ];
         for earlier in &published[..5] {
             assert_eq!(offered_update(earlier, &published), Some(&published[5]));

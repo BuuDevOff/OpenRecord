@@ -187,7 +187,7 @@ fn the_terms_are_those_of_the_version_and_can_be_read_to_the_end() {
         ),
         ("fr-FR", "Ceci est une bêta", "elle reste fermée"),
     ] {
-        let beta = shown("0.9.0-beta.1", language);
+        let beta = shown("1.0.0-beta.1", language);
         assert!(beta.contains(said) && beta.contains(asked), "{beta}");
     }
     let stable = shown("1.0.0", "en-US");

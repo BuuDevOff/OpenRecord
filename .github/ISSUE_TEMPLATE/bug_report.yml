@@ -41,7 +41,7 @@ body:
     id: version
     attributes:
       label: Open Record version / commit
-      placeholder: "0.9.0-beta.1, or a commit SHA"
+      placeholder: "1.0.0-beta.1, or a commit SHA"
     validations:
       required: true
   - type: dropdown

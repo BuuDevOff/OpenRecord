@@ -86,7 +86,7 @@ class Notes(unittest.TestCase):
         self.assertIn("docs/code-signing-policy.md", signed)
 
     def test_the_notes_say_which_stage_the_version_is_at(self):
-        beta = release.downloads("0.9.0-beta.1")
+        beta = release.downloads("1.0.0-beta.1")
         self.assertIn("- This is a beta: settings files", beta)
         self.assertNotIn("alpha", beta)
         self.assertIn("- This is an alpha: settings files", release.downloads("0.9.0-alpha.4"))

@@ -19,9 +19,9 @@ Use the template from the bottom of `TASK.md` for each entry.
 
 ## Current status
 
-State on 2026-12-30. **Beta: `0.9.0-beta.1` is prepared**; the last published
-release is `0.9.0-alpha.4`. The app runs on Windows 11, in English and French.
-Several people have used it on different Windows computers; on Linux and macOS it
+State on 2026-12-31. **Beta: `1.0.0-beta.1`**, the first beta of
+version 1.0. The app runs on Windows 11, in English and French. Several people
+have used it on different Windows computers; on Linux and macOS it
 has run on virtual machines only.
 
 - **Record, Go Live and the virtual camera** show the active scene, or the
@@ -8862,25 +8862,17 @@ each ran while other lanes still had uncommitted work in the tree.
 
 ## Where to resume
 
-State on 2026-12-30. This part is rewritten each time, not added to.
+State on 2026-12-31. This part is rewritten each time, not added to.
 
-1. **The reference plugin** that shows the viewers (`TASK.md` 12.9h): its page
-   accepted in the list of the site, and a try on a real stream.
-2. **The release `0.9.0-beta.1`.** Its version, changelog and texts are ready. It
-   is published by the push of its version to `main`, once `ci` is green there and
-   the owner has said yes to that version.
-3. **Checks by hand:** the camera seen by programs already open (7.9h), its
-   rename and removal (7.9d), a headset unplugged (6.10b), files in VLC and
-   others (6.1t), a real scene collection of Streamlabs (5.10b) and real clips of
-   Medal (18.7).
-4. **Measurements:** the app beside OBS Studio and Medal at the same settings
+1. **After the beta:** the viewer counts of plugins confirmed on a real stream,
+   script plugins in a real scene, and what users of the beta report.
+2. **Plugins:** video filters on displays, windows and games (12.9g).
+3. **Measurements:** the app beside OBS Studio and Medal at the same settings
    (13.3), and the benchmarks of sections 15 and 17.11a.
-5. **After V1:** a real Linux desktop and a physical Mac.
 
-Known to stop some work here: no signing certificate until SignPath accepts the
-project (ADR-0434), no Intel graphics card, no GeForce RTX 40 or later, no
-capture card, and no Linux or macOS desktop. The checks that wait for a card are
-in the [hardware checklist](testing/hardware-checklist.md).
+The tests by hand of the owner are ticked in `TASK.md` on their word of
+2026-12-30. The checks that wait for a card are in the
+[hardware checklist](testing/hardware-checklist.md).
 
 ---
 

@@ -11,7 +11,27 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ## [Unreleased]
 
+## [1.0.0-beta.1] - 2026-12-31
+
+The first beta of version 1.0. The versions before it were used by several people on different
+Windows computers, with GeForce RTX cards of the 30, 40 and 50 series and with
+Intel graphics. What is new here was mostly checked by automated tests, and
+partly by hand: each line says when something was not tried for real. A build
+made just before this one was used for a live stream to Twitch and Kick at once.
+Do not rely on it for a recording you cannot afford to lose.
+
+Not verified: a recording or a stream with Intel's own encoder (on the Intel
+computers that sent a report, the processor encoded), a capture card, a whole
+recording on Windows 10, and a network that drops during a real stream. On Linux and macOS the app has only run on virtual
+machines. Nothing is code-signed.
+
+An older version cannot open the scenes, audio routing, settings and plugins
+saved by this one. It leaves their files as they are, and updating again brings
+them back.
+
 ### Added
+
+**Plugins**
 
 - Plugins can be written in JavaScript, TypeScript or Lua. A script runs on
   every system, in a sandbox and in a process of its own, with only what the
@@ -29,33 +49,10 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   press **Refresh the list**; what it read stays on the computer (ADR-0453).
 - Plugins can be written in Go with the kit in `sdk/go`; `templates/plugins/go`
   holds a widget, an audio effect and a video filter.
-
-## [0.9.0-beta.1] - 2026-12-30
-
-The first beta. The versions before it were used by several people on different
-Windows computers, with GeForce RTX cards of the 30, 40 and 50 series and with
-Intel graphics. What is new here was mostly checked by automated tests, and
-partly by hand: each line says when something was not tried for real. This exact
-build has only been run by automated tests. Do not rely on it for a recording
-you cannot afford to lose.
-
-Not verified: a recording or a stream with Intel's own encoder (on the Intel
-computers that sent a report, the processor encoded), a capture card, a whole
-recording on Windows 10, several platforms at once, and a network that drops
-during a real stream. On Linux and macOS the app has only run on virtual
-machines. Nothing is code-signed.
-
-An older version cannot open the scenes, audio routing, settings and plugins
-saved by this one. It leaves their files as they are, and updating again brings
-them back.
-
-### Added
-
-**Plugins**
-
 - **The Marketplace installs the plugins accepted on the site.** Their list is
   signed, each plugin shows its permissions before you download it, and its file
-  comes from GitHub (ADR-0448). No plugin has been accepted there yet.
+  comes from GitHub (ADR-0448). The first one is
+  [Viewer counter](https://github.com/BuuDevOff/openrecord-viewer-counter).
 - **Plugins nobody checked can be installed**, after a warning and a box to tick.
   They were refused until now.
 - **Plugins that change the sound.** The effects of the mixer list the installed
@@ -74,7 +71,7 @@ them back.
   (ADR-0450).
 - **Plugins can show how many people watch your streams**, if you allow it, on
   Twitch, YouTube and Kick with the linked account. They never get your
-  accounts. Not tried on a real stream.
+  accounts. Not confirmed on a real stream yet.
 - **The `or` command.** `or plugin add` puts a plugin of GitHub, a folder or a file
   in the Marketplace, `or plugin delete` takes it out and `or plugin list` shows
   yours. The Windows installer puts the command on the PATH.
