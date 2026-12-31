@@ -111,6 +111,17 @@ fn open(cx: &mut TestAppContext) -> (Rig, Entity<Host>, VisualTestContext) {
     (rig, host, cx)
 }
 
+/// Where the shortcut stands once asked for. The stand-in of the tests
+/// follows the rules of Windows, where the Command key of the default keys
+/// on macOS is the Windows key, which it refuses.
+fn asked() -> Option<Standing> {
+    Some(if cfg!(target_os = "macos") {
+        Standing::Refused
+    } else {
+        Standing::Active
+    })
+}
+
 fn standing(cx: &mut VisualTestContext) -> Option<Standing> {
     let shortcuts = cx.update(|_, cx| BackgroundShortcuts::get(cx));
     let id = <crate::views::production::actions::HideInputs as gpui::Action>::name_for_type();
@@ -126,11 +137,7 @@ fn the_sign_is_there_while_a_plugin_is_told_and_a_press_hides_the_inputs(cx: &mu
     rig.round();
     cx.run_until_parked();
     let sign = cx.debug_bounds("inputs-sign").expect("the sign");
-    assert_eq!(
-        standing(&mut cx),
-        Some(Standing::Active),
-        "its shortcut works"
-    );
+    assert_eq!(standing(&mut cx), asked(), "its shortcut is asked for");
 
     rig.press(true);
     cx.simulate_click(sign.center(), gpui::Modifiers::default());
@@ -139,7 +146,7 @@ fn the_sign_is_there_while_a_plugin_is_told_and_a_press_hides_the_inputs(cx: &mu
     assert_eq!(rig.round(), (false, 0));
     // The way back stays, with its shortcut.
     let sign = cx.debug_bounds("inputs-sign").expect("the sign");
-    assert_eq!(standing(&mut cx), Some(Standing::Active));
+    assert_eq!(standing(&mut cx), asked());
 
     cx.simulate_click(sign.center(), gpui::Modifiers::default());
     cx.run_until_parked();

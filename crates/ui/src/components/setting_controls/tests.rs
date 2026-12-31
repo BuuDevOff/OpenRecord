@@ -154,13 +154,13 @@ fn the_keys_of_a_slider_move_it_by_steps() {
 fn a_number_is_taken_once_it_is_typed_whole() {
     let mut rig = open(vec![amount(2.0)]);
     rig.click("setting-amount-field");
-    rig.cx.simulate_keystrokes("ctrl-a");
+    rig.cx.simulate_keystrokes("secondary-a");
     rig.cx.simulate_input("7,3");
     assert_eq!(rig.heard(), [], "not while it is typed");
     press(&mut rig.cx, "enter");
     assert_eq!(rig.heard(), [set("amount", "7.5", false)]);
     assert_eq!(rig.written("amount"), "7.5", "as it was taken");
-    rig.cx.simulate_keystrokes("ctrl-a");
+    rig.cx.simulate_keystrokes("secondary-a");
     rig.cx.simulate_input("lots");
     press(&mut rig.cx, "enter");
     assert_eq!(rig.heard(), []);
@@ -220,7 +220,7 @@ fn a_color_opens_its_sliders() {
     assert_eq!(rig.heard(), seen);
     assert_eq!(rig.written("tint"), "#ff000000");
     rig.click("setting-tint-field");
-    rig.cx.simulate_keystrokes("ctrl-a");
+    rig.cx.simulate_keystrokes("secondary-a");
     rig.cx.simulate_input("7C3AED");
     press(&mut rig.cx, "enter");
     assert_eq!(rig.heard(), [set("tint", "#7c3aedff", false)]);
