@@ -11,13 +11,78 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ## [Unreleased]
 
+What is new since 1.0.0-beta.1. All of it was checked by automated tests on
+Windows, and none of it was seen on screen by a person yet. The lints pass as for
+Linux; nothing here was built or run on macOS.
+
 ### Added
+
+**Scenes**
 
 - **Motion**, a transition that moves the sources both scenes show from one
   place to the other, and a transition of its own for two given scenes
   (ADR-0463). Checked by automated tests, not yet seen on screen by a person.
 - The animation of an item: keys of position, rotation, size and opacity, played
   when its scene starts or on demand (ADR-0463). Checked in the same way.
+- A source can be placed again, in the same scene or another, on one canvas or
+  both. Each place has its own opacity, the source is captured once for all of
+  them, and removing one keeps the others (ADR-0458). Not seen on screen by a
+  person.
+- **Automation**: rules made of conditions and steps. They read the scenes, the
+  sounds, the clock, the recording, the stream and which program is in front,
+  and act on scenes, items, sounds, the recording and clips. A page edits them
+  and shows their runs and their variables; they are kept with the settings and
+  can be shared as files. After a safe start no rule is followed (ADR-0466).
+  The watch of programs was tried on Windows only, and no rule was tried by a
+  person.
+- An import from OBS says what became of every source and filter: compatible,
+  converted, partly, plugin needed or not supported, and offers the plugins the
+  registry has for what is missing. It installs none by itself (ADR-0457).
+
+**Plugins (host API 0.1.4)**
+
+- A plugin can be an **effect on the graphics card**: shaders in WGSL and no
+  program. Open Record checks and bounds the shaders, then runs them itself on
+  the items of a scene, in every view, with settings for each item
+  (ADR-0455, ADR-0467). An effect may ask for room around the picture, a picture
+  of the user's, its own last result, actions with shortcuts, or a shader file
+  of the user's that is read again when it changes. One that is too slow is
+  turned off and says so. Run on Direct3D 11 in the tests; the engine for Linux
+  and macOS is written and was not run for this list.
+- An effect can say that it hides: while it cannot be drawn, its source is shown
+  in no view. For effects people use to hide something.
+- The settings a plugin lets the user set are real controls in the inspector:
+  number, color, text, file, sound, choice, switch and picture, some shown only
+  when another has a given value, with presets (ADR-0450, ADR-0468).
+- A plugin can listen to a sound of the mixer and gets its bands, never its
+  samples (ADR-0459).
+- A plugin can be told what the computer plays, with the picture of the album
+  (ADR-0460). Tested with a stand-in for the system: no real player was tried.
+- A plugin can be told the keys, the mouse and the gamepads while it is shown. A
+  sign says so on screen, a shortcut hides them, and nothing is told of a
+  password field (ADR-0461). Not tried with real keys by a person.
+- A plugin can offer actions, which get shortcuts and buttons, and be told the
+  scenes (ADR-0462).
+- `openrecord-plugin-kit`, a small crate to write plugins in Rust without the
+  host (ADR-0456). The Go kit and the scripts have the same messages.
+- `or plugin new`, `check` and `pack` make effects too, from a WGSL template.
+
+### Changed
+
+- Scene files are at version 22. An older version of Open Record cannot open
+  them; files of older versions are read.
+- Nothing looks for the viewers of a stream until a plugin that counts them
+  runs. A thread woke every two seconds before.
+- A scene that shows no effect of a plugin is no longer drawn again when an
+  effect changes somewhere else, and a timeline that is hidden keeps no
+  picture moving.
+- The thread of an audio effect made by a plugin sleeps while its effect is
+  bypassed, and the thread of a video filter ends when its plugin stops.
+- The graphics card gets back what an effect held once no scene needs it.
+
+### Fixed
+
+- A source that takes the sound of one application no longer ends Open Record.
 
 ## [1.0.0-beta.1] - 2026-12-31
 
