@@ -13,6 +13,7 @@ use crate::studio::StudioCanvas;
 
 use super::effects::{BlendMode, DisabledFilters, SourceFilter};
 use super::scale_filter::ScaleFilter;
+use super::timeline::Timeline;
 use super::transform::Transform;
 
 /// What an item shows.
@@ -67,6 +68,9 @@ pub struct SceneItem {
     /// The item of the other canvas's list it was made for, if any. That one
     /// may be gone since ([`Scene::paired`], ADR-0458).
     pub stands_for: Option<SceneItemId>,
+    /// The places it goes through when it is played, before its own
+    /// (ADR-0463).
+    pub timeline: Option<Timeline>,
 }
 
 impl SceneItem {
@@ -89,6 +93,7 @@ impl SceneItem {
             blurred_background: false,
             opacity: 1.0,
             stands_for: None,
+            timeline: None,
         }
     }
 

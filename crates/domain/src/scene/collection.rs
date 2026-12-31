@@ -12,6 +12,7 @@ use super::effects::{BlendMode, DisabledFilters, EffectProblem, SourceFilter};
 use super::item::{walk, ItemContent, Scene, SceneItem};
 use super::layers::{self, SceneLayer};
 use super::scale_filter::ScaleFilter;
+use super::timeline::{self, Timeline};
 use super::transform::Transform;
 
 /// Shared source definitions and ordered scenes: everything a user
@@ -598,6 +599,23 @@ impl SceneCollection {
             }
         })?;
         Ok(std::mem::replace(&mut target.opacity, opacity))
+    }
+
+    /// Set the timeline of the item, or take it away; returns the previous
+    /// one (ADR-0463).
+    pub fn set_item_timeline(
+        &mut self,
+        scene: SceneId,
+        item: SceneItemId,
+        line: Option<Timeline>,
+    ) -> Result<Option<Timeline>, SceneError> {
+        let target = self.item_mut(scene, item, |current| match &line {
+            Some(line) => {
+                timeline::check(line, &current.content).map_err(SceneError::InvalidTimeline)
+            }
+            None => Ok(()),
+        })?;
+        Ok(std::mem::replace(&mut target.timeline, line))
     }
 
     /// Replace the filter chain of the item, every filter switched on;

@@ -42,6 +42,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::english_stats::TABLE,
     super::english_studio::TABLE,
     super::english_widgets::TABLE,
+    super::english_motion::TABLE,
     super::english_notices::TABLE,
     super::english_output::TABLE,
     super::english_plugins::TABLE,
@@ -71,6 +72,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::english_upload::TABLE,
     super::english_setup::TABLE,
     super::english_welcome::TABLE,
+    super::english_automation::TABLE,
     super::english_layers::TABLE,
     super::english_setting_controls::TABLE,
     super::english_card_effects::TABLE,
@@ -94,8 +96,10 @@ pub(super) const MORE_FRAGMENTS: &[&[Key]] = &[
     super::english_controls::FRAGMENTS,
     super::english_service::FRAGMENTS,
     super::english_refusals::FRAGMENTS,
+    super::english_motion::FRAGMENTS,
     super::english_studio::FRAGMENTS,
     super::english_delay_control::FRAGMENTS,
+    super::english_automation::FRAGMENTS,
     super::english_layers::FRAGMENTS,
 ];
 

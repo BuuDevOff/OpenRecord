@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use super::Migration;
 
 /// The first version whose files have layers.
-const SINCE: u64 = 23;
+const SINCE: u64 = 24;
 
 /// The step to version [`SINCE`]: no layer over the scenes, as those builds
 /// drew them.

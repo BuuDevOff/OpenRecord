@@ -14,20 +14,22 @@
 //! blend mode is an affine function of the picture under the layer, so the
 //! mix of both pictures is the layer over their mix: a layer over both
 //! scenes stands still while they change under it, and one that is over a
-//! single one comes or goes with it.
+//! single one comes or goes with it. A motion (ADR-0463) draws one scene: a
+//! layer over both stands still there too, and one over a single one fades as
+//! the motion goes.
 
 use std::time::Duration;
 
-use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::{SceneId, SourceId};
 use openrecord_domain::scene::{
-    render_list_with_effects, LayerEffects, LayerOutput, LayerTransitionKind, RenderList,
-    SceneCollection, SceneLayer,
+    LayerEffects, LayerOutput, LayerTransitionKind, RenderList, SceneCollection, SceneError,
+    SceneLayer,
 };
-use openrecord_domain::studio::StudioCanvas;
+use openrecord_domain::studio::{StudioCanvas, TransitionKind};
 use tracing::warn;
 
 use crate::ports::compositor::{ClipEdge, Layer, LayerClip, LayerFilter, Scene};
+use crate::services::studio::motion::{LaidOut, Playing};
 
 /// How long a layer that comes waits for the pictures of its sources.
 pub(crate) const SOURCES_WAIT: Duration = Duration::from_millis(500);
@@ -39,6 +41,28 @@ pub(crate) struct Under {
     pub scene: SceneId,
     /// The other scene of a transition that plays.
     pub other: Option<SceneId>,
+    /// How far a motion from the other scene has come, 0 to 1 (ADR-0463).
+    pub motion: Option<f64>,
+}
+
+impl Under {
+    /// What is under the layers while `scene` is drawn, one of those of the
+    /// transition `playing` when there is one.
+    pub(crate) fn of(scene: Option<SceneId>, playing: Option<&Playing>) -> Option<Self> {
+        let scene = scene?;
+        let moves = playing.filter(|one| one.transition.kind() == TransitionKind::Motion);
+        Some(Self {
+            scene,
+            other: playing.map(|playing| {
+                if scene == playing.to {
+                    playing.from
+                } else {
+                    playing.to
+                }
+            }),
+            motion: moves.map(Playing::progress),
+        })
+    }
 }
 
 /// A layer shown at a moment.
@@ -49,6 +73,9 @@ pub(crate) struct Shown {
     kind: LayerTransitionKind,
     /// How far it has come: 0 gone, 1 there.
     level: f64,
+    /// How much of it a motion shows: one that is over a single scene comes
+    /// or goes with that scene.
+    share: f64,
     /// Whether it is over the scene drawn.
     on_scene: bool,
     /// Whether it is over the other scene.
@@ -59,22 +86,22 @@ pub(crate) struct Shown {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Take {
     /// Those over the scene drawn.
-    OverScene,
+    Scene,
     /// Those over the other scene.
-    OverOther,
+    Other,
     /// Those over the scene drawn alone.
-    OverSceneAlone,
+    SceneAlone,
     /// Those over both.
-    OverBoth,
+    Both,
 }
 
 impl Take {
     const fn takes(self, on_scene: bool, on_other: bool) -> bool {
         match self {
-            Self::OverScene => on_scene,
-            Self::OverOther => on_other,
-            Self::OverSceneAlone => on_scene && !on_other,
-            Self::OverBoth => on_scene && on_other,
+            Self::Scene => on_scene,
+            Self::Other => on_other,
+            Self::SceneAlone => on_scene && !on_other,
+            Self::Both => on_scene && on_other,
         }
     }
 }
@@ -174,11 +201,19 @@ impl OverTrack {
             if !(on_scene || on_other) || !layer.is_on(canvas) || !layer.is_in(self.output) {
                 continue;
             }
+            // A motion is one scene, which has the layers of both.
+            let (share, on_scene, on_other) = match under.motion {
+                None => (1.0, on_scene, on_other),
+                Some(_) if on_scene && on_other => (1.0, true, false),
+                Some(gone) if on_scene => (gone, true, false),
+                Some(gone) => (1.0 - gone, true, false),
+            };
             self.moving |= level < 1.0;
             shown.push(Shown {
                 scene: layer.scene,
                 kind: layer.transition,
                 level,
+                share,
                 on_scene,
                 on_other,
             });
@@ -233,19 +268,17 @@ impl OverTrack {
         }
     }
 
-    /// `shown` laid out on a canvas of `canvas`, the sizes of the sources
-    /// found by `size_of`. A layer that cannot be laid out is left out.
+    /// `shown`, the scene of each laid out by `lay`. A layer that cannot be
+    /// laid out is left out.
     pub(crate) fn lay_out(
         &mut self,
         shown: Vec<Shown>,
-        collection: &SceneCollection,
-        canvas: Size,
         now: Duration,
-        size_of: &dyn Fn(SourceId) -> Option<Size>,
+        lay: &dyn Fn(SceneId) -> Result<LaidOut, SceneError>,
     ) -> Vec<LaidOver> {
         let mut laid = Vec::with_capacity(shown.len());
         for shown in shown {
-            match render_list_with_effects(collection, shown.scene, canvas, size_of) {
+            match lay(shown.scene) {
                 Ok((list, effects)) => {
                     if list.unsized_sources.is_empty() {
                         self.has_pictures(shown.scene, now);
@@ -306,10 +339,15 @@ impl Over {
         (width, height): (f32, f32),
     ) {
         let shown = &layer.shown;
-        if shown.level <= 0.0 {
+        if shown.level <= 0.0 || shown.share <= 0.0 {
             return;
         }
         placed(&mut scene.layers, shown.kind, shown.level, (width, height));
+        #[allow(clippy::cast_possible_truncation)]
+        let share = shown.share as f32;
+        for drawn in &mut scene.layers {
+            drawn.opacity *= share;
+        }
         self.on.extend(
             scene
                 .layers

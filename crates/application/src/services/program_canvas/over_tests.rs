@@ -10,7 +10,7 @@ use super::mix_tests::{
 use super::*;
 use openrecord_domain::ids::SceneId;
 use openrecord_domain::source::SourceKindTag;
-use openrecord_domain::studio::{CanvasTarget, Transition};
+use openrecord_domain::studio::{CanvasTarget, Motion, Transition};
 
 /// Two scenes, of one colour and of three, under a layer of two that cuts.
 fn layered(transition: Transition) -> (Rig, Arc<SceneService>, SceneId) {
@@ -158,5 +158,46 @@ fn the_recording_leaves_out_what_the_stream_alone_has() {
     for call in calls_of_frames(&rig, &opened, 5) {
         assert!(is_scene_of(&call, 1), "{call:?}");
     }
+    opened.session.stop().unwrap();
+}
+
+#[test]
+fn a_motion_goes_under_a_layer_of_both_scenes_and_takes_one_of_a_single_scene() {
+    let motion = Transition::motion(1_000, Motion::default()).unwrap();
+    let (rig, scenes, logo) = layered(motion);
+    let mut opened = open(&rig);
+    let last_two = |scene: &Scene| scene.layers[scene.layers.len() - 2..].to_vec();
+    let Call::Scene(rest) = call_where(&rig, |call| is_scene_of(call, 3)) else {
+        unreachable!()
+    };
+    let logos = last_two(&rest);
+    rig.clock.set_ms(10);
+    rig.studio
+        .pick_scene(CanvasTarget::Both, rig.second)
+        .unwrap();
+    // The first frame of the motion is stamped 10 ms.
+    calls_of_frames(&rig, &opened, 5);
+    rig.clock.set_ms(510);
+    // Half way the sources move, one scene in all, and the layer does not.
+    let same_place = |scene: &Scene| {
+        let drawn = last_two(scene);
+        let rects = drawn.iter().zip(&logos).all(|(a, b)| a.rect == b.rect);
+        rects.then(|| drawn.iter().map(|layer| layer.opacity).collect::<Vec<_>>())
+    };
+    call_where(&rig, |call| {
+        matches!(call, Call::Scene(scene)
+            if scene.layers.len() > 3 && same_place(scene) == Some(vec![1.0, 1.0]))
+    });
+    // Left out of the incoming scene, it is half gone.
+    let left_out = SceneLayer {
+        excluded: vec![rig.second],
+        ..scenes.snapshot().layer(logo).unwrap().clone()
+    };
+    scenes.edit_layer(left_out, None).unwrap();
+    call_where(&rig, |call| {
+        matches!(call, Call::Scene(scene) if same_place(scene) == Some(vec![0.5, 0.5]))
+    });
+    rig.clock.set_ms(1_010);
+    call_where(&rig, |call| is_scene_of(call, 3));
     opened.session.stop().unwrap();
 }

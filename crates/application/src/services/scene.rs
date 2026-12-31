@@ -13,6 +13,7 @@
 //! See the type documentation for threading.
 
 mod background;
+mod by_rule;
 mod canvases;
 mod collections;
 mod copying;
@@ -25,12 +26,14 @@ mod instances;
 mod items;
 mod layers;
 mod notify;
+pub(crate) mod playback;
 pub mod playlists;
 mod scale_filter;
 mod service;
 pub mod sounds;
 mod transforms;
 
+pub use by_rule::ItemChange;
 pub use canvases::{copied_ids, renamed_ids, Placed};
 pub use collections::{CollectionError, OpenedCollections, SceneCollections};
 pub use edit::Edit;

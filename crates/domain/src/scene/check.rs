@@ -30,6 +30,7 @@ use super::limits::{
     MAX_SOURCES, MAX_TEXT_CHARS, MAX_TEXT_OUTLINE_PX, MAX_TEXT_SIZE_PX,
 };
 use super::scale_filter::ScaleFilter;
+use super::timeline::{self, TimelineProblem};
 use super::transform::{Alignment, Transform, Vec2};
 
 /// Why a name was refused.
@@ -331,6 +332,9 @@ pub enum SceneError {
         "the group is scaled unevenly or to zero, so items cannot move in or out of it in place"
     )]
     GroupNotUniform,
+    /// The timeline of an item was refused (ADR-0463).
+    #[error("invalid animation: {0}")]
+    InvalidTimeline(TimelineProblem),
     /// The layers over all scenes were refused (ADR-0464).
     #[error("invalid layers: {0}")]
     InvalidLayer(LayerProblem),
@@ -660,6 +664,14 @@ fn filter(value: &SourceFilter) -> Result<(), EffectProblem> {
     }
 }
 
+impl SourceFilter {
+    /// Whether its parameters are in their ranges.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        filter(self).is_ok()
+    }
+}
+
 /// Check a filter chain, as an item showing a source may hold it.
 pub(crate) fn filters(chain: &[SourceFilter]) -> Result<(), SceneError> {
     if chain.len() > MAX_FILTERS {
@@ -684,6 +696,9 @@ pub(crate) fn effects(item: &SceneItem) -> Result<(), SceneError> {
         return Err(SceneError::InvalidEffect(EffectProblem::SwitchPastChain));
     }
     opacity(item.opacity)?;
+    if let Some(line) = &item.timeline {
+        timeline::check(line, &item.content).map_err(SceneError::InvalidTimeline)?;
+    }
     match item.content {
         ItemContent::Source(_) => filters(&item.filters),
         ItemContent::Scene(_) | ItemContent::Group(_) => {

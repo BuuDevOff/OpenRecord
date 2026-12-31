@@ -47,7 +47,7 @@ use futures::channel::mpsc;
 use futures::{Stream, StreamExt};
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::{SceneId, SourceId};
-use openrecord_domain::scene::{LayerEffects, RenderList, SceneCollection};
+use openrecord_domain::scene::{LayerEffects, RenderList};
 use openrecord_domain::source::{CaptureTarget, VideoModeChoice};
 use openrecord_domain::studio::StudioCanvas;
 use openrecord_media_core::{FrameRate, MediaClock, VideoFrame};
@@ -56,7 +56,7 @@ use tracing::warn;
 use self::effects::{effect_scene_with, EffectScene, FilterParts};
 use self::masks::Masks;
 use self::only::Only;
-use self::over::Held;
+use self::over::HeldLayers;
 use self::program::{Mix, ProgramSource, Shot};
 use self::rate::{PreviewRates, RateSource};
 use self::timings::PreviewTimings;
@@ -87,6 +87,7 @@ use crate::services::scene_sources::inputs::{InputPorts, Inputs};
 use crate::services::scene_sources::over::{LaidOver, Over, Shown, Take};
 use crate::services::scene_sources::{frame_interval, reasons, LATE_WAKE};
 use crate::services::source_status::SourceReconnects;
+use crate::services::studio::motion::{LaidOut, Layout, MotionStage};
 use crate::services::studio::{CollectionOnAir, ProgramTrack, StudioService};
 use crate::services::video_devices::VideoDeviceFeeds;
 
@@ -970,7 +971,7 @@ impl Inner {
             .as_ref()
             .map(|program| ProgramTrack::new(program.canvas, &program.studio));
         let mut drawn: Option<Drawn> = None;
-        let mut held = self.held();
+        let mut kept = self.kept();
         let mut mixing = false;
         loop {
             // Take the changes so far; the next one wakes this thread.
@@ -991,7 +992,7 @@ impl Inner {
                 .as_ref()
                 .map_or(0, |program| program.studio.revision());
             let (mut shot, collection) = self.shown(track.as_mut());
-            let over = held.follow(&mut shot, &collection, self.config.canvas);
+            let over = kept.over.follow(&mut shot, &collection, self.config.canvas);
             if mixing && shot.mix.is_none() {
                 // A fade or a wipe has ended: what drew it holds canvases
                 // of its own, which nothing needs until the next one.
@@ -1023,12 +1024,12 @@ impl Inner {
                     size: wanted.size,
                     revision: wanted.revision,
                     asked: &asked,
-                    collection: &collection.scenes,
+                    on_air: &collection,
                     over: &over,
                 };
                 follow(&mut inputs, &mut parts, &collection, pace.interval);
                 // A frame put off is asked again at the next tick.
-                if self.draw(&mut inputs, &mut parts, &frame, shot, &mut held) {
+                if self.draw(&mut inputs, &mut parts, &frame, shot, &mut kept) {
                     drawn = Some(Drawn {
                         generation: inputs.generation(),
                         masks: parts.masks.generation(),
@@ -1090,37 +1091,41 @@ impl Inner {
     /// Program as `track` follows it, or else the one scene this preview
     /// is of, or the active one.
     fn shown(&self, track: Option<&mut ProgramTrack>) -> (Shot, CollectionOnAir) {
-        if let (Some(program), Some(track)) = (&self.program, track) {
-            return program.on_air(track, self.transitions.is_some());
-        }
-        let (scene, collection) = CollectionOnAir::live(&self.scenes);
-        let shot = match &self.only {
-            Some(only) => only.shot(scene, &collection),
-            None => Shot {
-                scene,
-                ..Shot::default()
-            },
+        let (mut shot, collection) = if let (Some(program), Some(track)) = (&self.program, track) {
+            program.on_air(track, self.transitions.is_some())
+        } else {
+            let (scene, collection) = CollectionOnAir::live(&self.scenes);
+            let shot = match &self.only {
+                Some(only) => only.shot(scene, &collection),
+                None => Shot {
+                    scene,
+                    ..Shot::default()
+                },
+            };
+            (shot, collection)
         };
+        // An item on its way: the next tick draws again.
+        shot.moving |= shot.laid_out().any(|scene| collection.moves(scene));
         (shot, collection)
     }
 
     /// Draw what `shot` shows at the size of `frame` and publish it, or
-    /// say `false` when the renderer puts it off. `held` keeps the scenes
-    /// of the last frame drawn as they were laid out.
+    /// say `false` when the renderer puts it off. `kept` is what is kept of
+    /// the last frame.
     fn draw(
         &self,
         inputs: &mut Inputs,
         parts: &mut FilterParts,
         frame: &Frame<'_>,
         shot: Shot,
-        held: &mut Held,
+        kept: &mut Kept,
     ) -> bool {
         let Frame {
             at_once,
             size,
             revision,
             asked,
-            collection,
+            on_air,
             over,
         } = *frame;
         let mut problem = None;
@@ -1130,14 +1135,6 @@ impl Inner {
             layers: Vec::new(),
         };
         let active = shot.scene;
-        // The outgoing scene of a fade or a wipe first, then the one shown.
-        let ids: Vec<_> = shot
-            .mix
-            .filter(|_| active.is_some())
-            .map(|mix| mix.from)
-            .into_iter()
-            .chain(active)
-            .collect();
         let Prepared {
             scenes: mut built,
             frames,
@@ -1147,21 +1144,21 @@ impl Inner {
         } = self.prepare(
             inputs,
             parts,
-            (collection, &ids, asked),
-            (over, held),
+            (over, kept),
+            (on_air, &shot, asked),
             scale,
             &mut problem,
         );
         if shot.mix.is_none() && shot.overlay.is_none() {
-            over = over::merged(over, active, &mut built);
+            over::merged(&std::mem::take(&mut over), active, &mut built);
         }
         self.note_moves(&built);
         let plain = scenes_of(&built);
         // A fade or a wipe has a renderer of its own, which is not asked.
-        if shot.mix.is_none() && !self.renderer.admits(at_once || held.laid != plain) {
+        if shot.mix.is_none() && !self.renderer.admits(at_once || kept.laid != plain) {
             return false;
         }
-        held.laid = plain;
+        kept.laid = plain;
         let (mut scenes, frames) = self.all_filtered(built, frames, &mut problem);
         let (over, mut frames) = self.filtered_over(over, frames, &mut problem);
         // The scene shown, and before it the outgoing one of a mix; a
@@ -1174,14 +1171,14 @@ impl Inner {
             }
         }
         if let Some(overlay) = shot.overlay {
-            over.draw_filtered_over(Take::OverSceneAlone, &mut scene);
+            over.draw_filtered_over(Take::SceneAlone, &mut scene);
             place_overlay(&mut scene, &mut frames, overlay, self.config.canvas, scale);
-            over.draw_filtered_over(Take::OverBoth, &mut scene);
+            over.draw_filtered_over(Take::Both, &mut scene);
         } else {
-            over.draw_filtered_over(Take::OverScene, &mut scene);
+            over.draw_filtered_over(Take::Scene, &mut scene);
         }
         if let Some(outgoing) = &mut outgoing {
-            over.draw_filtered_over(Take::OverOther, outgoing);
+            over.draw_filtered_over(Take::Other, outgoing);
         }
         let mixed = shot.mix.zip(outgoing).and_then(|(mix, outgoing)| {
             let canvas = drawn_canvas(self.config.canvas, scale, size);
@@ -1220,7 +1217,7 @@ impl Inner {
                     bgra: Arc::new(bgra),
                     sequence: shared.sequence,
                 }),
-                collection: Arc::clone(collection),
+                collection: Arc::clone(&on_air.scenes),
                 scene: active,
                 sizes,
                 revision,
@@ -1237,29 +1234,27 @@ impl Inner {
 }
 
 impl Inner {
-    /// Lay out the scenes `ids` of `collection` on a preview `scale` times
+    /// Lay out the scenes of `shot`, of the collection `on_air`, the outgoing
+    /// one of a fade or a wipe first, on a preview `scale` times
     /// the canvas, with the newest frame of every source they show: the
     /// captures and masks of all of them are wanted at once, so none
     /// closes what another draws. The sources `asked` to reconnect that
     /// they show are closed and opened again. A scene that cannot be laid
-    /// out is left out, and `problem` says so.
+    /// out is left out, and `problem` says so. The two scenes of a motion
+    /// give one, its sources placed by `stage`.
     fn prepare(
         &self,
         inputs: &mut Inputs,
         parts: &mut FilterParts,
-        (collection, ids, asked): (&SceneCollection, &[SceneId], &HashSet<SourceId>),
-        (shown, held): (&[Shown], &mut Held),
+        (shown, kept): (&[Shown], &mut Kept),
+        (on_air, shot, asked): (&CollectionOnAir, &Shot, &HashSet<SourceId>),
         scale: f64,
         problem: &mut Option<String>,
     ) -> Prepared {
-        let mut laid = Vec::with_capacity(ids.len());
-        for &id in ids {
-            let list = openrecord_domain::scene::render_list_with_effects(
-                collection,
-                id,
-                self.config.canvas,
-                &|source| inputs.size_of(source),
-            );
+        let collection = &*on_air.scenes;
+        let mut laid = Vec::with_capacity(2);
+        for id in shot.laid_out() {
+            let list = on_air.lay_out(id, self.config.canvas, &|source| inputs.size_of(source));
             match list {
                 Ok(list) => laid.push((id, list)),
                 Err(error) => {
@@ -1268,12 +1263,15 @@ impl Inner {
                 }
             }
         }
-        let over = held.lay_out(shown, collection, self.config.canvas, inputs);
+        let over = kept.over.lay_out(shown, on_air, self.config.canvas, inputs);
         let lists = laid.iter().map(|(_, (list, _))| list);
-        let needed: HashSet<SourceId> = lists
+        let mut needed: HashSet<SourceId> = lists
             .chain(over.iter().map(|layer| &layer.list))
             .flat_map(RenderList::sources)
             .collect();
+        let own = own_sources(&laid);
+        let laid = directed(&mut kept.stage, on_air, shot, laid);
+        needed.extend(kept.stage.sources());
         if needed.iter().any(|source| asked.contains(source)) {
             // Closed here, opened again just below.
             let kept: HashSet<SourceId> = needed.difference(asked).copied().collect();
@@ -1282,7 +1280,7 @@ impl Inner {
         inputs.reconcile(collection, &needed);
         let effects: Vec<_> = laid
             .iter()
-            .flat_map(|(_, (_, effects))| effects)
+            .flat_map(|(_, layout)| layout.effects())
             .chain(over.iter().flat_map(|layer| &layer.effects))
             .cloned()
             .collect();
@@ -1292,9 +1290,9 @@ impl Inner {
         if laid.is_empty() {
             return prepared;
         }
-        let layers = laid.iter().flat_map(|(_, (list, effects))| {
-            let sources = list.layers.iter().map(|layer| layer.source);
-            sources.zip(effects)
+        let layers = laid.iter().flat_map(|(_, layout)| {
+            let sources = layout.list().layers.iter().map(|layer| layer.source);
+            sources.zip(layout.effects())
         });
         let drawn = layers.chain(LaidOver::drawn(&over));
         let (mut sources, placed) = inputs.frames_for(drawn, &card);
@@ -1324,13 +1322,22 @@ impl Inner {
             skipped.append(&mut built.skipped);
             built
         };
-        for (id, (list, effects)) in &laid {
-            prepared.scenes.push((*id, build(list, effects)));
+        for (id, layout) in &laid {
+            let scene = build(layout.list(), layout.effects());
+            prepared.scenes.push((*id, scene));
         }
         let size = over::drawn_size(self.config.canvas, scale);
         for layer in &over {
-            let built = build(&layer.list, &layer.effects);
-            prepared.over.push(layer, built.scene, built.chains, size);
+            let drawn = build(&layer.list, &layer.effects);
+            prepared.over.push(layer, drawn.scene, drawn.chains, size);
+        }
+        if shot.is_motion() {
+            // What leaves with a motion is not missing from the scene.
+            let of_layer = |source| {
+                over.iter()
+                    .any(|one| one.list.sources().any(|own| own == source))
+            };
+            skipped.retain(|(source, _)| own.contains(source) || of_layer(*source));
         }
         prepared.not_drawn = reasons(inputs, &skipped);
         prepared.frames = sources;
@@ -1426,6 +1433,39 @@ impl Inner {
     }
 }
 
+/// The sources of the last scene of `laid`, the one shown.
+fn own_sources(laid: &[(SceneId, LaidOut)]) -> HashSet<SourceId> {
+    laid.last()
+        .map_or_default(|(_, (list, _))| list.sources().collect())
+}
+
+/// The scenes to draw of those of `shot` as they were `laid` out: the one
+/// shown as `stage` places it, last, and before it the outgoing one of a
+/// fade or a wipe.
+fn directed(
+    stage: &mut MotionStage,
+    on_air: &CollectionOnAir,
+    shot: &Shot,
+    mut laid: Vec<(SceneId, LaidOut)>,
+) -> Vec<(SceneId, Layout)> {
+    let shown = laid.pop_if(|(id, _)| Some(*id) == shot.scene);
+    let mut outgoing = laid.pop();
+    let mut scenes = Vec::with_capacity(2);
+    let Some(shown) = shown else {
+        stage.clear();
+        scenes.extend(outgoing.map(|(id, laid)| (id, Layout::Rest(id, laid))));
+        return scenes;
+    };
+    let id = shown.0;
+    let other = outgoing.as_mut().map(|(_, laid)| laid);
+    let layout = stage.direct(on_air, shot.playing.as_ref(), shown, other);
+    if !shot.is_motion() {
+        scenes.extend(outgoing.map(|(id, laid)| (id, Layout::Rest(id, laid))));
+    }
+    scenes.push((id, layout));
+    scenes
+}
+
 /// `inputs` and `parts` are of the scenes of `collection` from now on, drawn
 /// every `interval`.
 fn follow(
@@ -1447,6 +1487,16 @@ fn scenes_of(built: &[(SceneId, EffectScene)]) -> Vec<(SceneId, Scene)> {
         .collect()
 }
 
+/// What a preview keeps of its last frame.
+struct Kept {
+    /// The scenes as they were laid out.
+    laid: Vec<(SceneId, Scene)>,
+    /// Where the sources of a motion are (ADR-0463).
+    stage: MotionStage,
+    /// The layers over the scenes (ADR-0464).
+    over: HeldLayers,
+}
+
 /// What one preview frame is drawn for.
 #[derive(Clone, Copy)]
 struct Frame<'a> {
@@ -1462,7 +1512,7 @@ struct Frame<'a> {
     /// The scenes to draw from: in studio mode the Program's own copy,
     /// so edits made in the Preview stay off it until a transition
     /// (ADR-0273).
-    collection: &'a Arc<SceneCollection>,
+    on_air: &'a CollectionOnAir,
     /// The layers shown over them (ADR-0464).
     over: &'a [Shown],
 }

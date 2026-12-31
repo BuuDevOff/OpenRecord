@@ -29,9 +29,11 @@ mod effects;
 mod item;
 mod layers;
 pub mod limits;
+mod motion;
 mod pairs;
 mod render;
 mod scale_filter;
+mod timeline;
 mod transform;
 
 pub use check::{normalize_name, Limit, NameProblem, SceneError, SourceProblem, TransformProblem};
@@ -42,6 +44,10 @@ pub use effects::{
 };
 pub use item::{find, locate, walk, ItemContent, ItemLocation, Scene, SceneItem};
 pub use layers::{LayerOutput, LayerProblem, LayerTransitionKind, SceneLayer, MAX_LAYERS};
-pub use render::{render_list, render_list_with_effects, Clip, RenderLayer, RenderList};
+pub use motion::{between, Pose};
+pub use render::{
+    render_list, render_list_played, render_list_with_effects, Clip, RenderLayer, RenderList,
+};
 pub use scale_filter::ScaleFilter;
+pub use timeline::{Keyframe, Timeline, TimelineProblem};
 pub use transform::{Affine2, Alignment, Bounds, BoundsFit, Crop, PointF, RectF, Transform, Vec2};

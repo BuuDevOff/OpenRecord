@@ -8,29 +8,27 @@ use std::time::{Duration, Instant};
 
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::SceneId;
-use openrecord_domain::scene::{LayerOutput, SceneCollection};
+use openrecord_domain::scene::LayerOutput;
 use openrecord_domain::studio::StudioCanvas;
 use openrecord_media_core::VideoFrame;
 
 use super::effects::EffectScene;
 use super::only::Only;
 use super::program::Shot;
-use super::{narrow, Inner};
-use crate::ports::compositor::Scene;
+use super::{narrow, Inner, Kept};
 use crate::services::scene_sources::inputs::Inputs;
 use crate::services::scene_sources::over::{LaidOver, Over, OverTrack, Shown, Take, Under};
+use crate::services::studio::motion::MotionStage;
 use crate::services::studio::CollectionOnAir;
 
-/// What the preview thread keeps from one frame to the next.
-pub(super) struct Held {
-    /// The scenes of the last frame drawn as they were laid out.
-    pub laid: Vec<(SceneId, Scene)>,
+/// What the preview thread keeps of the layers from one frame to the next.
+pub(super) struct HeldLayers {
     /// The layers over the scenes; `None` for a preview without them.
     over: Option<OverTrack>,
     began: Instant,
 }
 
-impl Held {
+impl HeldLayers {
     fn now(&self) -> Duration {
         self.began.elapsed()
     }
@@ -47,13 +45,11 @@ impl Held {
         let Some(over) = &mut self.over else {
             return Vec::new();
         };
-        let under = shot.scene.map(|scene| Under {
-            scene,
-            other: shot.other,
-        });
+        let under = Under::of(shot.scene, shot.playing.as_ref());
         let on_air = (&*collection.scenes, collection.opened);
         let shown = over.follow(on_air, StudioCanvas::of_shape(canvas), under, now);
         shot.moving |= over.moving();
+        shot.moving |= shown.iter().any(|layer| collection.moves(layer.scene));
         shown
     }
 
@@ -62,14 +58,14 @@ impl Held {
     pub(super) fn lay_out(
         &mut self,
         shown: &[Shown],
-        collection: &SceneCollection,
+        on_air: &CollectionOnAir,
         canvas: Size,
         inputs: &Inputs,
     ) -> Vec<LaidOver> {
         let now = self.now();
         self.over.as_mut().map_or_default(|over| {
-            over.lay_out(shown.to_vec(), collection, canvas, now, &|source| {
-                inputs.size_of(source)
+            over.lay_out(shown.to_vec(), now, &|scene| {
+                on_air.lay_out(scene, canvas, &|source| inputs.size_of(source))
             })
         })
     }
@@ -77,12 +73,15 @@ impl Held {
 
 impl Inner {
     /// What a preview thread starting keeps.
-    pub(super) fn held(&self) -> Held {
+    pub(super) fn kept(&self) -> Kept {
         let alone = self.program.is_none() && matches!(self.only, Some(Only::Scene(_)));
-        Held {
+        Kept {
             laid: Vec::new(),
-            over: (!alone).then(|| OverTrack::new(LayerOutput::Stream)),
-            began: Instant::now(),
+            stage: MotionStage::default(),
+            over: HeldLayers {
+                over: (!alone).then(|| OverTrack::new(LayerOutput::Stream)),
+                began: Instant::now(),
+            },
         }
     }
 
@@ -107,16 +106,11 @@ impl Inner {
 }
 
 /// `over` made the last layers of the `active` scene of `built`, out of a
-/// transition; nothing is left of it then.
-pub(super) fn merged(
-    over: Over,
-    active: Option<SceneId>,
-    built: &mut [(SceneId, EffectScene)],
-) -> Over {
+/// transition.
+pub(super) fn merged(over: &Over, active: Option<SceneId>, built: &mut [(SceneId, EffectScene)]) {
     if let Some((_, scene)) = built.last_mut().filter(|(id, _)| Some(*id) == active) {
-        over.draw_over(Take::OverScene, &mut scene.scene, &mut scene.chains);
+        over.draw_over(Take::Scene, &mut scene.scene, &mut scene.chains);
     }
-    Over::default()
 }
 
 /// The size of a `canvas` drawn `scale` times as large, in pixels.

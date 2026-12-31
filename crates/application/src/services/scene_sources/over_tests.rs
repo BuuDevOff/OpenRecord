@@ -1,7 +1,10 @@
 //! How the layers over all scenes come and go, and what is drawn of them
 //! (ADR-0464).
 
-use openrecord_domain::scene::{ItemContent, Scene as DomainScene, SceneItem};
+use openrecord_domain::canvas::Size;
+use openrecord_domain::scene::{
+    render_list_with_effects, ItemContent, Scene as DomainScene, SceneItem,
+};
 use openrecord_domain::source::{Source, SourceKind, SourceKindTag};
 
 use super::*;
@@ -56,14 +59,22 @@ fn fading(scene: u64, visible: bool) -> SceneLayer {
 const UNDER: Option<Under> = Some(Under {
     scene: SceneId::from_raw(1),
     other: None,
+    motion: None,
 });
+
+/// What lays the scenes of `collection` out, its sources of `size`.
+fn lay(
+    collection: &SceneCollection,
+    size: Option<Size>,
+) -> impl Fn(SceneId) -> Result<LaidOut, SceneError> + '_ {
+    move |scene| render_list_with_effects(collection, scene, STAGE, &|_| size)
+}
 
 /// How far each layer has come at `at`, its sources being there.
 fn levels(track: &mut OverTrack, collection: &SceneCollection, at: Duration) -> Vec<(u64, f64)> {
     let shown = track.follow((collection, 0), PC, UNDER, at);
-    track.lay_out(shown.clone(), collection, STAGE, at, &|_| {
-        Some(Size::new(10, 10))
-    });
+    let sized = lay(collection, Some(Size::new(10, 10)));
+    track.lay_out(shown.clone(), at, &sized);
     shown
         .iter()
         .map(|shown| (shown.scene.get(), (shown.level * 1e6).round() / 1e6))
@@ -136,9 +147,8 @@ fn a_layer_waits_for_its_sources_but_not_for_ever() {
     let mut level = |collection: &SceneCollection, at: u64, there: bool| {
         let shown = track.follow((collection, 0), PC, UNDER, ms(at));
         let level = shown.first().map(|shown| shown.level);
-        let laid = track.lay_out(shown, collection, STAGE, ms(at), &|_| {
-            there.then_some(Size::new(10, 10))
-        });
+        let size = there.then_some(Size::new(10, 10));
+        let laid = track.lay_out(shown, ms(at), &lay(collection, size));
         // Its camera is opened from the first frame on.
         if level.is_some() {
             assert_eq!(laid[0].list.sources().count(), 1);
@@ -172,6 +182,7 @@ fn a_layer_shows_only_where_it_is_asked_to() {
         let under = Under {
             scene: id(scene),
             other: other.map(id),
+            motion: None,
         };
         OverTrack::new(output)
             .follow((&collection, 0), canvas, Some(under), ms(0))
@@ -231,6 +242,7 @@ fn chains_stay_with_their_layers_whichever_have_some() {
             scene: id(3),
             kind: LayerTransitionKind::Cut,
             level: 1.0,
+            share: 1.0,
             on_scene,
             on_other,
         },
@@ -259,11 +271,49 @@ fn chains_stay_with_their_layers_whichever_have_some() {
         over.draw_over(take, &mut under, &mut chains);
         (under.layers.len(), chains)
     };
-    assert_eq!(
-        taken(Take::OverScene),
-        (3, vec![vec![], vec![], chain.clone()])
-    );
-    assert_eq!(taken(Take::OverOther), (3, vec![]));
-    assert_eq!(taken(Take::OverSceneAlone), (2, vec![vec![], chain]));
-    assert_eq!(taken(Take::OverBoth), (2, vec![]));
+    assert_eq!(taken(Take::Scene), (3, vec![vec![], vec![], chain.clone()]));
+    assert_eq!(taken(Take::Other), (3, vec![]));
+    assert_eq!(taken(Take::SceneAlone), (2, vec![vec![], chain]));
+    assert_eq!(taken(Take::Both), (2, vec![]));
+}
+
+#[test]
+fn a_motion_keeps_a_layer_of_both_scenes_and_fades_one_of_a_single_scene() {
+    let layers = vec![
+        fading(3, true),
+        SceneLayer {
+            excluded: vec![id(1)],
+            ..fading(4, true)
+        },
+    ];
+    let collection = collection(layers);
+    // Half opaque: a motion scales what the layer has.
+    let opacities = |scene: u64, other: u64, gone: f64| {
+        let under = Under {
+            scene: id(scene),
+            other: Some(id(other)),
+            motion: Some(gone),
+        };
+        let mut track = OverTrack::new(LayerOutput::Stream);
+        let shown = track.follow((&collection, 0), PC, Some(under), ms(0));
+        let sized = lay(&collection, Some(Size::new(10, 10)));
+        let mut over = Over::default();
+        for laid in &track.lay_out(shown, ms(0), &sized) {
+            let scene = Scene {
+                background: [0; 3],
+                layers: drawn(),
+            };
+            over.push(laid, scene, Vec::new(), (1.0, 1.0));
+        }
+        let mut scene = Scene::default();
+        over.draw_over(Take::Scene, &mut scene, &mut Vec::new());
+        let drawn = scene.layers.iter().map(|layer| layer.opacity);
+        drawn.collect::<Vec<f32>>()
+    };
+    // To the scene the second layer goes over, then from it.
+    assert_eq!(opacities(2, 1, 0.0), [0.5]);
+    assert_eq!(opacities(2, 1, 0.25), [0.5, 0.125]);
+    assert_eq!(opacities(2, 1, 1.0), [0.5, 0.5]);
+    assert_eq!(opacities(1, 2, 0.25), [0.5, 0.375]);
+    assert_eq!(opacities(1, 2, 1.0), [0.5]);
 }

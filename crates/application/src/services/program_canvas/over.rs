@@ -6,7 +6,7 @@
 //! still under layers that do is sent again rather than composed again
 //! (ADR-0429). While a fade or a wipe plays, they are kept apart, filtered
 //! once and drawn over both scenes, which gives the picture of the layers
-//! over the mix. A stinger passes under those that go over both scenes.
+//! over the mix. A motion (ADR-0463) is one scene: they are its last layers. A stinger passes under those that go over both scenes.
 //!
 //! The full-screen game of a clip (ADR-0364) takes the place of the whole
 //! picture, these layers included, as it does of the scene.
@@ -38,26 +38,18 @@ impl ProgramCanvas {
 impl Runner {
     /// The layers over the scenes of `on_air` at its time, laid out.
     pub(super) fn over_now(&mut self, inputs: &Inputs, on_air: OnAir<'_>) -> Vec<LaidOver> {
-        let OnAir {
-            shot,
-            collection,
-            now,
-        } = on_air;
+        let OnAir { shot, on_air, now } = on_air;
         let now = now.as_nanos().ok().and_then(|now| u64::try_from(now).ok());
         let now = Duration::from_nanos(now.unwrap_or_default());
         let canvas = self.layout.size;
-        let under = shot.scene.map(|scene| Under {
-            scene,
-            other: shot.other,
-        });
-        let collection = (&*collection.scenes, collection.opened);
+        let under = Under::of(shot.scene, shot.playing.as_ref());
+        let collection = (&*on_air.scenes, on_air.opened);
         let shown = self
             .over
             .follow(collection, StudioCanvas::of_shape(canvas), under, now);
-        self.over
-            .lay_out(shown, collection.0, canvas, now, &|source| {
-                inputs.size_of(source)
-            })
+        self.over.lay_out(shown, now, &|scene| {
+            on_air.lay_out(scene, canvas, &|source| inputs.size_of(source))
+        })
     }
 
     /// What is drawn of `over`, the frames and masks of its sources found
@@ -110,7 +102,7 @@ pub(super) fn with(mut laid: Laid, over: Over, shot: &Shot) -> Laid {
     if shot.mix.is_some() || shot.overlay.is_some() {
         laid.over = over;
     } else {
-        over.draw_over(Take::OverScene, &mut laid.scene, &mut laid.chains);
+        over.draw_over(Take::Scene, &mut laid.scene, &mut laid.chains);
     }
     laid
 }

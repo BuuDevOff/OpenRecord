@@ -31,6 +31,8 @@ const CANVAS: CanvasFormat = crate::services::program_output::fakes::CANVAS;
 struct Drawn {
     pictures: AtomicUsize,
     effects: Mutex<Vec<Vec<f32>>>,
+    /// The size of the source of each layer it filtered last.
+    sizes: Mutex<Vec<(u32, u32)>>,
 }
 
 impl Drawn {
@@ -99,6 +101,11 @@ impl SceneFilterer for View {
         let layers = filters.iter();
         let layers = layers.map(|chain| chain.iter().filter_map(first).collect());
         *self.0.effects.lock().unwrap() = layers.collect();
+        let sizes = scene
+            .layers
+            .iter()
+            .map(|layer| sources[layer.source].size());
+        *self.0.sizes.lock().unwrap() = sizes.collect();
         Ok((scene.clone(), sources.to_vec()))
     }
 
@@ -361,4 +368,18 @@ fn an_effect_turned_off_or_removed_on_air_leaves_the_source_as_it_is() {
     rig.both_draw(&[vec![10.0], vec![90.0]]);
     install(Vec::new());
     rig.both_draw(&[]);
+}
+
+#[test]
+fn an_effect_on_a_color_works_at_the_size_of_its_source() {
+    let rig = Rig::new(EffectMoves::Never);
+    let kind = SourceKindTag::Color.default_kind();
+    let size = kind.intrinsic_size().unwrap();
+    rig.effects.refresh();
+    rig.both_draw(&[vec![10.0], vec![90.0]]);
+    for view in [&rig.program, &rig.preview] {
+        let sizes = view.sizes.lock().unwrap().clone();
+        assert_eq!(sizes, [(size.width, size.height); 2]);
+    }
+    wait_for("both views to rest", || rig.meanwhile() == [0, 0]);
 }

@@ -22,6 +22,7 @@ use super::import;
 use super::items::{self, Ids};
 use super::layers;
 use super::notify::{Notifier, SceneSubscription};
+use super::playback::Playback;
 use super::playlists::PlaylistBoard;
 use super::sounds::SoundBoard;
 use crate::errors::ApplicationError;
@@ -46,6 +47,8 @@ struct State {
     ids: Ids,
     history: History,
     revision: u64,
+    /// The revision of the last change that is not a rule's (ADR-0466).
+    by_hand: u64,
     /// Collections opened in place of the first one: one more at each
     /// [`SceneService::open_document`].
     opened: u64,
@@ -91,6 +94,8 @@ pub struct SceneService {
     playlists: Arc<PlaylistBoard>,
     /// What the videos of the collection play, for their sound (ADR-0304).
     sounds: Arc<SoundBoard>,
+    /// When what plays started (ADR-0463).
+    pub(super) playback: Mutex<Playback>,
 }
 
 impl fmt::Debug for SceneService {
@@ -192,11 +197,13 @@ impl SceneService {
                 },
                 history: History::new(HISTORY_CAPACITY),
                 revision,
+                by_hand: revision,
                 opened: 0,
             }),
             notifier: Notifier::new(Arc::clone(&shared)),
             revision: shared,
             flushing: Mutex::new(()),
+            playback: Mutex::default(),
             save: Mutex::new(SaveStatus {
                 revision: 0,
                 failure: None,
@@ -254,6 +261,14 @@ impl SceneService {
     #[must_use]
     pub fn active(&self) -> Option<SceneId> {
         self.state().active
+    }
+
+    /// The key of the open collection, `None` when it is not kept, and
+    /// [`opened`](Self::opened), read as one.
+    #[must_use]
+    pub fn open_key(&self) -> (Option<CollectionKey>, u64) {
+        let state = self.state();
+        (self.repository.key(), state.opened)
     }
 
     /// The active scene, the collection it is one of and
@@ -344,6 +359,11 @@ impl SceneService {
     // ----------------------------------------------------------------
 
     fn bump(&self, state: &mut State) {
+        state.by_hand = state.revision + 1;
+        self.bump_unmarked(state);
+    }
+
+    fn bump_unmarked(&self, state: &mut State) {
         state.revision += 1;
         self.revision.store(state.revision, Ordering::Release);
     }
@@ -388,6 +408,35 @@ impl SceneService {
         Self::repair_active(state, former_index);
         self.bump(state);
         Ok(true)
+    }
+
+    /// Apply a change a rule made (ADR-0466): it is not in the history, which
+    /// is what the user did, and the entries there stay. A scene that goes
+    /// away is not a rule's change: `change` keeps every scene.
+    pub(super) fn run_by_rule(
+        &self,
+        change: impl FnOnce(&mut SceneCollection) -> Result<(), SceneError>,
+    ) -> Result<bool, SceneError> {
+        let mut state = self.state();
+        let mut work = SceneCollection::clone(&state.collection);
+        change(&mut work)?;
+        if unchanged(&state.collection, &work) {
+            return Ok(false);
+        }
+        state.collection = Arc::new(work);
+        self.bump_unmarked(&mut state);
+        drop(state);
+        self.notifier.notify();
+        Ok(true)
+    }
+
+    /// Whether everything not saved yet was changed by rules. Such changes
+    /// can wait: a rule may make one every few seconds for hours.
+    #[must_use]
+    pub fn only_rules_unsaved(&self) -> bool {
+        let saved = self.save_status().revision;
+        let state = self.state();
+        state.revision != saved && state.by_hand <= saved
     }
 
     /// Run an intent: `plan` reads the collection and hands out
@@ -503,6 +552,8 @@ impl SceneService {
 
     /// Show `scene` in Production. Saved, but not part of the history.
     pub fn set_active(&self, scene: SceneId) -> Result<(), SceneError> {
+        // The scene before was seen, so that this one starts.
+        self.note_active();
         let mut state = self.state();
         if state.collection.scene(scene).is_none() {
             return Err(SceneError::UnknownScene(scene));
@@ -513,7 +564,28 @@ impl SceneService {
         state.active = Some(scene);
         self.bump(&mut state);
         drop(state);
+        self.note_active();
         self.notifier.notify();
+        Ok(())
+    }
+
+    /// Wake the subscribers although nothing changed.
+    pub(super) fn wake(&self) {
+        self.notifier.notify();
+    }
+
+    /// [`Self::set_active`] for a rule (ADR-0466): it can wait to be saved.
+    pub fn set_active_by_rule(&self, scene: SceneId) -> Result<(), SceneError> {
+        let mut state = self.state();
+        if state.collection.scene(scene).is_none() {
+            return Err(SceneError::UnknownScene(scene));
+        }
+        if state.active != Some(scene) {
+            state.active = Some(scene);
+            self.bump_unmarked(&mut state);
+            drop(state);
+            self.notifier.notify();
+        }
         Ok(())
     }
 

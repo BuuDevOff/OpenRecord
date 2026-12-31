@@ -126,6 +126,8 @@ use crate::tokens::{px, spacing};
 
 /// How long the rail waits after the last edit before saving.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
+/// The same when only rules changed something.
+const RULES_SAVE_DELAY: Duration = Duration::from_secs(10);
 /// Bytes a name field accepts: more than the 100 characters a name may
 /// have, so an over-long paste is reported rather than cut short.
 const NAME_FIELD_BYTES: usize = 1024;
@@ -315,6 +317,8 @@ pub struct ScenesRail {
     visible_focus: Option<FocusHandle>,
     /// The delayed save; replacing it restarts the delay.
     save_task: Option<Task<()>>,
+    /// Whether that save is for changes of rules only.
+    rules_save_waits: bool,
     /// The pointer light on the scene list and on the sources.
     lights: [Entity<PanelLight>; 2],
     /// The block of the layers over all scenes (ADR-0464).
@@ -430,6 +434,7 @@ impl ScenesRail {
             save_task: None,
             over,
             _over: opened,
+            rules_save_waits: false,
             detach: None,
             lights: [
                 cx.new(|_| PanelLight::default()),
@@ -582,10 +587,24 @@ impl ScenesRail {
 
     /// Save on the background executor once no edit came for
     /// [`SAVE_DELAY`].
+    ///
+    /// What only rules changed (ADR-0466) is written every
+    /// [`RULES_SAVE_DELAY`] at most: a rule can change a scene every second
+    /// for hours. The exit writes what is left.
     fn schedule_save(&mut self, cx: &mut Context<'_, Self>) {
         let service = Arc::clone(self.service());
+        let by_rules = service.only_rules_unsaved();
+        if by_rules && self.rules_save_waits {
+            return;
+        }
+        self.rules_save_waits = by_rules;
+        let delay = if by_rules {
+            RULES_SAVE_DELAY
+        } else {
+            SAVE_DELAY
+        };
         self.save_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SAVE_DELAY).await;
+            cx.background_executor().timer(delay).await;
             // The failure, if any, is kept by the service and read back
             // as its save state.
             let _ = cx
@@ -593,6 +612,7 @@ impl ScenesRail {
                 .spawn(async move { service.flush() })
                 .await;
             this.update(cx, |rail, cx| {
+                rail.rules_save_waits = false;
                 let save = rail.service().save_state();
                 if save != rail.save {
                     rail.save = save;

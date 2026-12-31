@@ -11,10 +11,11 @@ use crate::locale::{fill, text, Key, Language, Reason};
 
 /// The kinds offered, in the order of the control. Stinger is last: it is
 /// left out of a build that reads none.
-pub(super) const KINDS: [TransitionKind; 4] = [
+pub(super) const KINDS: [TransitionKind; 5] = [
     TransitionKind::Cut,
     TransitionKind::Fade,
     TransitionKind::Wipe,
+    TransitionKind::Motion,
     TransitionKind::Stinger,
 ];
 
@@ -69,6 +70,7 @@ pub(super) const fn kind_key(kind: TransitionKind) -> Key {
         TransitionKind::Fade => Key::StudioKindFade,
         TransitionKind::Wipe => Key::StudioKindWipe,
         TransitionKind::Stinger => Key::StudioKindStinger,
+        TransitionKind::Motion => Key::StudioKindMotion,
     }
 }
 

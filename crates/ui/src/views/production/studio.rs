@@ -32,6 +32,7 @@
 //! port, so they run on the UI thread.
 
 mod controls;
+mod motion_model;
 pub(super) mod preview_switch;
 pub(super) mod program_view;
 #[cfg(test)]
@@ -250,6 +251,8 @@ impl StudioBar {
                 self.show(result.map(drop));
             }
         }
+        // The settings name scenes (ADR-0463).
+        self.settings.update(cx, TransitionPanel::sync);
         cx.notify();
     }
 

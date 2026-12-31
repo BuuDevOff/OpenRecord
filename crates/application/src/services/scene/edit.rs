@@ -10,7 +10,7 @@
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::scene::{
     BlendMode, DisabledFilters, ScaleFilter, Scene, SceneCollection, SceneError, SceneItem,
-    SceneLayer, SourceFilter, Transform,
+    SceneLayer, SourceFilter, Timeline, Transform,
 };
 use openrecord_domain::source::{Source, SourceKind, SourceRegion};
 
@@ -173,6 +173,15 @@ pub enum Edit {
         /// Whether it has one.
         blurred: bool,
     },
+    /// Set the timeline of an item, or take it away (ADR-0463).
+    SetItemTimeline {
+        /// The scene holding the item.
+        scene: SceneId,
+        /// The item.
+        item: SceneItemId,
+        /// The new timeline.
+        timeline: Option<Timeline>,
+    },
     /// Set how much of an item shows (ADR-0458).
     SetItemOpacity {
         /// The scene holding the item.
@@ -328,6 +337,18 @@ impl Edit {
                     scene,
                     item,
                     blurred,
+                }
+            }
+            Self::SetItemTimeline {
+                scene,
+                item,
+                timeline,
+            } => {
+                let timeline = collection.set_item_timeline(scene, item, timeline)?;
+                Self::SetItemTimeline {
+                    scene,
+                    item,
+                    timeline,
                 }
             }
             Self::SetItemOpacity {

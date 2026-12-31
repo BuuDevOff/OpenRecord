@@ -122,7 +122,8 @@ impl ProgramTrack {
     /// timestamps that do not go back. A Program change made while a
     /// transition draws ends that transition at once and starts the new
     /// one from the scene it was going to, which is the new change's
-    /// outgoing Program. A collection switch ends it too, on the new active
+    /// outgoing Program; the views draw the sources of a motion from where
+    /// they were (ADR-0463), so a motion that ends another has no delay. A collection switch ends it too, on the new active
     /// scene: its scenes are gone, whatever now has their numbers.
     pub fn frame(&mut self, studio: &StudioService, now: Timestamp) -> ProgramFrame {
         let revision = studio.revision();
@@ -161,7 +162,11 @@ impl ProgramTrack {
         if let Some(last) = last {
             self.taken = last.revision;
             let change = last.change;
-            self.running = None;
+            let before = self.running.take();
+            let moving = before.is_some_and(|running| {
+                running.transition.kind() == TransitionKind::Motion
+                    && !finished(running.transition, running.start, now)
+            });
             self.on_air = change.to;
             if let (Some(from), Some(to)) = (change.from, change.to) {
                 let drawn = from != to
@@ -171,7 +176,11 @@ impl ProgramTrack {
                     self.running = Some(Running {
                         from,
                         to,
-                        transition: change.transition,
+                        transition: if moving {
+                            change.transition.at_once()
+                        } else {
+                            change.transition
+                        },
                         start: now,
                     });
                 }
@@ -195,7 +204,7 @@ fn finished(transition: Transition, start: Timestamp, now: Timestamp) -> bool {
     if start.time_base_hz == 0 || now.time_base_hz == 0 {
         return true;
     }
-    let duration_nanos = i128::from(transition.duration_ms()) * 1_000_000;
+    let duration_nanos = i128::from(transition.total_ms()) * 1_000_000;
     if transition.kind() == TransitionKind::Cut || duration_nanos == 0 {
         return true;
     }
@@ -206,6 +215,20 @@ fn finished(transition: Transition, start: Timestamp, now: Timestamp) -> bool {
         return false;
     }
     elapsed.saturating_mul(1_000_000_000) >= (now_hz * start_hz).saturating_mul(duration_nanos)
+}
+
+/// The milliseconds from the frame stamped `start` to the one stamped
+/// `now`, none when it is not after it; `None` for a time base of zero.
+#[allow(clippy::cast_precision_loss)] // a transition is far under 2^52 ns
+pub(super) fn elapsed_ms(start: Timestamp, now: Timestamp) -> Option<f64> {
+    if start.time_base_hz == 0 || now.time_base_hz == 0 {
+        return None;
+    }
+    let now_hz = i128::from(now.time_base_hz);
+    let start_hz = i128::from(start.time_base_hz);
+    let elapsed = i128::from(now.ticks) * start_hz - i128::from(start.ticks) * now_hz;
+    let nanos = elapsed.max(0).saturating_mul(1_000_000_000) / (now_hz * start_hz);
+    Some(nanos as f64 / 1e6)
 }
 
 #[cfg(test)]
