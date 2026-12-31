@@ -183,12 +183,16 @@ fn a_listed_folder_that_is_no_longer_ours_is_not_trusted() {
     assert_eq!(default.program().as_deref(), Some("two"));
     assert_eq!(listed.program().as_deref(), Some("one"), "left as it is");
     assert_eq!(pc.registered.as_deref(), Some(default.0.as_path()));
+    // No command is looked for in it any more.
+    assert_eq!(pc.path, std::slice::from_ref(&default.0));
 
     // Nor is anything removed from it.
     pc.registered = Some(listed.0.clone());
+    pc.path.push(listed.0.clone());
     assert_eq!(uninstall(&mut pc, &default.0), Outcome::Done);
     assert!(!default.0.exists());
     assert_eq!(listed.program().as_deref(), Some("one"));
+    assert_eq!(pc.path, [] as [PathBuf; 0]);
 }
 
 #[test]

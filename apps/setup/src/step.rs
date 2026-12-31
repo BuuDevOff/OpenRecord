@@ -291,6 +291,16 @@ fn installed_in(host: &mut dyn Host) -> Option<PathBuf> {
         .filter(|dir| host.hold(dir, Need::Installed).is_ok())
 }
 
+/// Take the folder Windows lists off the PATH when the program is not
+/// used from it any more: `kept` is where it is now, if anywhere. A folder
+/// that was listed and is no longer trusted must not stay where every
+/// account's commands are looked for. Its files are left as they are.
+fn forget_listed(host: &mut dyn Host, listed: Option<&Path>, kept: Option<&Path>) {
+    if let Some(listed) = listed.filter(|listed| kept.is_none_or(|kept| !is_one(listed, kept))) {
+        let _ = host.set_on_path(listed, false);
+    }
+}
+
 /// Install over any version already there: in the folder asked for, or
 /// where the program is, or in `default`. With another folder than the
 /// program's, the program moves: the new installation is whole and listed
@@ -302,6 +312,7 @@ pub fn install(host: &mut dyn Host, default: &Path, asked: &Install<'_>) -> Outc
     if !whole {
         return Outcome::Failed;
     }
+    let listed = host.registered();
     let old = installed_in(host);
     let dir = match (&old, asked.place) {
         // Written as the list has it.
@@ -322,6 +333,9 @@ pub fn install(host: &mut dyn Host, default: &Path, asked: &Install<'_>) -> Outc
     host.release(&dir);
     if let Some(old) = &old {
         host.release(old);
+    }
+    if outcome.is_done() {
+        forget_listed(host, listed.as_deref(), Some(&dir));
     }
     outcome
 }
@@ -411,6 +425,7 @@ fn remove_files(dir: &Path, kept: Option<&str>) -> io::Result<()> {
 /// elsewhere and stay. The entry of the list goes last, so that a removal
 /// that fails can be started again.
 pub fn uninstall(host: &mut dyn Host, default: &Path) -> Outcome {
+    let listed = host.registered();
     let dir = match installed_in(host) {
         Some(dir) => dir,
         None => match host.hold(default, Need::Installed) {
@@ -420,6 +435,9 @@ pub fn uninstall(host: &mut dyn Host, default: &Path) -> Outcome {
     };
     let outcome = remove(host, &dir);
     host.release(&dir);
+    if outcome.is_done() {
+        forget_listed(host, listed.as_deref(), None);
+    }
     outcome
 }
 

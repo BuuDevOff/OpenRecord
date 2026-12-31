@@ -23,13 +23,13 @@ use std::path::Path;
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, LocalFree, ERROR_SUCCESS, HANDLE, HLOCAL};
 use windows::Win32::Security::Authorization::{
-    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo,
-    SDDL_REVISION_1, SE_FILE_OBJECT,
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+    ConvertStringSidToSidW, GetSecurityInfo, SDDL_REVISION_1, SE_FILE_OBJECT,
 };
 use windows::Win32::Security::{
-    GetAce, GetSecurityDescriptorControl, ACCESS_ALLOWED_ACE, ACE_HEADER, ACL,
-    DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
-    SECURITY_ATTRIBUTES, SE_DACL_PROTECTED,
+    GetAce, GetSecurityDescriptorControl, SetTokenInformation, TokenOwner, ACCESS_ALLOWED_ACE,
+    ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
+    PSID, SECURITY_ATTRIBUTES, SE_DACL_PROTECTED, TOKEN_ADJUST_DEFAULT, TOKEN_OWNER,
 };
 use windows::Win32::Storage::FileSystem::{
     CreateDirectoryW, CreateFileW, GetDiskFreeSpaceExW, GetDriveTypeW, GetFileInformationByHandle,
@@ -39,6 +39,7 @@ use windows::Win32::Storage::FileSystem::{
     FILE_NAME_NORMALIZED, FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE,
     OPEN_EXISTING, READ_CONTROL,
 };
+use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::Win32::UI::Shell::GetProfilesDirectoryW;
 
 use crate::access::{self, Access, Entry, Kind, Trusted, What};
@@ -300,6 +301,41 @@ fn make_locked(path: &str, trusted: Trusted<'_>) -> io::Result<()> {
     // SAFETY: allocated by the conversion above, unused after.
     unsafe { LocalFree(Some(HLOCAL(descriptor.0))) };
     made.map_err(io::Error::other)
+}
+
+/// Have what this process makes from now on belong to `owner`, a SID as
+/// text, and say whether Windows took it. The step asks for the
+/// administrators: where Windows asks no permission, or from the built-in
+/// Administrator account, what a process with administrator rights makes
+/// belongs to its account otherwise, and a file must belong to who is
+/// trusted ([`is_sealed`]). Windows takes only an owner the process may
+/// give: the administrators for a process with their rights.
+pub(crate) fn own_as(owner: &str) -> bool {
+    let name = wide(owner);
+    let mut sid = PSID::default();
+    // SAFETY: a NUL-terminated text; on success `sid` is ours to free.
+    if unsafe { ConvertStringSidToSidW(PCWSTR(name.as_ptr()), &raw mut sid) }.is_err() {
+        return false;
+    }
+    let mut token = HANDLE::default();
+    // SAFETY: this process, and a local to write to; the token is closed
+    // below.
+    let opened =
+        unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_DEFAULT, &raw mut token) };
+    let set = opened.is_ok() && {
+        let owner = TOKEN_OWNER { Owner: sid };
+        let length = u32::try_from(size_of::<TOKEN_OWNER>()).unwrap_or(0);
+        // SAFETY: an open token and a structure alive for the call, of
+        // the length given; the SID is alive until it is freed below.
+        let set =
+            unsafe { SetTokenInformation(token, TokenOwner, (&raw const owner).cast(), length) };
+        // SAFETY: opened just above, closed once.
+        let _ = unsafe { CloseHandle(token) };
+        set.is_ok()
+    };
+    // SAFETY: allocated by the conversion above, unused after.
+    unsafe { LocalFree(Some(HLOCAL(sid.0))) };
+    set
 }
 
 /// Whether `disk` (`D:\`) is a disk fixed in this computer: not a

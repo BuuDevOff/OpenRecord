@@ -67,7 +67,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_SETTINGCHANGE,
 };
 
-use crate::access::Trusted;
+use crate::access::{self, Trusted};
 use crate::arguments::{parse, Choice, CommandLine, Start, Step};
 use crate::files;
 use crate::pack;
@@ -228,6 +228,9 @@ fn run_step(asked: &Step) -> Outcome {
     let Some(dir) = install_dir() else {
         return Outcome::Failed;
     };
+    // Whatever account was given the rights: a failure shows when the
+    // files are read back.
+    let _ = windows_place::own_as(access::ADMINISTRATORS);
     let mut admin = Admin::default();
     match asked {
         Step::Uninstall => step::uninstall(&mut admin, &dir),

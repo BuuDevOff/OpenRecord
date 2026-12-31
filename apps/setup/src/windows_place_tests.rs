@@ -21,6 +21,9 @@ struct Temp(PathBuf);
 
 impl Temp {
     fn new(name: &str) -> Self {
+        // Where the tests run with administrator rights, what they make
+        // would belong to the administrators, not to the account.
+        assert!(own_as(&me()));
         let path = std::env::temp_dir()
             .canonicalize()
             .unwrap()
@@ -287,6 +290,19 @@ fn program_files_passes_the_real_rule_without_a_change() {
         hold(&sibling, Mode::Look, Some(Trusted::ADMINISTRATORS)).map(Held::release),
         Ok(())
     );
+}
+
+#[test]
+fn what_is_made_belongs_to_who_the_process_says() {
+    // The account's own, which Windows always takes; the administrators
+    // are taken only from a process with their rights, which no test has.
+    assert!(own_as(&me()));
+    assert!(!own_as("not a SID"));
+    let temp = Temp::new("owner");
+    let made = temp.at("made");
+    fs::create_dir(&made).unwrap();
+    let access = Pin::folder(&made).unwrap().access().unwrap();
+    assert_eq!(access.owner, me());
 }
 
 #[test]
