@@ -141,6 +141,13 @@ pub struct SourceSetting {
 impl SourceSetting {
     /// The value of this setting in `values`: the user's when it is one the
     /// plugin offers, otherwise the first one.
+    ///
+    /// Values are kept by key alone, and a plugin may offer a key again as
+    /// another kind. So a picture or a file is a whole path and nothing
+    /// else, and a text or a sound is never one: the path of a file the
+    /// user chose is not told as a text, and what was typed or chosen
+    /// among options is not a file to copy. A text the user typed that is
+    /// itself a whole path is not given either.
     #[must_use]
     pub fn value_in(&self, values: &SettingValues) -> String {
         let chosen = values.get(&self.key);
@@ -165,12 +172,17 @@ impl SourceSetting {
                 color_text(chosen.unwrap_or(*default))
             }
             SettingKind::Text { default, max_chars } => chosen
-                .filter(|chosen| is_setting_text(chosen, *max_chars))
+                .filter(|chosen| is_setting_text(chosen, *max_chars) && !is_whole_path(chosen))
                 .unwrap_or(default)
                 .clone(),
-            SettingKind::Picture | SettingKind::File { .. } | SettingKind::Sound => {
-                chosen.cloned().unwrap_or_default()
-            }
+            SettingKind::Picture | SettingKind::File { .. } => chosen
+                .filter(|chosen| is_whole_path(chosen))
+                .cloned()
+                .unwrap_or_default(),
+            SettingKind::Sound => chosen
+                .filter(|chosen| !is_whole_path(chosen))
+                .cloned()
+                .unwrap_or_default(),
         }
     }
 
@@ -191,7 +203,11 @@ impl SourceSetting {
                 let mut values = BTreeSet::new();
                 (1..=MAX_OPTIONS).contains(&options.len())
                     && options.iter().all(|option| {
-                        is_setting_value(&option.value) && values.insert(option.value.as_str())
+                        // Not a path: offered again as a file, the one the
+                        // user picked would be copied.
+                        is_setting_value(&option.value)
+                            && !is_whole_path(&option.value)
+                            && values.insert(option.value.as_str())
                     })
                     && values.contains(default.as_str())
             }
@@ -208,7 +224,9 @@ impl SourceSetting {
                     && (min..=max).contains(&default)
             }
             SettingKind::Text { default, max_chars } => {
-                (1..=MAX_TEXT_CHARS).contains(max_chars) && is_setting_text(default, *max_chars)
+                (1..=MAX_TEXT_CHARS).contains(max_chars)
+                    && is_setting_text(default, *max_chars)
+                    && !is_whole_path(default)
             }
             SettingKind::File { extensions } => {
                 let end = |end: &String| {
@@ -277,6 +295,20 @@ fn is_setting_text(text: &str, max_chars: u16) -> bool {
 #[must_use]
 pub fn is_setting_value(value: &str) -> bool {
     value.len() <= MAX_VALUE_BYTES && !value.chars().any(char::is_control)
+}
+
+/// Whether `value` is the whole path of a file, of this system or of
+/// another: from a drive (`C:\a`, `C:/a`), from a computer (`\\nas\a`)
+/// or from the root through a folder at least (`/home/a`). One word after
+/// a slash, as `/clip`, is not.
+#[must_use]
+pub fn is_whole_path(value: &str) -> bool {
+    let drive =
+        matches!(value.as_bytes(), [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic());
+    let rooted = value
+        .strip_prefix('/')
+        .is_some_and(|rest| rest.contains('/'));
+    drive || rooted || value.starts_with("\\\\")
 }
 
 /// Whether `value` is the whole path of a picture, of this system or of
@@ -457,6 +489,48 @@ mod tests {
         for other in ["", "twitch", "logo.png", "C:\\notes.txt", "true", "/"] {
             assert!(!names_a_picture(other), "{other}");
         }
+    }
+
+    #[test]
+    fn a_file_the_user_chose_is_not_the_value_of_another_kind() {
+        let text = |default: &str| SettingKind::Text {
+            default: default.into(),
+            max_chars: MAX_TEXT_CHARS,
+        };
+        let ends = || SettingKind::File {
+            extensions: vec!["png".into(), "txt".into()],
+        };
+        for path in [
+            "C:\\Users\\me\\Pictures\\logo.png",
+            "d:/logo.png",
+            "\\\\nas\\me\\logo.png",
+            "/home/me/logo.png",
+        ] {
+            let values: SettingValues = [("logo".into(), path.into())].into();
+            let value = |kind| setting("logo", kind).value_in(&values);
+            assert_eq!(value(SettingKind::Picture), path);
+            assert_eq!(value(ends()), path);
+            // Offered again as another kind, the plugin is not told the path.
+            assert_eq!(value(text("none")), "none", "{path}");
+            assert_eq!(value(SettingKind::Sound), "", "{path}");
+        }
+        // Nor is what was typed or chosen a file to copy.
+        for typed in ["secret.txt", "..\\..\\secret.txt", "/clip", "twitch", "C:"] {
+            let values: SettingValues = [("logo".into(), typed.into())].into();
+            let value = |kind| setting("logo", kind).value_in(&values);
+            assert_eq!(value(text("none")), typed);
+            assert_eq!(value(SettingKind::Picture), "", "{typed}");
+            assert_eq!(value(ends()), "", "{typed}");
+        }
+    }
+
+    #[test]
+    fn a_choice_offers_no_path() {
+        let mut planted = platform();
+        if let SettingKind::Choice { options, .. } = &mut planted.kind {
+            options[1].value = "C:\\Windows\\win.ini".into();
+        }
+        assert!(!may_be_offered(&[planted]));
     }
 
     #[test]
