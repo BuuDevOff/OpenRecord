@@ -11,6 +11,23 @@ covered by automated tests with simulated devices. A real microphone was heard i
 streams to YouTube, Twitch and Kick, and unplugged then plugged back during a
 recording. Listening on real speakers or a headset was not checked for this guide.
 
+## One track, or several
+
+A new profile has **one track**, "Track 1". Every source you add goes to
+the Master bus, and Master goes to that track: a recording holds one audio
+track with all your sound. Most people need nothing else.
+
+For several tracks, such as your voice apart from the game:
+
+- turn on **Several audio tracks** in Settings > Audio > **Recorded
+  tracks**. It shows a Record switch per track and the default track;
+- add a track in the patchbay (Advanced routing mode, see below), send a
+  sound to it, and wire it to the **Recording** box.
+
+If your routing already has several tracks, it is kept as it is and their
+controls stay shown, whatever the switch says. A profile that never changed
+its routing has no routing file, and starts with one track like a new one.
+
 ## Inputs
 
 - **Desktop Audio** is there by default: what the default playback
@@ -115,8 +132,8 @@ same routing:
 
 - **Simple** lists the inputs in three groups (**Microphones**,
   **Desktop audio**, **Applications**) with a volume, a mute and a
-  checkbox per track. A track reached through a bus only (Desktop Audio
-  reaches Track 1 through Master by default) shows ticked and greyed,
+  checkbox per track when the routing has more than one track. A track
+  reached through a bus only shows ticked and greyed,
   with the bus named; change it in Advanced mode. Other kinds of input,
   such as audio file sources, are left to Advanced mode.
 - **Advanced** shows the **routing matrix**: sources as rows, tracks as
@@ -159,6 +176,28 @@ gain and mute, for example some of the untouched voice under the processed
 one. The two add up, so lower one if the result is too loud. Two boxes can
 be joined by three links, one per point.
 
+**Where the sound ends.** At the right of the graph stand a **Recording**
+box and one box per stream channel you saved, with the channel's name.
+
+- **Recording** takes tracks. Wire a track to it as you join two boxes:
+  click the track's port, then the Recording box. Each wired track is one
+  audio track of the file, in the order of your tracks. Wire a second
+  track and the file holds two audio tracks, each with its own sound. The
+  last wire stays: a recording keeps at least one track. A source or a bus
+  is refused: send it to a track first.
+- **A channel carries one sound.** Wire a track or a bus to it and the
+  channel sends that instead of the stream mix. A second wire takes the
+  place of the first, and the line at the bottom says so before you click.
+  The dashed wire of a channel you wired nothing to is the stream mix.
+  A channel with **Its own mix** (Settings > Audio) shows no wire.
+- Choose a wired box again to take the wire away, or open the menu of the
+  box (right click, or Shift+F10 with the box selected), which lists its
+  wires.
+- Wires cannot change while a recording or a stream runs.
+
+These are the same choices as **Recorded tracks** and **Channels and
+VOD** on the Audio page.
+
 Three kinds of box do more than pass sound:
 
 - **Sidechain input**: what you connect to it lowers another strip. Add a
@@ -176,13 +215,15 @@ Three kinds of box do more than pass sound:
 
 Besides the routing, Settings > Audio sets:
 
-- **Recorded tracks**: which tracks a recording writes, in file order,
-  with the layout, the codec and the bitrate of each. Recordings carry at
+- **Recorded tracks**: the layout, the codec and the bitrate of each
+  track and, with **Several audio tracks** on or more than one track,
+  which tracks a recording writes, in file order. Recordings carry at
   least one track. **AAC** takes mono, stereo or 5.1 and plays almost
   everywhere; **Opus** also takes 7.1 and goes into MP4, MKV and WebM;
   **FLAC** and **PCM** keep every sample and go into MKV only. The library
   can export the stems of AAC and PCM tracks, not of Opus or FLAC ones.
-- **Default track**: the track a player selects first.
+- **Default track**: the track a player selects first, shown with
+  several recorded tracks.
 - **Stream mix**: what streams carry (the Master mix by default), unless
   a channel has a mix of its own.
 - **Channels and VOD**, on the same card: what each channel sends (the stream mix, a bus, a

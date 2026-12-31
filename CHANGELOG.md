@@ -39,6 +39,17 @@ Linux; nothing here was built or run on macOS.
   converted, partly, plugin needed or not supported, and offers the plugins the
   registry has for what is missing. It installs none by itself (ADR-0457).
 
+**Sound**
+
+- The patchbay shows where the sound ends: a **Recording** box and one box per
+  stream channel. Wire a track to Recording and it is an audio track of the
+  file; wire a track or a bus to a channel and the channel sends it, one sound
+  per channel (ADR-0471). By pointer or keyboard. Checked by automated tests,
+  not yet seen on screen by a person.
+- **Several audio tracks**, a switch in Settings > Audio that shows the Record
+  switch of each track and the default track. A routing with more than one
+  track shows them without it (ADR-0471). Checked in the same way.
+
 **Plugins (host API 0.1.4)**
 
 - A plugin can be an **effect on the graphics card**: shaders in WGSL and no
@@ -69,6 +80,15 @@ Linux; nothing here was built or run on macOS.
 
 ### Changed
 
+- A new profile has one audio track that holds every source, instead of six
+  tracks with five empty ones. A routing you already saved is kept as it is.
+  A profile that never changed its routing starts with one track too, and so
+  records one audio track where it recorded six (ADR-0471). Checked by
+  automated tests and by a recording with synthetic tones read back; not yet
+  seen on screen by a person.
+- Preferences are at version 39, for the **Several audio tracks** switch. An
+  older version of Open Record cannot open them; files of older versions are
+  read.
 - Scene files are at version 22. An older version of Open Record cannot open
   them; files of older versions are read.
 - Nothing looks for the viewers of a stream until a plugin that counts them
