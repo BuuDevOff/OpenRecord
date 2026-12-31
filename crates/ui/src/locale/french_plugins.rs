@@ -107,6 +107,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Voir combien de personnes regardent vos directs",
     ),
     (
+        Key::PluginsConsentGpuFilter,
+        "Modifier l’image d’une source sur votre carte graphique, sans la voir",
+    ),
+    (
         Key::PluginsConsentRunsAsProgram,
         "Cette extension s’exécute comme un programme sur cet ordinateur, avec vos droits. Elle peut lire et modifier vos fichiers et utiliser le réseau. Ne l’installez que si vous faites confiance à son éditeur.",
     ),

@@ -44,7 +44,7 @@ fn target() -> Target {
 fn entry_for(kind: PluginKind, path: &str) -> Entry {
     let path = PackagePath::parse(path).unwrap();
     match kind {
-        PluginKind::Component | PluginKind::Script => Entry::Any(path),
+        PluginKind::Component | PluginKind::Script | PluginKind::Effect => Entry::Any(path),
         PluginKind::MediaProcess => Entry::PerTarget(vec![(target(), path)]),
     }
 }

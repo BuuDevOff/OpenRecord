@@ -13,14 +13,16 @@ pub(super) const fn kind_name(kind: PluginKind) -> &'static str {
         PluginKind::Component => "component",
         PluginKind::MediaProcess => "media-process",
         PluginKind::Script => "script",
+        PluginKind::Effect => "effect",
     }
 }
 
 /// Every kind, for reading.
-pub(super) const KINDS: [PluginKind; 3] = [
+pub(super) const KINDS: [PluginKind; 4] = [
     PluginKind::Component,
     PluginKind::MediaProcess,
     PluginKind::Script,
+    PluginKind::Effect,
 ];
 
 /// The manifest format that first had plugins of `kind`.
@@ -28,6 +30,7 @@ pub(super) const fn kind_format(kind: PluginKind) -> u64 {
     match kind {
         PluginKind::Component | PluginKind::MediaProcess => 1,
         PluginKind::Script => 5,
+        PluginKind::Effect => 6,
     }
 }
 
@@ -49,6 +52,7 @@ pub(super) const fn capability_name(capability: Capability) -> Option<&'static s
         Capability::VideoFilter => "video-filter",
         Capability::StreamOutput => "stream-output",
         Capability::ReadViewers => "read-viewers",
+        Capability::GpuFilter => "gpu-filter",
     })
 }
 
@@ -61,6 +65,7 @@ pub(super) const fn capability_format(kind: PluginKind, capability: Capability) 
         (_, Capability::StreamOutput) => 2,
         (PluginKind::Component, Capability::AudioSource) => 3,
         (_, Capability::ReadViewers) => 4,
+        (_, Capability::GpuFilter) => 6,
         _ => 1,
     }
 }
@@ -76,7 +81,7 @@ pub(crate) const fn capability_key(capability: Capability) -> &'static str {
 }
 
 /// Every capability written as a string, for reading.
-pub(super) const NAMED_CAPABILITIES: [Capability; 13] = [
+pub(super) const NAMED_CAPABILITIES: [Capability; 14] = [
     Capability::ReadScenes,
     Capability::SwitchScenes,
     Capability::ReadOutputState,
@@ -90,6 +95,7 @@ pub(super) const NAMED_CAPABILITIES: [Capability; 13] = [
     Capability::VideoFilter,
     Capability::StreamOutput,
     Capability::ReadViewers,
+    Capability::GpuFilter,
 ];
 
 /// The key of the storage capability's object.

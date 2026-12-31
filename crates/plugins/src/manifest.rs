@@ -87,8 +87,9 @@ pub const MANIFEST_FORMAT: &str = "openrecord.plugin";
 /// The newest manifest format version this build reads, format 1 included.
 /// Format 2 adds the `stream-output` capability (ADR-0306), format 3
 /// `audio-source` in a component (ADR-0342), format 4 `read-viewers`
-/// (ADR-0450), format 5 the `script` kind (ADR-0454).
-pub const MANIFEST_VERSION: u64 = 5;
+/// (ADR-0450), format 5 the `script` kind (ADR-0454), format 6 the `effect`
+/// kind and `gpu-filter` (ADR-0455).
+pub const MANIFEST_VERSION: u64 = 6;
 
 /// Largest manifest, in bytes (ADR-0064).
 pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
@@ -665,7 +666,7 @@ fn entry(value: Json, kind: PluginKind) -> Result<Entry, ManifestFileError> {
             .map_err(|error| ManifestFileError::BadPath { field: at, error })
     };
     match kind {
-        PluginKind::Component | PluginKind::Script => {
+        PluginKind::Component | PluginKind::Script | PluginKind::Effect => {
             let any = object
                 .take(wire::ANY_TARGET)
                 .ok_or(ManifestFileError::EntryNotForKind)?;

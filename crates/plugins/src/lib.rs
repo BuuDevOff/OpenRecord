@@ -45,6 +45,7 @@
 #![deny(missing_docs)]
 
 pub mod added;
+pub mod card_effect;
 pub mod compatibility;
 pub mod component;
 pub mod destinations;

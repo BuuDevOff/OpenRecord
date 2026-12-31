@@ -72,7 +72,8 @@ use thiserror::Error;
 
 use self::layout::{INSTALLED_DIR, MARKETPLACE_DIR, PLUGIN_DATA_DIR, STAGING_DIR};
 use self::state::{Entry, Installed, State, STATE_FILE_NAME};
-use crate::compatibility::HOST_API_VERSION;
+use crate::card_effect::CardEffect;
+use crate::compatibility::{check_host_api, CompatibilityError, HOST_API_VERSION};
 use crate::durable;
 use crate::lifecycle::{DisabledBy, PluginState, RestartPolicy};
 use crate::manifest::{decode, Target, MANIFEST_FILE_NAME};
@@ -212,6 +213,27 @@ struct Inner {
     staged: HashMap<u64, Staged>,
     next_staged: u64,
     supervisors: HashMap<PluginId, Supervisor>,
+    /// The effects turned on: nothing of them runs here.
+    effects: HashMap<PluginId, Arc<CardEffect>>,
+}
+
+/// A plugin just turned on.
+enum Started {
+    Runs(Box<Supervisor>),
+    Effect(Arc<CardEffect>),
+}
+
+impl Inner {
+    fn keep(&mut self, id: PluginId, started: Started) {
+        match started {
+            Started::Runs(supervisor) => drop(self.supervisors.insert(id, *supervisor)),
+            Started::Effect(effect) => drop(self.effects.insert(id, effect)),
+        }
+    }
+
+    fn is_on(&self, id: &PluginId) -> bool {
+        self.supervisors.contains_key(id) || self.effects.contains_key(id)
+    }
 }
 
 /// Installs and runs plugin packages from a data folder.
@@ -280,6 +302,7 @@ impl PackageHost {
                 staged: HashMap::new(),
                 next_staged: 1,
                 supervisors: HashMap::new(),
+                effects: HashMap::new(),
             }),
             media: Mutex::default(),
             viewers: Mutex::default(),
@@ -296,15 +319,13 @@ impl PackageHost {
             .state
             .plugins
             .iter()
-            .filter(|entry| entry.enabled && !inner.supervisors.contains_key(&entry.id))
+            .filter(|entry| entry.enabled && !inner.is_on(&entry.id))
             .cloned()
             .collect();
         let mut failed = Vec::new();
         for entry in enabled {
-            match self.supervise(&inner, &entry) {
-                Ok(supervisor) => {
-                    inner.supervisors.insert(entry.id, supervisor);
-                }
+            match self.turn_on(&inner, &entry) {
+                Ok(started) => inner.keep(entry.id, started),
                 Err(error) => {
                     tracing::warn!(plugin = %entry.id, %error, "plugin not started");
                     failed.push((entry.id, error));
@@ -388,7 +409,8 @@ impl PackageHost {
     /// next launch.
     pub fn stop_all(&self) {
         let mut inner = self.lock();
-        let ids: Vec<PluginId> = inner.supervisors.keys().cloned().collect();
+        let on = inner.supervisors.keys().chain(inner.effects.keys());
+        let ids: Vec<PluginId> = on.cloned().collect();
         for id in ids {
             Self::stop(&mut inner, &id);
         }
@@ -605,10 +627,37 @@ impl PackageHost {
         Ok(checked)
     }
 
-    /// A supervisor for `entry`'s active version, enabled, after its files
-    /// and signature were checked again.
-    fn supervise(&self, inner: &Inner, entry: &Entry) -> Result<Supervisor, PluginHostError> {
+    /// The effect of the plugin `id` while it is turned on.
+    #[must_use]
+    pub fn card_effect(&self, id: &PluginId) -> Option<Arc<CardEffect>> {
+        self.lock().effects.get(id).cloned()
+    }
+
+    /// `entry`'s active version, turned on after its files and signature
+    /// were checked again.
+    fn turn_on(&self, inner: &Inner, entry: &Entry) -> Result<Started, PluginHostError> {
         let checked = self.check_installed(inner, &entry.id, &entry.active)?;
+        let manifest = checked.file.manifest();
+        if manifest.kind != PluginKind::Effect {
+            let supervisor = self.supervise(checked, entry)?;
+            return Ok(Started::Runs(Box::new(supervisor)));
+        }
+        check_host_api(manifest.host_api, HOST_API_VERSION)
+            .map_err(CompatibilityError::host_error)?;
+        if !manifest.consent_covers(&entry.granted) {
+            return Err(PluginHostError::NotGranted);
+        }
+        let folder = self.version_folder(&entry.id, &entry.active);
+        let effect = CardEffect::of_package(&folder, &checked)?;
+        Ok(Started::Effect(Arc::new(effect)))
+    }
+
+    /// A supervisor for the package of `entry` just `checked`, enabled.
+    fn supervise(
+        &self,
+        checked: CheckedPackage,
+        entry: &Entry,
+    ) -> Result<Supervisor, PluginHostError> {
         let data = self.data_folder(&entry.id);
         fs::create_dir_all(&data).map_err(|_| PluginHostError::Storage)?;
         let folder = self.version_folder(&entry.id, &entry.active);
@@ -670,6 +719,7 @@ impl PackageHost {
         let manifest = self.manifest_of(&entry.id, &entry.active)?;
         let status = match inner.supervisors.get(&entry.id) {
             Some(supervisor) => supervisor.state().status(),
+            None if inner.effects.contains_key(&entry.id) => PluginStatus::Running,
             None if entry.enabled => PluginStatus::NotStarted,
             None => PluginStatus::Disabled,
         };
@@ -697,7 +747,7 @@ impl PackageHost {
     /// Stop `id`'s running plugin, if any, and say whether there was one.
     fn stop(inner: &mut Inner, id: &PluginId) -> bool {
         let Some(mut supervisor) = inner.supervisors.remove(id) else {
-            return false;
+            return inner.effects.remove(id).is_some();
         };
         // Only an installed supervisor refuses, and that has no process.
         let _ = supervisor.disable();
@@ -722,10 +772,8 @@ impl PackageHost {
         if !entry.enabled {
             return;
         }
-        match self.supervise(inner, &entry) {
-            Ok(supervisor) => {
-                inner.supervisors.insert(entry.id, supervisor);
-            }
+        match self.turn_on(inner, &entry) {
+            Ok(started) => inner.keep(entry.id, started),
             Err(error) => {
                 tracing::warn!(plugin = %entry.id, %error, "plugin not restarted");
                 let mut next = inner.state.clone();
@@ -936,8 +984,8 @@ impl PluginHostPort for PackageHost {
             .cloned()
             .ok_or(PluginHostError::NotInstalled)?;
         Self::stop(&mut inner, id);
-        let supervisor = if enabled {
-            Some(self.supervise(&inner, &entry)?)
+        let started = if enabled {
+            Some(self.turn_on(&inner, &entry)?)
         } else {
             None
         };
@@ -949,8 +997,8 @@ impl PluginHostPort for PackageHost {
             self.save(&next).map_err(|_| PluginHostError::Storage)?;
             inner.state = next;
         }
-        if let Some(supervisor) = supervisor {
-            inner.supervisors.insert(id.clone(), supervisor);
+        if let Some(started) = started {
+            inner.keep(id.clone(), started);
         }
         Ok(())
     }

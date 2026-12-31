@@ -167,6 +167,10 @@ fn every_kind_capability_and_target_has_its_written_name() {
         let file = edited(media(), |m| {
             set(m, "/version", json!(MANIFEST_VERSION));
             set(m, "/capabilities", json!([name]));
+            if capability == Capability::GpuFilter {
+                set(m, "/kind", json!("effect"));
+                set(m, "/entry", json!({ "any": "LICENSE" }));
+            }
         })
         .unwrap();
         assert_eq!(file.manifest().capabilities, vec![capability], "{name}");
@@ -194,7 +198,8 @@ fn every_kind_capability_and_target_has_its_written_name() {
             "audio-effect",
             "video-filter",
             "stream-output",
-            "read-viewers"
+            "read-viewers",
+            "gpu-filter"
         ]
     );
     for os in wire::OSES {

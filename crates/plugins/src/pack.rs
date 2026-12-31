@@ -58,6 +58,9 @@ pub enum PackError {
     /// The description is not that of a script.
     #[error("the description's `kind` is not `script`")]
     NotAScript,
+    /// The description is not that of an effect.
+    #[error("the description's `kind` is not `effect`")]
+    NotAnEffect,
     /// Open Record would refuse the component.
     #[error("the component is refused: {0}")]
     Component(#[from] ComponentError),
@@ -109,7 +112,7 @@ impl Draft {
         }
         let manifest = describe(description)?;
         let kind = manifest.get("kind").and_then(Value::as_str);
-        if kind == Some("script") {
+        if matches!(kind, Some("script" | "effect")) {
             return Err(PackError::NotPrograms);
         }
         let component = kind == Some("component");
@@ -161,6 +164,22 @@ impl Draft {
         let manifest = describe(description)?;
         if manifest.get("kind").and_then(Value::as_str) != Some("script") {
             return Err(PackError::NotAScript);
+        }
+        let entry = Map::from_iter([("any".to_owned(), json!(entry))]);
+        Self::new(manifest, entry, files)
+    }
+
+    /// The effect described by the file `description`. `files` are all its
+    /// files, as in [`Self::of_script`]; `entry`, one of them, says its
+    /// passes and settings (ADR-0455).
+    pub fn of_effect(
+        description: &Path,
+        entry: &str,
+        files: Vec<(String, Vec<u8>)>,
+    ) -> Result<Self, PackError> {
+        let manifest = describe(description)?;
+        if manifest.get("kind").and_then(Value::as_str) != Some("effect") {
+            return Err(PackError::NotAnEffect);
         }
         let entry = Map::from_iter([("any".to_owned(), json!(entry))]);
         Self::new(manifest, entry, files)

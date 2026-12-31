@@ -591,6 +591,7 @@ pub(super) const fn consent_key(capability: Capability) -> Key {
         Capability::VideoFilter => Key::PluginsConsentVideoFilter,
         Capability::StreamOutput => Key::PluginsConsentStreamOutput,
         Capability::ReadViewers => Key::PluginsConsentReadViewers,
+        Capability::GpuFilter => Key::PluginsConsentGpuFilter,
     }
 }
 

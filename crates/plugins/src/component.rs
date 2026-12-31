@@ -91,7 +91,7 @@ pub(crate) fn check_package(
 ) -> Result<(), PluginHostError> {
     let manifest = package.file.manifest();
     match manifest.kind {
-        PluginKind::MediaProcess | PluginKind::Script => Ok(()),
+        PluginKind::MediaProcess | PluginKind::Script | PluginKind::Effect => Ok(()),
         PluginKind::Component => check(&folder.join(package.entry.as_str()), manifest)
             .map_err(ComponentError::host_error),
     }

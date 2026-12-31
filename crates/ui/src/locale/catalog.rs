@@ -1767,6 +1767,7 @@ keys! {
     PluginsConsentStreamOutput = "plugins.consent.stream_output",
     /// Permission `read-viewers`.
     PluginsConsentReadViewers = "plugins.consent.read_viewers",
+    PluginsConsentGpuFilter = "plugins.consent.gpu_filter",
     /// The warning of the permission prompt of a plugin that runs as a program.
     PluginsConsentRunsAsProgram = "plugins.consent.runs_as_program",
     /// The line of the permission prompt of a plugin that runs in the

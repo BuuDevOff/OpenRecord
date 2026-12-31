@@ -13,6 +13,9 @@ pub enum PluginKind {
     /// a process of its own. It is offered only what it was granted
     /// (ADR-0454).
     Script,
+    /// Shaders that Open Record checks and runs on the graphics card. No
+    /// program of the plugin runs (ADR-0455).
+    Effect,
 }
 
 /// How much a capability lets a plugin do. Installing a plugin that asks
@@ -64,6 +67,9 @@ pub enum Capability {
     /// Read how many people watch the user's streams (host API 0.1.3, media
     /// plugins only for now, ADR-0450).
     ReadViewers,
+    /// Change the picture of a source on the graphics card, without being
+    /// given it (effects only, host API 0.1.4, ADR-0455).
+    GpuFilter,
 }
 
 impl Capability {
@@ -74,6 +80,7 @@ impl Capability {
             Self::ReadScenes
             | Self::ReadOutputState
             | Self::ReadViewers
+            | Self::GpuFilter
             | Self::Notify
             | Self::Storage { .. } => CapabilityRisk::Low,
             Self::SwitchScenes
@@ -90,9 +97,13 @@ impl Capability {
 
     /// Whether a plugin of `kind` may ask for this capability: a component
     /// takes part in no media but its own sound, which is small enough for
-    /// it (ADR-0342); media plugins and scripts may ask for all of them.
+    /// it (ADR-0342); media plugins and scripts may ask for all of them but
+    /// the one of effects, which is the only one effects have.
     #[must_use]
     pub fn allowed_for(&self, kind: PluginKind) -> bool {
+        if kind == PluginKind::Effect || matches!(self, Self::GpuFilter) {
+            return kind == PluginKind::Effect && matches!(self, Self::GpuFilter);
+        }
         let media_only = matches!(
             self,
             Self::VideoSource
@@ -162,6 +173,21 @@ mod tests {
                 Capability::Storage { quota_bytes: 1 },
             ]
         );
+    }
+
+    #[test]
+    fn an_effect_has_one_capability_and_keeps_it_for_itself() {
+        assert!(Capability::GpuFilter.allowed_for(PluginKind::Effect));
+        assert!(ALL
+            .iter()
+            .all(|other| !other.allowed_for(PluginKind::Effect)));
+        for kind in [
+            PluginKind::Component,
+            PluginKind::MediaProcess,
+            PluginKind::Script,
+        ] {
+            assert!(!Capability::GpuFilter.allowed_for(kind));
+        }
     }
 
     #[test]

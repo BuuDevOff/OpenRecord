@@ -1,3 +1,4 @@
+mod effect;
 mod inspect;
 mod news;
 mod one_file;

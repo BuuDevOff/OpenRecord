@@ -152,7 +152,10 @@ impl Supervisor {
         let gate = CapabilityGate::new(&manifest, granted)?;
         let mut quotas = Quotas::for_gate(&gate);
         let launcher: Arc<dyn PluginLauncher> = match manifest.kind {
-            PluginKind::MediaProcess | PluginKind::Script => Arc::new(UnconfinedLauncher),
+            // An effect has no program: its host starts none.
+            PluginKind::MediaProcess | PluginKind::Script | PluginKind::Effect => {
+                Arc::new(UnconfinedLauncher)
+            }
             PluginKind::Component => {
                 quotas.handshake_deadline = component::START_DEADLINE;
                 Arc::new(ComponentLauncher::new(&manifest, gate.clone()))
@@ -251,7 +254,7 @@ impl Supervisor {
     pub const fn limits(&self) -> ProcessLimits {
         let host = match self.manifest.kind {
             PluginKind::Script => SCRIPT_HOST_BYTES,
-            PluginKind::Component | PluginKind::MediaProcess => 0,
+            PluginKind::Component | PluginKind::MediaProcess | PluginKind::Effect => 0,
         };
         ProcessLimits {
             memory_bytes: self.manifest.limits.memory_bytes + host,

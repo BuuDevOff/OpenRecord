@@ -61,7 +61,7 @@ fn manifest(kind: PluginKind, files: &[PackageFile]) -> Vec<u8> {
             limits: PluginLimits::DEFAULT,
         },
         &match kind {
-            PluginKind::Component | PluginKind::Script => Entry::Any(entry),
+            PluginKind::Component | PluginKind::Script | PluginKind::Effect => Entry::Any(entry),
             PluginKind::MediaProcess => Entry::PerTarget(vec![(Target::current().unwrap(), entry)]),
         },
         files,

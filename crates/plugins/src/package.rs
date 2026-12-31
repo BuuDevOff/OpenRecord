@@ -55,6 +55,7 @@ use openrecord_application::ports::plugin_host::{PluginHostError, SignatureState
 use openrecord_domain::plugin::PluginVersion;
 use thiserror::Error;
 
+use crate::card_effect;
 use crate::compatibility::{entry_to_run, CompatibilityError};
 use crate::component;
 use crate::durable::write_synced;
@@ -238,7 +239,9 @@ fn compiled(
     folder: &Path,
     staged: Option<&Path>,
 ) -> Result<CheckedPackage, PluginHostError> {
-    match component::check_package(folder, &checked) {
+    let usable = component::check_package(folder, &checked)
+        .and_then(|()| card_effect::check_package(folder, &checked));
+    match usable {
         Ok(()) => Ok(checked),
         Err(error) => {
             if let Some(staged) = staged {

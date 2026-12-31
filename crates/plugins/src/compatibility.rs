@@ -9,7 +9,7 @@ use crate::manifest::{ManifestFile, PackagePath, Target};
 
 /// The host API this build offers (ADR-0064, ADR-0306, ADR-0342,
 /// ADR-0449, ADR-0450, ADR-0451). A plugin built for 0.1.0 to 0.1.3 runs here.
-pub const HOST_API_VERSION: PluginVersion = PluginVersion::new(0, 1, 3);
+pub const HOST_API_VERSION: PluginVersion = PluginVersion::new(0, 1, 4);
 
 /// The host API that first carried pictures, sound and streams
 /// (ADR-0306). A plugin built for an earlier one is sent none.

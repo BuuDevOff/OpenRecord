@@ -287,6 +287,9 @@ pub(crate) fn permissions(manifest: &PluginManifest) -> Vec<String> {
                 Capability::VideoFilter => "process the video of a source",
                 Capability::StreamOutput => "receive your live stream and send it elsewhere",
                 Capability::ReadViewers => "see how many people watch your streams",
+                Capability::GpuFilter => {
+                    "change the picture of a source on your graphics card, without seeing it"
+                }
             }
             .to_owned()
         })
