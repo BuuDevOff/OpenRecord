@@ -73,6 +73,12 @@ const TO_NV12_HLSL: &str = include_str!("shaders/to_nv12.hlsl");
 const LAYER_HLSL: &str = include_str!("shaders/layer.hlsl");
 const TO_BGRA_HLSL: &str = include_str!("shaders/to_bgra.hlsl");
 const MIX_HLSL: &str = include_str!("shaders/mix.hlsl");
+/// The layer shader and the conversion in one: a scene of one layer is
+/// converted with no canvas between them (ADR-0472).
+const DIRECT_HLSL: &str = concat!(
+    include_str!("shaders/layer.hlsl"),
+    include_str!("shaders/to_nv12.hlsl")
+);
 
 /// Index of each shader in [`SHADERS`].
 const VS_FULLSCREEN: usize = 0;
@@ -86,7 +92,9 @@ const PS_LAYER: usize = 6;
 pub(super) const PS_TO_BGRA: usize = 7;
 /// Two scene canvases mixed by a transition (`mix.hlsl`).
 pub(super) const PS_MIX: usize = 8;
-const SHADER_COUNT: usize = 9;
+const PS_DIRECT_LUMA: usize = 9;
+const PS_DIRECT_CHROMA: usize = 10;
+const SHADER_COUNT: usize = 11;
 
 const SHADERS: [ShaderSource; SHADER_COUNT] = [
     ShaderSource {
@@ -151,6 +159,20 @@ const SHADERS: [ShaderSource; SHADER_COUNT] = [
         entry: c"main",
         target: c"ps_5_0",
         defines: &[],
+    },
+    ShaderSource {
+        name: c"layer.hlsl+to_nv12.hlsl",
+        text: DIRECT_HLSL,
+        entry: c"luma_main",
+        target: c"ps_5_0",
+        defines: &[(c"DIRECT_CANVAS", c"1")],
+    },
+    ShaderSource {
+        name: c"layer.hlsl+to_nv12.hlsl",
+        text: DIRECT_HLSL,
+        entry: c"chroma_main",
+        target: c"ps_5_0",
+        defines: &[(c"DIRECT_CANVAS", c"1")],
     },
 ];
 
@@ -279,7 +301,22 @@ pub(super) struct LayerConstants {
     clip: [[f32; 4]; MAX_CLIP_LINES],
 }
 
+/// The constants of the direct shaders: those of the layer, then those of
+/// the conversion, then what the canvas pass would have known.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DirectConstants {
+    layer: LayerConstants,
+    yuv: YuvConstants,
+    /// Canvas pixels the layer may cover: x0, y0, x1, y1 (end exclusive).
+    bounds: [i32; 4],
+    /// R'G'B' of the background, 0 to 255; the fourth is not read.
+    background: [f32; 4],
+}
+
 const _: () = {
+    assert!(std::mem::size_of::<DirectConstants>() == CONSTANTS_SIZE as usize);
+    assert!(std::mem::offset_of!(DirectConstants, yuv) == 80 + 16 * MAX_CLIP_LINES);
     assert!(std::mem::size_of::<FitConstants>() == 32);
     assert!(std::mem::size_of::<YuvConstants>() == 48);
     assert!(std::mem::size_of::<LayerConstants>() == 80 + 16 * MAX_CLIP_LINES);
@@ -290,7 +327,7 @@ const _: () = {
 };
 
 /// Size of the one constant buffer every pass rewrites.
-const CONSTANTS_SIZE: u32 = 256;
+const CONSTANTS_SIZE: u32 = 288;
 
 /// A texture an engine draws into and then reads.
 pub(super) struct Target {
@@ -312,6 +349,17 @@ pub(super) struct PreparedLayer {
     constants: LayerConstants,
     scissor: RECT,
     blend: LayerBlend,
+    /// Whether it is drawn smaller than its source on either axis.
+    shrunk: bool,
+}
+
+impl PreparedLayer {
+    /// Whether a scene of this layer alone is converted with no canvas: a
+    /// Normal layer that is not shrunk, whose every pixel then reads a
+    /// few texels at most, as often as the conversion asks for it.
+    fn goes_direct(&self) -> bool {
+        self.blend == LayerBlend::Normal && !self.shrunk
+    }
 }
 
 /// What drawing scene layers needs, shared by [`ComposeEngine`] and the
@@ -404,6 +452,11 @@ impl LayerPipeline {
                 constants: layer_constants(&layer.params),
                 scissor: rect(x0, y0, x1, y1),
                 blend: layer.params.blend,
+                shrunk: layer
+                    .params
+                    .to_source
+                    .iter()
+                    .any(|texels| texels.abs() > 1.0),
             });
         }
         Ok(prepared)
@@ -578,9 +631,13 @@ pub struct ComposeEngine {
     chroma: ID3D11PixelShader,
     scene_luma: ID3D11PixelShader,
     scene_chroma: ID3D11PixelShader,
+    direct_luma: ID3D11PixelShader,
+    direct_chroma: ID3D11PixelShader,
     mix: ID3D11PixelShader,
     /// Made by the first [`fit`](Self::fit): a scene is never fitted.
     fit_canvas: Option<Target>,
+    /// Made by the first scene that needs it, and let go by the first that
+    /// is one layer converted with no canvas (ADR-0472).
     scene_canvas: Option<Target>,
     /// The incoming scene of a transition, and the two mixed: made by the
     /// first frame of one, and let go by the first frame after it.
@@ -624,6 +681,8 @@ impl ComposeEngine {
         let chroma = pixel_shader(&device, PS_CHROMA)?;
         let scene_luma = pixel_shader(&device, PS_SCENE_LUMA)?;
         let scene_chroma = pixel_shader(&device, PS_SCENE_CHROMA)?;
+        let direct_luma = pixel_shader(&device, PS_DIRECT_LUMA)?;
+        let direct_chroma = pixel_shader(&device, PS_DIRECT_CHROMA)?;
         let mix = pixel_shader(&device, PS_MIX)?;
         // Fail now, not on the first frame, when NV12 planes cannot be
         // render targets through integer views.
@@ -651,6 +710,8 @@ impl ComposeEngine {
             chroma,
             scene_luma,
             scene_chroma,
+            direct_luma,
+            direct_chroma,
             mix,
             fit_canvas: None,
             scene_canvas: None,
@@ -791,6 +852,10 @@ impl ComposeEngine {
     /// `layers` back to front, and convert the canvas into `output` (as in
     /// [`fit`](Self::fit)). The commands are flushed to the GPU before
     /// returning.
+    ///
+    /// A scene of one Normal layer that is not shrunk has no canvas: the
+    /// conversion computes what the canvas would hold, to the same values
+    /// (ADR-0472).
     pub fn compose(
         &mut self,
         guard: &ContextGuard<'_>,
@@ -804,6 +869,12 @@ impl ComposeEngine {
         let (luma_view, chroma_view) = self.output_views(output)?;
         // At once: a scene that stands still may not be drawn again soon.
         self.transition_canvases = None;
+        if let [only] = prepared.as_slice() {
+            if only.goes_direct() {
+                self.scene_canvas = None;
+                return self.convert_layer(guard, background, only, &luma_view, &chroma_view);
+            }
+        }
         if self.scene_canvas.is_none() {
             self.scene_canvas = Some(create_target(
                 &self.pipeline.device,
@@ -831,6 +902,72 @@ impl ComposeEngine {
                 &luma_view,
                 &chroma_view,
             )?;
+            end(&mut timers, guard, open.take())?;
+            Ok(())
+        })();
+        abandon(&mut timers, guard, open);
+        self.timers = timers;
+        LayerPipeline::unbind(guard);
+        result?;
+        guard.flush();
+        Ok(())
+    }
+
+    /// Convert `layer` over `background` into the NV12 planes, with no
+    /// canvas, and flush. The time is counted as the conversion's; the
+    /// composite pass is timed empty, so that both lists keep a time per
+    /// frame.
+    fn convert_layer(
+        &mut self,
+        guard: &ContextGuard<'_>,
+        background: [u8; 3],
+        layer: &PreparedLayer,
+        luma_view: &ID3D11RenderTargetView,
+        chroma_view: &ID3D11RenderTargetView,
+    ) -> Result<(), GpuError> {
+        let (width, height) = (self.width, self.height);
+        let constants = DirectConstants {
+            layer: layer.constants,
+            yuv: self.yuv,
+            bounds: [
+                layer.scissor.left,
+                layer.scissor.top,
+                layer.scissor.right,
+                layer.scissor.bottom,
+            ],
+            background: [
+                f32::from(background[0]),
+                f32::from(background[1]),
+                f32::from(background[2]),
+                1.0,
+            ],
+        };
+        let mut timers = self.timers.take();
+        let mut open = None;
+        let result = (|| {
+            open = begin(&mut timers, guard, Pass::Composite)?;
+            end(&mut timers, guard, open.take())?;
+            open = begin(&mut timers, guard, Pass::Convert)?;
+            self.pipeline.bind_common(guard);
+            self.pipeline.write_constants(guard, &constants)?;
+            let context = guard.context();
+            // SAFETY: the source view is never a target; the NV12 views
+            // and the shaders belong to the guard's device and outlive
+            // the call; the guard gives this thread the context.
+            unsafe {
+                context.OMSetBlendState(None, None, u32::MAX);
+                context.PSSetShaderResources(0, Some(&[Some(layer.view.clone())]));
+                context.OMSetRenderTargets(Some(&[Some(luma_view.clone())]), None);
+                context.RSSetViewports(Some(&[viewport(width, height)]));
+                context.RSSetScissorRects(Some(&[rect(0, 0, width, height)]));
+                context.PSSetShader(&self.direct_luma, None);
+                context.Draw(3, 0);
+                context.OMSetRenderTargets(Some(&[Some(chroma_view.clone())]), None);
+                context.RSSetViewports(Some(&[viewport(width / 2, height / 2)]));
+                context.RSSetScissorRects(Some(&[rect(0, 0, width / 2, height / 2)]));
+                context.PSSetShader(&self.direct_chroma, None);
+                context.Draw(3, 0);
+            }
             end(&mut timers, guard, open.take())?;
             Ok(())
         })();

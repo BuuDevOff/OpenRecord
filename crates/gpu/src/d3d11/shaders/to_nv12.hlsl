@@ -7,15 +7,21 @@
 // FLOAT_CANVAS selects the scene canvas (R32G32B32A32_FLOAT, R'G'B' in
 // 0..255), quantized here as floor(clamp(c, 0, 255) + 0.5); otherwise the
 // canvas is the fit pipeline's R8G8B8A8_UINT texture.
+//
+// DIRECT_CANVAS: there is no canvas. This file follows layer.hlsl, which
+// has the constants and computes `canvas_rgb` from the one layer of the scene.
 
+#ifndef DIRECT_CANVAS
 cbuffer YuvConstants : register(b0)
 {
     int4 g_luma; // xyz: R, G, B coefficients scaled by 65536; w: black luma code
     int4 g_cb;
     int4 g_cr;
 };
+#endif
 
-#ifdef FLOAT_CANVAS
+#if defined(DIRECT_CANVAS)
+#elif defined(FLOAT_CANVAS)
 Texture2D<float4> g_canvas : register(t0);
 
 int3 canvas_rgb(int2 pixel)
