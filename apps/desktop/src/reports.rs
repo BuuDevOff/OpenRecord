@@ -44,6 +44,10 @@ pub const MOST_ERRORS: usize = 20;
 /// design choice, not a measured figure.
 pub const BACKLOG_WAIT: Duration = Duration::from_secs(3);
 
+/// How long after a step began a crash is still counted in its part of
+/// the app, in seconds. A design choice, not a measured figure.
+const RECENT_STEP_S: u64 = 60;
+
 /// The module a safe start is reported from.
 const SAFE_MODE_TARGET: &str = "openrecord::safe_mode";
 
@@ -170,14 +174,25 @@ fn keep_last_runs(sources: &Sources) {
 /// closing have file names only there, and name it by what the run was
 /// doing.
 fn crash_report(crash: KeptCrash, redactor: &Redactor) -> FaultReport {
-    let by_step = crash.doing.map_or(FaultPart::Other, Breadcrumb::part);
+    // A step says what began last: long after, the fault is not its.
+    let recent = crash.step_began_s.is_none_or(|s| s <= RECENT_STEP_S);
+    let by_step = crash
+        .doing
+        .filter(|_| recent)
+        .map_or(FaultPart::Other, Breadcrumb::part);
+    let doing = match (crash.doing, crash.step_began_s) {
+        (Some(doing), Some(s)) => format!("\ndoing: {doing}, begun {s} s before"),
+        (Some(doing), None) => format!("\ndoing: {doing}"),
+        (None, _) => String::new(),
+    };
+    // Last: the first lines stay those that name the place.
+    let trace = format!("{}\n{}{doing}", crash.location, crash.backtrace.trim_end());
     let (part, message, trace) = match crash.kind {
         CrashKind::Panic => {
             let part = match FaultPart::of(&crash.backtrace) {
                 FaultPart::Other => by_step,
                 named => named,
             };
-            let trace = format!("{}\n{}", crash.location, crash.backtrace);
             (part, crash.message, trace)
         }
         // Written without this run's redactor: a name of the system's
@@ -185,7 +200,7 @@ fn crash_report(crash: KeptCrash, redactor: &Redactor) -> FaultReport {
         CrashKind::Native | CrashKind::Unclosed => (
             by_step,
             redactor.redact(&crash.message),
-            redactor.redact(&format!("{}\n{}", crash.location, crash.backtrace)),
+            redactor.redact(&trace),
         ),
     };
     FaultReport {

@@ -181,6 +181,13 @@ fn an_error_is_sent_once_with_the_log_and_only_while_allowed() {
     });
 }
 
+/// Frames as a handler writes them, short and long offsets, the modules
+/// of a driver and of the system among them.
+const FRAMES: &str = "0: ntdll.dll+0x112f75\n1: openrecord.exe+0x2f19\n\
+    2: openrecord.exe+0x1c3f2a8b\n3: nvwgf2umx.dll+0x7f3a9c\n\
+    4: KERNELBASE.dll+0x12d8ba\n5: nvEncodeAPI64.dll+0x1a2b3c4d5e\n\
+    6: (unknown module)\n7: kernel32.dll+0x2e8d7";
+
 impl Computer {
     fn runs(&self) -> RunFolder {
         RunFolder::new(self.0.join(RUNS_DIR))
@@ -206,13 +213,17 @@ impl Computer {
     }
 
     /// The crash log a handler of native crashes leaves, of the process
-    /// `pid`.
-    fn native_crash(&self, pid: u32) {
-        let text = "Open Record crash log\nversion: 1.0.0-beta.1\nsystem: windows x86_64\n\
-            time (unix ms): 1\nkind: native\ndoing: opening-encoder nvenc\nthread: encoder\n\
+    /// `pid`, whose step began `seconds` before.
+    fn native_crash(&self, pid: u32, seconds: u64) {
+        let text = format!(
+            "Open Record crash log\nversion: 1.0.0-beta.1\nsystem: windows x86_64\n\
+            time (unix ms): 1\nkind: native\ndoing: opening-encoder nvenc\n\
+            step began (s before): {seconds}\nthread: encoder\n\
             location: ntdll.dll+0x112f75\n\
             message: native crash: exception 0xc0000374 (heap corruption) in ntdll.dll+0x112f75\n\
-            backtrace:\n0: ntdll.dll+0x112f75\n1: openrecord.exe+0x2f19\n";
+            backtrace:\n{FRAMES}\n"
+        );
+        let text = text.as_str();
         let crashes = self.run().crashes;
         crashes.write(text, (now_ms() + 1).into(), pid).unwrap();
     }
@@ -231,7 +242,7 @@ fn a_native_crash_and_a_run_that_did_not_close_are_sent_as_crashes() {
     // One run died in a handler's sight, with its run file left too; one
     // ended without a word.
     computer.run_that_ends_without_closing(11);
-    computer.native_crash(11);
+    computer.native_crash(11, 3);
     computer.run_that_ends_without_closing(12);
     std::thread::sleep(Duration::from_millis(5));
     let next = computer.start();
@@ -246,9 +257,11 @@ fn a_native_crash_and_a_run_that_did_not_close_are_sent_as_crashes() {
         native.message,
         "native crash: exception 0xc0000374 (heap corruption) in ntdll.dll+0x112f75"
     );
+    // File names and offsets of every length go through the redactor
+    // as they are.
     assert_eq!(
         native.trace,
-        "ntdll.dll+0x112f75\n0: ntdll.dll+0x112f75\n1: openrecord.exe+0x2f19"
+        format!("ntdll.dll+0x112f75\n{FRAMES}\ndoing: opening-encoder nvenc, begun 3 s before")
     );
     // The lines of its log came from the end the run kept on the disk.
     let line = "2026-12-31T08:00:00Z INFO openrecord_audio: opening n=2\n";
@@ -265,6 +278,8 @@ fn a_native_crash_and_a_run_that_did_not_close_are_sent_as_crashes() {
         unclosed.message
     );
     assert!(unclosed.trace.contains("last sign of life after "));
+    let step = "\ndoing: adding-audio-input application-sound, begun 0 s before";
+    assert!(unclosed.trace.ends_with(step), "{}", unclosed.trace);
     assert_eq!(unclosed.log, line);
     for report in &received {
         let all = format!("{report:?}");
@@ -279,6 +294,25 @@ fn a_native_crash_and_a_run_that_did_not_close_are_sent_as_crashes() {
 }
 
 #[test]
+fn a_crash_long_after_a_step_began_is_not_counted_in_its_part() {
+    let computer = Computer::new("stale");
+    let server = Server::default();
+    computer
+        .run()
+        .consent
+        .save_consent(TelemetryConsent::On)
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(5));
+    computer.native_crash(31, 7_200);
+    send_crashes(&computer.run(), &server);
+    let received = server.received.lock().unwrap().clone();
+    assert_eq!(received.len(), 1);
+    assert_eq!(received[0].part, FaultPart::Other);
+    let said = "\ndoing: opening-encoder nvenc, begun 7200 s before";
+    assert!(received[0].trace.ends_with(said), "{}", received[0].trace);
+}
+
+#[test]
 fn a_run_that_did_not_close_stays_here_without_the_consent() {
     let computer = Computer::new("unclosed-off");
     let server = Server::default();
@@ -287,8 +321,9 @@ fn a_run_that_did_not_close_stays_here_without_the_consent() {
     start(next, Some(server.clone())).wait(Duration::from_secs(10));
     std::thread::sleep(Duration::from_millis(50));
     assert!(server.messages().is_empty(), "nobody said yes");
-    // It is kept on this computer, as a crash log is, and is not theirs
-    // once they say yes: it happened before.
+    // The run file was of a time the reports were allowed. Its crash
+    // log is kept on this computer, as any is, and is not sent once
+    // they say yes again: it happened before.
     let kept = computer.run().crashes.since(0);
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].kind, CrashKind::Unclosed);

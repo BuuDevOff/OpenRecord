@@ -117,9 +117,12 @@ impl FirstSteps {
             std::env::args_os(),
             self.crash_logs,
         );
+        // The run file and the end of the log are for the reports: none
+        // is written for who did not allow them (ADR-0470).
+        let allowed = run.consent.consent().is_ok_and(TelemetryConsent::may_send);
         Run {
             began: self.began,
-            trace: RunTrace::begin(self.config_dir.as_deref(), &self.recent),
+            trace: RunTrace::begin(self.config_dir.as_deref(), &self.recent, allowed),
             ..run
         }
     }
@@ -291,6 +294,7 @@ impl Run {
             second_starts: None,
             background: None,
             pulse: Some(self.trace.beat()),
+            quitting: Some(self.trace.quitting()),
         }
     }
 

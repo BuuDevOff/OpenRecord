@@ -45,20 +45,26 @@ impl RunTrace {
         }
     }
 
-    /// Write the run file in `config_dir`, keep the lines of `recent`
-    /// beside it from now on, have each breadcrumb written there, and
-    /// start the watch. A disk that refuses leaves the run without them.
-    pub fn begin(config_dir: Option<&Path>, recent: &RecentLog) -> Self {
+    /// Start the watch and, only when the reports are `allowed` at this
+    /// start, write the run file in `config_dir`, keep the lines of
+    /// `recent` beside it from now on and have each breadcrumb written
+    /// there. A disk that refuses leaves the run without them.
+    pub fn begin(config_dir: Option<&Path>, recent: &RecentLog, allowed: bool) -> Self {
         let Some(dir) = config_dir else {
             return Self::none();
         };
         let runs = RunFolder::new(dir.join(RUNS_DIR));
         let left = !runs.left(None).is_empty();
-        let file = runs
-            .begin(env!("CARGO_PKG_VERSION"), now_ms(), std::process::id())
-            .map(Arc::new)
-            .map_err(|error| warn!(%error, "no run file: an end without closing leaves nothing"))
-            .ok();
+        let file = allowed
+            .then(|| runs.begin(env!("CARGO_PKG_VERSION"), now_ms(), std::process::id()))
+            .and_then(|begun| {
+                begun
+                    .map_err(
+                        |error| warn!(%error, "no run file: an end without closing leaves nothing"),
+                    )
+                    .ok()
+            })
+            .map(Arc::new);
         let pulse = Arc::new(Pulse::default());
         if let Some(file) = &file {
             if let Ok(tail) = file.tail() {
@@ -67,8 +73,8 @@ impl RunTrace {
             let written = Arc::clone(file);
             breadcrumbs::listen(move |doing| written.doing(doing));
             file.doing(breadcrumbs::last());
-            watch(Arc::clone(&pulse), Arc::clone(file));
         }
+        watch(Arc::clone(&pulse), file.clone());
         Self {
             runs: Some(runs),
             file,
@@ -94,6 +100,21 @@ impl RunTrace {
         Arc::new(move || pulse.beat())
     }
 
+    /// What the interface calls when the application quits in order.
+    /// The run is closed there: the system that ends a session, and macOS
+    /// at any quit, end the process without coming back to `main`.
+    pub fn quitting(&self) -> Arc<dyn Fn() + Send + Sync> {
+        let pulse = Arc::clone(&self.pulse);
+        let file = self.file.clone();
+        Arc::new(move || {
+            pulse.rest(true);
+            breadcrumbs::leave(Breadcrumb::of(Step::Exiting));
+            if let Some(file) = &file {
+                file.close();
+            }
+        })
+    }
+
     /// The window closed: the interface answers no more, and the run
     /// ends.
     pub fn window_closed(&self) {
@@ -109,15 +130,16 @@ impl RunTrace {
     }
 }
 
-/// Watch `pulse`; on the same thread, write a sign of life in `file` now
+/// Watch `pulse`; on the same thread, write a sign of life in `file`, if
+/// the run has one, now
 /// and then, and read the loaded modules again after a new step, which
 /// may have loaded some.
-fn watch(pulse: Arc<Pulse>, file: Arc<RunFile>) {
+fn watch(pulse: Arc<Pulse>, file: Option<Arc<RunFile>>) {
     let mut looks = 0_u32;
     let mut step = breadcrumbs::last();
     let started = hang_watch::start(pulse, move || {
         looks += 1;
-        if looks.is_multiple_of(ALIVE_EVERY) {
+        if let Some(file) = file.as_ref().filter(|_| looks.is_multiple_of(ALIVE_EVERY)) {
             file.alive(now_ms());
         }
         let now = breadcrumbs::last();
@@ -128,5 +150,38 @@ fn watch(pulse: Arc<Pulse>, file: Arc<RunFile>) {
     });
     if !started {
         warn!("no thread to watch the interface");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn files(dir: &Path) -> usize {
+        std::fs::read_dir(dir.join(RUNS_DIR)).map_or(0, Iterator::count)
+    }
+
+    #[test]
+    fn nothing_is_written_for_who_did_not_allow_the_reports() {
+        let dir = std::env::temp_dir().join(format!("openrecord-run-trace-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let recent = RecentLog::default();
+
+        let off = RunTrace::begin(Some(&dir), &recent, false);
+        assert_eq!(off.last_runs().unwrap().1, None);
+        assert_eq!(files(&dir), 0);
+        // The interface is watched all the same: a yes may come later.
+        (off.beat())();
+
+        // Allowed: the run file and the end of the log, until the
+        // application quits in order.
+        let on = RunTrace::begin(Some(&dir), &recent, true);
+        assert!(on.last_runs().unwrap().1.is_some());
+        assert_eq!(files(&dir), 2);
+        (on.quitting())();
+        assert_eq!(files(&dir), 0);
+        on.close();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

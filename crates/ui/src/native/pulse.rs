@@ -12,11 +12,27 @@ use crate::services::UiServices;
 /// How long between two signs.
 const EVERY: Duration = Duration::from_secs(1);
 
-/// Start the signs. Does nothing when nothing watches them.
+/// Start the signs, and say when the application quits. Does nothing
+/// when nothing watches them.
 pub(crate) fn start(cx: &mut App) {
-    let beat = cx
-        .try_global::<UiServices>()
-        .and_then(|services| services.startup.pulse.clone());
+    let startup = cx.try_global::<UiServices>().map(|services| {
+        (
+            services.startup.pulse.clone(),
+            services.startup.quitting.clone(),
+        )
+    });
+    let Some((beat, quitting)) = startup else {
+        return;
+    };
+    if let Some(quitting) = quitting {
+        // The system that ends a session ends the process right after
+        // this, without a return to `main`.
+        cx.on_app_quit(move |_| {
+            quitting();
+            async {}
+        })
+        .detach();
+    }
     let Some(beat) = beat else { return };
     cx.spawn(async move |cx| loop {
         beat();

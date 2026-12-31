@@ -61,6 +61,9 @@ pub struct StartupServices {
     /// Called from the interface's thread about once a second, to say it
     /// answers (ADR-0470). `None`: nothing watches it.
     pub pulse: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Called once when the application quits in order, before the
+    /// process ends (ADR-0470). `None`: nobody is told.
+    pub quitting: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl StartupServices {
@@ -85,6 +88,7 @@ impl StartupServices {
             second_starts: None,
             background: None,
             pulse: None,
+            quitting: None,
         }
     }
 }
