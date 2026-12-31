@@ -8,6 +8,7 @@ mod automation;
 #[cfg(test)]
 mod french_tests;
 mod import_report;
+mod input_sign;
 mod kept;
 pub(crate) mod library;
 mod marketplace;

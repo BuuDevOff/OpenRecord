@@ -5,9 +5,26 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use openrecord_domain::ids::SourceId;
 use openrecord_domain::plugin::settings::{SettingValues, SourceSetting};
 use openrecord_domain::plugin::PluginId;
 use openrecord_media_core::VideoFrame;
+
+/// Where a plugin is shown: the source, and the view that asks. A source
+/// keeps its picture when its settings change (ADR-0468).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PluginPlace {
+    /// The view, a number of its own among those of the app.
+    pub view: u64,
+    /// The collection the source is of.
+    pub collection: u64,
+    /// The source.
+    pub source: SourceId,
+    /// Which copy of the collection it is read from: 0 for the one the user
+    /// edits, another for each the Program of a canvas keeps in studio mode
+    /// (ADR-0273). Edits of one stay off the others.
+    pub copy: u32,
+}
 
 /// A plugin as one source shows it: with what the user set there.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,6 +33,8 @@ pub struct PluginView {
     pub plugin: PluginId,
     /// What the user set, by key; a setting left out has its first value.
     pub settings: SettingValues,
+    /// Where it is shown, if that is a source.
+    pub place: Option<PluginPlace>,
 }
 
 /// What a plugin shows.
@@ -31,7 +50,7 @@ pub enum PluginPicture {
     Text(Arc<str>),
 }
 
-/// Why a picture the user chose for a setting cannot be given to a plugin.
+/// Why a picture or a file the user chose for a setting cannot be given to a plugin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PictureProblem {
     /// It is not there, or cannot be read.
@@ -40,10 +59,12 @@ pub enum PictureProblem {
     NotAPicture,
     /// Its file is larger than 16 MiB.
     TooLarge,
+    /// The end of its name is not one the plugin asks for.
+    NotThatKind,
 }
 
-/// What plugins show. Every call but [`Self::picture_problem`] returns at
-/// once: it reads what is there and never waits for a plugin.
+/// What plugins show. Every call but [`Self::picture_problem`] and
+/// [`Self::file_problem`] returns at once: it reads what is there and never waits for a plugin.
 pub trait PluginPictures: Send + Sync + fmt::Debug {
     /// What `view` shows, and a number that changes whenever it does.
     fn shown(&self, view: &PluginView) -> (u64, PluginPicture);
@@ -62,6 +83,13 @@ pub trait PluginPictures: Send + Sync + fmt::Debug {
     /// on the interface's thread or while drawing.
     fn picture_problem(&self, file: &Path) -> Option<PictureProblem> {
         let _ = file;
+        None
+    }
+
+    /// The same for the file of a setting that takes those whose name ends
+    /// with one of `extensions`.
+    fn file_problem(&self, file: &Path, extensions: &[String]) -> Option<PictureProblem> {
+        let _ = (file, extensions);
         None
     }
 }

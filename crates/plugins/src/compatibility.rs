@@ -28,9 +28,26 @@ pub const EFFECT_HOST_API: PluginVersion = PluginVersion::new(0, 1, 3);
 /// own, and told the viewers (ADR-0450).
 pub const SETTINGS_HOST_API: PluginVersion = PluginVersion::new(0, 1, 3);
 
+/// The host API that first offered numbers, colors, texts, files, sounds and
+/// conditions among the settings of a source, and that tells the settings of
+/// a picture again when they change (ADR-0468).
+pub const CONTROLS_HOST_API: PluginVersion = PluginVersion::new(0, 1, 4);
+
 /// The host API that first handed over the pictures of a source to filter
 /// (ADR-0451). A plugin built for an earlier one is offered nowhere.
 pub const FILTER_HOST_API: PluginVersion = PluginVersion::new(0, 1, 3);
+
+/// The host API that first told a plugin what is heard of a sound
+/// (ADR-0459). A plugin built for an earlier one would not know the
+/// message.
+pub const ANALYSIS_HOST_API: PluginVersion = PluginVersion::new(0, 1, 4);
+/// The host API that first told a plugin what plays and the scenes, and let
+/// it offer actions (ADR-0460, ADR-0462). A plugin built for an earlier one
+/// is told nothing, and its actions are refused.
+pub const TELLING_HOST_API: PluginVersion = PluginVersion::new(0, 1, 4);
+/// The host API that first told a plugin what the user does with the
+/// keyboard, the mouse and the gamepads (ADR-0461).
+pub const INPUT_HOST_API: PluginVersion = PluginVersion::new(0, 1, 4);
 
 /// Why a plugin does not run on this host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Error)]

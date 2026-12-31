@@ -127,7 +127,7 @@ pub fn filter_kind(filter: &SourceFilter) -> String {
         SourceFilter::ColorCorrection(_) => "color_correction".to_owned(),
         SourceFilter::ChromaKey(_) => "chroma_key".to_owned(),
         SourceFilter::ImageMask(_) => "image_mask".to_owned(),
-        SourceFilter::Plugin(plugin) => plugin.to_string(),
+        SourceFilter::Plugin(made) => made.plugin.to_string(),
     }
 }
 

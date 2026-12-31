@@ -134,6 +134,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Change the picture of a source on your graphics card, without seeing it",
     ),
     (
+        Key::PluginsConsentAudioAnalysis,
+        "Know the level and the frequencies of your sounds, so when somebody speaks. It is given no recording of the sound.",
+    ),
+    (
         Key::PluginsConsentRunsAsProgram,
         "This plugin runs as a program on this computer with your rights. It can read and change your files and use the network. Install it only if you trust its publisher.",
     ),

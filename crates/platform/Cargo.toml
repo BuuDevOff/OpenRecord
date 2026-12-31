@@ -43,7 +43,9 @@ tracing.workspace = true
 # page is drawn into, its Windows.Graphics.Capture pictures and the
 # Direct3D 11 device that reads them back (ADR-0313). The sound of a saved
 # clip (ADR-0364). The list of processes, for the rules that wait for a
-# program (ADR-0466).
+# program (ADR-0466). What other programs play, and the picture of its album
+# (ADR-0460). Raw Input, XInput, the desktop shown and UI Automation's
+# focus events, for the plugins that show the keys (ADR-0461).
 windows = { version = "0.101", features = [
     "Data_Xml_Dom",
     "Foundation",
@@ -51,6 +53,8 @@ windows = { version = "0.101", features = [
     "Graphics_Capture",
     "Graphics_DirectX",
     "Graphics_DirectX_Direct3D11",
+    "Media_Control",
+    "Storage_Streams",
     "System",
     "UI",
     "UI_Composition",
@@ -77,6 +81,7 @@ windows = { version = "0.101", features = [
     "Win32_System_ProcessStatus",
     "Win32_System_Registry",
     "Win32_System_RemoteDesktop",
+    "Win32_System_StationsAndDesktops",
     "Win32_System_SystemInformation",
     "Win32_System_SystemServices",
     "Win32_System_Threading",
@@ -85,10 +90,14 @@ windows = { version = "0.101", features = [
     "Win32_System_WinRT_Direct3D11",
     "Win32_UI_Accessibility",
     "Win32_UI_HiDpi",
+    "Win32_UI_Input",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Input_XboxController",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+# `#[implement]` expands to `::windows_core` paths.
+windows-core = "0.101"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # What the desktop shows and how it is set (ADR-0398). All already in

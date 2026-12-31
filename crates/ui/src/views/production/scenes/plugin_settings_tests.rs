@@ -132,16 +132,19 @@ fn offered() -> Vec<SourceSetting> {
                 options: vec![platform("all", "All"), platform("twitch", "Twitch")],
                 default: "all".into(),
             },
+            only_when: None,
         },
         SourceSetting {
             key: "name".into(),
             label: text("Show the name", "Afficher le nom"),
             kind: SettingKind::Toggle { default: true },
+            only_when: None,
         },
         SourceSetting {
             key: "logo".into(),
             label: text("Logo", "Logo"),
             kind: SettingKind::Picture,
+            only_when: None,
         },
     ]
 }
@@ -399,4 +402,22 @@ fn a_build_without_plugins_says_so_in_the_menu() {
     opened.refresh();
     let said = "(Plugins are not available in this build.)".to_owned();
     assert!(opened.lines().contains(&said));
+}
+
+#[test]
+fn a_plugin_with_more_than_a_menu_holds_has_one_entry() {
+    let mut offered = offered();
+    offered.push(SourceSetting {
+        key: "tint".into(),
+        label: text("Tint", "Teinte"),
+        kind: SettingKind::Color { default: [255; 4] },
+        only_when: None,
+    });
+    let lines = setting_lines(
+        SOURCE,
+        &offered,
+        &SettingValues::new(),
+        &PictureProblems::new(),
+    );
+    assert_eq!(labels(&lines), ["---", "Plugin settings…"]);
 }

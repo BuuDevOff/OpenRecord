@@ -18,7 +18,7 @@ use crate::buffers;
 use crate::clock::TOO_LONG;
 use crate::event::{Answer, Answering, Engine, Event, Fault, Given, InPlace};
 use crate::files::{beside, Files};
-use crate::host::{start_of, whole, Host, LONG_PATH};
+use crate::host::{listen_call, start_of, stop_listening_call, whole, Host, LONG_PATH};
 
 /// The module every script may import, for `definePlugin`.
 const KIT: &str = "openrecord";
@@ -269,24 +269,24 @@ impl Engine for Js {
         })
     }
 
-    fn settings(&self) -> Result<Option<serde_json::Value>, Fault> {
+    fn list(&self, name: &'static str) -> Result<Option<serde_json::Value>, Fault> {
         self.context.with(|ctx| {
             let read = || {
                 let plugin = self.plugin.clone().restore(&ctx)?;
-                let settings: Value<'_> = plugin.get("settings")?;
-                let Some(text) = ctx.json_stringify(settings)? else {
+                let list: Value<'_> = plugin.get(name)?;
+                let Some(text) = ctx.json_stringify(list)? else {
                     return Ok(None);
                 };
                 let text = text.to_cstring()?;
                 let read = whole(text.as_bytes()).map(std::borrow::Cow::into_owned);
                 read.map(Some)
-                    .ok_or_else(|| throw(&ctx, "settings: they hold more than 64 KiB"))
+                    .ok_or_else(|| throw(&ctx, &format!("{name}: they hold more than 64 KiB")))
             };
             let read = || read().catch(&ctx).map_err(|error| fault(&error));
             let text: Option<String> = self.host.clock().time(read)?;
             text.map(|text| serde_json::from_str(&text))
                 .transpose()
-                .map_err(|error| Fault::new(&format!("settings: {error}")))
+                .map_err(|error| Fault::new(&format!("{name}: {error}")))
         })
     }
 
@@ -570,6 +570,14 @@ fn offered<'js>(ctx: &Ctx<'js>, host: &Rc<dyn Host>) -> rquickjs::Result<Object<
         h.store(&key, &value).map_err(|e| throw(&ctx, &e))
     });
     raw.set("store", store)?;
+    let request = function!(h, ctx, |name: CString<'js>, asked: CString<'js>| {
+        let (Some(name), Some(asked)) = (whole(name.as_bytes()), whole(asked.as_bytes())) else {
+            return Ok(h.too_long("a request"));
+        };
+        let asked = serde_json::from_str(&asked).map_err(|e| throw(&ctx, &e.to_string()))?;
+        h.request(&name, asked).map_err(|e| throw(&ctx, &e))
+    });
+    raw.set("request", request)?;
     let load = function!(h, ctx, |key: CString<'js>| match whole(key.as_bytes())
         .and_then(|key| h.load(&key))
     {
@@ -593,10 +601,33 @@ fn offered<'js>(ctx: &Ctx<'js>, host: &Rc<dyn Host>) -> rquickjs::Result<Object<
         TypedArray::<u8>::new_copy(ctx.clone(), bytes)
     });
     raw.set("readBytes", read_bytes)?;
+    offer_listening(&raw, host)?;
     raw.set("recolor", Func::from(recolor))?;
     raw.set("colorMatrix", Func::from(color_matrix))?;
     let prelude: Function<'js> = ctx.eval(PRELUDE)?;
     prelude.call((raw,))
+}
+
+/// The part of `host` for the sounds of the mixer.
+fn offer_listening<'js>(raw: &Object<'js>, host: &Rc<dyn Host>) -> rquickjs::Result<()> {
+    let h = Rc::clone(host);
+    let listen = move |ctx: Ctx<'js>,
+                       listener: f64,
+                       sound: CString<'js>,
+                       bands: f64,
+                       wave: f64,
+                       per_second: f64| {
+        let sound = whole(sound.as_bytes());
+        let call = listen_call(listener, sound.as_deref(), [bands, wave, per_second]);
+        h.listen(call).map_err(|e| throw(&ctx, &e))
+    };
+    raw.set("listen", Func::from(listen))?;
+    let h = Rc::clone(host);
+    let stop = move |ctx: Ctx<'js>, listener: f64| {
+        let call = stop_listening_call(listener);
+        h.listen(call).map_err(|e| throw(&ctx, &e))
+    };
+    raw.set("stopListening", Func::from(stop))
 }
 
 /// The numbers of `list`; none when it has more than `most`, which no caller

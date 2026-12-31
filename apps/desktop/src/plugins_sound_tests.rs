@@ -168,7 +168,7 @@ fn a_plugin_that_makes_sound_is_heard_in_the_mix_while_it_runs() {
     audio.hand_devices(&mut services);
     assert_eq!(services.audio_inputs.offers().unwrap().plugins.len(), 0);
     let (services, running) = with_plugins(services, Some(&config), false);
-    show_and_hear(&running);
+    show_and_hear(&running, &services);
 
     // Installed, it is offered although it is off, and asks for no more
     // than its sound.

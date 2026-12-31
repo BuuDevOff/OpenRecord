@@ -444,6 +444,34 @@ fn a_preview_put_back_off_never_starts() {
     assert_eq!(rig.pc.counts(), [1, 0]);
 }
 
+/// French needs more room than one row has: the last direction goes on the
+/// next one instead of leaving the panel.
+#[test]
+fn every_direction_stays_inside_the_panel_in_french() {
+    for (width, height) in SIZES {
+        let mut rig = open(width, height);
+        rig.studio.set_canvas_transition(
+            CanvasTarget::Both,
+            Transition::wipe_toward(WipeDirection::Down, 300).unwrap(),
+        );
+        rig.cx.update(|window, cx| {
+            locale::choose(LanguageChoice::Fixed(Language::French), cx);
+            Window::refresh(window);
+        });
+        rig.open_settings();
+        frames(&mut rig.cx, 30);
+        let panel = rig.cx.debug_bounds("studio-settings").expect("the panel");
+        // The directions are drawn last: these are theirs.
+        for part in ["segmented-well", "segment-selected"] {
+            let shown = rig.cx.debug_bounds(part).expect("the directions");
+            assert!(
+                shown.left() > panel.left() && shown.right() < panel.right(),
+                "{part}: {shown:?} outside {panel:?}"
+            );
+        }
+    }
+}
+
 /// The row, the settings and the kinds follow the language chosen.
 #[test]
 fn studio_mode_speaks_french() {

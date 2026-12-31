@@ -16,10 +16,12 @@ use openrecord_application::ports::compositor::{CompositorError, LayerFilter, Sc
 use openrecord_media_core::VideoFrame;
 
 use super::backdrop::backdrop;
+use super::cache::has_effect;
 use super::chroma_key::key_pass;
 use super::color::color_pass;
 use super::mask::mask_pass;
 use super::{ChromaKey, ColorCorrection, ImageMask, MaskChannel, Work};
+use crate::effect_room::make_room;
 
 impl From<openrecord_domain::scene::ColorCorrection> for ColorCorrection {
     fn from(value: openrecord_domain::scene::ColorCorrection) -> Self {
@@ -182,6 +184,10 @@ pub(crate) fn filter_scene_chains(
     let mut scene = scene.clone();
     // (source, chain index, filtered copy), to share a copy.
     let mut done: Vec<(usize, usize, usize)> = Vec::new();
+    // A background is drawn over the layer as it was, whatever its size.
+    let has_room = |chain: &[LayerFilter]| {
+        has_effect(chain) && !matches!(chain.last(), Some(LayerFilter::Backdrop { .. }))
+    };
     for (index, chain) in filters.iter().enumerate() {
         if chain.is_empty() {
             continue;
@@ -192,6 +198,9 @@ pub(crate) fn filter_scene_chains(
             .find(|(source, other, _)| *source == layer.source && filters[*other] == *chain)
             .map(|(_, _, copy)| *copy);
         if let Some(copy) = shared {
+            if has_room(chain) {
+                make_room(layer, sources[layer.source].size(), sources[copy].size());
+            }
             layer.source = copy;
             continue;
         }
@@ -203,6 +212,9 @@ pub(crate) fn filter_scene_chains(
             .ok_or_else(|| invalid(format!("source {} of {originals}", layer.source)))?;
         let frame =
             apply(chain, source, &sources[..originals]).map_err(|error| prefixed(index, error))?;
+        if has_room(chain) {
+            make_room(layer, source.size(), frame.size());
+        }
         done.push((layer.source, index, sources.len()));
         layer.source = sources.len();
         sources.push(frame);

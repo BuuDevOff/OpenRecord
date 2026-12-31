@@ -31,14 +31,17 @@ use std::sync::Arc;
 use openrecord_application::ports::plugin_host::PluginHostPort;
 use openrecord_application::ports::plugin_registry::PluginRegistryPort;
 use openrecord_application::ports::plugin_showcase::PluginShowcasePort;
+use openrecord_application::ports::scene_names::SceneNames;
+use openrecord_application::services::input_share::InputShare;
 use openrecord_application::services::plugin_catalog::{PluginCatalog, PluginEvents};
 use openrecord_application::services::safe_mode::StartupMode;
+use openrecord_platform::inputs::SystemInputWatcher;
 use openrecord_plugins::added::HostAdded;
 use openrecord_plugins::compatibility::HOST_API_VERSION;
 use openrecord_plugins::host::layout::{bring_over, SHOWCASE_DIR};
 use openrecord_plugins::host::{HostConfig, HostRegistry, PackageHost};
 use openrecord_plugins::registry::{RegistryError, RegistryFiles, WebRegistry};
-use openrecord_plugins::runtime::PluginRuntime;
+use openrecord_plugins::runtime::{PluginRuntime, Sources};
 use openrecord_plugins::trust::{TrustStore, OPEN_RECORD_REGISTRY, TRUST_FILE_NAME};
 use openrecord_ui::UiServices;
 use openrecord_updates::{FolderError, HttpsFolder, ReleaseFiles, SiteShowcase};
@@ -120,7 +123,10 @@ pub fn with_plugins(
     )));
     services.plugin_registry = registry.map(|address| browsed(Arc::clone(&host), &address));
     let events = Arc::new(PluginEvents::default());
-    let runtime = Arc::new(PluginRuntime::new(host, Arc::clone(&events)));
+    let runtime = PluginRuntime::new(host, Arc::clone(&events))
+        .with_sources(told_to_plugins(&services))
+        .with_inputs(Arc::clone(&services.inputs));
+    let runtime = Arc::new(runtime);
     let catalog = PluginCatalog::new(
         Arc::clone(&runtime) as Arc<dyn PluginHostPort>,
         HOST_API_VERSION,
@@ -129,6 +135,7 @@ pub fn with_plugins(
     services.plugins = Some(Arc::new(catalog));
     services.plugin_pictures = Some(crate::plugin_pictures::shared());
     services.source_filters = Arc::new(crate::plugin_filters::shared());
+    services.card_effects = crate::card_effects::shared();
     if safe_mode {
         info!("safe mode: no plugin is started");
     } else {
@@ -140,6 +147,18 @@ pub fn with_plugins(
             runtime: Some(runtime),
         },
     )
+}
+
+/// What the plugins that may know it are told, and where their actions go
+/// (ADR-0460, ADR-0462). Asks nothing of the system: what plays is watched
+/// only while such a plugin runs.
+fn told_to_plugins(services: &UiServices) -> Sources {
+    let studio = services.studio.shared(&services.scenes.service);
+    Sources {
+        actions: Arc::clone(&services.plugin_actions),
+        sessions: Arc::new(openrecord_platform::SystemMediaSessions),
+        scenes: studio.map(|studio| Arc::clone(studio) as Arc<dyn SceneNames>),
+    }
 }
 
 /// Write `text` as the trust file of the plugins of `config`.
@@ -217,7 +236,8 @@ fn command_beside_the_app() -> Option<std::path::PathBuf> {
 fn host_config(data_dir: std::path::PathBuf, trust: TrustStore) -> HostConfig {
     let config = HostConfig::new(data_dir, trust)
         .with_realtime(openrecord_audio_devices::default_realtime())
-        .with_script_host(command_beside_the_app());
+        .with_script_host(command_beside_the_app())
+        .with_analysis(crate::plugin_analysis::shared());
     #[cfg(windows)]
     let config = config.with_launcher(Arc::new(openrecord_platform::SystemPluginLauncher));
     config
@@ -225,10 +245,12 @@ fn host_config(data_dir: std::path::PathBuf, trust: TrustStore) -> HostConfig {
 
 /// [`with_plugins`] on the per-user config directory, for a run in
 /// `mode`.
-pub fn at_launch(services: UiServices, mode: StartupMode) -> (UiServices, RunningPlugins) {
+pub fn at_launch(mut services: UiServices, mode: StartupMode) -> (UiServices, RunningPlugins) {
+    // Here only: no test watches the keyboard of its computer (ADR-0461).
+    services.inputs = Arc::new(InputShare::new(Arc::new(SystemInputWatcher)));
     let config_dir = openrecord_storage::config_dir();
     let (services, running) = for_run(services, config_dir.as_deref(), mode);
-    show_and_hear(&running);
+    show_and_hear(&running, &services);
     (services, running)
 }
 
@@ -244,19 +266,26 @@ fn for_run(
 
 /// From now on the scenes that show a plugin find it (ADR-0306), and the
 /// audio engine the ones whose sound the routing plays (ADR-0342), and Go
-/// Live those that take the stream (ADR-0452).
-fn show_and_hear(running: &RunningPlugins) {
+/// Live those that take the stream (ADR-0452). The effects on the graphics
+/// card are read again at each change of a plugin (ADR-0467).
+fn show_and_hear(running: &RunningPlugins, services: &UiServices) {
     if let Some(runtime) = &running.runtime {
         crate::plugin_pictures::follow(runtime);
         crate::plugin_sounds::follow(runtime);
         crate::plugin_destinations::follow(runtime);
         crate::plugin_filters::follow(runtime);
+        if let Some(catalog) = &services.plugins {
+            crate::card_effects::follow(runtime, catalog.events(), &services.plugin_actions);
+        }
     }
 }
 
 #[cfg(test)]
 #[path = "plugins_component_tests.rs"]
 mod component_tests;
+#[cfg(all(test, windows))]
+#[path = "plugins_effect_tests.rs"]
+mod effect_tests;
 #[cfg(test)]
 #[path = "plugins_install_tests.rs"]
 mod install_tests;

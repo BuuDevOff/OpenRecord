@@ -28,23 +28,27 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use openrecord_application::ports::audio::{NoRealtimeThreads, RealtimeThreads};
+use openrecord_application::ports::input_watch::InputKinds;
 use openrecord_application::ports::plugin_process::{LimitHit, PluginLauncher, ProcessLimits};
+use openrecord_application::ports::sound_analysis::{NoSoundAnalysis, SoundAnalysis};
 use openrecord_domain::plugin::{Capability, PluginId, PluginKind, PluginManifest};
 use thiserror::Error;
 
 use crate::compatibility::{
-    check_host_api, CompatibilityError, EFFECT_HOST_API, FILTER_HOST_API, HOST_API_VERSION,
-    MEDIA_HOST_API, SETTINGS_HOST_API, SOUND_HOST_API,
+    check_host_api, CompatibilityError, ANALYSIS_HOST_API, CONTROLS_HOST_API, EFFECT_HOST_API,
+    FILTER_HOST_API, HOST_API_VERSION, INPUT_HOST_API, MEDIA_HOST_API, SETTINGS_HOST_API,
+    SOUND_HOST_API, TELLING_HOST_API,
 };
 use crate::component::{self, ComponentLauncher};
 use crate::gate::{CapabilityGate, GateError};
 use crate::lifecycle::{Fault, Lifecycle, PluginState, RestartPolicy, TransitionError};
+use crate::listeners::Listeners;
 use crate::manifest::wire::capability_key;
 use crate::media::{PluginMedia, Roles};
 use crate::process::{
     Inbound, Launch, PluginProcess, SendError, UnconfinedLauncher, PROCESSOR_PERCENT,
 };
-use crate::protocol::settings::read_settings;
+use crate::protocol::settings::offered;
 use crate::protocol::{
     is_text, Call, HostMessage, Outcome, PluginMessage, Refusal, PROTOCOL_VERSION,
 };
@@ -121,6 +125,7 @@ pub struct Supervisor {
     activity: Activity,
     media: Arc<PluginMedia>,
     realtime: Arc<dyn RealtimeThreads>,
+    analysis: Arc<dyn SoundAnalysis>,
     /// Why the last process said it could not go on.
     reason: Option<String>,
 }
@@ -134,6 +139,7 @@ struct Session {
     next_ping: Instant,
     awaiting: Option<(u64, Instant)>,
     seq: u64,
+    listeners: Listeners,
 }
 
 impl Supervisor {
@@ -172,6 +178,7 @@ impl Supervisor {
             activity: Activity::default(),
             media: Arc::default(),
             realtime: Arc::new(NoRealtimeThreads),
+            analysis: Arc::new(NoSoundAnalysis),
             reason: None,
         })
     }
@@ -192,6 +199,14 @@ impl Supervisor {
         self
     }
 
+    /// Let the plugin listen to the sounds of the mixer through `analysis`
+    /// (ADR-0459).
+    #[must_use]
+    pub fn with_analysis(mut self, analysis: Arc<dyn SoundAnalysis>) -> Self {
+        self.analysis = analysis;
+        self
+    }
+
     /// The plugin's pictures, sound and streams.
     #[must_use]
     pub const fn media(&self) -> &Arc<PluginMedia> {
@@ -208,6 +223,7 @@ impl Supervisor {
     /// has media.
     fn roles(&self) -> Roles {
         let known = self.knows_media();
+        let is_told = self.manifest.host_api.min() >= TELLING_HOST_API;
         Roles {
             draws: known && self.gate.permits(Capability::VideoSource),
             sets: self.manifest.host_api.min() >= SETTINGS_HOST_API,
@@ -222,6 +238,10 @@ impl Supervisor {
             receives: known && self.gate.permits(Capability::StreamOutput),
             sounds: self.manifest.host_api.min() >= SOUND_HOST_API
                 && self.gate.permits(Capability::AudioSource),
+            sets_again: self.manifest.host_api.min() >= CONTROLS_HOST_API,
+            plays: is_told && self.gate.permits(Capability::MediaSession),
+            acts: is_told && self.gate.permits(Capability::Hotkeys),
+            reads_scenes: is_told && self.gate.permits(Capability::ReadScenes),
         }
     }
 
@@ -308,7 +328,8 @@ impl Supervisor {
     /// given half a second to say goodbye, then killed.
     pub fn disable(&mut self) -> Result<(), TransitionError> {
         self.lifecycle.disable()?;
-        if let Some(session) = self.session.take() {
+        if let Some(mut session) = self.session.take() {
+            session.listeners = Listeners::default();
             if session.process.send(HostMessage::Shutdown {}).is_ok() {
                 let deadline = Instant::now() + GOODBYE_WAIT;
                 loop {
@@ -387,6 +408,7 @@ impl Supervisor {
             next_ping: now,
             awaiting: None,
             seq: 0,
+            listeners: Listeners::default(),
         };
         if let Err(error) = session.process.send(hello) {
             return self.fault(Some(session), send_fault(error));
@@ -470,7 +492,7 @@ impl Supervisor {
                     _ => return self.fault(Some(session), Fault::Protocol),
                 },
                 PluginMessage::Request { id, call } => {
-                    let outcome = self.answer(&mut session.meter, now, &call, handler);
+                    let outcome = self.answer(&mut session, now, &call, handler);
                     match outcome {
                         Outcome::Done => self.activity.done += 1,
                         _ => self.activity.refused += 1,
@@ -516,7 +538,7 @@ impl Supervisor {
 
     fn answer(
         &self,
-        meter: &mut QuotaMeter,
+        session: &mut Session,
         now: Instant,
         call: &Call,
         handler: &mut dyn CallHandler,
@@ -524,6 +546,7 @@ impl Supervisor {
         if !call.is_well_formed() {
             return Outcome::Refused(Refusal::Invalid);
         }
+        let meter = &mut session.meter;
         match call {
             Call::Notify { .. } => {
                 if !self.gate.permits(Capability::Notify) {
@@ -556,9 +579,10 @@ impl Supervisor {
                 if !self.gate.permits(Capability::VideoSource) {
                     return Outcome::Refused(Refusal::NotGranted);
                 }
-                // Well formed, as checked above.
-                let Some(settings) = read_settings(settings).filter(|_| self.roles().sets) else {
-                    return Outcome::Refused(Refusal::Invalid);
+                let hears = self.gate.permits(Capability::AudioAnalysis);
+                let settings = match offered(settings, self.manifest.host_api.min(), hears) {
+                    Ok(settings) => settings,
+                    Err(refusal) => return Outcome::Refused(refusal),
                 };
                 if meter.admit_offer(now).is_err() {
                     return Outcome::Refused(Refusal::OverQuota);
@@ -566,9 +590,62 @@ impl Supervisor {
                 self.media.offer(settings);
                 return Outcome::Done;
             }
+            Call::Listen { .. } | Call::StopListening { .. } => {
+                if !self.gate.permits(Capability::AudioAnalysis) {
+                    return Outcome::Refused(Refusal::NotGranted);
+                }
+                if self.manifest.host_api.min() < ANALYSIS_HOST_API {
+                    return Outcome::Refused(Refusal::Invalid);
+                }
+                let outbound = session.process.outbound();
+                let analysis = self.analysis.as_ref();
+                return session.listeners.answer(call, analysis, outbound);
+            }
+            Call::OfferActions { .. } => {
+                if !self.gate.permits(Capability::Hotkeys) {
+                    return Outcome::Refused(Refusal::NotGranted);
+                }
+                if !self.roles().acts {
+                    return Outcome::Refused(Refusal::Invalid);
+                }
+                if meter.admit_actions(now).is_err() {
+                    return Outcome::Refused(Refusal::OverQuota);
+                }
+            }
+            &Call::WatchInputs {
+                keyboard,
+                mouse,
+                gamepads,
+            } => {
+                let kinds = InputKinds {
+                    keyboard,
+                    mouse,
+                    gamepads,
+                };
+                return self.watch_inputs(kinds, call, handler);
+            }
             // The kit has a call this host does not answer yet.
             _ => return Outcome::Refused(Refusal::Invalid),
         }
+        handler.call(&self.manifest.id, call)
+    }
+
+    /// Tell the plugin of `kinds` from now on (ADR-0461), as `call` asks.
+    /// What it asked for is kept even where this computer tells nothing: the
+    /// interface says why.
+    fn watch_inputs(
+        &self,
+        kinds: InputKinds,
+        call: &Call,
+        handler: &mut dyn CallHandler,
+    ) -> Outcome {
+        if !self.gate.permits(Capability::InputEvents) {
+            return Outcome::Refused(Refusal::NotGranted);
+        }
+        if self.manifest.host_api.min() < INPUT_HOST_API {
+            return Outcome::Refused(Refusal::Invalid);
+        }
+        self.media.watch_inputs(kinds);
         handler.call(&self.manifest.id, call)
     }
 

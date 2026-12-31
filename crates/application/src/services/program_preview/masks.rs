@@ -19,6 +19,7 @@ use openrecord_media_core::VideoFrame;
 use tracing::warn;
 
 use crate::ports::program::StillImageLoader;
+use crate::services::card_effects::EffectsNow;
 
 enum Entry {
     Loading(Receiver<Result<VideoFrame, String>>),
@@ -79,15 +80,17 @@ impl Masks {
         }
     }
 
-    /// Load the mask images `effects` use, if not loaded yet, and forget
-    /// those they no longer use.
-    pub(super) fn want(&mut self, effects: &[LayerEffects]) {
+    /// Load the mask images `effects` use, and the pictures of the effects
+    /// among `card`, if not loaded yet, and forget those they no longer
+    /// use.
+    pub(super) fn want(&mut self, effects: &[LayerEffects], card: &EffectsNow) {
         let effects = if self.enabled { effects } else { &[] };
         let wanted: Vec<&String> = effects
             .iter()
             .flat_map(|effects| &effects.filters)
             .filter_map(|filter| match filter {
                 SourceFilter::ImageMask(mask) => mask.file.as_ref(),
+                SourceFilter::Plugin(made) => card.picture_of(made),
                 _ => None,
             })
             .collect();

@@ -22,9 +22,10 @@ use openrecord_media_core::{FrameStorage, PixelFormat, Timestamp, VideoFrame};
 use crate::blend::LayerBlend;
 use crate::cpu::canvas_coefficients;
 use crate::cpu_scene::RgbaImage;
-use crate::d3d11_filters::D3d11SourceFilters;
+use crate::d3d11_filters::{D3d11SourceFilters, FilterTextures};
+use crate::effect_room::within;
 use crate::engine_params::{check_source_format, fit_placement, gpu_error, visible_layers};
-use crate::filters::{mask_image, FilterCache};
+use crate::filters::{has_effect, mask_image, FilterCache};
 use crate::kept_uploads::KeptUploads;
 use crate::scene::{LayerGeometry, Scene};
 use crate::transition::{MixParams, TransitionKind};
@@ -121,6 +122,14 @@ impl D3d11Compositor {
     #[must_use]
     pub fn output_stats(&self) -> PoolStats {
         self.output.stats()
+    }
+
+    /// The textures its filters hold.
+    #[must_use]
+    pub fn filter_textures(&self) -> FilterTextures {
+        self.filters
+            .as_ref()
+            .map_or_else(FilterTextures::default, D3d11SourceFilters::textures)
     }
 
     /// Time the composite and NV12 conversion halves of every following
@@ -241,7 +250,8 @@ impl D3d11Compositor {
                         };
                         let mut frame = engine.on_the_card(source)?;
                         for filter in chain {
-                            frame = engine.apply(filter, &frame, originals)?;
+                            let filter = within(filter, source.size(), frame.size());
+                            frame = engine.apply(&filter, &frame, originals)?;
                         }
                         Ok(Some(frame))
                     }
@@ -448,13 +458,6 @@ pub(crate) fn gpu_source<'a>(
 }
 
 /// Upload a CPU BGRA8/RGBA8 frame into `slot`.
-/// Whether `chain` can only run on the card.
-fn has_effect(chain: &[SourceFilter]) -> bool {
-    chain
-        .iter()
-        .any(|filter| matches!(filter, SourceFilter::Effect(_)))
-}
-
 pub(crate) fn upload<'a>(
     slot: &'a mut UploadSlot,
     guard: &openrecord_gpu::d3d11::ContextGuard<'_>,

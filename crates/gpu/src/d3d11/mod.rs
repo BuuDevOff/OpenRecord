@@ -39,7 +39,7 @@ pub use device::{
     driver_version, enumerate_adapters, probe_feature_level, AdapterInfo, AdapterPreference,
     D3d11Device, DeviceId, NVIDIA_VENDOR_ID,
 };
-pub use effect::{compile_effect, Effect, EffectParams};
+pub use effect::{compile_effect, Effect, EffectInputs};
 pub use hdr::{
     create_p010_texture, p010_bind_flags, read_p010, HdrCurve, P010Engine, P010Image, P010Params,
 };
@@ -57,6 +57,7 @@ pub use source_filter::{
 pub use timing::{GpuTimer, TimerSpan};
 pub use upload::{upload_image, UploadSlot};
 
+pub use crate::effect::EffectParams;
 pub use crate::params::{
     ClipLines, FitPlacement, LayerBlend, LayerFilter, LayerParams, TransitionMix, YuvMatrix,
     ALPHA_SCALE, MAX_CLIP_LINES, MAX_TEXELS_PER_PIXEL,

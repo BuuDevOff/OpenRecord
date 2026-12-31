@@ -27,6 +27,12 @@ const (
 	kindStreamStart
 	kindPacket
 	kindStreamEnd
+	kindSpectrum
+	kindNowPlaying
+	kindInputs
+	kindInputsPaused
+	kindAction
+	kindScenes
 )
 
 // hostMessage is one message from Open Record: the fields of its kind.
@@ -53,10 +59,11 @@ type hostMessage struct {
 	audioTrack int
 	pts, dts   time.Duration
 	keyframe   bool
+	live       *live // Of the messages of host API 0.1.4.
 }
 
 // field is a set of fields.
-type field uint32
+type field uint64
 
 const (
 	fieldType field = 1 << iota
@@ -84,6 +91,18 @@ const (
 	fieldPTS
 	fieldDTS
 	fieldKeyframe
+	fieldListener
+	fieldPeak
+	fieldRMS
+	fieldBands
+	fieldWave
+	fieldPlaying
+	fieldArtBytes
+	fieldEvents
+	fieldPaused
+	fieldAction
+	fieldActive
+	fieldNames
 )
 
 // add puts one more field in the set, unless it is there already.
@@ -125,6 +144,18 @@ func (k kind) fields() (needed, allowed field) {
 		needed = fieldVideo | fieldAudio
 	case kindPacket:
 		needed, optional = fieldPTS|fieldDTS|fieldKeyframe|fieldBytes, fieldAudioTrack
+	case kindSpectrum:
+		needed = fieldListener | fieldTime | fieldPeak | fieldRMS | fieldBands | fieldWave
+	case kindNowPlaying:
+		needed, optional = fieldArtBytes, fieldPlaying
+	case kindInputs:
+		needed = fieldTime | fieldEvents
+	case kindInputsPaused:
+		needed = fieldPaused
+	case kindAction:
+		needed = fieldAction
+	case kindScenes:
+		needed, optional = fieldNames, fieldActive
 	}
 	needed |= fieldType
 	return needed, needed | optional
@@ -164,6 +195,18 @@ func kindOf(name []byte) kind {
 		return kindPacket
 	case "stream-end":
 		return kindStreamEnd
+	case "spectrum":
+		return kindSpectrum
+	case "now-playing":
+		return kindNowPlaying
+	case "inputs":
+		return kindInputs
+	case "inputs-paused":
+		return kindInputsPaused
+	case "action":
+		return kindAction
+	case "scenes":
+		return kindScenes
 	}
 	return 0
 }
@@ -257,7 +300,7 @@ func (m *hostMessage) field(at *cursor, seen *field, key []byte) bool {
 	case "keyframe":
 		return seen.add(fieldKeyframe) && at.bool(&m.keyframe)
 	}
-	return false
+	return m.liveField(at, seen, key)
 }
 
 // optionalNumber reads the picture or the instance, which a message of kind

@@ -36,7 +36,7 @@ pub use check::{normalize_name, Limit, NameProblem, SceneError, SourceProblem, T
 pub use collection::{Placement, SceneCollection};
 pub use effects::{
     BlendMode, ChromaKey, ColorCorrection, DisabledFilters, EffectProblem, ImageMask, LayerEffects,
-    MaskChannel, SourceFilter,
+    MaskChannel, PluginFilter, SourceFilter,
 };
 pub use item::{find, locate, walk, ItemContent, ItemLocation, Scene, SceneItem};
 pub use render::{render_list, render_list_with_effects, Clip, RenderLayer, RenderList};

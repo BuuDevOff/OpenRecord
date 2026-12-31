@@ -157,6 +157,11 @@ impl PluginProcess {
             })
     }
 
+    /// The way to the plugin, for what is sent to it from another thread.
+    pub(crate) fn outbound(&self) -> SyncSender<Outbound> {
+        self.outbound.clone()
+    }
+
     /// Let media cross, as `roles` allow, until the process ends.
     pub(crate) fn open_media(&mut self, roles: Roles) {
         self.media_run = Some(self.media.open(self.outbound.clone(), roles));

@@ -4,6 +4,7 @@
 //! Checking and packing read the same [`Draft`], so what one accepts the
 //! other makes.
 
+mod effect;
 mod modules;
 mod script;
 mod templates;
@@ -73,11 +74,16 @@ pub fn check(project: &Project, out: &mut dyn Write) -> Result<(), Failure> {
     let draft = draft(project)?;
     describe(&draft, out);
     say(out, "Nothing wrong was found.");
-    if draft.file().manifest().kind == PluginKind::Script {
-        say(
+    match draft.file().manifest().kind {
+        PluginKind::Script => say(
             out,
             "The script was not run. TypeScript's types are for your editor or tsc to check.",
-        );
+        ),
+        PluginKind::Effect => say(
+            out,
+            "Its shaders were read as Open Record reads them. Nothing was drawn.",
+        ),
+        _ => {}
     }
     Ok(())
 }
@@ -162,6 +168,13 @@ fn draft(project: &Project) -> Result<Draft, Failure> {
         let draft = Draft::of_script(&description, &script.entry, script.files).map_err(why_not)?;
         parse(&draft, &script.entry)?;
         return Ok(draft);
+    }
+    if kind["kind"] == "effect" {
+        if !project.programs.is_empty() {
+            return Err("an effect has no program: leave --program out.".to_owned());
+        }
+        let files = effect::files(&project.folder)?;
+        return Draft::of_effect(&description, effect::ENTRY, files).map_err(why_not);
     }
     let programs = if project.programs.is_empty() {
         vec![built(&project.folder)?]

@@ -130,7 +130,7 @@ fn filter_name(filter: &SourceFilter) -> String {
         SourceFilter::ColorCorrection(_) => say(Key::AutomationColorCorrection).to_owned(),
         SourceFilter::ChromaKey(_) => say(Key::AutomationChromaKey).to_owned(),
         SourceFilter::ImageMask(_) => say(Key::AutomationImageMask).to_owned(),
-        SourceFilter::Plugin(plugin) => plugin.to_string(),
+        SourceFilter::Plugin(made) => made.plugin.to_string(),
     }
 }
 

@@ -32,6 +32,9 @@ case one lands there. Keep a copy, since whoever trusts your key has to trust
 another if you lose it. `or plugin key` prints the public key, which your users
 can add to their `plugin-trust.json`.
 
+[`wgsl/effect`](wgsl/effect) is an effect for the graphics card: shaders that Open
+Record runs, no program. `or plugin new my-effect --kind effect` starts one.
+
 [`go`](go) holds a widget, an audio effect and a video filter written in Go;
 each has its own README.
 

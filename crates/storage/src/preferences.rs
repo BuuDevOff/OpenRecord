@@ -115,6 +115,7 @@
 //!   "language": "fr",
 //!   "recovery": { "scan_at_start": false },
 //!   "background_hotkeys": ["production::ToggleRecord"],
+//!   "plugin_hotkeys": { "org.example.timer:start": "ctrl-alt-1" },
 //!   "system_notifications": false,
 //!   "output_video": {
 //!     "rate_control": "cbr",
@@ -277,6 +278,11 @@
 //! the user turns them off. Version 21 is the same without it, which then
 //! reads as `true`.
 //!
+//! `plugin_hotkeys` holds the shortcuts the user gave the actions of
+//! plugins (ADR-0462), as `hotkeys` holds the others. Version 37 is the same
+//! without it, which then reads as `{}`. More than 256, or an action or keys
+//! that are not valid, make the file corrupt.
+//!
 //! `background_hotkeys` lists the shortcuts the user lets work while Open
 //! Record is in the background (ADR-0248), by the identifier of their
 //! action, in order; it is `[]` while none is. More than 64, or an
@@ -407,8 +413,8 @@ use openrecord_application::ports::preferences::{
     AudioRoutingMode, BackdropMaterial, BackgroundHotkeys, ClipPreferences,
     DelayEffectsPreferences, DelayLivePreferences, DelayPlanPreferences, DelayPolicyPreferences,
     DelayPreferences, DiskSpaceLimits, DisplaySettings, FileSplitting, HotkeyOverrides,
-    MotionChoice, PreferencesStore, PreviewDetail, ProcessingPreferences, RecoveryPreferences,
-    ReplayPreferences, UserDelayPreset, WindowPlacement,
+    MotionChoice, PluginHotkeys, PreferencesStore, PreviewDetail, ProcessingPreferences,
+    RecoveryPreferences, ReplayPreferences, UserDelayPreset, WindowPlacement,
 };
 use openrecord_application::ports::recorder::{
     RecordedCanvases, RecordedTracks, RecordingCodec, RecordingContainer, RecordingSelection,
@@ -453,7 +459,7 @@ use upkeep::{decode_upkeep, encode_upkeep, StoredUpkeep, Upkeep};
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 37;
+const VERSION: u64 = 38;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 /// The largest file read, in bytes: far above what the settings fill, so
@@ -561,6 +567,7 @@ struct Saved {
     language: Option<String>,
     recovery: Option<RecoveryPreferences>,
     background_hotkeys: BackgroundHotkeys,
+    plugin_hotkeys: PluginHotkeys,
     system_notifications: bool,
     output_video: Option<OutputVideoSettings>,
     delay_plan: Option<DelayPlanPreferences>,
@@ -599,6 +606,7 @@ impl Default for Saved {
             language: None,
             recovery: None,
             background_hotkeys: BackgroundHotkeys::new(),
+            plugin_hotkeys: PluginHotkeys::default(),
             system_notifications: true,
             output_video: None,
             delay_plan: None,
@@ -1231,6 +1239,19 @@ impl PreferencesStore for JsonPreferencesStore {
         self.write(&mut current, next)
     }
 
+    fn plugin_hotkeys(&self) -> Result<PluginHotkeys, ApplicationError> {
+        Ok(self.lock().plugin_hotkeys.clone())
+    }
+
+    fn save_plugin_hotkeys(&self, hotkeys: &PluginHotkeys) -> Result<(), ApplicationError> {
+        let mut current = self.lock();
+        let next = Saved {
+            plugin_hotkeys: hotkeys.clone(),
+            ..current.clone()
+        };
+        self.write(&mut current, next)
+    }
+
     fn background_hotkeys(&self) -> Result<BackgroundHotkeys, ApplicationError> {
         Ok(self.lock().background_hotkeys.clone())
     }
@@ -1348,8 +1369,8 @@ struct Envelope {
 /// versions 1 to 29 no `processing`, versions 1 to 30 no
 /// `recording_codec`, versions 1 to 32 no `clipping`,
 /// versions 1 to 33 no `clips`, version 34 none of its last three
-/// fields, and version 35 no `performance` in
-/// `delay_policy`.
+/// fields, version 35 no `performance` in
+/// `delay_policy`, and versions 1 to 37 no `plugin_hotkeys`.
 #[derive(Serialize, Deserialize)]
 struct File {
     format: String,
@@ -1419,6 +1440,9 @@ struct File {
     /// Missing before version 21: none.
     #[serde(default)]
     background_hotkeys: Vec<String>,
+    /// Missing before version 38: none.
+    #[serde(default)]
+    plugin_hotkeys: BTreeMap<String, String>,
     /// Missing before version 22: on.
     #[serde(default = "on")]
     system_notifications: bool,
@@ -1698,6 +1722,7 @@ fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
         language,
         recovery: file.recovery.as_ref().map(decode_recovery),
         background_hotkeys: decode_background_hotkeys(&file.background_hotkeys)?,
+        plugin_hotkeys: decode_plugin_hotkeys(&file.plugin_hotkeys)?,
         system_notifications: file.system_notifications,
         output_video: decode_output_video(file.output_video.as_ref())?,
         delay_plan: decode_delay_plan(file.delay_plan.as_ref())?,
@@ -1905,6 +1930,22 @@ fn decode_background_hotkeys(stored: &[String]) -> Result<BackgroundHotkeys, Dec
         }
     }
     Ok(hotkeys)
+}
+
+fn encode_plugin_hotkeys(hotkeys: &PluginHotkeys) -> BTreeMap<String, String> {
+    let owned = |(id, keys): (&str, &str)| (id.to_owned(), keys.to_owned());
+    hotkeys.iter().map(owned).collect()
+}
+
+/// The stored shortcuts of plugins: valid, or the file is corrupt.
+fn decode_plugin_hotkeys(stored: &BTreeMap<String, String>) -> Result<PluginHotkeys, DecodeError> {
+    let mut hotkeys = PluginHotkeys::default();
+    let mut kept = stored.iter().map(|(id, keys)| hotkeys.set(id, keys));
+    if kept.all(|kept| kept) {
+        Ok(hotkeys)
+    } else {
+        Err(DecodeError::Corrupt)
+    }
 }
 
 fn decode_hotkeys(stored: &BTreeMap<String, String>) -> Result<HotkeyOverrides, DecodeError> {
@@ -2163,6 +2204,7 @@ fn encode(saved: &Saved) -> serde_json::Result<Vec<u8>> {
             scan_at_start: recovery.scan_at_start,
         }),
         background_hotkeys: saved.background_hotkeys.iter().map(str::to_owned).collect(),
+        plugin_hotkeys: encode_plugin_hotkeys(&saved.plugin_hotkeys),
         system_notifications: saved.system_notifications,
         output_video: saved.output_video.as_ref().map(encode_output_video),
         delay_plan: saved.delay_plan.as_ref().map(encode_delay_plan),
@@ -2229,7 +2271,7 @@ mod tests {
     }
 
     /// How a file written by this build names its version.
-    const CURRENT_VERSION: &str = "\"version\": 37";
+    const CURRENT_VERSION: &str = "\"version\": 38";
 
     fn open(path: &Path) -> JsonPreferencesStore {
         let opened = JsonPreferencesStore::open(path).unwrap();
@@ -4011,6 +4053,31 @@ mod tests {
         assert!(fs::read_to_string(&path)
             .unwrap()
             .contains("\"background_hotkeys\": []"));
+    }
+
+    #[test]
+    fn the_shortcuts_of_plugins_are_kept_with_the_others_of_an_older_file() {
+        let dir = TempDir::new("prefs-v37");
+        let path = dir.path().join(PREFERENCES_FILE);
+        let before = r#"{"format":"openrecord.preferences","version":37,"hotkeys":{"production::ToggleRecord":"f9"}}"#;
+        fs::write(&path, before).unwrap();
+        let store = open(&path);
+        assert_eq!(store.plugin_hotkeys().unwrap(), PluginHotkeys::default());
+        let mut keys = PluginHotkeys::default();
+        assert!(keys.set("org.my-example.timer:start", "ctrl-alt-1"));
+        store.save_plugin_hotkeys(&keys).unwrap();
+        drop(store);
+        let store = open(&path);
+        assert_eq!(store.plugin_hotkeys().unwrap(), keys);
+        let others = store.hotkey_overrides().unwrap();
+        assert_eq!(others.get("production::ToggleRecord"), Some("f9"));
+        assert!(fs::read_to_string(&path).unwrap().contains(CURRENT_VERSION));
+        for bad in [r#"{"production::A":"f9"}"#, r#"{"a.b:c":""}"#, "[]"] {
+            let text = format!(
+                r#"{{"format":"openrecord.preferences","version":38,"plugin_hotkeys":{bad}}}"#
+            );
+            assert_eq!(decode(text.as_bytes()), Err(DecodeError::Corrupt), "{bad}");
+        }
     }
 
     #[test]

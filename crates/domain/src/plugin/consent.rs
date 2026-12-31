@@ -95,6 +95,10 @@ pub const fn text_id(capability: Capability) -> &'static str {
         Capability::StreamOutput => "plugins.consent.stream_output",
         Capability::ReadViewers => "plugins.consent.read_viewers",
         Capability::GpuFilter => "plugins.consent.gpu_filter",
+        Capability::AudioAnalysis => "plugins.consent.audio_analysis",
+        Capability::MediaSession => "plugins.consent.media_session",
+        Capability::Hotkeys => "plugins.consent.hotkeys",
+        Capability::InputEvents => "plugins.consent.input_events",
     }
 }
 
@@ -194,6 +198,9 @@ mod tests {
             Capability::AudioSource,
             Capability::AudioEffect,
             Capability::VideoFilter,
+            Capability::AudioAnalysis,
+            Capability::MediaSession,
+            Capability::Hotkeys,
         ];
         let mut ids: Vec<&str> = all.iter().map(|&capability| text_id(capability)).collect();
         ids.sort_unstable();

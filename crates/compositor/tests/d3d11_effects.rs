@@ -54,13 +54,17 @@ fn on_the_card(device: &Arc<D3d11Device>) -> VideoFrame {
     }
 }
 
-fn program(shaders: &[&str], passes: &[(usize, u32)], moves: bool) -> Arc<EffectProgram> {
+fn program(shaders: &[&str], passes: &[(usize, u32)]) -> Arc<EffectProgram> {
     Arc::new(EffectProgram {
         passes: passes
             .iter()
-            .map(|&(shader, shrink)| EffectPass { shader, shrink })
+            .map(|&(shader, shrink)| EffectPass {
+                shader,
+                shrink,
+                only_when: None,
+            })
             .collect(),
-        moves,
+        remembers: None,
         code: shaders
             .iter()
             .map(|shader| D3d11EffectCompiler.compile(shader).unwrap())
@@ -72,9 +76,9 @@ fn run(program: &Arc<EffectProgram>, first: f32, time: f32) -> LayerFilter {
     let mut params = [[0.0; 4]; 16];
     params[0][0] = first;
     LayerFilter::Effect(Box::new(EffectRun {
-        program: Arc::clone(program),
-        params,
+        moves: time > 0.0,
         time,
+        ..EffectRun::new(Arc::clone(program), params)
     }))
 }
 
@@ -126,7 +130,7 @@ const LESS: &str = "fn effect(uv: vec2f) -> vec4f {
 #[test]
 fn an_effect_works_on_a_capture_and_on_a_picture_in_memory() {
     let mut rig = Rig::new();
-    let half = program(&[LESS], &[(0, 1)], false);
+    let half = program(&[LESS], &[(0, 1)]);
     let capture = on_the_card(&rig.device);
     for source in [&cpu(), &capture] {
         let row = rig.row(source, vec![run(&half, 0.5, 0.0)]);
@@ -153,7 +157,6 @@ fn passes_follow_one_another_at_their_own_size() {
             back,
         ],
         &[(0, 8), (1, 1)],
-        false,
     );
     let row = rig.row(&cpu(), vec![run(&blur, 1.0, 0.0)]);
     assert_eq!((row[2], row[61]), (0, 255));
@@ -169,7 +172,7 @@ fn an_effect_stands_among_the_other_filters_and_moves_with_time() {
         brightness: -0.5,
         ..ColorCorrection::default()
     };
-    let same = program(&[LESS], &[(0, 1)], false);
+    let same = program(&[LESS], &[(0, 1)]);
     let chain = vec![LayerFilter::ColorCorrection(dark), run(&same, 0.5, 0.0)];
     let row = rig.row(&cpu(), chain);
     assert!((62..=66).contains(&row[60]), "{}", row[60]);
@@ -177,7 +180,6 @@ fn an_effect_stands_among_the_other_filters_and_moves_with_time() {
     let clock = program(
         &["fn effect(uv: vec2f) -> vec4f { return vec4f(vec3f(time()), 1.0); }"],
         &[(0, 1)],
-        true,
     );
     let first = rig.row(&cpu(), vec![run(&clock, 0.0, 0.2)]);
     let later = rig.row(&cpu(), vec![run(&clock, 0.0, 0.8)]);

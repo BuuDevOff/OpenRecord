@@ -529,6 +529,7 @@ impl GraphPlan {
             TapId::Track(id) => self.node(NodeKey::Track(id)),
             TapId::Bus(id) => self.node(NodeKey::Bus(id)),
             TapId::Destination(id) => self.node(NodeKey::Destination(id)),
+            TapId::Input(key) => self.node(NodeKey::Input(key)),
         }
     }
 
@@ -776,6 +777,8 @@ pub enum TapId {
     Bus(BusId),
     /// The mix of a streaming destination.
     Destination(DestinationId),
+    /// A source (ADR-0459).
+    Input(SourceKey),
 }
 
 impl fmt::Display for TapId {
@@ -785,6 +788,7 @@ impl fmt::Display for TapId {
             Self::Track(id) => write!(f, "track-{}", id.get()),
             Self::Bus(id) => write!(f, "bus-{}", id.get()),
             Self::Destination(id) => write!(f, "destination-{}", id.get()),
+            Self::Input(key) => write!(f, "input-{}", key.0),
         }
     }
 }

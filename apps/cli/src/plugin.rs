@@ -291,6 +291,14 @@ pub(crate) fn permissions(manifest: &PluginManifest) -> Vec<String> {
                 Capability::GpuFilter => {
                     "change the picture of a source on your graphics card, without seeing it"
                 }
+                Capability::AudioAnalysis => {
+                    "know the level and the frequencies of your sounds, so when somebody speaks; it is given no recording of the sound"
+                }
+                Capability::MediaSession => "see what this computer plays",
+                Capability::Hotkeys => "offer actions you can give shortcuts to",
+                Capability::InputEvents => {
+                    "see the keys and buttons you press while its overlay is shown in a scene"
+                }
             }
             .to_owned()
         })
