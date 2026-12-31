@@ -167,6 +167,16 @@ impl Rig {
         self.runtime.effects().remove(0)
     }
 
+    /// Wait until the effect is told to be in `state`: its sound may be heard
+    /// just before.
+    fn is(&self, state: PluginSoundState) {
+        let deadline = Instant::now() + PATIENCE;
+        while self.known().state != state {
+            assert!(Instant::now() < deadline, "still {:?}", self.known().state);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// Wait until the mix is the tone at `level` for 20 ms: a loaded
     /// machine may be late for a block now and then.
     fn hear(&self, level: f64) {
@@ -212,7 +222,7 @@ fn an_effect_plugin_changes_the_sound_of_the_mixer_while_it_runs() {
     rig.hear(0.25);
     rig.runtime.set_enabled(&rig.plugin, true).unwrap();
     rig.hear(0.125);
-    assert_eq!(rig.known().state, PluginSoundState::Running);
+    rig.is(PluginSoundState::Running);
 
     // In a second place, the same plugin works for both at once.
     let master = NodeRef::Bus(rig.routing.document().master().unwrap().id);
