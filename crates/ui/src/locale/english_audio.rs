@@ -348,6 +348,46 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PatchKindEffect, "Effect"),
     (Key::PatchKindGroup, "Group of {count}"),
     (Key::PatchKindMuted, "{kind}, muted"),
+    (
+        Key::PatchSinkRecording,
+        "Recording",
+    ),
+    (
+        Key::PatchKindChannel,
+        "Stream channel",
+    ),
+    (
+        Key::PatchKindChannelOwn,
+        "Stream channel, its own mix",
+    ),
+    (
+        Key::PatchKindRecordingOne,
+        "File with 1 audio track",
+    ),
+    (
+        Key::PatchKindRecordingMany,
+        "File with {count} audio tracks",
+    ),
+    (
+        Key::PatchWillReplace,
+        "Send {from} to {to} in place of {old}",
+    ),
+    (
+        Key::PatchSinkWires,
+        "Carries",
+    ),
+    (
+        Key::PatchSinkNoWire,
+        "Nothing is wired to it",
+    ),
+    (
+        Key::PatchUnwire,
+        "Take {name} away",
+    ),
+    (
+        Key::PatchSinkActions,
+        "Recording and channel actions",
+    ),
     (Key::PatchAdd, "Add a box"),
     (Key::PatchGroupName, "Group name"),
     (Key::PatchNodeName, "Box name"),

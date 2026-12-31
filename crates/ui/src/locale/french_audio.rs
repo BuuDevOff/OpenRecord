@@ -399,6 +399,46 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PatchKindEffect, "Effet"),
     (Key::PatchKindGroup, "Groupe de {count}"),
     (Key::PatchKindMuted, "{kind}, coupé"),
+    (
+        Key::PatchSinkRecording,
+        "Enregistrement",
+    ),
+    (
+        Key::PatchKindChannel,
+        "Chaîne de diffusion",
+    ),
+    (
+        Key::PatchKindChannelOwn,
+        "Chaîne de diffusion, son propre mix",
+    ),
+    (
+        Key::PatchKindRecordingOne,
+        "Fichier à 1 piste audio",
+    ),
+    (
+        Key::PatchKindRecordingMany,
+        "Fichier à {count} pistes audio",
+    ),
+    (
+        Key::PatchWillReplace,
+        "Envoyer {from} vers {to} à la place de {old}",
+    ),
+    (
+        Key::PatchSinkWires,
+        "Porte",
+    ),
+    (
+        Key::PatchSinkNoWire,
+        "Rien n’y est relié",
+    ),
+    (
+        Key::PatchUnwire,
+        "Retirer {name}",
+    ),
+    (
+        Key::PatchSinkActions,
+        "Actions de l’enregistrement et des chaînes",
+    ),
     (Key::PatchAdd, "Ajouter un bloc"),
     (Key::PatchGroupName, "Nom du groupe"),
     (Key::PatchNodeName, "Nom du bloc"),

@@ -2,10 +2,12 @@
 //! progress and the minimap, in one canvas. Only what the scene's culling
 //! keeps in view is drawn. While a way is lit ([`super::lit`]), what is
 //! not on it is drawn faint; the grid shows only while boxes are moved
-//! on it.
+//! on it. The wires into the recording and the channels
+//! ([`super::sinks`]) are drawn as links are, dashed where a channel only
+//! carries the stream mix because nothing else was chosen for it.
 
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use gpui::{
@@ -14,12 +16,15 @@ use gpui::{
 };
 use openrecord_domain::audio_routing::node_editor::scene::{NODE_HEIGHT, PORT_RADIUS};
 use openrecord_domain::audio_routing::node_editor::{
-    link_activity, Activity, Camera, LinkCurve, Minimap, NodeCategory, Rect, Scene, SceneNode,
-    Selection, Size,
+    link_activity, Activity, Camera, Item, LinkCurve, Minimap, NodeCategory, Rect, Scene,
+    SceneNode, Selection, Sink, Size,
 };
+use openrecord_domain::ids::DestinationId;
 use openrecord_domain::audio_routing::{BusKind, NodeRef, Point, Rgb, TapPoint, Viewport};
 
+use super::linking::Verdict;
 use super::lit::LitPath;
+use super::sinks::End;
 use super::PaintStats;
 use crate::components::menu_fill;
 use crate::locale::{self, text, Key, Language};
@@ -65,6 +70,17 @@ pub(super) enum Fate {
     Refused,
 }
 
+impl Fate {
+    /// What `verdict` makes of the link.
+    pub(super) fn of(verdict: &Verdict) -> Self {
+        match verdict {
+            Verdict::Connect | Verdict::Replace(_) => Self::Joins,
+            Verdict::Disconnect(_) | Verdict::Unwire => Self::Cuts,
+            Verdict::Refused(_) => Self::Refused,
+        }
+    }
+}
+
 /// Everything one frame draws.
 pub(super) struct Frame {
     pub scene: Rc<Scene>,
@@ -75,7 +91,9 @@ pub(super) struct Frame {
     /// The way shown apart, if one is.
     pub lit: Option<Rc<LitPath>>,
     /// The box a link being made would go to.
-    pub target: Option<NodeRef>,
+    pub target: Option<End>,
+    /// The channels that carry a mix of their own made in the settings.
+    pub own_mixes: BTreeSet<DestinationId>,
     pub grid: bool,
     /// Where the minimap is in the view, when it shows.
     pub minimap: Option<Rect>,
@@ -143,6 +161,7 @@ pub(super) fn paint(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, 
         }
         stats.frames = paint_frames(&screen, visible, frame, window, cx);
         (stats.links, stats.active) = paint_links(&screen, visible, frame, window);
+        stats.wires = paint_wires(&screen, visible, frame, window);
         stats.gains = paint_gains(&screen, visible, frame, window, cx);
         stats.nodes = paint_nodes(&screen, visible, frame, window, cx);
         paint_preview(&screen, frame, window);
@@ -262,6 +281,38 @@ fn paint_links(
     (count, active)
 }
 
+/// Draw the wires in view into the recording and the channels; returns
+/// how many were drawn.
+fn paint_wires(screen: &Screen, visible: Rect, frame: &Frame, window: &mut Window) -> usize {
+    let palette = &frame.palette;
+    let width = link_width(screen);
+    let mut count = 0;
+    for wire in frame.scene.visible_wires(visible) {
+        let base = wire
+            .color
+            .map_or(palette.text_muted, |color| seen(color, palette));
+        let level = frame.levels.get(&wire.from).copied();
+        let on_way = |lit: &Rc<LitPath>| lit.wires.contains(&(wire.from, wire.to));
+        let lit = frame.lit.as_ref().map(on_way);
+        let (color, extra) = match link_activity(level, 1.0, false) {
+            Activity::Active(strength) => (base, 1.5 * strength),
+            Activity::Idle if lit == Some(true) => (base, 1.0),
+            Activity::Idle => (base.opacity(0.7), 0.0),
+        };
+        let color = if lit == Some(false) {
+            color.opacity(FAINT)
+        } else {
+            color
+        };
+        // Dashed: the channel carries the stream mix, nothing was wired.
+        if let Ok(path) = stroke_curve(screen, &wire.curve, width + extra, !wire.own).build() {
+            window.paint_path(path, color);
+            count += 1;
+        }
+    }
+    count
+}
+
 /// The gain of each link in view that is not at 0 dB, and "Pre" on each
 /// that reads its source before the fader (a pre-fader send, ADR-0184) or
 /// "Pre-FX" before its effects (ADR-0352), written at the middle of its curve. Returns how many were written.
@@ -336,8 +387,16 @@ fn sounding(frame: &Frame, members: &[NodeRef]) -> bool {
 }
 
 /// What the box of `node` is, in words.
-fn kind(node: &SceneNode, language: Language) -> String {
+fn kind(node: &SceneNode, frame: &Frame, language: Language) -> String {
+    if let Item::Sink(sink) = node.item {
+        let wires = frame.scene.wires().iter();
+        let wires = wires.filter(|wire| wire.to == sink).count();
+        let own = matches!(sink, Sink::Channel(id) if frame.own_mixes.contains(&id));
+        return super::sinks::kind(sink, wires, own, language);
+    }
     let key = match node.category {
+        // Said above.
+        NodeCategory::Sink => Key::PatchKindChannel,
         NodeCategory::Input => Key::PatchKindSource,
         NodeCategory::Bus(BusKind::Monitor) => Key::PatchKindListening,
         NodeCategory::Bus(BusKind::Output) => Key::PatchKindOutput,
@@ -374,7 +433,8 @@ fn paint_node(screen: &Screen, node: &SceneNode, frame: &Frame, window: &mut Win
     let palette = &frame.palette;
     let lit = frame.lit.as_ref().is_none_or(|lit| {
         let mut members = node.members.iter();
-        members.any(|member| lit.nodes.contains(member))
+        let sink = matches!(node.item, Item::Sink(sink) if lit.sinks.contains(&sink));
+        sink || members.any(|member| lit.nodes.contains(member))
     });
     let shown = |color: Hsla| {
         if lit {
@@ -384,7 +444,10 @@ fn paint_node(screen: &Screen, node: &SceneNode, frame: &Frame, window: &mut Win
         }
     };
     let selected = frame.selection.has_item(node.item);
-    let aimed = frame.target.is_some_and(|to| node.members.contains(&to)) && lit;
+    let aimed = frame.target.is_some_and(|to| match to {
+        End::Node(to) => node.members.contains(&to),
+        End::Sink(to) => node.item == Item::Sink(to),
+    }) && lit;
     let (fill_over, edge, width) = if selected || aimed {
         (palette.selected, palette.lit_edge, 1.5)
     } else if frame.lit.is_some() && lit {
@@ -404,7 +467,8 @@ fn paint_node(screen: &Screen, node: &SceneNode, frame: &Frame, window: &mut Win
     paint_words(screen, node, frame, &shown, window, cx);
     let radius = (PORT_RADIUS * screen.zoom()).max(3.0);
     let sounds = sounding(frame, &node.members);
-    for (port, output) in [(node.input_port(), false), (Some(node.output_port()), true)] {
+    let output = node.has_output.then(|| node.output_port());
+    for (port, output) in [(node.input_port(), false), (output, true)] {
         let Some(port) = port else {
             continue;
         };
@@ -475,7 +539,7 @@ fn paint_words(
     write(screen, left, title_at, room, &node.title, ink, window, cx);
     if near {
         let ink = Ink::new(screen, font_size::CAPTION, shown(palette.text_muted));
-        let said = kind(node, frame.language);
+        let said = kind(node, frame, frame.language);
         let at = middle + NODE_HEIGHT * 0.2;
         write(screen, left, at, room, &said, ink, window, cx);
     }

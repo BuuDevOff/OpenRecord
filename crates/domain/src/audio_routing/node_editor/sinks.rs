@@ -98,10 +98,8 @@ pub enum SinkError {
     #[error("a channel always carries one sound: wire another track to it to replace this one")]
     KeepsStreamMix,
     /// A limit of the document is reached.
-    #[error("at most {limit} {what} are allowed")]
+    #[error("at most {limit} channels carry a sound of their own")]
     TooMany {
-        /// What there are too many of.
-        what: &'static str,
         /// The limit.
         limit: usize,
     },
@@ -290,7 +288,6 @@ fn wiring(
             let own = routes.destination_mix(channel).is_some();
             if !own && routes.destination_mixes.len() >= MAX_DESTINATION_MIXES {
                 return Err(SinkError::TooMany {
-                    what: "channel mixes",
                     limit: MAX_DESTINATION_MIXES,
                 });
             }

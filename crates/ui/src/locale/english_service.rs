@@ -102,6 +102,15 @@ pub(super) const FRAGMENTS: &[Key] = &[
     Key::ServiceAnInputDoesNotReceiveSignal,
     Key::ServiceEveryPointIsRead,
     Key::ServiceThisLinkWouldMakeAFeedback,
+    Key::ServiceARecordingTakesTracksOnly,
+    Key::ServiceAChannelTakesATrackOrABus,
+    Key::ServiceAChannelCannotCarryAMonitoring,
+    Key::ServiceAChannelCarriesTwoAudioChannels,
+    Key::ServiceTheseTwoAreAlreadyWired,
+    Key::ServiceTheseTwoAreNotWired,
+    Key::ServiceARecordingKeepsAtLeastOneTrack,
+    Key::ServiceAChannelAlwaysCarriesOneSound,
+    Key::ServiceAtMostChannelsCarryTheirOwn,
     Key::ServiceTheGainMustBeFromSilence,
     Key::ServiceNothingIsSelected,
     Key::ServiceAudioDevicesAreNotSupported,
@@ -1768,6 +1777,42 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::ServiceThisLinkWouldMakeAFeedback,
         "this link would make a feedback loop",
+    ),
+    (
+        Key::ServiceARecordingTakesTracksOnly,
+        "a recording takes tracks only: send this sound to a track first",
+    ),
+    (
+        Key::ServiceAChannelTakesATrackOrABus,
+        "a channel takes a track or a bus: send this sound to a track first",
+    ),
+    (
+        Key::ServiceAChannelCannotCarryAMonitoring,
+        "a channel cannot carry a monitoring bus or a device output",
+    ),
+    (
+        Key::ServiceAChannelCarriesTwoAudioChannels,
+        "a channel carries two audio channels at most",
+    ),
+    (
+        Key::ServiceTheseTwoAreAlreadyWired,
+        "these two are already wired",
+    ),
+    (
+        Key::ServiceTheseTwoAreNotWired,
+        "these two are not wired",
+    ),
+    (
+        Key::ServiceARecordingKeepsAtLeastOneTrack,
+        "a recording keeps at least one track",
+    ),
+    (
+        Key::ServiceAChannelAlwaysCarriesOneSound,
+        "a channel always carries one sound: wire another track to it to replace this one",
+    ),
+    (
+        Key::ServiceAtMostChannelsCarryTheirOwn,
+        "at most {limit} channels carry a sound of their own",
     ),
     (
         Key::ServiceTheGainMustBeFromSilence,

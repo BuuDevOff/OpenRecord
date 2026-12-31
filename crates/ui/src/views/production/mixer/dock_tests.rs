@@ -237,7 +237,9 @@ fn the_patchbay_tab_shows_the_routing_in_place_of_the_strips() {
         .patchbay()
         .expect("the same patchbay")
         .read_with(&rig.cx, |v, _| v.scene().nodes().len());
-    assert_eq!(nodes, routing.draft().nodes().count());
+    // Every node of the routing, and the Recording box (ADR-0471); no
+    // channel is saved here.
+    assert_eq!(nodes, routing.draft().nodes().count() + 1);
 }
 
 #[test]

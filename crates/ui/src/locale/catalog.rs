@@ -1535,6 +1535,15 @@ keys! {
     ServiceAlreadyReadsThatPoint = "service.already_reads_that_point",
     ServiceEveryPointIsRead = "service.every_point_is_read",
     ServiceThisLinkWouldMakeAFeedback = "service.this_link_would_make_a_feedback",
+    ServiceARecordingTakesTracksOnly = "service.a_recording_takes_tracks_only",
+    ServiceAChannelTakesATrackOrABus = "service.a_channel_takes_a_track_or_a_bus",
+    ServiceAChannelCannotCarryAMonitoring = "service.a_channel_cannot_carry_a_monitoring",
+    ServiceAChannelCarriesTwoAudioChannels = "service.a_channel_carries_two_audio_channels",
+    ServiceTheseTwoAreAlreadyWired = "service.these_two_are_already_wired",
+    ServiceTheseTwoAreNotWired = "service.these_two_are_not_wired",
+    ServiceARecordingKeepsAtLeastOneTrack = "service.a_recording_keeps_at_least_one_track",
+    ServiceAChannelAlwaysCarriesOneSound = "service.a_channel_always_carries_one_sound",
+    ServiceAtMostChannelsCarryTheirOwn = "service.at_most_channels_carry_their_own",
     ServiceTheGainMustBeFromSilence = "service.the_gain_must_be_from_silence",
     ServiceAlwaysHasAColour = "service.always_has_a_colour",
     ServiceHasNoFaderToMute = "service.has_no_fader_to_mute",
@@ -2619,6 +2628,9 @@ keys! {
     SearchWordsKeep = "settings.search.words.keep",
     // Settings > Audio.
     AudioOutputsRun = "settings.audio.outputs_run",
+    AudioSeveralTracks = "settings.audio.several_tracks",
+    AudioSeveralTracksCaption = "settings.audio.several_tracks_caption",
+    AudioSeveralTracksKept = "settings.audio.several_tracks_kept",
     AudioTracksCaption = "settings.audio.tracks_caption",
     AudioStreamCaption = "settings.audio.stream_caption",
     AudioDefaultCaption = "settings.audio.default_caption",
@@ -3694,6 +3706,26 @@ keys! {
     PatchKindGroup = "audio.patchbay.kind.group",
     /// The kind of a box whose sound is muted.
     PatchKindMuted = "audio.patchbay.kind.muted",
+    /// The box of the recording, where tracks end.
+    PatchSinkRecording = "audio.patchbay.sink.recording",
+    /// What a box is: a stream channel.
+    PatchKindChannel = "audio.patchbay.kind.channel",
+    /// What a box is: a channel whose mix is made in the settings.
+    PatchKindChannelOwn = "audio.patchbay.kind.channel_own",
+    /// What the recording box is, with one track wired.
+    PatchKindRecordingOne = "audio.patchbay.kind.recording_one",
+    /// What the recording box is, with several tracks wired.
+    PatchKindRecordingMany = "audio.patchbay.kind.recording_many",
+    /// What a click or Enter does on a channel that carries another sound.
+    PatchWillReplace = "audio.patchbay.will_replace",
+    /// The section of the wires in the menu of a recording or channel box.
+    PatchSinkWires = "audio.patchbay.sink.wires",
+    /// A recording or channel box without a wire.
+    PatchSinkNoWire = "audio.patchbay.sink.no_wire",
+    /// The menu entry that takes a wire away.
+    PatchUnwire = "audio.patchbay.unwire",
+    /// The name of the menu of a recording or channel box.
+    PatchSinkActions = "audio.patchbay.sink_actions",
     PatchAdd = "audio.patchbay.add",
     PatchGroupName = "audio.patchbay.group_name",
     PatchNodeName = "audio.patchbay.node_name",

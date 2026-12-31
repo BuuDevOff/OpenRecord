@@ -14,6 +14,7 @@
 //! as it was when the mode turns Advanced again and its tab is chosen.
 
 use std::cell::Cell;
+use std::sync::Arc;
 
 use gpui::{div, prelude::*, px, AnyElement, Context, Entity, Role, StyleRefinement, Window};
 use openrecord_application::ports::preferences::AudioRoutingMode;
@@ -117,7 +118,14 @@ impl DockTabs {
                     patchbay.update(cx, PatchbayView::reload);
                 } else {
                     let levels = audio.levels;
-                    self.patchbay = Some(cx.new(|cx| PatchbayView::new(routing, levels, cx)));
+                    let services = cx.global::<UiServices>();
+                    let destinations = Arc::clone(&services.destinations);
+                    let recorder = Arc::clone(&services.recorder);
+                    let live = Arc::clone(&services.live);
+                    self.patchbay = Some(cx.new(|cx| {
+                        PatchbayView::new(routing, levels, cx)
+                            .with_sinks(destinations, recorder, live, cx)
+                    }));
                 }
             }
             MixerTab::Strips => {

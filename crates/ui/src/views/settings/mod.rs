@@ -95,6 +95,7 @@ use gpui::{
 };
 use openrecord_domain::platform::{PlatformInfo, PLATFORMS};
 
+pub(crate) use audio_settings::outputs_run;
 pub use category::SettingsCategory;
 pub(super) use delay::slider::{delay_slider, DelayScale, STOPS, THUMB};
 pub(crate) use delay::DelaySettingsSaved;

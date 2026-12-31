@@ -1691,6 +1691,42 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "ce lien créerait une boucle",
     ),
     (
+        Key::ServiceARecordingTakesTracksOnly,
+        "un enregistrement ne prend que des pistes\u{a0}: envoyez d’abord ce son vers une piste",
+    ),
+    (
+        Key::ServiceAChannelTakesATrackOrABus,
+        "une chaîne prend une piste ou un bus\u{a0}: envoyez d’abord ce son vers une piste",
+    ),
+    (
+        Key::ServiceAChannelCannotCarryAMonitoring,
+        "une chaîne ne peut pas porter un bus d’écoute ni une sortie vers un périphérique",
+    ),
+    (
+        Key::ServiceAChannelCarriesTwoAudioChannels,
+        "une chaîne porte deux canaux audio au plus",
+    ),
+    (
+        Key::ServiceTheseTwoAreAlreadyWired,
+        "ces deux-là sont déjà reliés",
+    ),
+    (
+        Key::ServiceTheseTwoAreNotWired,
+        "ces deux-là ne sont pas reliés",
+    ),
+    (
+        Key::ServiceARecordingKeepsAtLeastOneTrack,
+        "un enregistrement garde au moins une piste",
+    ),
+    (
+        Key::ServiceAChannelAlwaysCarriesOneSound,
+        "une chaîne porte toujours un son\u{a0}: reliez-lui une autre piste pour remplacer celui-ci",
+    ),
+    (
+        Key::ServiceAtMostChannelsCarryTheirOwn,
+        "au plus {limit} chaînes portent un son qui leur est propre",
+    ),
+    (
         Key::ServiceTheGainMustBeFromSilence,
         "le gain doit être compris entre le silence et +24\u{a0}dB",
     ),

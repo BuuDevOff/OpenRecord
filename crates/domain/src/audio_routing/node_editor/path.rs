@@ -19,6 +19,10 @@ pub struct SignalPath {
     pub starts: Vec<NodeRef>,
     /// Where it ends, likewise.
     pub ends: Vec<NodeRef>,
+    /// The nodes the sound goes through from those asked about on, these
+    /// included: what a recording or a channel wired from one of them
+    /// carries of it (ADR-0471).
+    pub reached: BTreeSet<NodeRef>,
 }
 
 /// The way through `nodes` and `links`. A muted link carries nothing, so
@@ -61,7 +65,8 @@ pub fn signal_path(
     path.starts = last(&up, |link| link.to);
     path.ends = last(&down, |link| link.from);
     path.nodes.extend(up);
-    path.nodes.extend(down);
+    path.nodes.extend(down.iter().copied());
+    path.reached = down;
     path
 }
 
@@ -122,6 +127,8 @@ mod tests {
         let path = signal_path(&document, &[master], &[]);
         assert_eq!(path.nodes, BTreeSet::from([input, master, track]));
         assert_eq!((path.starts, path.ends), (vec![input], vec![track]));
+        // What Master reaches: itself and the track, not what feeds it.
+        assert_eq!(path.reached, BTreeSet::from([master, track]));
         assert_eq!(path.links.len(), 2, "not the link to the auxiliary bus");
         let path = signal_path(&document, &[input], &[]);
         assert_eq!(path.starts, []);

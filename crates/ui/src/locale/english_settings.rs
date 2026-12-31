@@ -324,6 +324,18 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     // Settings > Audio.
     (
+        Key::AudioSeveralTracks,
+        "Several audio tracks",
+    ),
+    (
+        Key::AudioSeveralTracksCaption,
+        "Off, one track holds every sound. On, each track is recorded or left out here; add tracks in the patchbay and wire them to Recording.",
+    ),
+    (
+        Key::AudioSeveralTracksKept,
+        "This routing has several tracks: their controls stay shown.",
+    ),
+    (
         Key::AudioOutputsRun,
         "These settings cannot change while a recording or a stream runs: each keeps the \
          tracks and the mix it started with.",

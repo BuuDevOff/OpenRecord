@@ -427,7 +427,7 @@ fn outputs_run_now(cx: &App) -> bool {
 }
 
 /// Whether a recording or a stream runs, or is starting or stopping.
-pub(super) fn outputs_run(recorder: &RecorderStatus, live: &LiveStatus) -> bool {
+pub(crate) fn outputs_run(recorder: &RecorderStatus, live: &LiveStatus) -> bool {
     let recording = matches!(
         recorder,
         RecorderStatus::Starting

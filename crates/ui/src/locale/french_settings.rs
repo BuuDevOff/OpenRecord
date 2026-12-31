@@ -372,6 +372,18 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     // Settings > Audio.
     (
+        Key::AudioSeveralTracks,
+        "Plusieurs pistes audio",
+    ),
+    (
+        Key::AudioSeveralTracksCaption,
+        "Désactivé, une seule piste porte tous les sons. Activé, chaque piste est enregistrée ou laissée de côté ici\u{a0}; ajoutez des pistes dans la baie de brassage et reliez-les à Enregistrement.",
+    ),
+    (
+        Key::AudioSeveralTracksKept,
+        "Ce routage a plusieurs pistes\u{a0}: leurs réglages restent affichés.",
+    ),
+    (
         Key::AudioOutputsRun,
         "Ces réglages ne peuvent pas changer pendant un enregistrement ou une \
          diffusion\u{a0}: chacun garde les pistes et le mix de son début.",
