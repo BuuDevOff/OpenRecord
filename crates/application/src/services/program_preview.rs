@@ -1027,10 +1027,9 @@ impl Inner {
                     asked: &asked,
                     collection: &collection.scenes,
                 };
-                inputs.follow_collection(collection.opened);
+                inputs.follow_on_air(&collection);
                 effects.follow_collection(collection.opened);
                 effects.paced_at(pace.interval);
-                inputs.follow_copy(collection.copy);
                 // A frame put off is asked again at the next tick.
                 if self.draw(
                     &mut inputs,

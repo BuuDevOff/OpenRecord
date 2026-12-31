@@ -800,9 +800,8 @@ impl Runner {
                     let (active, collection) = CollectionOnAir::live(&self.scenes);
                     (Shot::of(active), collection)
                 };
-            inputs.follow_collection(collection.opened);
+            inputs.follow_on_air(&collection);
             effects.follow_collection(collection.opened);
-            inputs.follow_copy(collection.copy);
             let shown = (&showing, &*collection.scenes);
             let (mut laid, waiting) = self.lay_out(
                 &mut inputs,
