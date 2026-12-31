@@ -110,6 +110,12 @@ fn a_source_is_heard_alone_and_the_mix_holds_every_source() {
     run_until(&mut rig, "each sound", || {
         is(&low, (true, false)) && is(&high, (false, true)) && is(&mix, (true, true))
     });
+    // Until the time a level is made of holds nothing but the tone.
+    let (blocks, told) = (rig.engine.metrics().mixer.blocks, low.count());
+    let engine = Arc::clone(&rig.engine);
+    run_until(&mut rig, "whole windows", || {
+        engine.metrics().mixer.blocks > blocks + 50 && low.count() > told + 10
+    });
     let heard = low.last().unwrap();
     assert_eq!((heard.bands.len(), heard.wave.len()), (64, 16));
     // 0.5 at most, and 0.5 / sqrt(2) on average.
@@ -159,16 +165,20 @@ fn silence_is_told_once_and_the_sound_is_told_again_after() {
     };
     muted(&mut graph, true);
     rig.apply(&sources, &graph);
+    // The peak falls first, then what is made of a longer time.
     run_until(&mut rig, "the silence", || !loud(&kept));
-    let told = kept.count();
+    let quietly = |rig: &mut Rig| {
+        for _ in 0..100 {
+            rig.step();
+            thread::sleep(Duration::from_millis(2));
+        }
+        kept.count()
+    };
+    let told = quietly(&mut rig);
     let last = kept.last().unwrap();
     assert_eq!((last.peak, last.rms), ([0, 0], [0, 0]));
     assert_eq!((last.bands, last.wave), (vec![0; 64], vec![32_768; 16]));
-    for _ in 0..100 {
-        rig.step();
-        thread::sleep(Duration::from_millis(2));
-    }
-    assert_eq!(kept.count(), told, "a silence is told once");
+    assert_eq!(quietly(&mut rig), told, "nothing is told of a silence");
 
     muted(&mut graph, false);
     rig.apply(&sources, &graph);
@@ -278,7 +288,8 @@ fn cost_of(rig: &mut Rig, seconds: u32) -> f64 {
         let next = began + Duration::from_millis(10) * block;
         thread::sleep(next.saturating_duration_since(Instant::now()));
     }
-    let spent = process::cpu_time().zip(before).map(|(a, b)| a - b);
+    let spent = process::cpu_time().zip(before);
+    let spent = spent.map(|(after, before)| after.saturating_sub(before));
     spent.map_or(f64::NAN, |spent| {
         100.0 * spent.as_secs_f64() / began.elapsed().as_secs_f64()
     })

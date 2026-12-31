@@ -115,8 +115,8 @@ impl SoundAnalysis for SoundAnalyser {
         listener: Arc<dyn SoundListener>,
     ) -> Result<Box<dyn Listening>, AnalysisError> {
         let mut state = self.0.state();
-        let listened = state.listeners.values().map(|(wanted, _)| wanted.sound);
-        let mut sounds: BTreeSet<SoundChoice> = listened.collect();
+        let heard = state.listeners.values().map(|(wanted, _)| wanted.sound);
+        let mut sounds: BTreeSet<SoundChoice> = heard.collect();
         sounds.insert(wanted.sound);
         if sounds.len() > MAX_ANALYSED_SOUNDS {
             return Err(AnalysisError::TooManySounds);

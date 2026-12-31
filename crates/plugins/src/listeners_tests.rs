@@ -6,10 +6,10 @@ use super::*;
 
 /// Gives what is asked of it, and to whom it would tell.
 #[derive(Debug, Default)]
-struct Asked(Arc<Mutex<Vec<(AnalysisWanted, Arc<dyn SoundListener>)>>>);
+struct Asked(Mutex<Vec<(AnalysisWanted, Arc<dyn SoundListener>)>>);
 
 #[derive(Debug)]
-struct Kept(Arc<Mutex<Vec<(AnalysisWanted, Arc<dyn SoundListener>)>>>);
+struct Kept;
 
 impl Listening for Kept {}
 
@@ -24,7 +24,7 @@ impl SoundAnalysis for Asked {
             return Err(AnalysisError::TooManySounds);
         }
         asked.push((wanted, listener));
-        Ok(Box::new(Kept(Arc::clone(&self.0))))
+        Ok(Box::new(Kept))
     }
 }
 
@@ -75,7 +75,7 @@ fn one_message_waits_at_most_and_the_next_is_the_newest() {
             wave: vec![],
         }
     );
-    assert!(first.payload().is_empty());
+    assert_eq!(first.payload(), b"");
     drop(first);
     assert!(ear.heard(heard(4)));
     let next = plugin.try_recv().unwrap();
