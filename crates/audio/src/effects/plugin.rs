@@ -51,11 +51,11 @@ const REST: Duration = Duration::from_millis(8);
 /// How often it is looked for then.
 const NAP: Duration = Duration::from_millis(1);
 
-/// How often a block is looked for while the plugin does not run, or while
-/// none comes: the effect is bypassed.
+/// How long the thread rests after a block while the plugin does not run.
 const IDLE_NAP: Duration = Duration::from_millis(20);
 
-/// How long without a block before that.
+/// How long without a block before the thread sleeps until the next one:
+/// the effect is bypassed, or nothing is mixed. It then wakes for nothing.
 const IDLE_AFTER: Duration = Duration::from_millis(200);
 
 /// Numbers the places plugins are used at, over the whole run.
@@ -97,6 +97,9 @@ struct Shared {
     running: AtomicBool,
     /// Blocks not back when they were due, not told yet.
     late: AtomicU32,
+    /// How many times the thread looked for a block.
+    #[cfg(test)]
+    looks: AtomicU32,
 }
 
 /// The mixing thread's ends.
@@ -105,6 +108,20 @@ struct Link {
     out: Producer<Block>,
     back: Consumer<Block>,
     shared: Arc<Shared>,
+    /// The thread of the effect, woken when a block is handed over and
+    /// when this end goes.
+    worker: thread::Thread,
+}
+
+impl Link {
+    /// Let go of both ends, then wake the thread so that it sees it.
+    fn end(self) {
+        let Self {
+            out, back, worker, ..
+        } = self;
+        drop((out, back));
+        worker.unpark();
+    }
 }
 
 /// What is heard during a block.
@@ -198,7 +215,12 @@ impl PluginInsert {
                 worker.run(given, give_back);
             });
         match started {
-            Ok(_) => Some(Link { out, back, shared }),
+            Ok(started) => Some(Link {
+                out,
+                back,
+                shared,
+                worker: started.thread().clone(),
+            }),
             Err(error) => {
                 warn!(kind = %error.kind(), "the thread of a plugin effect did not start");
                 None
@@ -275,6 +297,8 @@ impl PluginInsert {
             if let Err(rtrb::PushError::Full(block)) = link.out.push(block) {
                 self.free.push(block);
             }
+            // No system call unless the thread sleeps until a block comes.
+            link.worker.unpark();
         }
     }
 }
@@ -296,6 +320,9 @@ impl Effect for PluginInsert {
             .collect();
         self.filling = None;
         self.playing = None;
+        if let Some(link) = self.link.take() {
+            link.end();
+        }
         self.link = self.connect(spec);
         self.reset();
     }
@@ -366,6 +393,14 @@ impl Effect for PluginInsert {
     }
 }
 
+impl Drop for PluginInsert {
+    fn drop(&mut self) {
+        if let Some(link) = self.link.take() {
+            link.end();
+        }
+    }
+}
+
 /// The thread between the mixer and the plugin.
 struct Worker {
     plugin: PluginId,
@@ -383,6 +418,8 @@ impl Worker {
         loop {
             // Read first: what was pushed before the end is seen then.
             let over = given.is_abandoned();
+            #[cfg(test)]
+            self.shared.looks.fetch_add(1, Ordering::Relaxed);
             match given.pop() {
                 Ok(mut block) => {
                     last = Instant::now();
@@ -400,10 +437,12 @@ impl Worker {
                     }
                 }
                 Err(_) if over => break,
-                Err(_) => {
-                    let idle = last.elapsed() > IDLE_AFTER;
-                    thread::sleep(if idle { IDLE_NAP } else { NAP });
+                Err(_) if last.elapsed() > IDLE_AFTER => {
+                    // Until a block is handed over or the effect goes: both
+                    // wake this thread. Woken for nothing, it looks again.
+                    thread::park();
                 }
+                Err(_) => thread::sleep(NAP),
             }
         }
         self.tell();

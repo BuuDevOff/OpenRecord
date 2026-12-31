@@ -121,3 +121,18 @@ fn the_timeline_is_one_entry_of_the_history() {
     scenes.undo().unwrap();
     assert_eq!(read(), Some(line(true)));
 }
+
+#[test]
+fn a_timeline_nobody_sees_keeps_no_picture_moving() {
+    let (scenes, [_, two], item) = scenes(true);
+    scenes.set_active(two).unwrap();
+    assert!(moves(&scenes));
+    // Hidden with its group: the scene is a still picture.
+    let group = scenes.group_items(two, &[item]).unwrap();
+    assert!(moves(&scenes));
+    scenes.set_item_visible(two, group, false).unwrap();
+    assert!(!moves(&scenes));
+    scenes.set_item_visible(two, group, true).unwrap();
+    scenes.set_item_visible(two, item, false).unwrap();
+    assert!(!moves(&scenes));
+}

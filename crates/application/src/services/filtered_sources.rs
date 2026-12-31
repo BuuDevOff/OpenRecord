@@ -248,6 +248,12 @@ pub(crate) struct FilterView {
 }
 
 impl FilterView {
+    /// Whether a plugin of `key` runs: a filtered picture may come.
+    pub(crate) fn runs(&self, key: &FilteredKey) -> bool {
+        let plugins = &self.shared.plugins;
+        key.plugins.iter().any(|id| plugins.filtering(id).is_some())
+    }
+
     /// The source of `key` filtered, `frame` being its picture now; `None`
     /// when it is to be shown as it is. Asked at each round of the view:
     /// never waits for a plugin nor for the graphics card.
@@ -257,7 +263,6 @@ impl FilterView {
         let slot = self.shared.slot(key, runs.iter().any(Option::is_some))?;
         let now = Instant::now();
         let mut state = lock(&slot.state);
-        state.asked = Some(now);
         if state.runs != runs {
             state.taken = None;
             state.retry_at = None;
@@ -271,8 +276,11 @@ impl FilterView {
             }
         }
         if state.runs.iter().all(Option::is_none) {
+            // Not asked for: the thread of a plugin that stopped ends, and
+            // its slot goes, while the source is still shown.
             return None;
         }
+        state.asked = Some(now);
         let leads = self.leads(&mut state, now);
         if leads && state.takes(frame, now) {
             state.taken = Some(Identity::of(frame));

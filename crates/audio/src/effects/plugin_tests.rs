@@ -96,13 +96,28 @@ fn insert(plugin: &Arc<Pretend>) -> PluginInsert {
     insert
 }
 
+/// How many blocks the thread of the effect still holds.
+fn away(insert: &PluginInsert) -> usize {
+    let here = insert.free.len()
+        + insert.ready.len()
+        + usize::from(insert.filling.is_some())
+        + usize::from(insert.playing.is_some())
+        + insert.link.as_ref().map_or(0, |link| link.back.slots());
+    POOL - here
+}
+
 /// Give `frames` frames of a level and get what comes out of the first
-/// channel, after the time those frames last twice over: the thread of the
-/// effect gets its chance on a busy computer.
+/// channel, once the thread of the effect gave back every block it was
+/// handed: on a busy computer it would be late, as it may be, and the
+/// sound would pass as it was.
 fn play(insert: &mut PluginInsert, level: f32, frames: usize) -> Vec<f32> {
     let mut samples = vec![level; frames * 2];
     insert.process(&mut AudioBlockMut::new(&mut samples, 2).unwrap());
-    thread::sleep(Duration::from_millis(frames as u64 / 24));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while away(insert) > 0 {
+        assert!(Instant::now() < deadline, "a block never came back");
+        thread::sleep(NAP);
+    }
     samples.truncate(frames);
     samples
 }
@@ -212,4 +227,29 @@ fn starting_over_is_another_place_and_plays_nothing_of_before() {
     let ended = plugin.ended.lock().unwrap().clone();
     let given: Vec<u32> = plugin.places.lock().unwrap().keys().copied().collect();
     assert_eq!(ended, given, "each place is told to be gone");
+}
+
+#[test]
+fn the_thread_sleeps_while_no_block_comes_and_wakes_for_the_next() {
+    let plugin = Pretend::new(Does::Halve);
+    let mut effect = insert(&plugin);
+    blocks(&mut effect, 1.0, 6);
+    let looks = |effect: &PluginInsert| {
+        let link = effect.link.as_ref().unwrap();
+        link.shared.looks.load(Ordering::Relaxed)
+    };
+    // Bypassed, or nothing mixed: it stops looking.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let asleep = loop {
+        let before = looks(&effect);
+        thread::sleep(IDLE_AFTER + Duration::from_millis(100));
+        if looks(&effect) == before {
+            break before;
+        }
+        assert!(Instant::now() < deadline, "it never sleeps");
+    };
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(looks(&effect), asleep);
+    let sound = blocks(&mut effect, 1.0, 6);
+    assert!((end_of(&sound) - 0.5).abs() < 1e-6, "{}", end_of(&sound));
 }

@@ -31,9 +31,13 @@ pub(super) struct Filtered {
 }
 
 impl Filtered {
-    /// Whether the view shows a source with such a filter.
+    /// Whether the view shows a source with such a filter whose plugin
+    /// runs. One that is off gives no picture: a view of it may rest.
     pub(super) fn any(&self) -> bool {
-        !self.shown.is_empty()
+        let Some(view) = &self.view else {
+            return false;
+        };
+        self.shown.iter().any(|(key, _)| view.runs(key))
     }
 
     /// Offer the frames of `entries` and take what came back; `true` when

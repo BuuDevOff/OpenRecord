@@ -88,6 +88,17 @@ struct Shared {
     launched: AtomicBool,
     /// What the plugins are told, and where their actions go.
     sources: Sources,
+    /// Called at each poll while a plugin that counts the viewers runs.
+    counting: Mutex<Option<Counting>>,
+}
+
+/// What [`PluginRuntime::when_counting`] was given.
+struct Counting(Box<dyn Fn() + Send + Sync>);
+
+impl std::fmt::Debug for Counting {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Counting")
+    }
 }
 
 /// The polling thread's handle, and whether it goes on.
@@ -102,6 +113,18 @@ struct Polling {
 impl Shared {
     fn thread(&self) -> MutexGuard<'_, Polling> {
         self.thread.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Say that a plugin of `host` counts the viewers, if one does and
+    /// somebody asked to know.
+    fn say_counting(&self, host: &PackageHost) {
+        let counting = self.counting.lock();
+        let counting = counting.unwrap_or_else(PoisonError::into_inner);
+        if let Some(Counting(wanted)) = &*counting {
+            if host.counts_viewers() {
+                wanted();
+            }
+        }
     }
 }
 
@@ -148,6 +171,16 @@ impl PluginRuntime {
     #[must_use]
     pub fn counts_viewers(&self) -> bool {
         self.host.counts_viewers()
+    }
+
+    /// Call `wanted` at each poll while a plugin that asked how many
+    /// people watch runs, from the polling thread: it must not wait. What
+    /// counts for them starts then and ends by itself, so that nothing
+    /// looks while no such plugin runs.
+    pub fn when_counting(&self, wanted: impl Fn() + Send + Sync + 'static) {
+        let counting = self.shared.counting.lock();
+        let mut counting = counting.unwrap_or_else(PoisonError::into_inner);
+        *counting = Some(Counting(Box::new(wanted)));
     }
 
     /// Tell the plugins that asked how many people watch, when it changed.
@@ -299,6 +332,7 @@ impl Poller {
                 self.say_unavailable(&calls.names);
             }
             self.host.tell_inputs(&self.inputs, Instant::now());
+            self.shared.say_counting(&self.host);
             {
                 // Under the lock `wake` takes: a plugin turned on now
                 // either keeps this thread going or starts a new one.

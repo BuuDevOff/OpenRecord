@@ -235,6 +235,8 @@ struct Inner {
     card_effects: CardEffects,
     /// Whether the last frame drawn has an effect that moves.
     moving_effects: AtomicBool,
+    /// Whether a layer of the last frame laid out has a filter of a plugin.
+    plugin_filters: AtomicBool,
     /// The pages of browser sources (ADR-0313); without them they are not
     /// drawn.
     browsers: Option<Arc<BrowserPages>>,
@@ -300,6 +302,7 @@ impl ProgramPreviewService {
                 filtered: None,
                 card_effects: CardEffects::default(),
                 moving_effects: AtomicBool::new(false),
+                plugin_filters: AtomicBool::new(false),
                 browsers: None,
                 reconnects: None,
                 program: None,
@@ -1000,7 +1003,8 @@ impl Inner {
             }
             mixing = shot.mix.is_some();
             let (size, pictures) = self.next_size();
-            let wanted = self.wanted(&inputs, &parts, &shot, size, (revision, studio));
+            let effects = self.card_effects.generation();
+            let wanted = self.wanted(&inputs, &parts, &shot, size, (revision, studio, effects));
             idle = idle.saturating_add(1);
             if shot.moving
                 || self.moving_effects.load(Ordering::Relaxed)
@@ -1030,6 +1034,7 @@ impl Inner {
                     drawn = Some(Drawn {
                         generation: inputs.generation(),
                         masks: parts.masks.generation(),
+                        effects: self.followed(effects),
                         ..wanted
                     });
                 }
@@ -1070,7 +1075,7 @@ impl Inner {
         parts: &FilterParts,
         shot: &Shot,
         size: Size,
-        (revision, studio): (u64, u64),
+        (revision, studio, effects): (u64, u64, u64),
     ) -> Drawn {
         Drawn {
             revision,
@@ -1080,7 +1085,19 @@ impl Inner {
             scene: shot.scene,
             moving: shot.moving,
             studio,
-            effects: self.card_effects.generation(),
+            effects: self.followed(effects),
+        }
+    }
+
+    /// `generation`, of the effects of plugins, for a view that draws a
+    /// filter of a plugin; 0 for one that draws none. A still scene
+    /// without one is then not drawn again each time an effect is made
+    /// ready, fails or is pressed somewhere else.
+    fn followed(&self, generation: u64) -> u64 {
+        if self.plugin_filters.load(Ordering::Relaxed) {
+            generation
+        } else {
+            0
         }
     }
 
@@ -1264,6 +1281,11 @@ impl Inner {
             .iter()
             .flat_map(|(_, layout)| layout.effects().iter().cloned())
             .collect();
+        let plugin = |filter: &openrecord_domain::scene::SourceFilter| {
+            matches!(filter, openrecord_domain::scene::SourceFilter::Plugin(_))
+        };
+        let plugins = effects.iter().any(|one| one.filters.iter().any(plugin));
+        self.plugin_filters.store(plugins, Ordering::Relaxed);
         // One moment for every layer of both scenes of a transition.
         let card = parts.begin(&effects);
         let mut prepared = Prepared::default();

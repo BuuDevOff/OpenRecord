@@ -158,11 +158,28 @@ impl MotionStage {
             },
             None => Layout::Rest(scene, laid),
         };
-        self.shown = Some(Shown {
-            layout: layout.clone(),
-            scenes: Arc::clone(&on_air.scenes),
-        });
+        if !self.shows(&layout, &on_air.scenes) {
+            self.shown = Some(Shown {
+                layout: layout.clone(),
+                scenes: Arc::clone(&on_air.scenes),
+            });
+        }
         layout
+    }
+
+    /// Whether `layout`, a scene at rest of `scenes`, is what is kept
+    /// already: a still scene is then not copied at each frame.
+    fn shows(&self, layout: &Layout, scenes: &Arc<SceneCollection>) -> bool {
+        let Some(shown) = &self.shown else {
+            return false;
+        };
+        Arc::ptr_eq(&shown.scenes, scenes)
+            && match (&shown.layout, layout) {
+                (Layout::Rest(kept, was), Layout::Rest(scene, laid)) => {
+                    kept == scene && was == laid
+                }
+                _ => false,
+            }
     }
 
     /// Nothing is shown.

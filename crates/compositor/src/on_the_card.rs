@@ -74,6 +74,15 @@ impl SharedDeviceFilterer {
     }
 }
 
+impl SharedDeviceFilterer {
+    /// Whether the compositor of the card is held, with its textures.
+    #[must_use]
+    pub fn holds_the_card(&self) -> bool {
+        let gpu = self.gpu.lock().unwrap_or_else(PoisonError::into_inner);
+        gpu.is_some()
+    }
+}
+
 impl SceneFilterer for SharedDeviceFilterer {
     fn filter_scene(
         &self,
@@ -83,6 +92,10 @@ impl SceneFilterer for SharedDeviceFilterer {
     ) -> Result<(Scene, Vec<VideoFrame>), CompositorError> {
         let effects = filters.iter().any(|chain| has_effect(chain));
         if !effects && !sources.iter().any(on_the_card) {
+            // Nothing of this scene needs the card: what an effect or a
+            // capture that is gone left there is given back now, since a
+            // still scene is not drawn a second time.
+            self.rest();
             return self.cpu.filter_scene(scene, filters, sources);
         }
         let card = sources.iter().any(on_the_card);
