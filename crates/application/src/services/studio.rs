@@ -29,25 +29,30 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
 use futures::channel::mpsc;
 use futures::StreamExt;
-use openrecord_domain::canvas::CanvasMode;
-use openrecord_domain::ids::SceneId;
-use openrecord_domain::scene::SceneCollection;
+use openrecord_domain::canvas::{CanvasMode, Size};
+use openrecord_domain::ids::{SceneId, SourceId};
+use openrecord_domain::scene::{render_list_played, SceneCollection, SceneError};
 use openrecord_domain::studio::{
     CanvasTarget, ProgramChange, Studio, StudioCanvas, StudioError, Transition,
 };
 
 use self::frozen::{Followed, FrozenPrograms};
+use self::pairs::KnownPairs;
 
 use crate::ports::recorder::SceneOnAir;
 use crate::services::canvas_previews::PreviewSwitches;
+use crate::services::scene::playback::PlayClock;
 use crate::services::scene::SceneService;
 
 mod frozen;
 #[cfg(test)]
 mod frozen_tests;
+pub(crate) mod motion;
+mod pairs;
 mod previews;
 pub mod saved;
 #[cfg(test)]
@@ -56,6 +61,7 @@ pub mod shared_capture;
 pub mod stingers;
 mod track;
 
+pub use self::pairs::CollectionPairs;
 pub use self::track::{ProgramFrame, ProgramTrack};
 
 /// The studio state changed.
@@ -102,14 +108,41 @@ pub(crate) struct CollectionOnAir {
     pub scenes: Arc<SceneCollection>,
     /// The scene service's [`SceneService::opened`] they go with.
     pub opened: u64,
+    /// When the timelines of its items started (ADR-0463).
+    pub clock: PlayClock,
 }
 
 impl CollectionOnAir {
+    /// `scene` laid out on `canvas` as it is at the time of this frame.
+    pub(crate) fn lay_out(
+        &self,
+        scene: SceneId,
+        canvas: Size,
+        size_of: &dyn Fn(SourceId) -> Option<Size>,
+    ) -> Result<motion::LaidOut, SceneError> {
+        render_list_played(&self.scenes, scene, canvas, size_of, &|item| {
+            self.clock.elapsed(scene, item)
+        })
+    }
+
+    /// Whether an item of `scene` is on its way, so that the next frame is
+    /// another.
+    pub(crate) fn moves(&self, scene: SceneId) -> bool {
+        self.clock.moves(&self.scenes, scene)
+    }
+
     /// The active scene of `scenes` and its live collection, for a frame
     /// of that scene.
     pub(crate) fn live(scenes: &SceneService) -> (Option<SceneId>, Self) {
-        let (active, scenes, opened) = scenes.on_air();
-        (active, Self { scenes, opened })
+        let (active, collection, opened) = scenes.on_air();
+        let now = Instant::now();
+        let (since, asked) = scenes.playback((active, opened), now);
+        let on_air = Self {
+            scenes: collection,
+            opened,
+            clock: PlayClock::new(now, active.zip(since).into_iter().collect(), asked),
+        };
+        (active, on_air)
     }
 }
 
@@ -125,6 +158,10 @@ struct State {
     frozen: FrozenPrograms,
     /// Which canvases' previews are switched off (ADR-0166).
     previews: PreviewSwitches,
+    /// The pairs of scenes that have a transition of their own (ADR-0463).
+    pairs: KnownPairs,
+    /// When the last two Programs of each canvas started, the newest first.
+    started: [Vec<(SceneId, Instant)>; 2],
 }
 
 /// Studio mode on the PC and Mobile canvases. See the module
@@ -159,7 +196,7 @@ impl StudioService {
     /// Studio mode off, both canvases showing the scene service's active
     /// scene, and the default transition.
     pub fn new(scenes: Arc<SceneService>) -> Self {
-        let opened = scenes.opened();
+        let (key, opened) = scenes.open_key();
         let studio = Studio::new(scenes.active());
         Self {
             scenes,
@@ -169,6 +206,8 @@ impl StudioService {
                 opened,
                 frozen: FrozenPrograms::default(),
                 previews: PreviewSwitches::new(),
+                pairs: KnownPairs::new(key),
+                started: [const { Vec::new() }; 2],
             }),
             revision: Arc::new(AtomicU64::new(0)),
             subscribers: Mutex::new(Vec::new()),
@@ -281,7 +320,16 @@ impl StudioService {
                 continue;
             }
             if self.opened() == opened && self.scenes.opened() == opened {
-                return (value, CollectionOnAir { scenes, opened });
+                let now = Instant::now();
+                let (_, asked) = self.scenes.playback((self.scenes.active(), opened), now);
+                let started = self.state().started[index(canvas)].clone();
+                let clock = PlayClock::new(now, started, asked);
+                let on_air = CollectionOnAir {
+                    scenes,
+                    opened,
+                    clock,
+                };
+                return (value, on_air);
             }
         }
     }
@@ -340,7 +388,7 @@ impl StudioService {
         command: impl FnOnce(&mut Studio) -> Result<(T, Vec<ProgramChange>), StudioError>,
     ) -> Result<(T, Vec<ProgramChange>), StudioError> {
         // Before the snapshot: see `SceneService::opened`.
-        let opened = self.scenes.opened();
+        let (key, opened) = self.scenes.open_key();
         let collection = self.scenes.snapshot();
         let fallback = self.scenes.active();
         if let Some(scene) = scene.filter(|scene| collection.scene(*scene).is_none()) {
@@ -354,8 +402,14 @@ impl StudioService {
             fallback,
         );
         let (value, mut made) = command(&mut studio)?;
-        changes.append(&mut made);
         let switched = state.opened != opened;
+        if switched {
+            state.pairs.switch(key);
+        }
+        for change in &mut made {
+            state.pairs.open().choose(change);
+        }
+        changes.append(&mut made);
         state.opened = opened;
         let refrozen = state.frozen.follow(
             &Followed {
@@ -372,10 +426,16 @@ impl StudioService {
         }
         if switched {
             state.last = [None; 2];
+            state.started = [const { Vec::new() }; 2];
         }
         state.studio = studio;
         let revision = self.revision.fetch_add(1, Ordering::AcqRel) + 1;
         for change in &changes {
+            if let Some(to) = change.to {
+                let started = &mut state.started[index(change.canvas)];
+                started.insert(0, (to, Instant::now()));
+                started.truncate(2);
+            }
             state.last[index(change.canvas)] = Some(LastChange {
                 revision,
                 change: *change,
@@ -425,6 +485,12 @@ impl StudioService {
     /// The transition the next Program change of `canvas` uses.
     pub fn transition_for(&self, canvas: StudioCanvas) -> Transition {
         self.state().studio.transition_for(canvas)
+    }
+
+    /// Something the studio keeps changed: raise the revision and wake.
+    fn changed(&self) {
+        self.revision.fetch_add(1, Ordering::AcqRel);
+        self.notify();
     }
 
     /// Set the transition the next Program changes of both canvases use.

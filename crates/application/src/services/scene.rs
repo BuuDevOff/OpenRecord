@@ -24,6 +24,7 @@ mod import;
 mod instances;
 mod items;
 mod notify;
+pub(crate) mod playback;
 pub mod playlists;
 mod scale_filter;
 mod service;

@@ -85,3 +85,9 @@ pub const MAX_RENDER_VISITS: usize = 65_536;
 
 /// Most filters in the chain of one item (ADR-0127).
 pub const MAX_FILTERS: usize = 16;
+
+/// Most keys in the timeline of one item (ADR-0463).
+pub const MAX_KEYFRAMES: usize = 64;
+
+/// How long the timeline of an item may last, in milliseconds.
+pub const TIMELINE_MS: std::ops::RangeInclusive<u32> = 100..=600_000;

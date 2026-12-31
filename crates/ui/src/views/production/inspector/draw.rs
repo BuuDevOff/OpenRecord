@@ -963,6 +963,18 @@ impl Render for SourceInspector {
         } else {
             panel = panel.child(caption(say(Key::InspectNoSource), palette.text_muted));
         }
+        // After the filters, or the line that says there is none.
+        self.animation_row = if shown.source {
+            self.first_card + shown.filters.len().max(1)
+        } else {
+            2 + status_rows + instance_rows
+        };
+        for (index, focus) in self.animation.read(cx).stops(cx).into_iter().enumerate() {
+            let stop = Stop::Animation(index);
+            self.stops.insert(stop, focus);
+            order.push(stop);
+        }
+        panel = panel.child(self.animation.clone());
         if let Some(notice) = self.notice.as_ref().map(Sentence::said) {
             panel = panel.child(
                 caption(notice, palette.error_text)

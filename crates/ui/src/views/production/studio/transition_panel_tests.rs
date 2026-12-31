@@ -26,8 +26,8 @@ use openrecord_application::services::studio::StudioService;
 use openrecord_domain::canvas::FrameRate;
 use openrecord_domain::source::SourceKindTag;
 use openrecord_domain::studio::{
-    CanvasStingers, CanvasTarget, StingerSettings, StudioCanvas, Transition, TransitionKind,
-    WipeDirection,
+    Bezier, CanvasStingers, CanvasTarget, Easing, Motion, MotionPreset, Passage, StingerSettings,
+    StudioCanvas, Transition, TransitionKind, WipeDirection,
 };
 
 use super::super::actions::STUDIO_MODE;
@@ -800,6 +800,178 @@ fn the_preview_and_the_program_line_up_and_hold_their_controls() {
                 "studio-transition",
                 "preview-switch-mobile",
             ],
+        );
+    }
+}
+
+fn click(rig: &mut Rig, selector: &'static str) {
+    let bounds = rig.cx.debug_bounds(selector).expect(selector);
+    rig.cx
+        .simulate_click(bounds.center(), gpui::Modifiers::default());
+    frames(&mut rig.cx, 3);
+}
+
+/// A motion with the keyboard: its preset, its delay, its curve and how the
+/// sources come and go (ADR-0463).
+#[test]
+fn a_motion_is_set_with_the_keyboard() {
+    for (width, height) in SIZES {
+        let mut rig = open(width, height);
+        rig.open_settings();
+        for _ in 0..2 {
+            press(&mut rig.cx, "right");
+        }
+        let motion = |ms, motion| Transition::motion(ms, motion).unwrap();
+        // With the duration of the fade it replaces.
+        assert_eq!(rig.transitions(), [motion(300, Motion::default()); 2]);
+
+        rig.tab_to(|panel| panel.motion.focus.preset.clone(), "the presets");
+        press(&mut rig.cx, "end");
+        let (ms, push) = MotionPreset::Push.settings();
+        assert_eq!(rig.transitions(), [motion(ms, push); 2]);
+        assert_eq!(rig.number(Number::Duration), "600");
+
+        rig.tab_to_number(Number::Delay);
+        rig.type_over("150");
+        press(&mut rig.cx, "enter");
+        let push = Motion {
+            delay_ms: 150,
+            ..push
+        };
+        assert_eq!(rig.transitions(), [motion(600, push); 2]);
+
+        // The last speed is the user's curve, typed as a style sheet has it.
+        rig.tab_to(|panel| panel.motion.focus.easing.clone(), "the speeds");
+        press(&mut rig.cx, "end");
+        let curve = |points| Motion {
+            easing: Easing::Curve(Bezier::new(points).unwrap()),
+            ..push
+        };
+        assert_eq!(
+            rig.transitions(),
+            [motion(600, curve(Bezier::DEFAULT.points())); 2]
+        );
+        let panel = rig.panel();
+        let field = panel.read_with(&rig.cx, |panel, cx| panel.motion.curve.focus_handle(cx));
+        rig.tab_to_handle(&field, "the curve");
+        rig.type_over("cubic-bezier(0.1, 0.2, 0.3, 1.4)");
+        press(&mut rig.cx, "enter");
+        let set = curve([100, 200, 300, 1400]);
+        assert_eq!(rig.transitions(), [motion(600, set); 2]);
+        // What is no curve changes nothing, and Escape puts the curve back.
+        rig.type_over("fast");
+        press(&mut rig.cx, "enter");
+        assert_eq!(rig.transitions(), [motion(600, set); 2]);
+        press(&mut rig.cx, "escape");
+        assert!(rig.is_open());
+        let typed = panel.read_with(&rig.cx, |panel, cx| {
+            panel.motion.curve.read(cx).text().to_owned()
+        });
+        assert_eq!(typed, "0.1 0.2 0.3 1.4");
+
+        rig.tab_to(|panel| panel.motion.focus.leave.clone(), "the way out");
+        press(&mut rig.cx, "home");
+        let set = Motion {
+            leave: Passage::Fade,
+            ..set
+        };
+        assert_eq!(rig.transitions(), [motion(600, set); 2]);
+        rig.assert_no_output();
+    }
+}
+
+/// Two scenes chosen: the settings are theirs, the canvases keep theirs,
+/// and one press gives them back.
+#[test]
+fn two_scenes_get_a_transition_of_their_own_and_give_it_back() {
+    let mut rig = open(SIZES[1].0, SIZES[1].1);
+    let scenes = Arc::clone(rig.studio.scenes());
+    let live = scenes.snapshot().scenes()[0].id;
+    let next = scenes.add_scene(Some("Next")).expect("a scene");
+    frames(&mut rig.cx, 3);
+    rig.open_settings();
+    rig.tab_to(|panel| panel.motion.focus.to.clone(), "the scene shown");
+    press(&mut rig.cx, "end");
+    assert!(rig
+        .panel()
+        .read_with(&rig.cx, |panel, _| panel.pair().is_none()));
+    rig.tab_to(|panel| panel.motion.focus.from.clone(), "the scene left");
+    // Any scene, then the first one.
+    press(&mut rig.cx, "down");
+    let pair = rig.panel().read_with(&rig.cx, |panel, _| panel.pair());
+    assert_eq!(pair, Some((live, next)));
+    // Choosing scenes changes nothing yet.
+    assert!(rig.studio.pair_transitions().is_empty());
+
+    // The last kind is Motion: no stinger for two scenes.
+    rig.tab_to(|panel| panel.focus.kind.clone(), "the kinds");
+    press(&mut rig.cx, "end");
+    let own = Transition::motion(300, Motion::default()).unwrap();
+    for canvas in StudioCanvas::ALL {
+        assert_eq!(rig.studio.pair_transition(canvas, live, next), Some(own));
+        assert_eq!(rig.studio.pair_transition(canvas, next, live), None);
+    }
+    assert_eq!(rig.transitions(), [Transition::DEFAULT; 2]);
+    assert!(rig.cx.debug_bounds("studio-pairs").is_some());
+
+    rig.tab_to(|panel| panel.motion.focus.forget.clone(), "the way back");
+    press(&mut rig.cx, "enter");
+    assert!(rig.studio.pair_transitions().is_empty());
+    assert!(rig.cx.debug_bounds("studio-pairs").is_none());
+
+    // A scene that goes takes the choice with it.
+    scenes.remove_scene(next).expect("removed");
+    frames(&mut rig.cx, 3);
+    assert!(rig
+        .panel()
+        .read_with(&rig.cx, |panel, _| panel.pair().is_none()));
+}
+
+/// A press outside an open list closes the list; the next one the panel.
+#[test]
+fn a_press_beside_an_open_list_closes_the_list_only() {
+    let mut rig = open(SIZES[1].0, SIZES[1].1);
+    rig.open_settings();
+    rig.tab_to(|panel| panel.motion.focus.from.clone(), "the scene left");
+    press(&mut rig.cx, "enter");
+    assert!(rig.cx.debug_bounds("select-list").is_some());
+    let outside = gpui::point(px(5.0), px(5.0));
+    rig.cx.simulate_click(outside, gpui::Modifiers::default());
+    frames(&mut rig.cx, 3);
+    assert!(rig.cx.debug_bounds("select-list").is_none());
+    assert!(rig.is_open());
+    rig.cx.simulate_click(outside, gpui::Modifiers::default());
+    frames(&mut rig.cx, 3);
+    assert!(!rig.is_open());
+
+    // And an option pressed is chosen.
+    rig.open_settings();
+    rig.tab_to(|panel| panel.motion.focus.from.clone(), "the scene left");
+    press(&mut rig.cx, "enter");
+    click(&mut rig, "select-option-1");
+    assert!(rig.is_open());
+    let chosen = rig
+        .panel()
+        .read_with(&rig.cx, |panel, _| panel.motion.scenes[0].is_some());
+    assert!(chosen);
+}
+
+/// The five kinds stay in the panel in both languages.
+#[test]
+fn every_kind_fits_in_the_panel() {
+    for language in [Language::English, Language::French] {
+        let mut rig = open(SIZES[0].0, SIZES[0].1);
+        rig.cx.update(|_, cx| {
+            locale::choose(LanguageChoice::Fixed(language), cx);
+        });
+        frames(&mut rig.cx, 3);
+        rig.open_settings();
+        let panel = rig.cx.debug_bounds("studio-settings").unwrap();
+        let kinds = rig.cx.debug_bounds("studio-kind").unwrap();
+        assert!(kinds.right() <= panel.right(), "{language:?}: {kinds:?}");
+        assert!(
+            kinds.size.height < px(70.0),
+            "{language:?}: on one line, {kinds:?}"
         );
     }
 }

@@ -148,6 +148,19 @@ pub fn render_list_with_effects(
     canvas: Size,
     size_of: &dyn Fn(SourceId) -> Option<Size>,
 ) -> Result<(RenderList, Vec<LayerEffects>), SceneError> {
+    render_list_played(collection, scene, canvas, size_of, &|_| None)
+}
+
+/// [`render_list_with_effects`] while the timelines of its items play:
+/// `playhead` says how many milliseconds ago that of an item started, or
+/// `None` when it does not play (ADR-0463).
+pub fn render_list_played(
+    collection: &SceneCollection,
+    scene: SceneId,
+    canvas: Size,
+    size_of: &dyn Fn(SourceId) -> Option<Size>,
+    playhead: &dyn Fn(&SceneItem) -> Option<f64>,
+) -> Result<(RenderList, Vec<LayerEffects>), SceneError> {
     let root = collection
         .scene(scene)
         .ok_or(SceneError::UnknownScene(scene))?;
@@ -155,6 +168,7 @@ pub fn render_list_with_effects(
         collection,
         canvas,
         size_of,
+        playhead,
         visits: 0,
         list: RenderList {
             canvas,
@@ -184,6 +198,7 @@ struct Walker<'a> {
     collection: &'a SceneCollection,
     canvas: Size,
     size_of: &'a dyn Fn(SourceId) -> Option<Size>,
+    playhead: &'a dyn Fn(&SceneItem) -> Option<f64>,
     visits: usize,
     list: RenderList,
     /// One per layer of `list`.
@@ -262,6 +277,9 @@ impl Walker<'_> {
             if !item.visible {
                 continue;
             }
+            let elapsed = item.timeline.as_ref().and_then(|_| (self.playhead)(item));
+            let moved = elapsed.and_then(|elapsed| item.played(elapsed));
+            let item = moved.as_ref().unwrap_or(item);
             path.push(item.id);
             match &item.content {
                 ItemContent::Source(source) => {

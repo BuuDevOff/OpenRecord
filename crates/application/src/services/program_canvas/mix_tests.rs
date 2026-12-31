@@ -452,3 +452,67 @@ fn a_collection_switched_during_a_fade_mixes_no_scene_of_the_new_one() {
     late.session.stop().unwrap();
     opened.session.stop().unwrap();
 }
+
+/// Two scenes of one colour source, 0 and 60 pixels from the left of the
+/// stage, the second moved to with a motion.
+fn moving(motion: Transition) -> Rig {
+    let scenes = SceneService::in_memory();
+    let first = scenes.add_scene(Some("First")).unwrap();
+    scenes.set_active(first).unwrap();
+    let kind = SourceKindTag::Color.default_kind();
+    let (source, item) = scenes.add_source(first, kind, None).unwrap();
+    let place = |scene, item, x| {
+        let mut transform = scenes.snapshot().item(scene, item).unwrap().transform;
+        transform.position.x = x;
+        scenes
+            .set_item_transform(scene, item, transform, None)
+            .unwrap();
+    };
+    place(first, item, 0.0);
+    let second = scenes.add_scene(Some("Second")).unwrap();
+    let item = scenes.place_source(second, source).unwrap();
+    place(second, item, 60.0);
+    scenes.set_active(first).unwrap();
+    rig_over(&Arc::new(scenes), second, motion, false)
+}
+
+#[test]
+fn a_motion_is_one_scene_whose_source_moves_and_turns_back_without_a_jump() {
+    let motion = openrecord_domain::studio::Motion {
+        easing: openrecord_domain::studio::Easing::Linear,
+        ..Default::default()
+    };
+    let rig = moving(Transition::motion(1_000, motion).unwrap());
+    let mut opened = open(&rig);
+    let left = |call: &Call| match call {
+        Call::Scene(scene) if scene.layers.len() == 1 => scene.layers[0].rect.x,
+        other => panic!("not one source: {other:?}"),
+    };
+    let start = left(&call_where(&rig, |_| true));
+    let at = |x: f32| {
+        let found = |call: &Call| (left(call) - x).abs() < 0.01;
+        call_where(&rig, found);
+    };
+    rig.clock.set_ms(10);
+    let first = rig.studio.program(StudioCanvas::Pc).unwrap();
+    rig.studio
+        .pick_scene(CanvasTarget::Both, rig.second)
+        .unwrap();
+    // The first frame of the motion is stamped 10 ms.
+    calls_of_frames(&rig, &opened, 5);
+    rig.clock.set_ms(510);
+    at(start + 30.0);
+    // Back from there: the same place on the first frame.
+    rig.studio.pick_scene(CanvasTarget::Both, first).unwrap();
+    for call in calls_of_frames(&rig, &opened, 10) {
+        assert!((left(&call) - start - 30.0).abs() < 0.01, "{call:?}");
+    }
+    rig.clock.set_ms(1_010);
+    at(start + 15.0);
+    rig.clock.set_ms(1_510);
+    at(start);
+    // Then the scene stands still, and is not composed at each slot.
+    calls_of_frames(&rig, &opened, 5);
+    assert!(calls_of_frames(&rig, &opened, 20).len() <= 2);
+    opened.session.stop().unwrap();
+}

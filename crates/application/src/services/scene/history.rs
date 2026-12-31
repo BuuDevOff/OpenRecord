@@ -128,6 +128,8 @@ pub enum EditLabel {
     PasteFilters,
     /// Items of one canvas were put on the other (ADR-0419).
     PutOnCanvas,
+    /// The timeline of an item changed (ADR-0463).
+    AnimateItem,
 }
 
 impl EditLabel {
@@ -189,6 +191,7 @@ impl EditLabel {
             Self::PasteItems => "Paste item",
             Self::PasteFilters => "Paste filters",
             Self::PutOnCanvas => "Put on the other canvas",
+            Self::AnimateItem => "Change animation",
         }
     }
 }

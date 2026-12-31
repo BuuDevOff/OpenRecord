@@ -21,6 +21,7 @@ use super::history::{
 use super::import;
 use super::items::{self, Ids};
 use super::notify::{Notifier, SceneSubscription};
+use super::playback::Playback;
 use super::playlists::PlaylistBoard;
 use super::sounds::SoundBoard;
 use crate::errors::ApplicationError;
@@ -90,6 +91,8 @@ pub struct SceneService {
     playlists: Arc<PlaylistBoard>,
     /// What the videos of the collection play, for their sound (ADR-0304).
     sounds: Arc<SoundBoard>,
+    /// When what plays started (ADR-0463).
+    pub(super) playback: Mutex<Playback>,
 }
 
 impl fmt::Debug for SceneService {
@@ -195,6 +198,7 @@ impl SceneService {
             notifier: Notifier::new(Arc::clone(&shared)),
             revision: shared,
             flushing: Mutex::new(()),
+            playback: Mutex::default(),
             save: Mutex::new(SaveStatus {
                 revision: 0,
                 failure: None,
@@ -252,6 +256,14 @@ impl SceneService {
     #[must_use]
     pub fn active(&self) -> Option<SceneId> {
         self.state().active
+    }
+
+    /// The key of the open collection, `None` when it is not kept, and
+    /// [`opened`](Self::opened), read as one.
+    #[must_use]
+    pub fn open_key(&self) -> (Option<CollectionKey>, u64) {
+        let state = self.state();
+        (self.repository.key(), state.opened)
     }
 
     /// The active scene, the collection it is one of and
@@ -501,6 +513,8 @@ impl SceneService {
 
     /// Show `scene` in Production. Saved, but not part of the history.
     pub fn set_active(&self, scene: SceneId) -> Result<(), SceneError> {
+        // The scene before was seen, so that this one starts.
+        self.note_active();
         let mut state = self.state();
         if state.collection.scene(scene).is_none() {
             return Err(SceneError::UnknownScene(scene));
@@ -511,8 +525,14 @@ impl SceneService {
         state.active = Some(scene);
         self.bump(&mut state);
         drop(state);
+        self.note_active();
         self.notifier.notify();
         Ok(())
+    }
+
+    /// Wake the subscribers although nothing changed.
+    pub(super) fn wake(&self) {
+        self.notifier.notify();
     }
 
     // ----------------------------------------------------------------

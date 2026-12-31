@@ -127,6 +127,7 @@ use crate::services::scene_sources::inputs::{InputPorts, Inputs};
 use crate::services::scene_sources::layers::Skipped;
 use crate::services::scene_sources::stage::Layout;
 use crate::services::scene_sources::{frame_interval, reasons, LATE_WAKE};
+use crate::services::studio::motion::MotionStage;
 use crate::services::studio::CollectionOnAir;
 
 use self::game::GameView;
@@ -576,6 +577,7 @@ impl VideoCapturePort for ProgramCanvas {
             metrics: Arc::clone(&self.metrics),
             composer,
             still: Still::new(self.kept_for),
+            stage: MotionStage::default(),
             filtered_at: None,
             filterer_kept_for: self.filterer_kept_for,
             frames: frames_tx,
@@ -631,6 +633,8 @@ struct Runner {
     metrics: Arc<dyn RenderMetrics>,
     composer: Composer,
     still: Still,
+    /// Where the sources of a motion are (ADR-0463).
+    stage: MotionStage,
     /// When the filterer last filtered, until it is told to rest.
     filtered_at: Option<Instant>,
     filterer_kept_for: Duration,
@@ -782,7 +786,7 @@ impl Runner {
                     (Shot::of(active), collection)
                 };
             inputs.follow_collection(collection.opened);
-            let shown = (&showing, &*collection.scenes);
+            let shown = (&showing, &collection);
             let (mut laid, waiting) =
                 self.lay_out(&mut inputs, &mut masks, holding.is_some(), shown);
             if let Some(until) = holding {
@@ -941,12 +945,13 @@ impl Runner {
     /// stinger playing stay open; the outgoing scene of a fade or a wipe is
     /// laid out too, over the same sources.
     fn lay_out(
-        &self,
+        &mut self,
         inputs: &mut Inputs,
         masks: &mut Masks,
         holding: bool,
-        (shot, collection): (&Shot, &SceneCollection),
+        (shot, on_air): (&Shot, &CollectionOnAir),
     ) -> (Laid, usize) {
+        let collection = &*on_air.scenes;
         let background = Laid {
             scene: Scene {
                 background: self.config.background,
@@ -958,6 +963,7 @@ impl Runner {
         };
         let Some(active) = shot.scene else {
             inputs.reconcile(collection, &HashSet::new());
+            self.stage.clear();
             *lock(&self.shown) = CanvasShown::default();
             return (background, 0);
         };
@@ -965,13 +971,8 @@ impl Runner {
             size: canvas,
             scale,
         } = self.layout;
-        let list = openrecord_domain::scene::render_list_with_effects(
-            collection,
-            active,
-            canvas,
-            &|source| inputs.size_of(source),
-        );
-        let (list, layer_effects) = match list {
+        let list = on_air.lay_out(active, canvas, &|source| inputs.size_of(source));
+        let laid = match list {
             Ok(laid) => laid,
             Err(error) => {
                 warn!(%error, "the active scene could not be laid out");
@@ -979,25 +980,31 @@ impl Runner {
                 return (background, 0);
             }
         };
-        let mut needed: HashSet<SourceId> = list.sources().collect();
-        let other = Other::of(collection, shot, canvas, &|source| inputs.size_of(source));
+        let own: HashSet<SourceId> = laid.0.sources().collect();
+        let mut needed = own.clone();
+        let mut other = Other::of(on_air, shot, canvas, &|source| inputs.size_of(source));
         needed.extend(other.iter().flat_map(Other::sources));
+        let outgoing = other.as_mut().map(Other::laid);
+        let layout = self
+            .stage
+            .direct(on_air, shot.playing.as_ref(), (active, laid), outgoing);
+        needed.extend(self.stage.sources());
         if let Some(reconnects) = &self.reconnects {
             // Closed here, opened again just below.
             lock(reconnects).close_asked(inputs, collection, &needed);
         }
         inputs.reconcile(collection, &needed);
-        let drawn = Other::drawn(other.as_ref(), (&list, &layer_effects));
+        let drawn = Other::drawn(other.as_ref(), &layout);
         let (mut sources, placed) = inputs.frames_for(drawn);
-        masks.want(&Other::masked(other.as_ref(), &layer_effects));
+        masks.want(&Other::masked(other.as_ref(), layout.effects()));
         let mask_indices = masks.append(&mut sources);
         let effects::EffectScene {
             scene,
             chains,
-            skipped,
+            mut skipped,
         } = effects::effect_scene(
-            &list,
-            &layer_effects,
+            layout.list(),
+            layout.effects(),
             scale,
             self.config.background,
             &|source, effects| placed.of(source, effects),
@@ -1011,8 +1018,10 @@ impl Runner {
                 &|path| mask_indices.get(path).copied(),
             )
         });
+        // What leaves with a motion is not missing from the scene.
+        skipped.retain(|(source, _)| own.contains(source));
         let mut not_drawn = reasons(inputs, &skipped);
-        let not_sized = list.unsized_sources.iter().copied();
+        let not_sized = layout.list().unsized_sources.iter().copied();
         let unframed = skipped
             .iter()
             .filter(|(_, why)| *why == Skipped::NoFrame)

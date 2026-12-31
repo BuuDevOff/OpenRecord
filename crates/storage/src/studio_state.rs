@@ -16,12 +16,12 @@
 //! never a scene's name, the folder of each stinger, and errors never
 //! carry a path.
 //!
-//! Format, version 2:
+//! Format, version 3:
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.studio",
-//!   "version": 2,
+//!   "version": 3,
 //!   "collection": "main",
 //!   "enabled": true,
 //!   "pc": {
@@ -40,7 +40,11 @@
 //!       "cut_ms": 600
 //!     },
 //!     "preview_on": false
-//!   }
+//!   },
+//!   "pairs": [
+//!     { "collection": "main", "mobile": false, "from": 3, "to": 4,
+//!       "transition": { "kind": "fade", "duration_ms": 900 } }
+//!   ]
 //! }
 //! ```
 //!
@@ -48,7 +52,8 @@
 //! `null`; `cut_ms` is read for a stinger and `direction` for a wipe only.
 //! A missing `direction` is `left` and a missing `preview_on` is `true`:
 //! that is a file in version 1, which had neither them nor `stinger`, and
-//! is read as such (ADR-0291). Unknown fields are ignored when
+//! is read as such (ADR-0291). Version 2 had no `motion` transition, whose
+//! fields are in [`motion`], and no `pairs`: it reads as none (ADR-0463). Unknown fields are ignored when
 //! reading and lost when the file is written again: a change that adds a
 //! field must therefore raise `version`.
 
@@ -70,6 +75,7 @@ use openrecord_media_core::FrameRate;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use self::motion::{pairs_of, stored_motion, stored_pairs, StoredMotion, StoredPair};
 use crate::atomic::{create_private_dir_all, parent_dir, write_atomic};
 use crate::original::Original;
 
@@ -79,12 +85,12 @@ pub const STUDIO_STATE_FILE: &str = "studio.json";
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.studio";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 2;
+const VERSION: u64 = 3;
 /// The oldest version read.
 const OLDEST: u64 = 1;
-/// The largest file read; a studio state is a few hundred bytes and two
-/// folders.
-const MAX_BYTES: u64 = 64 * 1024;
+/// The largest file read; a studio state is a few hundred bytes, two
+/// folders, and up to about 400 bytes for each pair of scenes.
+const MAX_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Why the studio state file could not be opened.
 #[derive(Debug, Error)]
@@ -243,6 +249,8 @@ struct File {
     enabled: bool,
     pc: StoredCanvas,
     mobile: StoredCanvas,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pairs: Vec<StoredPair>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -272,6 +280,8 @@ struct StoredTransition {
     cut_ms: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     direction: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    motion: Option<StoredMotion>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -307,6 +317,7 @@ fn decode(bytes: &[u8]) -> Result<SavedStudio, Unread> {
         canvases: [canvas_of(&file.pc)?, canvas_of(&file.mobile)?],
         stingers,
         previews: [file.pc.preview_on, file.mobile.preview_on],
+        pairs: pairs_of(&file.pairs).ok_or(Unread::Corrupt)?,
     })
 }
 
@@ -355,6 +366,7 @@ fn transition_of(stored: &StoredTransition) -> Option<Transition> {
             let cut = stored.cut_ms.unwrap_or(stored.duration_ms / 2);
             return Transition::stinger(stored.duration_ms, cut).ok();
         }
+        "motion" => return motion::transition_with(stored),
         _ => return None,
     };
     Transition::new(kind, stored.duration_ms).ok()
@@ -378,6 +390,7 @@ fn stored_transition(transition: Transition) -> StoredTransition {
         direction: transition
             .wipe_direction()
             .map(|direction| direction_name(direction).to_owned()),
+        motion: transition.motion_settings().map(stored_motion),
     }
 }
 
@@ -400,11 +413,13 @@ fn encode(studio: &SavedStudio) -> serde_json::Result<Vec<u8>> {
         enabled: studio.enabled,
         pc: canvas(StudioCanvas::Pc, studio.canvases[0], studio.previews[0]),
         mobile: canvas(StudioCanvas::Mobile, studio.canvases[1], studio.previews[1]),
+        pairs: stored_pairs(&studio.pairs),
     };
     let mut bytes = serde_json::to_vec_pretty(&file)?;
     bytes.push(b'\n');
     Ok(bytes)
 }
 
+mod motion;
 #[cfg(test)]
 mod tests;

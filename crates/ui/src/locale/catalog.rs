@@ -4252,6 +4252,8 @@ keys! {
     RailEditScaleItem = "production.rail.edit_scale_item",
     RailEditBackgroundItem = "production.rail.edit_background_item",
     RailEditOpacityItem = "production.rail.edit_opacity_item",
+    /// The animation of an item changed.
+    RailEditAnimateItem = "production.rail.edit_animate_item",
     RailEditPasteItems = "production.rail.edit_paste_items",
     RailEditPasteFilters = "production.rail.edit_paste_filters",
     RailEditPutOnCanvas = "production.rail.edit_put_on_canvas",
@@ -6232,6 +6234,140 @@ keys! {
     StudioPreviewSwitch = "production.studio.preview.switch",
     /// A canvas's previews are switched off.
     StudioPreviewOff = "production.studio.preview.off",
+
+    // The Motion transition and the pairs of scenes (ADR-0463).
+    /// The sources move to their new place.
+    StudioKindMotion = "production.studio.settings.kind.motion",
+    /// What a motion does.
+    MotionHelp = "production.studio.motion.help",
+    /// The motions ready to use.
+    MotionPreset = "production.studio.motion.preset",
+    /// Slow at both ends.
+    MotionPresetSmooth = "production.studio.motion.preset.smooth",
+    /// A short one.
+    MotionPresetQuick = "production.studio.motion.preset.quick",
+    /// Goes a little too far and comes back.
+    MotionPresetSpring = "production.studio.motion.preset.spring",
+    /// The new sources push the former ones.
+    MotionPresetPush = "production.studio.motion.preset.push",
+    /// The delay's field.
+    MotionDelay = "production.studio.motion.delay",
+    /// The speed along the way.
+    MotionEasing = "production.studio.motion.easing",
+    /// The same speed all along.
+    MotionEasingLinear = "production.studio.motion.easing.linear",
+    /// Starts slowly.
+    MotionEasingIn = "production.studio.motion.easing.in",
+    /// Ends slowly.
+    MotionEasingOut = "production.studio.motion.easing.out",
+    /// Starts and ends slowly.
+    MotionEasingInOut = "production.studio.motion.easing.in_out",
+    /// A curve the user set.
+    MotionEasingCurve = "production.studio.motion.easing.curve",
+    /// The curve's field.
+    MotionCurve = "production.studio.motion.curve",
+    /// What the field of the curve takes.
+    MotionCurveHelp = "production.studio.motion.curve_help",
+    /// What was typed is no curve.
+    MotionCurveWrong = "production.studio.motion.curve_wrong",
+    /// Which way a source turns.
+    MotionTurn = "production.studio.motion.turn",
+    /// The shorter way.
+    MotionTurnShortest = "production.studio.motion.turn.shortest",
+    /// Always clockwise.
+    MotionTurnClockwise = "production.studio.motion.turn.clockwise",
+    /// Always counterclockwise.
+    MotionTurnCounterclockwise = "production.studio.motion.turn.counterclockwise",
+    /// How the sources of the new scene alone come.
+    MotionEnter = "production.studio.motion.enter",
+    /// How the sources of the former scene alone go.
+    MotionLeave = "production.studio.motion.leave",
+    /// In place, by the opacity.
+    MotionFade = "production.studio.motion.passage.fade",
+    /// Past the left side.
+    MotionLeft = "production.studio.motion.passage.left",
+    /// Past the right side.
+    MotionRight = "production.studio.motion.passage.right",
+    /// Past the top.
+    MotionTop = "production.studio.motion.passage.top",
+    /// Past the bottom.
+    MotionBottom = "production.studio.motion.passage.bottom",
+    /// In place, by the size.
+    MotionScale = "production.studio.motion.passage.scale",
+    /// The scene left.
+    PairFrom = "production.studio.pair.from",
+    /// The scene shown after.
+    PairTo = "production.studio.pair.to",
+    /// No scene in particular.
+    PairAny = "production.studio.pair.any",
+    /// The two scenes chosen have no transition of their own.
+    PairShared = "production.studio.pair.shared",
+    /// The two scenes chosen have one.
+    PairOwn = "production.studio.pair.own",
+    /// Lets the two scenes use the transition of the canvas again.
+    PairForget = "production.studio.pair.forget",
+    /// The pairs that have their own.
+    PairList = "production.studio.pair.list",
+    /// One of them, `{from}` a scene `{to}` another on `{canvas}`.
+    PairLine = "production.studio.pair.line",
+    /// A curve out of its range.
+    RefusedMotionCurve = "service.refused.motion_curve",
+    /// A delay past `{max}`.
+    RefusedMotionDelay = "service.refused.motion_delay",
+    /// A stinger for two scenes.
+    RefusedPairStinger = "service.refused.pair_stinger",
+    /// More than `{max}` pairs.
+    RefusedTooManyPairs = "service.refused.too_many_pairs",
+
+    // The animation of an item (ADR-0463).
+    /// The section of the animation.
+    AnimationTitle = "production.inspector.animation.title",
+    /// Gives the item an animation.
+    AnimationAdd = "production.inspector.animation.add",
+    /// Adds a key.
+    AnimationAddKey = "production.inspector.animation.add_key",
+    /// Removes the key chosen.
+    AnimationRemoveKey = "production.inspector.animation.remove_key",
+    /// Takes the animation away.
+    AnimationClear = "production.inspector.animation.clear",
+    /// Plays it now.
+    AnimationPlay = "production.inspector.animation.play",
+    /// The keys on the line of time.
+    AnimationKeys = "production.inspector.animation.keys",
+    /// A key at `{ms}` milliseconds.
+    AnimationKeyAt = "production.inspector.animation.key_at",
+    /// What the numbers of a key are.
+    AnimationHelp = "production.inspector.animation.help",
+    /// How long it lasts.
+    AnimationLength = "production.inspector.animation.length",
+    /// When the key is.
+    AnimationTime = "production.inspector.animation.time",
+    /// How far to the right.
+    AnimationRight = "production.inspector.animation.right",
+    /// How far under.
+    AnimationDown = "production.inspector.animation.down",
+    /// How much it is turned.
+    AnimationTurn = "production.inspector.animation.turn",
+    /// The size there.
+    AnimationSize = "production.inspector.animation.size",
+    /// The opacity there.
+    AnimationOpacity = "production.inspector.animation.opacity",
+    /// Whether it plays when the scene starts.
+    AnimationOnStart = "production.inspector.animation.on_start",
+    /// Whether it starts again.
+    AnimationRepeats = "production.inspector.animation.repeats",
+    /// What was typed is no number.
+    AnimationNumber = "production.inspector.animation.number",
+    /// Another key is at that time.
+    AnimationTaken = "production.inspector.animation.taken",
+    /// No key fits there.
+    AnimationNoRoom = "production.inspector.animation.no_room",
+    RefusedTooManyKeys = "service.refused.too_many_keys",
+    RefusedAnimationLength = "service.refused.animation_length",
+    RefusedKeyOrder = "service.refused.key_order",
+    RefusedKeyValue = "service.refused.key_value",
+    RefusedKeyOpacity = "service.refused.key_opacity",
+    RefusedAnimation = "service.refused.animation",
 
     // SRT and WHIP in the destination form (ADR-0312).
     /// The label of the SRT latency.

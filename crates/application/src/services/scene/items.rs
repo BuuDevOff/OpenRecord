@@ -172,9 +172,8 @@ pub(super) fn relocate(
     if from.group != to.group {
         if let Some(group) = from.group {
             let frame = group_transform(items, group)?;
-            moving.transform = moving
-                .transform
-                .leave_group(&frame)
+            moving = moving
+                .moved_by(|transform| transform.leave_group(&frame))
                 .ok_or(SceneError::GroupNotUniform)?;
         }
         if let Some(group) = to.group {
@@ -182,9 +181,8 @@ pub(super) fn relocate(
                 return Err(SceneError::GroupInGroup);
             }
             let frame = group_transform(items, group)?;
-            moving.transform = moving
-                .transform
-                .enter_group(&frame)
+            moving = moving
+                .moved_by(|transform| transform.enter_group(&frame))
                 .ok_or(SceneError::GroupNotUniform)?;
         }
     }
@@ -257,14 +255,12 @@ pub(super) fn ungroup(items: &mut Vec<SceneItem>, group: SceneItemId) -> Result<
     };
     let mut freed = Vec::with_capacity(members.len());
     for member in members {
-        let transform = member
-            .transform
-            .leave_group(&target.transform)
+        let freed_member = member
+            .moved_by(|transform| transform.leave_group(&target.transform))
             .ok_or(SceneError::GroupNotUniform)?;
         freed.push(SceneItem {
-            transform,
             visible: member.visible && target.visible,
-            ..member.clone()
+            ..freed_member
         });
     }
     let index = items
