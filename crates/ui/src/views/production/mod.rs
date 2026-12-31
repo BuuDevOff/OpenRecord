@@ -1243,6 +1243,12 @@ impl Render for ProductionView {
                         .update(cx, |editor, cx| editor.open(window, cx));
                 }),
             )
+            // The settings of a plugin source, from its item's menu.
+            .on_action(cx.listener(|view, _: &inspector::InspectItem, window, cx| {
+                if inspector::inspect_selection(&view.inspector, &view.scenes, window, cx) {
+                    view.transform.update(cx, TransformEditor::close);
+                }
+            }))
             .on_action(cx.listener(Self::on_close_drawer))
             .on_mouse_down(
                 MouseButton::Left,

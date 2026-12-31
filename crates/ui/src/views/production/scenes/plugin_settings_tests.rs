@@ -132,16 +132,19 @@ fn offered() -> Vec<SourceSetting> {
                 options: vec![platform("all", "All"), platform("twitch", "Twitch")],
                 default: "all".into(),
             },
+            only_when: None,
         },
         SourceSetting {
             key: "name".into(),
             label: text("Show the name", "Afficher le nom"),
             kind: SettingKind::Toggle { default: true },
+            only_when: None,
         },
         SourceSetting {
             key: "logo".into(),
             label: text("Logo", "Logo"),
             kind: SettingKind::Picture,
+            only_when: None,
         },
     ]
 }

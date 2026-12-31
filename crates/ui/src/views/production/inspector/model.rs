@@ -462,7 +462,7 @@ pub(super) struct Shown {
 }
 
 /// The file name of `path`, its last part after a slash or a backslash.
-fn file_name(path: &str) -> SharedString {
+pub(super) fn file_name(path: &str) -> SharedString {
     path.rsplit(['/', '\\'])
         .find(|part| !part.is_empty())
         .unwrap_or(path)

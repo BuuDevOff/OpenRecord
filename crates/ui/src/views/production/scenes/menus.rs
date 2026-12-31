@@ -210,6 +210,8 @@ pub(super) enum Command {
     Reconnect(SourceId),
     /// Open the transform editor on the selection (ADR-0272).
     EditTransform,
+    /// Open the source inspector on the item, for the settings of its plugin.
+    InspectItem,
     /// Show the scene of the menu, or the Preview, fullscreen on display
     /// number `usize` of the list shown (ADR-0334).
     Project(usize),

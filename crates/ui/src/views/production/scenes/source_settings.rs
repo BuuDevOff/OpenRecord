@@ -107,7 +107,7 @@ pub(super) enum Targets {
 }
 
 /// The lists a capture source's menu offers.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct CaptureLists {
     /// The connected displays.
     pub displays: Targets,
