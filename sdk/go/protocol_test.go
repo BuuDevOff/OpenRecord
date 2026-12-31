@@ -79,7 +79,33 @@ func TestEveryMessageIsRead(t *testing.T) {
 	if m = decoded(t, `{"type":"packet","audio_track":0,"pts_us":7,"dts_us":5,"keyframe":false,"bytes":3}`); !m.isAudio {
 		t.Errorf("packet: %+v", m)
 	}
+	m = decoded(t, `{"type":"spectrum","listener":1,"time_us":5,"peak":[1,65535],"rms":[0,2],"bands":[3],"wave":[]}`)
+	if h := m.live.heard; h.Listener != 1 || m.time != 5*time.Microsecond || !slices.Equal(h.Peak, []uint16{1, 65535}) || !slices.Equal(h.Bands, []uint16{3}) {
+		t.Errorf("spectrum: %+v", h)
+	}
+	m = decoded(t, `{"type":"now-playing","playing":{"player":"P","title":"T","artist":"A","album":"B","playing":true,"position_ms":1500,"duration_ms":0,"at_us":7},"art_bytes":4}`)
+	if want := (Playing{"P", "T", "A", "B", true, 1500 * time.Millisecond, 0, 7 * time.Microsecond}); *m.live.playing != want || m.live.artBytes != 4 {
+		t.Errorf("now-playing: %+v", m.live)
+	}
+	if m = decoded(t, `{"type":"now-playing","art_bytes":0}`); m.live.playing != nil {
+		t.Errorf("now-playing: %+v", m.live)
+	}
+	m = decoded(t, `{"type":"inputs","time_us":1,"events":[{"what":"key","code":"KeyA","down":true},{"what":"move","dx":-3,"dy":4},{"what":"button","button":2,"down":false},{"what":"wheel","dy":-120},{"what":"pad-button","pad":1,"button":"south","down":true},{"what":"pad-axis","pad":0,"axis":"lx","value":-32768}]}`)
+	if want := []Input{{What: "key", Code: "KeyA", Down: true}, {What: "move", DX: -3, DY: 4}, {What: "button", Button: 2}, {What: "wheel", DY: -120},
+		{What: "pad-button", Pad: 1, PadButton: "south", Down: true}, {What: "pad-axis", Axis: "lx", Value: -32768}}; !slices.Equal(m.live.inputs, want) {
+		t.Errorf("inputs: %+v", m.live.inputs)
+	}
+	if m = decoded(t, `{"type":"inputs-paused","paused":true}`); !m.live.paused {
+		t.Errorf("inputs-paused: %+v", m.live)
+	}
+	if m = decoded(t, `{"type":"action","action":"start"}`); m.live.action != "start" {
+		t.Errorf("action: %+v", m.live)
+	}
+	if m = decoded(t, `{"type":"scenes","active":"Game","names":["Game","Break"]}`); m.live.active != "Game" || len(m.live.names) != 2 {
+		t.Errorf("scenes: %+v", m.live)
+	}
 	for body, kind := range map[string]kind{
+		`{"type":"scenes","names":[]}`:             kindScenes,
 		`{"type":"shutdown"}`:                      kindShutdown,
 		`{"type":"stream-end"}`:                    kindStreamEnd,
 		`{"type":"end-picture","picture":2}`:       kindEndPicture,
@@ -133,6 +159,15 @@ func TestWhatIsNotAMessageIsRefused(t *testing.T) {
 		`{"type":"viewers","platforms":[{"platform":"kick"}]}`,
 		`{"type":"viewers","platforms":[["kick","live",1]]}`,
 		`{"type":"stream-start","video":{"codec":"h264"},"audio":[]}`,
+		`{"type":"spectrum","listener":1,"time_us":5,"peak":[65536],"rms":[],"bands":[],"wave":[]}`,
+		`{"type":"spectrum","listener":1,"time_us":5,"peak":[],"rms":[],"bands":[]}`,
+		`{"type":"inputs","time_us":1,"events":[{"what":"key","code":"KeyA"}]}`,
+		`{"type":"inputs","time_us":1,"events":[{"what":"key","code":"KeyA","down":true,"dx":1}]}`,
+		`{"type":"inputs","time_us":1,"events":[{"what":"button","button":"south","down":true}]}`,
+		`{"type":"inputs","time_us":1,"events":[{"what":"smell"}]}`,
+		`{"type":"now-playing","playing":{"title":"T"},"art_bytes":0}`,
+		`{"type":"action"}`,
+		`{"type":"scenes","names":[1]}`,
 	} {
 		var m hostMessage
 		if err := m.decode([]byte(body)); !errors.Is(err, errMalformed) {

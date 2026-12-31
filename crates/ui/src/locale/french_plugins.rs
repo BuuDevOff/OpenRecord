@@ -115,6 +115,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Modifier l’image d’une source sur votre carte graphique, sans la voir",
     ),
     (
+        Key::PluginsConsentAudioAnalysis,
+        "Connaître le niveau et les fréquences de vos sons, donc savoir quand quelqu’un parle. Elle ne reçoit aucun enregistrement du son.",
+    ),
+    (
         Key::PluginsConsentRunsAsProgram,
         "Cette extension s’exécute comme un programme sur cet ordinateur, avec vos droits. Elle peut lire et modifier vos fichiers et utiliser le réseau. Ne l’installez que si vous faites confiance à son éditeur.",
     ),

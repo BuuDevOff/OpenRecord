@@ -244,7 +244,9 @@ pub enum HostMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         playing: Option<Playing>,
         /// The picture of the album that follows, PNG or JPEG; 0 without
-        /// one, or when it is the one sent last.
+        /// one, or when it is the one sent last. Another title, artist,
+        /// album or player comes with its picture again: 0 then says it has
+        /// none, or none yet.
         art_bytes: u32,
     },
     /// What the user does with the keyboard, the mouse and the gamepads, in

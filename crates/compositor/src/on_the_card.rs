@@ -1,25 +1,39 @@
-//! What the previews need besides their renderer when the captures they
-//! draw stay on the graphics card (ADR-0355): filters that read textures
+//! What the previews need besides their renderer when what they draw stays on
+//! the graphics card, captures on Windows (ADR-0355) and the effects of
+//! plugins everywhere (ADR-0455): filters that read textures
 //! ([`SharedDeviceFilterer`]) and a CPU renderer for the frames the card
 //! cannot draw ([`ReadBackPreviewRenderer`]). Both work on the device the
-//! process shares ([`D3d11Device::shared`]), where the captures and the
+//! process shares ([`Device::shared`]), where the captures and the
 //! preview renderer are.
 
 use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
+#[cfg(windows)]
+use std::sync::Arc;
+use std::sync::{Mutex, PoisonError};
 
 use openrecord_application::ports::compositor::{
     CanvasFormat, CompositorError, LayerFilter, PreviewTransition, PreviewTransitionRenderer,
     Scene, SceneFilterer,
 };
 use openrecord_application::ports::program::PreviewRenderer;
-use openrecord_gpu::d3d11::{read_texture, AdapterPreference, D3d11Device};
+#[cfg(windows)]
+use openrecord_gpu::d3d11::{read_texture, AdapterPreference, D3d11Device as Device};
+#[cfg(not(windows))]
+use openrecord_gpu::portable::{AdapterPreference, WgpuDevice as Device};
 use openrecord_media_core::{ColorSpace, PixelFormat, VideoFrame};
 use tracing::debug;
 
+#[cfg(windows)]
 use crate::d3d11::gpu_source;
 use crate::engine_params::gpu_error;
-use crate::{CpuPreviewRenderer, CpuSceneFilterer, D3d11Compositor};
+use crate::filters::has_effect;
+#[cfg(not(windows))]
+use crate::wgpu_effects::on_the_cpu as read;
+#[cfg(windows)]
+use crate::D3d11Compositor as CardCompositor;
+#[cfg(not(windows))]
+use crate::WgpuCompositor as CardCompositor;
+use crate::{CpuPreviewRenderer, CpuSceneFilterer};
 
 /// The canvas of the compositor the filters run in. It composes nothing.
 const CANVAS: CanvasFormat = CanvasFormat {
@@ -30,14 +44,14 @@ const CANVAS: CanvasFormat = CanvasFormat {
 };
 
 /// Passes the previews' layers through their filters: on the shared device
-/// when a source is one of its textures, on the CPU when none is, as a
-/// scene without a capture has it. The CPU's copies are kept from one frame
+/// when a source is one of its textures or a layer has an effect of a plugin
+/// (ADR-0455), on the CPU otherwise, as a scene without a capture has it. The CPU's copies are kept from one frame
 /// to the next either way (ADR-0198).
 pub struct SharedDeviceFilterer {
     preference: AdapterPreference,
     cpu: CpuSceneFilterer,
     /// Made for the first scene that needs it, and again on a new device.
-    gpu: Mutex<Option<D3d11Compositor>>,
+    gpu: Mutex<Option<CardCompositor>>,
 }
 
 impl fmt::Debug for SharedDeviceFilterer {
@@ -67,10 +81,20 @@ impl SceneFilterer for SharedDeviceFilterer {
         filters: &[Vec<LayerFilter>],
         sources: &[VideoFrame],
     ) -> Result<(Scene, Vec<VideoFrame>), CompositorError> {
-        if !sources.iter().any(on_the_card) {
+        let effects = filters.iter().any(|chain| has_effect(chain));
+        if !effects && !sources.iter().any(on_the_card) {
             return self.cpu.filter_scene(scene, filters, sources);
         }
-        let device = D3d11Device::shared(self.preference).map_err(gpu_error)?;
+        let card = sources.iter().any(on_the_card);
+        let device = match Device::shared(self.preference) {
+            Ok(device) => device,
+            // Only the effects needed it: the layers are drawn without them.
+            Err(error) if !card => {
+                debug!(%error, "no graphics card for the effects of plugins");
+                return self.cpu.filter_scene(scene, filters, sources);
+            }
+            Err(error) => return Err(gpu_error(error)),
+        };
         let mut gpu = self.gpu.lock().unwrap_or_else(PoisonError::into_inner);
         if gpu
             .as_ref()
@@ -80,7 +104,7 @@ impl SceneFilterer for SharedDeviceFilterer {
         }
         match &mut *gpu {
             Some(made) => made,
-            empty => empty.insert(D3d11Compositor::new(device, CANVAS)?),
+            empty => empty.insert(CardCompositor::new(device, CANVAS)?),
         }
         .filter_scene(scene, filters, sources)
     }
@@ -115,7 +139,7 @@ impl ReadBackPreviewRenderer {
         let device = sources
             .iter()
             .any(on_the_card)
-            .then(|| D3d11Device::shared_now(self.preference))
+            .then(|| Device::shared_now(self.preference))
             .flatten();
         sources
             .iter()
@@ -203,7 +227,8 @@ fn readable(scene: &Scene, places: &[Option<usize>]) -> Scene {
 }
 
 /// `frame`, a texture of `device`, copied to the CPU.
-fn read(device: &Arc<D3d11Device>, frame: &VideoFrame) -> Result<VideoFrame, CompositorError> {
+#[cfg(windows)]
+fn read(device: &Device, frame: &VideoFrame) -> Result<VideoFrame, CompositorError> {
     let texture = gpu_source(frame, device)?;
     let image = read_texture(&device.lock_context(), texture.texture()).map_err(gpu_error)?;
     let (VideoFrame::Gpu {

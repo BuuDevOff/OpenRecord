@@ -241,6 +241,7 @@ fn another_collection_forgets_what_was_shown() {
     let on_air = CollectionOnAir {
         scenes: view.scenes.snapshot(),
         opened: 7,
+        copy: 0,
         clock: PlayClock::new(std::time::Instant::now(), Vec::new(), Arc::default()),
     };
     // Nothing to leave from: the scene, at once.

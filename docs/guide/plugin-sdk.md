@@ -40,12 +40,14 @@ How the host works inside the app is in the developer guide's
 2. [A script in JavaScript, TypeScript or Lua](#a-script-in-javascript-typescript-or-lua)
 3. [A plugin in Rust](#a-plugin-in-rust)
 4. [A plugin in Go](#a-plugin-in-go)
-5. [Protocol 1 for other languages](#protocol-1-for-other-languages)
-6. [The package](#the-package)
-7. [Signing and trust](#signing-and-trust)
-8. [The registry](#the-registry)
-9. [List your plugin on the site](#list-your-plugin-on-the-site)
-10. [Install, update, roll back, uninstall](#install-update-roll-back-uninstall)
+5. [An effect on the graphics card](#an-effect-on-the-graphics-card)
+6. [Protocol 1 for other languages](#protocol-1-for-other-languages)
+7. [What host API 0.1.4 adds](#what-host-api-014-adds)
+8. [The package](#the-package)
+9. [Signing and trust](#signing-and-trust)
+10. [The registry](#the-registry)
+11. [List your plugin on the site](#list-your-plugin-on-the-site)
+12. [Install, update, roll back, uninstall](#install-update-roll-back-uninstall)
 
 ## Start with the `or` command
 
@@ -70,6 +72,7 @@ holds: it works offline and asks nothing. The folder must be new or empty.
 | `js`, `ts`, `lua` | `widget`, `source`, `audio-effect`, `video-filter` | nothing else |
 | `go` | `widget`, `audio-effect`, `video-filter` | Go 1.24 or later |
 | `rust` | `widget`, `source`, `audio-effect`, `video-filter`, `destination` | Rust 1.100 or later |
+| left out | `effect`, on the graphics card | nothing else |
 
 `--kind` is `widget` when left out. `--id`, `--name` and `--publisher` fill in
 `plugin.json`; left out, the identifier is `org.example.` and the folder's name,
@@ -130,6 +133,9 @@ or plugin pack notes --key publisher.seed --program windows-x86_64=win/notes.exe
 Without them, the plugin runs only on the system it was packed on. A WebAssembly
 [component](#a-component-instead-of-a-program) is given the same way:
 `--program counter.wasm`.
+
+**An effect** is packed from `effect.json` and the shaders it names
+([below](#an-effect-on-the-graphics-card)).
 
 ### The templates
 
@@ -204,11 +210,16 @@ files to what the engines give. Names are written `likeThis` in JavaScript and
 | `sound` | for the next milliseconds of the plugin's own sound | `audio-source` |
 | `filter` | with a picture of a source, changed in place | `video-filter` |
 | `viewers` | when the number of viewers changed | `read-viewers` |
+| `spectrum` | with what was heard of a sound asked for with `host.listen` | `audio-analysis` |
+| `nowPlaying`, `now_playing` in Lua | when what the computer plays changed | `media-session` |
+| `scenes` | at the start and when the scenes or the one on air changed | `read-scenes` |
+| `action` | when the user asks for one of the plugin's `actions` | `hotkeys` |
 | `streamStart`, `packet`, `streamEnd` | with the encoded stream | `stream-output` |
 | `pictureEnd`, `audioEnd`, `filterEnd` | when a picture, a place of the mixer or a source is gone | |
 
 `settings` lists what the user can set on each source. `host` has `notify`,
-`store`, `load`, `log`, `holds`, `readText` and `readBytes`.
+`store`, `load`, `log`, `holds`, `readText`, `readBytes`, `listen` and
+`stopListening` and `offerActions`.
 
 **What a script has, and has not.** Its language and the files of its package.
 No network, file, process, environment or timer: no `fetch`, `setTimeout` or
@@ -328,6 +339,150 @@ host run them and checks what comes back. It needs Go 1.24 or later:
 cargo test -p openrecord-plugins --test go_plugins
 ```
 
+## An effect on the graphics card
+
+An effect changes the picture of a source without a program: Open Record runs your
+shaders on the graphics card
+([ADR-0455](../adr/0455-effects-of-plugins-on-the-graphics-card.md)). It works on
+every source, a display, a window or a game captured on the card included, at its
+full size. The user adds it in the source inspector, as any filter.
+
+```sh
+or plugin new my-effect --kind effect
+or plugin check my-effect
+or plugin pack my-effect --key publisher.seed
+```
+
+The template gives a source a color. Change `main.wgsl` and `effect.json`, then run
+`or plugin check`: it reads both as Open Record does and says where a mistake is,
+such as `main.wgsl:12: no definition in scope for identifier: photo`. It draws
+nothing. The package holds `effect.json` and the shaders it names, no other file.
+
+`plugin.json` says `"version": 6`, `"kind": "effect"`, `"host_api": "0.1.4"` and
+`"capabilities": ["gpu-filter"]`, the only one an effect has.
+
+### `effect.json`
+
+```json
+{
+  "passes": [
+    { "shader": "blur.wgsl", "shrink": 4 },
+    { "shader": "glow.wgsl" }
+  ],
+  "grow": { "setting": "size" },
+  "settings": [
+    {
+      "key": "size",
+      "label": { "en": "Size", "fr": "Taille" },
+      "control": { "type": "number", "min": 0, "max": 64, "step": 1, "default": 24 }
+    },
+    {
+      "key": "color",
+      "label": { "en": "Color", "fr": "Couleur" },
+      "control": { "type": "color", "default": "#7c3aedff" }
+    }
+  ],
+  "presets": [
+    { "label": { "en": "Wide", "fr": "Large" }, "values": { "size": "64" } }
+  ]
+}
+```
+
+| Field | What it is |
+|---|---|
+| `passes` | 1 to 12 runs of a shader, in order. The first reads the source, each other the pass before. `shrink`, 1 to 32, draws a picture as many times smaller: blur on a small one. The last has none. `"only_when": ["key", "value"]` leaves a pass out unless a choice or a toggle has that value |
+| `settings` | 16 at most, below |
+| `presets` | 16 at most: values the user takes at once, as texts. A setting that is not named goes back to its first value |
+| `grow` | transparent pixels added on each side of the source, for a glow or a shadow: 0 to 512, or `{"setting": "key"}` for the number of a setting |
+| `moves` | `true` when it changes with `time()`, or `{"setting": "key"}` while that number is not 0 or that toggle is on. Without it, the picture of a still source is drawn once |
+| `remembers` | `true` to read with `before` what the last pass gave the time before, or the place of another pass, from 0 |
+| `actions` | 8 at most, each an `id` and a `label`: the user gives it a shortcut |
+
+A setting has a `key`, a `label` and a `control`. With `"only_when": ["key",
+"value"]` it is shown only while a setting before it has that value.
+
+| `control` | Fields | In the shader, for setting `n` |
+|---|---|---|
+| `number` | `min`, `max`, `step`, `default` | `param(n).x` |
+| `color` | `default`, `#rrggbbaa` | `param(n)`: red, green, blue, alpha, 0 to 1, not multiplied |
+| `toggle` | `default` | `param(n).x`: 1 or 0 |
+| `choice` | `options` (`value`, `label`), `default` | `param(n).x`: its place, from 0 |
+| `picture` | none; one at most | `image(uv)` |
+| `shader` | none | a WGSL file of the user's, run by the passes whose `shader` is `@key` |
+
+### What a shader may call
+
+A shader is WGSL with one function, `fn effect(uv: vec2f) -> vec4f`. It declares no
+texture, sampler, buffer nor entry point: it calls these.
+
+| Function | What it gives |
+|---|---|
+| `picture(uv: vec2f) -> vec4f` | the picture this pass reads, between its pixels. `uv` goes from 0 to 1, right and down |
+| `original(uv: vec2f) -> vec4f` | the source, before the first pass |
+| `pixel(at: vec2i) -> vec4f`, `original_pixel(at: vec2i) -> vec4f` | one pixel of the picture this pass reads, or of the source |
+| `size() -> vec2f` | the size in pixels of the picture this pass draws, the room of `grow` included |
+| `picture_size() -> vec2f`, `original_size() -> vec2f` | those of what `picture` and `original` read |
+| `time() -> f32` | seconds, for an effect that `moves` |
+| `pass_index() -> u32` | which pass runs, from 0 |
+| `param(n: u32) -> vec4f` | the setting `n`, above |
+| `edge() -> vec2f` | how much of `uv` the room of `grow` takes on each side: the source is from `edge()` to `1 - edge()` |
+| `image(uv: vec2f) -> vec4f` | the user's picture |
+| `image_size() -> vec2f` | its size in pixels, 0 and 0 when none is chosen |
+| `before(uv: vec2f) -> vec4f`, `before_pixel(at: vec2i) -> vec4f` | what the pass of `remembers` gave the time before; transparent at first |
+| `action(n: u32) -> vec4f` | the action `n`: `x` is 1 while it is on, and each press turns it; `y` is the seconds since the last press, 1e9 before any; `z` is how many there were |
+
+**Colors are multiplied by their alpha**, both those you are given and the one you
+return: a transparent pixel is `vec4f(0.0)`. Multiply the color of a setting
+yourself: `vec4f(c.rgb * c.a, c.a)`.
+
+**A pixel has 1,024 turns in a pass.** Each turn of a loop and each call of a
+function is one, those of the functions above included: `picture(uv)` takes 6,
+`pixel(at)` 2 and `param(n)` 1. Past them loops end and functions give zero. Read
+`param` once, outside your loops, and blur in two passes, across then down.
+
+**One that is too slow is turned off**, and the inspector says so.
+
+A glow, with room around the source:
+
+```wgsl
+fn effect(uv: vec2f) -> vec4f {
+  let color = param(1);
+  let glow = picture(uv).a * color.a;
+  let above = original(uv);
+  return above + vec4f(color.rgb * glow, glow) * (1.0 - above.a);
+}
+```
+
+The picture of the user, over the source where it is not:
+
+```wgsl
+fn effect(uv: vec2f) -> vec4f {
+  let seen = picture(uv);
+  if (image_size().x < 1.0) { return seen; }
+  let above = image(uv);
+  return above + seen * (1.0 - above.a);
+}
+```
+
+A trail, with `"remembers": true`:
+
+```wgsl
+fn effect(uv: vec2f) -> vec4f {
+  let seen = picture(uv);
+  let trail = before(uv) * 0.9;
+  return seen + trail * (1.0 - seen.a);
+}
+```
+
+A freeze, with `"remembers": true` and one action:
+
+```wgsl
+fn effect(uv: vec2f) -> vec4f {
+  let frozen = action(0u).x > 0.5 && action(0u).y > 0.1;
+  return select(picture(uv), before(uv), frozen);
+}
+```
+
 ## Protocol 1 for other languages
 
 Each message is a frame: a 4-byte little-endian length from 1 to
@@ -364,12 +519,18 @@ outside the frame's length.
 | host to plugin | `picture-settings` | `picture`, `settings` (values by key) | none; host API 0.1.3, never answered |
 | host to plugin | `end-picture` | `picture` | none; host API 0.1.3, never answered |
 | host to plugin | `viewers` | `platforms`: a list of `platform`, `state` (`live`, `offline` or `unknown`), `viewers` (when live) | none; host API 0.1.3 and `read-viewers`, never answered |
+| host to plugin | `now-playing` | `playing` (`player`, `title`, `artist`, `album`, `playing`, `position_ms`, `duration_ms`, `at_us`; left out when nothing plays), `art_bytes` | the picture of the album, PNG or JPEG, at most 4 MiB; host API 0.1.4 and `media-session`, never answered |
+| host to plugin | `scenes` | `active` (when there is one), `names` | none; host API 0.1.4 and `read-scenes`, never answered |
+| host to plugin | `action` | `action`, the `id` of one offered | none; host API 0.1.4 and `hotkeys`, never answered |
+| host to plugin | `inputs` | `time_us`, `events`: a list of objects with `what` (`key`, `button`, `move`, `wheel`, `pad-button`, `pad-axis`) and its fields | none; host API 0.1.4 and `input-events`, never answered |
+| host to plugin | `inputs-paused` | `paused` | none; host API 0.1.4, never answered |
 | host to plugin | `process-audio` | `seq`, `sample_rate`, `channels`, `instance` (host API 0.1.3), `bytes` | 32-bit little-endian floats, channels interleaved; at most 8,192 samples of 8 channels |
 | plugin to host | `audio-block` | `seq`, `bytes` | as many as came |
 | host to plugin | `end-audio` | `instance` | none; host API 0.1.3, never answered |
 | host to plugin | `filter-frame` | `seq`, `instance`, `time_us`, `width`, `height`, `bytes` | the picture, laid out as in `video-frame`; its long side is at most 1920 pixels and its short side 1080; host API 0.1.3 |
 | plugin to host | `filtered-frame` | `seq`, `bytes` | as many as came: a picture of the same size |
 | host to plugin | `end-filter` | `instance` | none; host API 0.1.3, never answered |
+| host to plugin | `spectrum` | `listener`, `time_us`, `peak`, `rms`, `bands`, `wave` | none; host API 0.1.4 and `audio-analysis`, never answered |
 | host to plugin | `stream-start` | `video`: `codec`, `width`, `height`, `fps_num`, `fps_den`, `framing` (`annex-b`, `length-prefixed-4` or `obu`), `config` (hex); `audio`: a list of `codec`, `sample_rate`, `channels`, `config` | none |
 | host to plugin | `packet` | `audio_track` (left out for the video), `pts_us`, `dts_us`, `keyframe`, `bytes` | the packet, at most 8 MiB |
 | host to plugin | `stream-end` | none | none |
@@ -386,7 +547,8 @@ a `label` by language with `en` at least, and a `type`:
 | `toggle` | `default` | `true` or `false` |
 | `picture` | none | a file in the data folder, such as `pictures/1f…c.png`, or empty |
 
-At most 16 settings, offered once a second at most (`over-quota` otherwise).
+At most 16 settings, offered once a second at most (`over-quota` otherwise). Host
+API 0.1.4 has [five more kinds](#numbers-colors-texts-files-and-sounds).
 `picture-settings` then gives a number and a value for
 each setting, and `draw-frame` asks for the picture of that number: draw it
 with those values. Another source with other values has another number. The
@@ -398,6 +560,73 @@ manifest. It is told how many people watch on each platform the user has a
 channel on: Twitch, YouTube and Kick with a linked account, while the user
 streams with Open Record. Everything else is `unknown` or `offline`: show no
 number then.
+
+**Listening to a sound.** A plugin that holds `audio-analysis` says
+`"version": 6` and `"host_api": "0.1.4"` in its manifest
+([ADR-0459](../adr/0459-plugins-that-listen-to-a-sound.md)). The request
+`{"op":"listen","listener":0,"sound":"","bands":64,"wave":0,"per_second":60}`
+starts listener 0 (there are 8, 0 to 7) or changes it, and
+`{"op":"stop-listening","listener":0}` stops it. In Rust, call `listen` and take
+`Event::Spectrum`; in a script, call `host.listen` and give a function
+`spectrum`.
+
+- `sound` is the value of a setting of the type `sound`, or empty for the whole
+  mix. Do not make one up, and do not show it: it is not a name.
+- `bands`, 0 to 128 for each side, go from 20 Hz to 20 kHz, each as many times
+  wider than the one before. The left comes first. 0 is -90 dBFS or less, 65535
+  full scale, and each step is the same in decibels. Smooth the fall yourself.
+- `wave`, 0 to 512 points, is the last 43 ms with both sides mixed; 32768 is
+  silence.
+- `peak` and `rms` are the left and the right, 65535 for full scale.
+- `time_us` is on the clock of `draw-frame`.
+
+Nothing is sent while the sound is silent, but one message of zeros as it falls
+silent. A muted sound is silent, and so is one that is gone. A plugin that is
+behind misses messages and never gets old ones: draw the last you were told. The
+same listener asked again gives the new numbers from the reply on. Ask for no
+more than you draw.
+
+**What the computer plays.** A plugin that holds `media-session` says
+`"version": 6` and `"host_api": "0.1.4"`. It is told once that is known, then
+when the piece, its state or its picture changes, or when somebody jumps in it,
+not as time goes by: count on from `position_ms`. `at_us` is on the clock of
+`draw-frame`, and 0 before the first one; the message comes again with it. The
+picture is sent once for a piece: with another title, artist, album or player, 0
+bytes say that there is none, or none yet. Windows and Linux tell it. macOS has
+no public interface for it: the plugin is told that nothing plays, and the user
+that this system does not say. Open Record writes none of it to a log.
+
+**The scenes.** A plugin that holds `read-scenes` and says
+`"host_api": "0.1.4"` is told the names of the scenes and the one on air on the
+PC canvas, at the start and when they change. Names past 48 KiB are left out.
+
+**Actions.** A plugin that holds `hotkeys` says `"version": 6` and
+`"host_api": "0.1.4"`, and asks for `offer-actions` with at most 16 `actions`,
+each an `id` (the rule of a setting's key) and a `label` by language. The user
+gives each a shortcut in Settings > Hotkeys, none at first, which works in every
+program, and finds a button for each in the menu of the plugin's source. The
+actions are offered until the process ends, or until it offers others, once a
+second at most.
+
+**The inputs.** For an input overlay or a mascot. A media plugin that holds
+`input-events` says `"version": 6` and `"host_api": "0.1.4"` in its manifest, and
+asks for what it shows:
+
+```rust
+session.watch_inputs(true, true, false)?; // keys, mouse, no gamepad
+```
+
+`Event::Inputs` then comes at most 60 times a second with at most 64 events in
+order: a key by its place (`KeyA`, `ShiftLeft`, `F5`) and not by what it writes, a
+button, how far the mouse moved, the wheel, a button or an axis of a gamepad. A
+held key comes once. You are told only while a source of the plugin is shown, and
+not while the user hides the inputs or types a password. `Event::InputsPaused(true)`
+says so: let go of every key you draw. What was held then is not told again until
+it is pressed again. Draw nothing new while nothing changed, and keep nothing.
+
+The request is refused (`failed`) on Linux and macOS, `not-granted` without the
+permission, and `invalid` below host API 0.1.4. Scripts and components cannot hold
+the permission.
 
 **An audio effect.** Say `"host_api": "0.1.3"`: the mixer offers no plugin
 that says less. The user puts the plugin on a source, a bus or a track, in
@@ -508,6 +737,231 @@ component made by a compiler was not tried. A host generated from the
 `.wit` file runs the example too (`tests/component_world.rs`), so the two
 agree.
 
+## What host API 0.1.4 adds
+
+Say `"version": 6` and `"host_api": "0.1.4"` in `plugin.json`, with the capability
+of each thing you use. A plugin that says less is told none of it, and is refused
+what it asks. An older Open Record does not install one that says 0.1.4.
+
+| For | Capability | In a script | In Rust | In Go |
+|---|---|---|---|---|
+| [settings](#numbers-colors-texts-files-and-sounds) | `video-source` | `settings` | `offer_settings` | `Plugin.Settings` |
+| [a sound](#a-sound-of-the-mixer) | `audio-analysis` | `host.listen`, `spectrum` | `listen`, `Event::Spectrum` | `Host.Listen`, `Spectrum` |
+| [what plays](#what-the-computer-plays) | `media-session` | `nowPlaying` | `Event::NowPlaying` | `NowPlaying` |
+| [actions](#actions-with-a-shortcut) | `hotkeys` | `actions` or `host.offerActions`, `action` | `offer_actions`, `Event::Action` | `Host.OfferActions`, `Action` |
+| [scenes](#the-scene-on-air) | `read-scenes` | `scenes` | `Event::Scenes` | `Scenes` |
+| [inputs](#the-keyboard-the-mouse-and-the-gamepads) | `input-events` | no | `watch_inputs`, `Event::Inputs`, `Event::InputsPaused` | `Host.WatchInputs`, `Inputs`, `InputsPaused` |
+
+A test loads each JavaScript example below and calls it with one of each event.
+
+### Numbers, colors, texts, files and sounds
+
+Beside `choice`, `toggle` and `picture`
+([ADR-0468](../adr/0468-controls-of-plugin-settings.md)):
+
+| `type` | Fields | Value |
+|---|---|---|
+| `number` | `min`, `max`, `step`, `default` | in decimal, such as `12.5` |
+| `color` | `default`: `#rrggbbaa`, or `#rrggbb` | `#rrggbbaa` |
+| `text` | `default`, `max_chars` (1 to 1,024) | the text, on one line |
+| `file` | `extensions`: 1 to 8 ends of name, in lower case, such as `json` | a file in the data folder, such as `files/1f…c.json`, or empty; 16 MiB at most |
+| `sound` | none; needs `audio-analysis` | for `listen` only; empty for the whole mix |
+
+The first four take `"only_when": ["key", "value"]`: they are shown only while a
+setting before them has that value. You are given the value of a hidden one all the
+same. In JavaScript write `maxChars` and `onlyWhen`. A file is a copy of the user's,
+chosen by the end of its name: check what is in it. A script reads no file.
+
+The user sets them in the source inspector: a slider with a field, a color with its
+sliders, a text and so on.
+
+**A source keeps its picture number.** For a plugin that says 0.1.4,
+`picture-settings` comes again with the same number when the user changes something,
+30 times a second at most, and the last values always. Draw the next picture with
+them and keep what you count for that picture. Two sources with the same values may
+have one number until one of them changes.
+
+```js
+import { definePlugin } from "openrecord";
+
+const WIDTH = 320, HEIGHT = 24;
+const drawn = new Map();
+
+const pixel = (color) => {
+  const [r, g, b, a] = [1, 3, 5, 7].map((at) => parseInt(color.slice(at, at + 2), 16));
+  return ((a << 24) | (b << 16) | (g << 8) | r) >>> 0;
+};
+
+export default definePlugin({
+  settings: [
+    { type: "number", key: "level", label: { en: "Level", fr: "Niveau" }, min: 0, max: 100, step: 1, default: 40 },
+    { type: "color", key: "color", label: { en: "Color", fr: "Couleur" }, default: "#7c3aedff" },
+    { type: "toggle", key: "back", label: { en: "Background", fr: "Fond" }, default: false },
+    { type: "color", key: "back-color", label: { en: "Background color", fr: "Couleur du fond" }, default: "#00000080", onlyWhen: ["back", "true"] },
+  ],
+  draw(host, { picture, settings }) {
+    const now = JSON.stringify(settings);
+    if (drawn.get(picture) === now) return; // Nothing changed.
+    drawn.set(picture, now);
+    const row = new Uint32Array(WIDTH);
+    if (settings.back === "true") row.fill(pixel(settings["back-color"]));
+    row.fill(pixel(settings.color), 0, Math.round((WIDTH * Number(settings.level)) / 100));
+    const pixels = new Uint32Array(WIDTH * HEIGHT);
+    for (let y = 0; y < HEIGHT; y++) pixels.set(row, y * WIDTH);
+    return { width: WIDTH, height: HEIGHT, rgba: new Uint8Array(pixels.buffer) };
+  },
+  pictureEnd(host, picture) {
+    drawn.delete(picture);
+  },
+});
+```
+
+### A sound of the mixer
+
+[Listening to a sound](#pictures-sound-and-streams) says what the numbers are. The
+user picks the sound in a setting of the type `sound`.
+
+```js
+import { definePlugin } from "openrecord";
+
+let heard, asked;
+
+export default definePlugin({
+  settings: [{ type: "sound", key: "sound", label: { en: "Sound", fr: "Son" } }],
+  spectrum(host, now) {
+    heard = now;
+  },
+  draw(host, { settings }) {
+    if (asked !== settings.sound) {
+      asked = settings.sound;
+      host.listen(0, { sound: asked, bands: 32, perSecond: 30 });
+    }
+    if (!heard) return;
+    const width = 32 * 4, height = 64;
+    const pixels = new Uint32Array(width * height);
+    for (let band = 0; band < 32; band++) {
+      const top = height - Math.round(((heard.bands[band] ?? 0) / 65535) * height);
+      for (let y = top; y < height; y++) pixels.fill(0xffffffff, y * width + band * 4, y * width + band * 4 + 3);
+    }
+    heard = undefined;
+    return { width, height, rgba: new Uint8Array(pixels.buffer) };
+  },
+});
+```
+
+### What the computer plays
+
+Told when it changes, not as time goes by: count from `positionMs`, true at `atUs`
+on the clock of `draw`, while it plays. Any text may be empty, and a length of 0 is
+not known. The picture of the album, PNG or JPEG, comes once for each piece.
+Windows and Linux only ([ADR-0460](../adr/0460-what-the-computer-plays-for-plugins.md)).
+
+```js
+import { definePlugin } from "openrecord";
+
+let line = "";
+
+export default definePlugin({
+  nowPlaying(host, { playing }) {
+    line = playing?.playing ? [playing.title, playing.artist].filter(Boolean).join(" - ") : "";
+  },
+  draw() {
+    return line;
+  },
+});
+```
+
+### Actions with a shortcut
+
+You offer actions, 16 at most; the user gives each a shortcut in Settings > Hotkeys,
+or presses its button in the menu of the source. None has a shortcut at first, and
+you are told no key ([ADR-0462](../adr/0462-actions-and-scenes-for-plugins.md)).
+A script whose actions never change lists them in `actions`, as its `settings`.
+`host.offerActions` replaces them, once a second at most.
+
+```js
+import { definePlugin } from "openrecord";
+
+let count = 0;
+
+export default definePlugin({
+  start(host) {
+    host.offerActions([
+      { id: "add", label: { en: "Add one", fr: "Ajouter un" } },
+      { id: "reset", label: { en: "Start again", fr: "Recommencer" } },
+    ]);
+  },
+  action(host, id) {
+    count = id === "add" ? count + 1 : 0;
+  },
+  draw() {
+    return `Deaths: ${count}`;
+  },
+});
+```
+
+### The scene on air
+
+The names of the scenes and the one on air on the PC canvas, first and when they
+change.
+
+```js
+import { definePlugin } from "openrecord";
+
+let shown = "";
+
+export default definePlugin({
+  scenes(host, { active, names }) {
+    shown = active ? `${active} (${names.indexOf(active) + 1} of ${names.length})` : "";
+  },
+  draw() {
+    return shown;
+  },
+});
+```
+
+### The keyboard, the mouse and the gamepads
+
+For programs only: scripts and components are refused `input-events`
+([ADR-0461](../adr/0461-inputs-shown-by-plugins.md)). You are told what is pressed
+while a source of yours is shown, by the place of the key and not by what it writes.
+The user sees that you are, and can stop it. After `InputsPaused(true)`, let go of
+every key you show. Windows only.
+
+```rust
+use openrecord_plugin_kit::protocol::Input;
+use openrecord_plugin_kit::sdk::{Event, PluginSession, SdkError};
+
+fn main() -> Result<(), SdkError> {
+    let (input, output) = (std::io::stdin().lock(), std::io::stdout().lock());
+    let mut session = PluginSession::connect(input, output, "org.example.keys", "1.0.0")?;
+    session.watch_inputs(true, false, false)?;
+    let mut held = Vec::new();
+    loop {
+        match session.next_event()? {
+            Event::Inputs { events, .. } => {
+                for event in events {
+                    if let Input::Key { code, down } = event {
+                        held.retain(|key| *key != code);
+                        if down {
+                            held.push(code);
+                        }
+                    }
+                }
+            }
+            Event::InputsPaused(true) => held.clear(),
+            Event::Draw(draw) => {
+                session.no_frame(draw)?;
+                continue;
+            }
+            Event::Shutdown | Event::Closed => return Ok(()),
+            _ => continue,
+        }
+        session.show_text(&held.join(" + "))?;
+    }
+}
+```
+
 ## The package
 
 A package is a folder, which can also travel as
@@ -543,7 +997,8 @@ The manifest, format 1 (`docs/architecture/plugins.md` section 2):
 
 A manifest that asks for `stream-output` says `"version": 2`, a
 component's that asks for `audio-source` `"version": 3`, one that asks for
-`read-viewers` `"version": 4`, and a script's `"version": 5`; every other one
+`read-viewers` `"version": 4`, a script's `"version": 5`, and one that asks for
+`audio-analysis` `"version": 6`; every other one
 stays in format 1, which older versions of Open Record read too.
 
 The host refuses a package with a file or folder the manifest does not

@@ -24,6 +24,7 @@ fn run(name: &str, source: &str, times: usize) -> (Vec<String>, Option<String>) 
         files: Rc::new(Files::of_one(&folder, "main", source.len())),
         clock: Clock::default(),
         logs: RefCell::default(),
+        asked: RefCell::default(),
     });
     let shared = Rc::clone(&host) as Rc<dyn Host>;
     let loaded: Result<Box<dyn Engine>, _> = if name.starts_with("js") {
@@ -39,7 +40,7 @@ fn run(name: &str, source: &str, times: usize) -> (Vec<String>, Option<String>) 
         height: 1024,
         rgba: vec![7; 4 << 20],
     };
-    let read = engine.settings().map(drop);
+    let read = engine.list("settings").map(drop);
     let ended = read.and_then(|()| (0..times).try_for_each(|_| engine.call(filter(), &mut |_| {})));
     drop(engine);
     std::fs::remove_dir_all(&folder).unwrap();

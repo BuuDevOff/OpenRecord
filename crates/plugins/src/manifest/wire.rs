@@ -53,6 +53,10 @@ pub(super) const fn capability_name(capability: Capability) -> Option<&'static s
         Capability::StreamOutput => "stream-output",
         Capability::ReadViewers => "read-viewers",
         Capability::GpuFilter => "gpu-filter",
+        Capability::AudioAnalysis => "audio-analysis",
+        Capability::MediaSession => "media-session",
+        Capability::Hotkeys => "hotkeys",
+        Capability::InputEvents => "input-events",
     })
 }
 
@@ -65,7 +69,14 @@ pub(super) const fn capability_format(kind: PluginKind, capability: Capability) 
         (_, Capability::StreamOutput) => 2,
         (PluginKind::Component, Capability::AudioSource) => 3,
         (_, Capability::ReadViewers) => 4,
-        (_, Capability::GpuFilter) => 6,
+        (
+            _,
+            Capability::GpuFilter
+            | Capability::AudioAnalysis
+            | Capability::MediaSession
+            | Capability::Hotkeys
+            | Capability::InputEvents,
+        ) => 6,
         _ => 1,
     }
 }
@@ -81,7 +92,7 @@ pub(crate) const fn capability_key(capability: Capability) -> &'static str {
 }
 
 /// Every capability written as a string, for reading.
-pub(super) const NAMED_CAPABILITIES: [Capability; 14] = [
+pub(super) const NAMED_CAPABILITIES: [Capability; 18] = [
     Capability::ReadScenes,
     Capability::SwitchScenes,
     Capability::ReadOutputState,
@@ -96,6 +107,10 @@ pub(super) const NAMED_CAPABILITIES: [Capability; 14] = [
     Capability::StreamOutput,
     Capability::ReadViewers,
     Capability::GpuFilter,
+    Capability::AudioAnalysis,
+    Capability::MediaSession,
+    Capability::Hotkeys,
+    Capability::InputEvents,
 ];
 
 /// The key of the storage capability's object.

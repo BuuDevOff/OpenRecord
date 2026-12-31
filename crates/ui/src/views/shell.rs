@@ -14,6 +14,7 @@ use gpui::{
 use openrecord_application::ports::window_backdrop::CORNER_RADIUS;
 
 use super::import_report::{ImportReportEvent, ImportReportView};
+use super::input_sign::{sign, InputSign};
 use super::kept::{follows, Kept};
 use super::library::LibraryTab;
 use super::marketplace::{MarketplaceEvent, MarketplaceView};
@@ -152,6 +153,8 @@ pub struct Shell {
     placement: placement::Keeper,
     /// The toasts and the notification centre (ADR-0206).
     notifications: Entity<Notifications>,
+    /// The sign that a plugin sees the inputs (ADR-0461).
+    inputs: Entity<InputSign>,
     /// The bar over the tabs, kept between preview frames.
     title_bar: Entity<Kept<Self>>,
 }
@@ -254,7 +257,9 @@ impl Shell {
             notifications.follow_window(window, cx);
         });
         // Production does not take the focus back from their buttons.
-        let stops: Vec<_> = notifications.read(cx).focus_stops().collect();
+        let inputs = cx.new(InputSign::new);
+        let stops = notifications.read(cx).focus_stops();
+        let stops: Vec<_> = stops.chain([inputs.read(cx).focus_stop()]).collect();
         production.update(cx, |production, _| {
             for stop in stops {
                 production.keep_focus_on(stop);
@@ -278,9 +283,10 @@ impl Shell {
         let rounded = backdrop::native_window(window)
             .is_some_and(|window| backdrop::port(cx).round_corners(window));
         Self {
-            title_bar: Self::kept_title_bar(&welcome, &notifications, cx),
+            title_bar: Self::kept_title_bar(&welcome, &notifications, &inputs, cx),
             placement: placement::Keeper::new(cx),
             notifications,
+            inputs,
             production,
             library: cx.new(|cx| LibraryTab::new(window, cx)),
             marketplace: marketplace_tab(cx),
@@ -309,11 +315,13 @@ impl Shell {
     fn kept_title_bar(
         welcome: &Entity<Welcome>,
         notifications: &Entity<Notifications>,
+        inputs: &Entity<InputSign>,
         cx: &mut Context<'_, Self>,
     ) -> Entity<Kept<Self>> {
         let bar = Kept::new(Self::title_bar, cx);
         follows(&bar, welcome, cx);
         follows(&bar, notifications, cx);
+        follows(&bar, inputs, cx);
         bar
     }
 
@@ -660,12 +668,18 @@ impl Shell {
         )
         // What a screen reader says before the tab: the tab list's name.
         .aria_label(text(TABS_NAME, language));
+        let tools = div()
+            .flex()
+            .items_center()
+            .gap(px(spacing::S))
+            .children(sign(&self.inputs, &palette, window, cx))
+            .child(centre_button(&self.notifications, &palette, window, cx));
         // The first steps are in their place.
         let tabs = (!first_steps).then_some(tabs);
         title_bar(
             &self.logo,
             div().children(tabs),
-            centre_button(&self.notifications, &palette, window, cx),
+            tools,
             &palette,
             window,
             cx,

@@ -122,6 +122,7 @@ impl PluginMedia {
                 },
                 payload: Payload::Pixels(rgba),
                 _queued: None,
+                _alone: None,
             },
         )?;
         state.seq = seq;

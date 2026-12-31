@@ -33,6 +33,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::french_notices::TABLE,
     super::french_output::TABLE,
     super::french_plugins::TABLE,
+    super::french_plugin_actions::TABLE,
     super::french_startup::TABLE,
     super::french_upkeep::TABLE,
     super::french_adaptive::TABLE,
@@ -46,6 +47,8 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::french_backup::TABLE,
     super::french_other_programs::TABLE,
     super::french_import_report::TABLE,
+    super::french_setting_controls::TABLE,
+    super::french_card_effects::TABLE,
     super::french_controls::TABLE,
     super::french_effects::TABLE,
     super::french_inspect::TABLE,
@@ -54,6 +57,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::french_refusals::TABLE,
     super::french_transports::TABLE,
     super::french_panels::TABLE,
+    super::french_inputs::TABLE,
     super::french_upload::TABLE,
     super::french_setup::TABLE,
     super::french_welcome::TABLE,
@@ -88,6 +92,7 @@ pub(super) const MORE_SAME_AS_ENGLISH: &[&[Key]] = &[
     super::french_inspect::SAME_AS_ENGLISH,
     super::french_delay::SAME_AS_ENGLISH,
     super::french_studio::SAME_AS_ENGLISH,
+    super::french_plugin_actions::SAME_AS_ENGLISH,
 ];
 
 /// The keys whose French text is the English one: names and words French

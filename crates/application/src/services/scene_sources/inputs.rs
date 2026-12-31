@@ -247,6 +247,10 @@ pub(crate) struct Inputs {
     reconciled: u64,
     /// Grows whenever a frame, a state or the set of inputs changes.
     generation: u64,
+    /// What tells these inputs from others, and the copy of the collection
+    /// they show ([`places`]).
+    view: u64,
+    copy: u32,
 }
 
 impl Inputs {
@@ -275,6 +279,8 @@ impl Inputs {
             opened: 0,
             reconciled: 0,
             generation: 0,
+            view: places::new_view(),
+            copy: 0,
         }
     }
 
@@ -658,6 +664,7 @@ impl Inputs {
             self.entries.insert(*id, input);
             changed = true;
         }
+        self.place_plugins();
         self.settle(changed);
     }
 
@@ -1336,6 +1343,7 @@ mod ending;
 mod filtered;
 mod network;
 mod newest;
+mod places;
 mod playlist;
 mod plugin;
 mod recovery;

@@ -58,6 +58,7 @@ with that version's encoder. Nothing of today's code took part.
 | preferences | `v34.json` | 34 | the code of `a16965c5`, unchanged until version 35: version 33's file opened and other choices about clips saved through the port |
 | preferences | `v35.json` | 35 | the code of `27c53097`, unchanged until version 36: version 34's file opened and its delay policy saved again through the port |
 | preferences | `v36.json` | 36 | the code of `29091c93`, unchanged until version 37: version 35's file opened and given the usual recording codec, which that code keeps as `null`, through the port |
+| preferences | `v37.json` | 37 | the code of `fdf22009`, unchanged until version 38: version 36's file opened and given the usual recording codec through the port |
 | audio-routing, audio-routing-preset | `v1.json` to `v8.json` | 1 to 8 | `fc03908e`, `6f40e861`, `72b9968b`, `f5954d10`, `5732ddbc`, `90dba6fc`, `1e81efd1`, `c2517290` |
 | audio-routing | `v3-effect-presets.json` | 3 | `eff423e9`, the last commit of version 3 |
 | effect-preset | `v3.json` to `v8.json` | 3 to 8 | `eff423e9`, `f5954d10`, `5732ddbc`, `90dba6fc`, `1e81efd1`, `c2517290` |
@@ -79,6 +80,7 @@ with that version's encoder. Nothing of today's code took part.
 | scenes | `v19.json` | 19 | the code of `50d7a577`, the last before version 20, given its `rich_document()` |
 | scenes | `v20.json` | 20 | the code of `fe52d95d`, the last before version 21, given its `rich_document()` |
 | scenes | `v21.json` | 21 | version 20's file with the documented `opacity` (1) and `stands_for` (none) added to each item; the code of `fdf22009`, the last before version 22, writes the same given its `rich_document()` |
+| scenes | `v22.json` | 22 | version 21's file with its number, as it has no filter of a plugin; the code of `f6f63ca1`, the last before version 23, writes the same given its `rich_document()` |
 | destinations | `v1.json` to `v3.json` | 1 to 3 | `cf5898ed`, `82d9abf6`, `bf676ad0` |
 | destinations | `v4.json` | 4 | the code that introduced version 4 (ADR-0452): version 3's file, its second destination made a plugin; saving it again with that code gives the same bytes |
 | workspace | `v1.json`, `v2.json` | 1, 2 | `53120744`, `a106ca0b` |

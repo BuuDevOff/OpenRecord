@@ -1,4 +1,4 @@
-//! On-disk format of the scene collection, version 22 (ADR-0026,
+//! On-disk format of the scene collection, version 23 (ADR-0026,
 //! ADR-0127, ADR-0144, ADR-0139, ADR-0165, ADR-0164, ADR-0196, ADR-0193,
 //! ADR-0232, ADR-0239, ADR-0274, ADR-0306, ADR-0293,
 //! ADR-0313, ADR-0419, ADR-0458, ADR-0463).
@@ -6,7 +6,7 @@
 //! ```json
 //! {
 //!   "format": "openrecord.scenes",
-//!   "version": 22,
+//!   "version": 23,
 //!   "next_id": 6,
 //!   "active_scene": 1,
 //!   "collection": {
@@ -95,7 +95,8 @@
 //!   `saturation`, `gamma`, `hue_shift_deg`, `opacity`), `chroma_key` (`key` as
 //!   `"#rrggbb"`, `similarity`, `smoothness`, `spill`) and `image_mask`
 //!   (`file`, `channel` one of `alpha` and `luma`, `invert`), and since
-//!   version 20 `plugin` (`plugin`, its identifier; ADR-0451), each with
+//!   version 20 `plugin` (`plugin`, its identifier; ADR-0451, and since
+//!   version 22 `settings`, texts by key; ADR-0467), each with
 //!   `enabled`, `false` for a filter switched off. Every item has both
 //!   fields; a group or a nested scene has `normal` and `[]`.
 //! - Floats are written as `f32` in their shortest exact form, so a value
@@ -153,8 +154,8 @@ use openrecord_domain::plugin::settings::SettingValues;
 use openrecord_domain::plugin::PluginId;
 use openrecord_domain::scene::{
     Alignment, BlendMode, Bounds, BoundsFit, ChromaKey, ColorCorrection, Crop, DisabledFilters,
-    ImageMask, ItemContent, MaskChannel, Scene, SceneCollection, SceneError, SceneItem,
-    SourceFilter, Transform, Vec2,
+    ImageMask, ItemContent, MaskChannel, PluginFilter, Scene, SceneCollection, SceneError,
+    SceneItem, SourceFilter, Transform, Vec2,
 };
 use openrecord_domain::source::{
     AlertAnimation, AlertWidget, AudioFile, BrowserPage, BrowserSource, CaptureTarget,
@@ -165,6 +166,7 @@ use openrecord_domain::source::{
 use serde::{Deserialize, Serialize};
 
 pub(super) use self::background::V18_TO_V19;
+pub(super) use self::filter_settings::V21_TO_V22;
 pub(super) use self::instances::V20_TO_V21;
 pub(super) use self::mobile_items::V17_TO_V18;
 pub(super) use self::plugin_settings::V19_TO_V20;
@@ -174,6 +176,7 @@ use self::timeline::StoredTimeline;
 pub(super) use self::timeline::TO_TIMELINES;
 
 mod background;
+mod filter_settings;
 mod instances;
 mod mobile_items;
 mod plugin_settings;
@@ -184,7 +187,7 @@ mod timeline;
 pub(super) const FORMAT: &str = "openrecord.scenes";
 
 /// The version this build reads and writes.
-pub(super) const VERSION: u64 = 22;
+pub(super) const VERSION: u64 = 23;
 
 /// Largest file read or written, in bytes (16 MiB). A collection at the
 /// domain limits can encode larger than this: such a collection is not
@@ -226,6 +229,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     V18_TO_V19,
     V19_TO_V20,
     V20_TO_V21,
+    V21_TO_V22,
     TO_TIMELINES,
 ];
 
@@ -1170,7 +1174,7 @@ struct ItemV1 {
     opacity: f32,
     /// The item of the other canvas it was made for. Since version 21.
     stands_for: Option<u64>,
-    /// The places it goes through when it is played. Since version 22.
+    /// The places it goes through when it is played. Since version 23.
     timeline: Option<StoredTimeline>,
     filters: Vec<FilterV3>,
     content: ContentV1,
@@ -1212,7 +1216,12 @@ enum FilterV3 {
         invert: bool,
     },
     /// Since version 20.
-    Plugin { enabled: bool, plugin: String },
+    Plugin {
+        enabled: bool,
+        plugin: String,
+        /// Since version 22.
+        settings: std::collections::BTreeMap<String, String>,
+    },
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -1572,9 +1581,10 @@ impl FilterV3 {
                 },
                 invert: m.invert,
             },
-            SourceFilter::Plugin(plugin) => Self::Plugin {
+            SourceFilter::Plugin(made) => Self::Plugin {
                 enabled,
-                plugin: plugin.to_string(),
+                plugin: made.plugin.to_string(),
+                settings: made.settings.clone(),
             },
         }
     }
@@ -1912,10 +1922,15 @@ impl FilterV3 {
                 }),
                 enabled,
             ),
-            Self::Plugin { enabled, plugin } => (
-                SourceFilter::Plugin(
-                    PluginId::parse(&plugin).map_err(|_| DecodeError::Invalid(None))?,
-                ),
+            Self::Plugin {
+                enabled,
+                plugin,
+                settings,
+            } => (
+                SourceFilter::Plugin(PluginFilter {
+                    plugin: PluginId::parse(&plugin).map_err(|_| DecodeError::Invalid(None))?,
+                    settings,
+                }),
                 enabled,
             ),
         })

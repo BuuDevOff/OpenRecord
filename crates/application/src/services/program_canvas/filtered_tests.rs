@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use futures::executor::block_on;
 use openrecord_domain::plugin::PluginId;
-use openrecord_domain::scene::{ChromaKey, SourceFilter};
+use openrecord_domain::scene::{ChromaKey, PluginFilter, SourceFilter};
 use openrecord_domain::source::SourceKindTag;
 use openrecord_media_core::SystemMediaClock;
 
@@ -144,7 +144,7 @@ fn an_item_with_a_plugin_filter_is_drawn_filtered_and_another_is_not() {
     let own = SourceFilter::ChromaKey(ChromaKey::default());
     scenes.add_item_filter(scene, item, own).unwrap();
     let filter = scenes
-        .add_item_filter(scene, item, SourceFilter::Plugin(gray))
+        .add_item_filter(scene, item, SourceFilter::Plugin(PluginFilter::new(gray)))
         .unwrap();
     wait_for("the filtered picture", || {
         *drawn.lock().unwrap() == [77, plain]

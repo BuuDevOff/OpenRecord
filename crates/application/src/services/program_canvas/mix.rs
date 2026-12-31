@@ -30,6 +30,7 @@ use crate::ports::compositor::{
     CanvasFormat, CompositorError, LayerFilter, ProgramTransition, Scene, SceneComposer,
     TransitionComposer,
 };
+use crate::services::card_effects::EffectsNow;
 use crate::services::scene_sources::layers::FrameInfo;
 use crate::services::studio::motion::{LaidOut, Layout};
 use crate::services::studio::CollectionOnAir;
@@ -166,17 +167,19 @@ impl Other {
         background: [u8; 3],
         frame_of: &dyn Fn(SourceId, &LayerEffects) -> Option<FrameInfo>,
         mask_of: &dyn Fn(&str) -> Option<usize>,
+        card: &EffectsNow,
     ) -> Option<Outgoing> {
         if !self.mixed {
             return None;
         }
-        let laid = effects::effect_scene(
+        let laid = effects::effect_scene_with(
             &self.laid.0,
             &self.laid.1,
             scale,
             background,
             frame_of,
             mask_of,
+            card,
         );
         Some(Outgoing {
             scene: laid.scene,

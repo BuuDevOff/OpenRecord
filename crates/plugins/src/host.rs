@@ -59,6 +59,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
 
 use openrecord_application::ports::audio::{NoRealtimeThreads, RealtimeThreads};
 use openrecord_application::ports::plugin_host::{
@@ -66,7 +67,9 @@ use openrecord_application::ports::plugin_host::{
     PluginStatus, PluginTrust, SignatureState, StagedPackage,
 };
 use openrecord_application::ports::plugin_process::PluginLauncher;
+use openrecord_application::ports::sound_analysis::{NoSoundAnalysis, SoundAnalysis};
 use openrecord_application::ports::viewers::PlatformViewers;
+use openrecord_application::services::input_share::{InputShare, Listener};
 use openrecord_domain::plugin::{Capability, PluginId, PluginKind, PluginManifest, PluginVersion};
 use thiserror::Error;
 
@@ -120,6 +123,9 @@ pub struct HostConfig {
     /// The program that runs scripts, `or`, with its command
     /// `script-host` (ADR-0454). Without it no script is turned on.
     pub script_host: Option<PathBuf>,
+    /// What the plugins hear of the sounds of the mixer (ADR-0459); by
+    /// default nothing.
+    pub analysis: Arc<dyn SoundAnalysis>,
 }
 
 impl HostConfig {
@@ -137,6 +143,7 @@ impl HostConfig {
             launcher: Arc::new(UnconfinedLauncher),
             realtime: Arc::new(NoRealtimeThreads),
             script_host: None,
+            analysis: Arc::new(NoSoundAnalysis),
         }
     }
 
@@ -152,6 +159,14 @@ impl HostConfig {
     #[must_use]
     pub fn with_realtime(mut self, realtime: Arc<dyn RealtimeThreads>) -> Self {
         self.realtime = realtime;
+        self
+    }
+
+    /// Let the plugins listen to the sounds of the mixer through
+    /// `analysis`.
+    #[must_use]
+    pub fn with_analysis(mut self, analysis: Arc<dyn SoundAnalysis>) -> Self {
+        self.analysis = analysis;
         self
     }
 
@@ -445,6 +460,13 @@ impl PackageHost {
         Arc::clone(media)
     }
 
+    /// The media of every plugin asked for so far.
+    pub(crate) fn all_media(&self) -> Vec<Arc<PluginMedia>> {
+        let media = self.media.lock();
+        let media = media.unwrap_or_else(std::sync::PoisonError::into_inner);
+        media.values().cloned().collect()
+    }
+
     fn viewers(&self) -> std::sync::MutexGuard<'_, Vec<Audience>> {
         let viewers = self.viewers.lock();
         viewers.unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -459,6 +481,34 @@ impl PackageHost {
         *told = viewers.iter().map(audience).collect();
         for media in media.values() {
             media.tell_viewers(&told);
+        }
+    }
+
+    /// Tell the plugins that asked what the user did, through `share`, which
+    /// watches only what they need. Called at each poll (ADR-0461).
+    pub(crate) fn tell_inputs(&self, share: &InputShare, now: Instant) {
+        let running: Vec<(String, Arc<PluginMedia>)> = {
+            let inner = self.lock();
+            let running = inner.supervisors.values();
+            running
+                .filter(|one| {
+                    let asks = &one.manifest().capabilities;
+                    asks.contains(&Capability::InputEvents)
+                })
+                .map(|one| (one.manifest().name.clone(), Arc::clone(one.media())))
+                .collect()
+        };
+        let listeners = running.iter().filter_map(|(name, media)| {
+            let (kinds, shown) = media.inputs_asked(now)?;
+            Some(Listener {
+                name: name.clone(),
+                kinds,
+                shown,
+            })
+        });
+        let round = share.round(&listeners.collect::<Vec<_>>(), now);
+        for (_, media) in &running {
+            media.tell_inputs(&round, now);
         }
     }
 
@@ -627,6 +677,11 @@ impl PackageHost {
         Ok(checked)
     }
 
+    /// The effects turned on.
+    pub(crate) fn card_effects_on(&self) -> HashMap<PluginId, Arc<CardEffect>> {
+        self.lock().effects.clone()
+    }
+
     /// The effect of the plugin `id` while it is turned on.
     #[must_use]
     pub fn card_effect(&self, id: &PluginId) -> Option<Arc<CardEffect>> {
@@ -670,7 +725,8 @@ impl PackageHost {
             .with_policy(self.config.restart.clone())
             .with_launcher(Arc::clone(&self.config.launcher))
             .with_media(self.media(&entry.id))
-            .with_realtime(Arc::clone(&self.config.realtime));
+            .with_realtime(Arc::clone(&self.config.realtime))
+            .with_analysis(Arc::clone(&self.config.analysis));
         // A new supervisor is installed, and may always be enabled.
         let _ = supervisor.enable();
         Ok(supervisor)

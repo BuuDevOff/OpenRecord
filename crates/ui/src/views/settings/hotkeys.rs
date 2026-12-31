@@ -8,6 +8,7 @@
 mod editor;
 #[cfg(test)]
 mod editor_tests;
+mod plugins;
 
 use gpui::{div, prelude::*, AnyElement, Context, Div, FontWeight, Role, Stateful};
 
@@ -43,7 +44,9 @@ impl SettingsView {
             let panel = self.part_panel(part, palette, cx);
             page = page.child(panel.debug_selector(|| tag.to_owned()));
         }
-        page.into_any_element()
+        let plugins = self.plugin_actions_panel(palette, cx);
+        let plugins = plugins.map(|panel| panel.debug_selector(|| "hotkeys-plugins".to_owned()));
+        page.children(plugins).into_any_element()
     }
 }
 
@@ -197,6 +200,6 @@ mod tests {
         assert!(actions.contains(&"Send the Preview to the Program in studio mode"));
         assert!(actions.contains(&"Open or close the recordings library"));
         assert!(actions.contains(&"Return to live from Instant Delay"));
-        assert_eq!(actions.len(), 22);
+        assert_eq!(actions.len(), 23);
     }
 }

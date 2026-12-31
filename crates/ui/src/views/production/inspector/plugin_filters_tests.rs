@@ -13,7 +13,7 @@ use openrecord_application::ports::plugin_sounds::{PluginSoundSource, PluginSoun
 use openrecord_application::services::scene::SceneService;
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::plugin::PluginId;
-use openrecord_domain::scene::SourceFilter;
+use openrecord_domain::scene::{PluginFilter, SourceFilter};
 use openrecord_domain::source::SourceKindTag;
 
 use super::plugin_filters::READ_PERIOD;
@@ -138,7 +138,10 @@ fn an_installed_filter_is_offered_by_name_and_its_card_follows_its_plugin() {
     let add = rig.cx.debug_bounds("inspector-add-plugin-0").unwrap();
     rig.cx.simulate_click(add.center(), Modifiers::none());
     rig.draw();
-    assert_eq!(rig.chain(), [SourceFilter::Plugin(gray())]);
+    assert_eq!(
+        rig.chain(),
+        [SourceFilter::Plugin(PluginFilter::new(gray()))]
+    );
     assert!(rig.cx.debug_bounds("inspector-plugin-0").is_some());
     let said = |key| ("Shades of gray".to_owned(), Some(say(key).to_owned()));
     assert_eq!(rig.card(), said(Key::InspectPluginOff));

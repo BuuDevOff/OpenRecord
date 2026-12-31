@@ -21,7 +21,7 @@ use super::Migration;
 
 /// The version before the timelines. To give this step another place among
 /// the versions, change this number, `VERSION` and the tables of steps.
-const BEFORE: u64 = 21;
+const BEFORE: u64 = 22;
 
 /// Every item, on either canvas, group members included, has no timeline.
 pub(in crate::scenes) const TO_TIMELINES: Migration = Migration {

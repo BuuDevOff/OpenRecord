@@ -25,7 +25,7 @@ use crate::tokens::{font_size, icon_size, px, radius, spacing};
 /// Width of a number field.
 const NUMBER_WIDTH: f32 = 120.0;
 /// Width of the settings: the longest choice fits on one line.
-const PANEL_WIDTH: f32 = 420.0;
+const PANEL_WIDTH: f32 = 460.0;
 /// Space kept between the settings and the window's edges.
 const WINDOW_MARGIN: f32 = 8.0;
 
@@ -74,6 +74,7 @@ impl TransitionPanel {
             segmented(id, &labels, selected, focus, ringed, palette, &on_select).aria_label(name);
         field(name, control, FieldMessage::None, palette)
             .flex_none()
+            .max_w_full()
             .debug_selector(move || id.to_owned())
     }
 

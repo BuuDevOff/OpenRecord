@@ -56,6 +56,8 @@ wat = "1"
 openrecord-tests = { path = "../../tests" }
 async-trait.workspace = true
 crossbeam-channel.workspace = true
+# Writes the package of an effect (ADR-0467).
+serde_json.workspace = true
 
 # The program's icon and version information on Windows (build.rs,
 # ADR-0035).

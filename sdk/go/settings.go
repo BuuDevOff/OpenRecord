@@ -22,12 +22,13 @@ const (
 //	openrecord.Label{"en": "Platform", "fr": "Plateforme"}
 type Label map[string]string
 
-// Setting is something the user can set on a source: a [Choice], a [Toggle]
-// or an [Image]. Its key is 1 to 32 of a-z, 0-9, "-" and "_".
+// Setting is something the user can set on a source: a [Choice], a [Toggle],
+// an [Image], a [Slider], a [Color], a [Text], a [File] or a [SoundPick]. Its key is 1 to 32 of a-z, 0-9, "-" and "_".
 type Setting interface {
 	check() error
 	name() string
 	initial() string
+	when() When
 }
 
 // Choice is a setting with one of several options.
@@ -106,6 +107,10 @@ func (c Choice) initial() string { return c.Default }
 func (t Toggle) initial() string { return fmt.Sprint(t.Default) }
 func (i Image) initial() string  { return "" }
 
+func (c Choice) when() When { return When{} }
+func (t Toggle) when() When { return When{} }
+func (i Image) when() When  { return When{} }
+
 func (t Toggle) check() error { return t.Label.check() }
 func (i Image) check() error  { return i.Label.check() }
 
@@ -162,6 +167,9 @@ func checkSettings(settings []Setting) error {
 		}
 		if keys[key] {
 			return fmt.Errorf("%w: two settings have the key %q", ErrInvalid, key)
+		}
+		if when := setting.when(); when != (When{}) && !keys[when.Key] {
+			return fmt.Errorf("%w: the setting %q depends on %q, which is not before it", ErrInvalid, key, when.Key)
 		}
 		keys[key] = true
 		if err := setting.check(); err != nil {

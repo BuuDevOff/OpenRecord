@@ -77,8 +77,11 @@ fn plugin_filters_round_trip_and_are_spelled_as_documented() {
     let gray = PluginId::parse("org.example.gray").unwrap();
     let item = SceneItem {
         filters: vec![
-            SourceFilter::Plugin(gray.clone()),
-            SourceFilter::Plugin(PluginId::parse("org.example.blur").unwrap()),
+            SourceFilter::Plugin(PluginFilter::new(gray.clone())),
+            SourceFilter::Plugin(PluginFilter {
+                plugin: PluginId::parse("org.example.blur").unwrap(),
+                settings: [("strength".to_owned(), "20".to_owned())].into(),
+            }),
         ],
         disabled_filters: DisabledFilters::NONE.with(1, true),
         ..source_item(4, 2)
@@ -106,8 +109,9 @@ fn plugin_filters_round_trip_and_are_spelled_as_documented() {
     assert_eq!(
         *filters,
         json!([
-            { "type": "plugin", "enabled": true, "plugin": "org.example.gray" },
-            { "type": "plugin", "enabled": false, "plugin": "org.example.blur" }
+            { "type": "plugin", "enabled": true, "plugin": "org.example.gray", "settings": {} },
+            { "type": "plugin", "enabled": false, "plugin": "org.example.blur",
+              "settings": { "strength": "20" } }
         ])
     );
     // What is not an identifier is not a file of ours.

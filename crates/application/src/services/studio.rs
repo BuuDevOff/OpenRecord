@@ -52,6 +52,7 @@ mod frozen;
 #[cfg(test)]
 mod frozen_tests;
 pub(crate) mod motion;
+mod names;
 mod pairs;
 mod previews;
 pub mod saved;
@@ -110,6 +111,9 @@ pub(crate) struct CollectionOnAir {
     pub opened: u64,
     /// When the timelines of its items started (ADR-0463).
     pub clock: PlayClock,
+    /// Which copy it is: 0 for the live collection, another for the one each
+    /// canvas's Program keeps in studio mode.
+    pub copy: u32,
 }
 
 impl CollectionOnAir {
@@ -141,6 +145,7 @@ impl CollectionOnAir {
             scenes: collection,
             opened,
             clock: PlayClock::new(now, active.zip(since).into_iter().collect(), asked),
+            copy: 0,
         };
         (active, on_air)
     }
@@ -310,9 +315,13 @@ impl StudioService {
                 self.reconcile();
             }
             let value = read();
-            let scenes = self
-                .program_scenes(canvas)
-                .unwrap_or_else(|| self.scenes.snapshot());
+            let own = self.program_scenes(canvas);
+            let copy = match canvas {
+                _ if own.is_none() => 0,
+                StudioCanvas::Pc => 1,
+                StudioCanvas::Mobile => 2,
+            };
+            let scenes = own.unwrap_or_else(|| self.scenes.snapshot());
             let removed = |scene| scenes.scene(scene).is_none();
             if !repaired && self.program(canvas).is_some_and(removed) {
                 self.reconcile();
@@ -328,6 +337,7 @@ impl StudioService {
                     scenes,
                     opened,
                     clock,
+                    copy,
                 };
                 return (value, on_air);
             }

@@ -34,6 +34,30 @@ impl fmt::Debug for SourceTexture {
 impl SourceTexture {
     /// An empty texture for `size` pixels of `format`.
     fn new(device: &WgpuDevice, size: (u32, u32), format: PixelFormat) -> Result<Self, GpuError> {
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+        Self::with_usage(device, size, format, usage)
+    }
+
+    /// An empty texture that passes also draw into and that can be read
+    /// back.
+    pub(super) fn drawable(
+        device: &WgpuDevice,
+        size: (u32, u32),
+        format: PixelFormat,
+    ) -> Result<Self, GpuError> {
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::RENDER_ATTACHMENT;
+        Self::with_usage(device, size, format, usage)
+    }
+
+    fn with_usage(
+        device: &WgpuDevice,
+        size: (u32, u32),
+        format: PixelFormat,
+        usage: wgpu::TextureUsages,
+    ) -> Result<Self, GpuError> {
         let texture_format = match format {
             PixelFormat::Bgra8 => wgpu::TextureFormat::Bgra8Unorm,
             PixelFormat::Rgba8 => wgpu::TextureFormat::Rgba8Unorm,
@@ -52,7 +76,7 @@ impl SourceTexture {
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: texture_format,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                usage,
                 view_formats: &[],
                 texture_binding_view_dimension: None,
             });
@@ -82,6 +106,49 @@ impl SourceTexture {
     #[must_use]
     pub fn pixel_format(&self) -> PixelFormat {
         self.format
+    }
+
+    pub(super) fn texture(&self) -> &wgpu::Texture {
+        &self.texture
+    }
+
+    pub(super) fn view(&self) -> wgpu::TextureView {
+        self.texture
+            .create_view(&wgpu::TextureViewDescriptor::default())
+    }
+
+    /// Replace its pixels with `data`, rows of `stride` bytes.
+    ///
+    /// # Errors
+    ///
+    /// Rows that do not fill it, or the device's.
+    pub fn write(&self, device: &WgpuDevice, data: &[u8], stride: u32) -> Result<(), GpuError> {
+        let (width, height) = self.size();
+        let row = u64::from(width) * u64::from(PIXEL);
+        let needed = u64::from(stride) * u64::from(height.saturating_sub(1)) + row;
+        if width == 0 || height == 0 || u64::from(stride) < row || (data.len() as u64) < needed {
+            return Err(GpuError::Invalid(format!(
+                "a {width}x{height} picture with rows of {stride} bytes does not fit {} bytes",
+                data.len()
+            )));
+        }
+        let started = Instant::now();
+        device.checked("uploading a source", || {
+            device.queue().write_texture(
+                self.texture.as_image_copy(),
+                data,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(stride),
+                    rows_per_image: None,
+                },
+                extent((width, height)),
+            );
+        })?;
+        device
+            .transfer_counters()
+            .record_upload(row * u64::from(height), started.elapsed());
+        Ok(())
     }
 
     pub(super) fn group(&self) -> &wgpu::BindGroup {
@@ -128,14 +195,6 @@ impl UploadSlot {
         data: &[u8],
         stride: u32,
     ) -> Result<&SourceTexture, GpuError> {
-        let row = u64::from(width) * u64::from(PIXEL);
-        let needed = u64::from(stride) * u64::from(height.saturating_sub(1)) + row;
-        if width == 0 || height == 0 || u64::from(stride) < row || (data.len() as u64) < needed {
-            return Err(GpuError::Invalid(format!(
-                "a {width}x{height} picture with rows of {stride} bytes does not fit {} bytes",
-                data.len()
-            )));
-        }
         let kept = self.texture.take().filter(|kept| {
             kept.device == device.id() && kept.size() == (width, height) && kept.format == format
         });
@@ -143,22 +202,7 @@ impl UploadSlot {
             Some(kept) => kept,
             None => SourceTexture::new(device, (width, height), format)?,
         };
-        let started = Instant::now();
-        device.checked("uploading a source", || {
-            device.queue().write_texture(
-                texture.texture.as_image_copy(),
-                data,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(stride),
-                    rows_per_image: None,
-                },
-                extent((width, height)),
-            );
-        })?;
-        device
-            .transfer_counters()
-            .record_upload(row * u64::from(height), started.elapsed());
+        texture.write(device, data, stride)?;
         Ok(self.texture.insert(texture))
     }
 }

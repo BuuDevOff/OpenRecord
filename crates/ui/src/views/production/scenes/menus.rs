@@ -145,6 +145,9 @@ pub(super) enum Command {
     /// options: of a toggle, off then on; of a picture, choose one then none
     /// (ADR-0450).
     PluginSetting(SourceId, (usize, usize)),
+    /// Ask the plugin of a source for one of its actions, by its number
+    /// (ADR-0462).
+    AskPlugin(SourceId, usize),
     SetColor(SourceId, u32),
     /// Change a setting of a text source (ADR-0139).
     Text(SourceId, TextEdit),
@@ -210,6 +213,8 @@ pub(super) enum Command {
     Reconnect(SourceId),
     /// Open the transform editor on the selection (ADR-0272).
     EditTransform,
+    /// Open the source inspector on the item, for the settings of its plugin.
+    InspectItem,
     /// Show the scene of the menu, or the Preview, fullscreen on display
     /// number `usize` of the list shown (ADR-0334).
     Project(usize),

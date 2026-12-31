@@ -54,7 +54,8 @@ mod model;
 mod network_settings;
 #[cfg(test)]
 mod network_settings_tests;
-mod plugin_settings;
+mod plugin_actions;
+pub(super) mod plugin_settings;
 mod projector_menu;
 mod scale_filter;
 mod scene_list;
@@ -345,6 +346,15 @@ impl fmt::Debug for ScenesRail {
 
 impl EventEmitter<ScenePicked> for ScenesRail {}
 impl EventEmitter<GoesOnInRail> for ScenesRail {}
+
+/// Open the inspector, or the transform editor for the other command.
+fn open_editor(command: &Command, window: &mut Window, cx: &mut Context<'_, ScenesRail>) {
+    let action: Box<dyn gpui::Action> = match command {
+        Command::InspectItem => Box::new(super::inspector::InspectItem),
+        _ => Box::new(super::transform::EditTransform),
+    };
+    window.dispatch_action(action, cx);
+}
 
 impl ScenesRail {
     /// The rail of the scene collection in [`UiServices`].
@@ -1144,6 +1154,7 @@ impl ScenesRail {
             Command::ChooseArea(source) => self.open_picker(source, cx),
             Command::ChooseImage(source) => self.choose_image(source, cx),
             Command::PluginSetting(source, chosen) => self.set_plugin_setting(source, chosen, cx),
+            Command::AskPlugin(source, index) => self.ask_plugin(source, index, cx),
             Command::SetColor(source, rgba) => self.set_color(source, rgba, cx),
             Command::Text(source, edit) => self.edit_text(source, edit, cx),
             Command::ChooseSlides(source, folder) => self.choose_slides(source, folder, cx),
@@ -1186,9 +1197,7 @@ impl ScenesRail {
             Command::ShowSafeAreas(show) => self.safe_areas = show,
             Command::Reconnect(source) => self.reconnect_source(source, cx),
             Command::Project(display) => self.project(display, cx),
-            Command::EditTransform => {
-                window.dispatch_action(Box::new(super::transform::EditTransform), cx);
-            }
+            Command::InspectItem | Command::EditTransform => open_editor(&command, window, cx),
         }
         cx.notify();
     }

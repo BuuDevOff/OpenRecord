@@ -42,6 +42,7 @@ windows = { workspace = true, features = [
 # back ends GPUI already builds. Both are opened at run time: the program
 # starts without them.
 [target.'cfg(not(windows))'.dependencies]
+naga = { workspace = true, features = ["wgsl-out"] }
 pollster.workspace = true
 wgpu.workspace = true
 
@@ -50,6 +51,10 @@ wgpu = { workspace = true, features = ["metal"] }
 
 [target.'cfg(not(any(windows, target_os = "macos")))'.dependencies]
 wgpu = { workspace = true, features = ["vulkan"] }
+
+[dev-dependencies]
+# What Vulkan and Metal are given is checked on Windows too.
+naga = { workspace = true, features = ["wgsl-out"] }
 
 [lints]
 workspace = true

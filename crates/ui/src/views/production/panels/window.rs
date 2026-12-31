@@ -248,19 +248,23 @@ impl PanelView {
     /// The keys of the selected item, which work wherever the scenes are.
     fn on_item_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<'_, Self>) {
         if inspector::is_inspect_key(&event.keystroke, cx) {
-            self.in_main(
-                |view, window, cx| {
-                    if inspector::inspect_selection(&view.inspector, &view.scenes, window, cx) {
-                        view.transform.update(cx, TransformEditor::close);
-                    }
-                },
-                cx,
-            );
+            self.inspect(cx);
             cx.stop_propagation();
         } else if transform::is_edit_key(&event.keystroke, cx) {
             self.edit_transform(cx);
             cx.stop_propagation();
         }
+    }
+
+    fn inspect(&self, cx: &mut App) {
+        self.in_main(
+            |view, window, cx| {
+                if inspector::inspect_selection(&view.inspector, &view.scenes, window, cx) {
+                    view.transform.update(cx, TransformEditor::close);
+                }
+            },
+            cx,
+        );
     }
 
     fn edit_transform(&self, cx: &mut App) {
@@ -357,6 +361,7 @@ impl Render for PanelView {
         root.track_focus(&self.focus)
             .key_context(KEY_CONTEXT)
             .on_key_down(cx.listener(Self::on_item_key))
+            .on_action(cx.listener(|view, _: &inspector::InspectItem, _, cx| view.inspect(cx)))
             .on_action(cx.listener(|view, _: &transform::EditTransform, _, cx| {
                 view.edit_transform(cx);
             }))

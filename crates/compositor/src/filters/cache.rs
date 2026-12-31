@@ -87,7 +87,8 @@ impl FilterCache {
     /// sources that are not on the CPU: given a chain, a layer's source and
     /// the sources of the call, it returns the filtered frame, or `None`
     /// to have the chain run here. It is asked on every call for a CPU
-    /// source, and for a texture unless its filtered copy is kept.
+    /// source, and for a texture or a chain with an effect unless its
+    /// filtered copy is kept.
     pub(crate) fn filter_scene_with(
         &mut self,
         scene: &Scene,
@@ -100,10 +101,15 @@ impl FilterCache {
         ) -> Result<Option<VideoFrame>, CompositorError>,
     ) -> Result<(Scene, Vec<VideoFrame>), CompositorError> {
         self.call += 1;
-        self.entries.retain(|entry| entry.textures_among(sources));
+        self.entries.retain(|entry| {
+            // A picture of another moment is never asked for again.
+            entry.textures_among(sources)
+                && (entry.chain.iter().all(timeless) || filters.contains(&entry.chain))
+        });
         let mut all = sources.to_vec();
         let filtered = filter_scene_chains(scene, filters, &mut all, |chain, source, originals| {
-            let texture = matches!(source, VideoFrame::Gpu { .. });
+            // The rest is kept by `Self::chain`, whose buffers serve again.
+            let texture = matches!(source, VideoFrame::Gpu { .. }) || has_effect(chain);
             let masks = masks_of(chain, originals).filter(|_| texture);
             if let Some(kept) = masks
                 .as_ref()
@@ -219,13 +225,30 @@ impl Entry {
     }
 }
 
-/// The image of each image mask of `chain`, in order. None when a mask names
+/// Whether `chain` runs on the card alone: the processor leaves an effect
+/// out (ADR-0455).
+pub(crate) fn has_effect(chain: &[LayerFilter]) -> bool {
+    chain
+        .iter()
+        .any(|filter| matches!(filter, LayerFilter::Effect(_)))
+}
+
+/// Whether `filter` gives the same picture whatever the moment.
+fn timeless(filter: &LayerFilter) -> bool {
+    match filter {
+        LayerFilter::Effect(run) => run.timeless(),
+        _ => true,
+    }
+}
+
+/// The image of each image mask and effect of `chain`, in order. None when a mask names
 /// no source: the chain then fails as it would without the cache.
 fn masks_of(chain: &[LayerFilter], originals: &[VideoFrame]) -> Option<Vec<VideoFrame>> {
     chain
         .iter()
         .filter_map(|filter| match filter {
             LayerFilter::ImageMask { mask, .. } => Some(originals.get(*mask).cloned()),
+            LayerFilter::Effect(run) => run.picture.map(|at| originals.get(at).cloned()),
             _ => None,
         })
         .collect()
@@ -299,32 +322,16 @@ fn free(frame: &VideoFrame) -> bool {
 
 /// `output` with the color space and timestamp of `source`, as the
 /// filters stamp their copies.
-fn stamped(output: &VideoFrame, source: &VideoFrame) -> VideoFrame {
+pub(crate) fn stamped(output: &VideoFrame, source: &VideoFrame) -> VideoFrame {
     let mut frame = output.clone();
-    if let (
-        VideoFrame::Cpu {
-            color_space, pts, ..
-        },
-        VideoFrame::Cpu {
-            color_space: from_space,
-            pts: from_pts,
-            ..
-        },
-    )
-    | (
-        VideoFrame::Gpu {
-            color_space, pts, ..
-        },
-        VideoFrame::Gpu {
-            color_space: from_space,
-            pts: from_pts,
-            ..
-        },
-    ) = (&mut frame, source)
-    {
-        *color_space = *from_space;
-        *pts = *from_pts;
+    let (VideoFrame::Cpu {
+        color_space, pts, ..
     }
+    | VideoFrame::Gpu {
+        color_space, pts, ..
+    }) = &mut frame;
+    *color_space = source.color_space();
+    *pts = source.pts();
     frame
 }
 

@@ -11,13 +11,14 @@ use gpui::{
     div, prelude::*, px, size, Context, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
     MouseButton, Point, TestAppContext, VisualTestContext, Window,
 };
+use openrecord_application::ports::plugin_pictures::PluginPictures;
 use openrecord_application::services::scene::{EditLabel, SceneService};
 use openrecord_domain::ids::{SceneId, SceneItemId};
 use openrecord_domain::scene::{
     BlendMode, ChromaKey, ColorCorrection, ImageMask, MaskChannel, SceneCollection, SceneItem,
     SourceFilter,
 };
-use openrecord_domain::source::SourceKindTag;
+use openrecord_domain::source::{SourceKind, SourceKindTag};
 use openrecord_domain::studio::StudioCanvas;
 
 use super::model::{FilterKind, Knob};
@@ -50,19 +51,19 @@ impl Render for Host {
     }
 }
 
-struct Rig {
-    cx: VisualTestContext,
+pub(super) struct Rig {
+    pub(super) cx: VisualTestContext,
     host: Entity<Host>,
-    inspector: Entity<SourceInspector>,
-    service: Arc<SceneService>,
-    scene: SceneId,
+    pub(super) inspector: Entity<SourceInspector>,
+    pub(super) service: Arc<SceneService>,
+    pub(super) scene: SceneId,
     /// The item placing the color source.
-    item: SceneItemId,
+    pub(super) item: SceneItemId,
     /// The item placing a nested scene.
     nested: SceneItemId,
 }
 
-fn frames(cx: &mut VisualTestContext, count: u32) {
+pub(super) fn frames(cx: &mut VisualTestContext, count: u32) {
     for _ in 0..count {
         cx.executor().advance_clock(FRAME);
         cx.run_until_parked();
@@ -101,17 +102,28 @@ fn open() -> Rig {
 
 /// [`open`] over `service`, whose collection must be empty.
 fn open_on(service: Arc<SceneService>) -> Rig {
+    open_showing(service, SourceKindTag::Color.default_kind(), None)
+}
+
+/// The same with a source of `kind` in the place of the color, and what the
+/// plugins show.
+pub(super) fn open_showing(
+    service: Arc<SceneService>,
+    kind: SourceKind,
+    plugins: Option<Arc<dyn PluginPictures>>,
+) -> Rig {
     let mut app = TestAppContext::single();
     let scene = service.add_scene(Some("Main")).expect("a scene");
     let other = service.add_scene(Some("Overlay")).expect("a scene");
     let (_, item) = service
-        .add_source(scene, SourceKindTag::Color.default_kind(), Some("Backdrop"))
+        .add_source(scene, kind, Some("Backdrop"))
         .expect("a source");
     let nested = service
         .add_nested_scene(scene, other)
         .expect("a nested scene");
     let mut services = UiServices::in_memory();
     services.scenes.service = Arc::clone(&service);
+    services.plugin_pictures = plugins;
     app.set_global(services);
     app.set_global(Appearance {
         settings: ThemeSettings::default(),

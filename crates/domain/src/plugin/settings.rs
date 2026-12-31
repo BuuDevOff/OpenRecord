@@ -1,6 +1,7 @@
 //! What a source plugin lets the user set, for each source that shows it
-//! (ADR-0450).
+//! (ADR-0450, ADR-0468).
 
+use super::effect::{color_of, color_text};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Most settings a plugin may offer.
@@ -65,8 +66,15 @@ pub struct SettingOption {
     pub label: LocalText,
 }
 
-/// What a setting holds.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Most characters a text may be let have.
+pub const MAX_TEXT_CHARS: u16 = 1024;
+
+/// Most ends of name of one file, and the longest, in bytes.
+pub const MAX_EXTENSIONS: usize = 8;
+const MAX_EXTENSION_BYTES: usize = 16;
+
+/// What a setting holds. Those after a picture came with host API 0.1.4.
+#[derive(Debug, Clone, PartialEq)]
 pub enum SettingKind {
     /// One of these.
     Choice {
@@ -83,10 +91,42 @@ pub enum SettingKind {
     /// A picture of the user's, none at first. The user's choice holds its
     /// path; the plugin is given a copy in its own folder.
     Picture,
+    /// A number on a slider, written in decimal.
+    Number {
+        /// The smallest.
+        min: f64,
+        /// The largest.
+        max: f64,
+        /// From one value to the next.
+        step: f64,
+        /// The first one.
+        default: f64,
+    },
+    /// A color, `#rrggbbaa`.
+    Color {
+        /// The first one: red, green, blue and alpha.
+        default: [u8; 4],
+    },
+    /// A text on one line.
+    Text {
+        /// The first one, which may be empty.
+        default: String,
+        /// The most characters it has.
+        max_chars: u16,
+    },
+    /// A file of the user's, none at first, given to the plugin as a picture
+    /// is.
+    File {
+        /// The ends of name taken, in lower case.
+        extensions: Vec<String>,
+    },
+    /// A sound of the mixer, the whole mix at first: its value names it
+    /// (ADR-0459).
+    Sound,
 }
 
 /// One thing the user can set.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SourceSetting {
     /// What its value is kept under.
     pub key: String,
@@ -94,6 +134,8 @@ pub struct SourceSetting {
     pub label: LocalText,
     /// What it holds.
     pub kind: SettingKind,
+    /// Shown only while the setting of this key has this value.
+    pub only_when: Option<(String, String)>,
 }
 
 impl SourceSetting {
@@ -111,9 +153,95 @@ impl SourceSetting {
                 .and_then(|chosen| chosen.parse::<bool>().ok())
                 .unwrap_or(*default)
                 .to_string(),
-            SettingKind::Picture => chosen.cloned().unwrap_or_default(),
+            SettingKind::Number {
+                min, max, default, ..
+            } => chosen
+                .and_then(|chosen| chosen.parse::<f64>().ok())
+                .filter(|number| number.is_finite())
+                .map_or(*default, |number| number.clamp(*min, *max))
+                .to_string(),
+            SettingKind::Color { default } => {
+                let chosen = chosen.and_then(|chosen| color_of(chosen));
+                color_text(chosen.unwrap_or(*default))
+            }
+            SettingKind::Text { default, max_chars } => chosen
+                .filter(|chosen| is_setting_text(chosen, *max_chars))
+                .unwrap_or(default)
+                .clone(),
+            SettingKind::Picture | SettingKind::File { .. } | SettingKind::Sound => {
+                chosen.cloned().unwrap_or_default()
+            }
         }
     }
+
+    /// Whether it needs host API 0.1.4.
+    #[must_use]
+    pub const fn is_of_0_1_4(&self) -> bool {
+        let first = matches!(
+            self.kind,
+            SettingKind::Choice { .. } | SettingKind::Toggle { .. } | SettingKind::Picture
+        );
+        !first || self.only_when.is_some()
+    }
+
+    /// Whether what it holds keeps the rules.
+    fn is_sound(&self) -> bool {
+        match &self.kind {
+            SettingKind::Choice { options, default } => {
+                let mut values = BTreeSet::new();
+                (1..=MAX_OPTIONS).contains(&options.len())
+                    && options.iter().all(|option| {
+                        is_setting_value(&option.value) && values.insert(option.value.as_str())
+                    })
+                    && values.contains(default.as_str())
+            }
+            SettingKind::Number {
+                min,
+                max,
+                step,
+                default,
+            } => {
+                [min, max, step, default].iter().all(|n| n.is_finite())
+                    && min < max
+                    && *step > 0.0
+                    && *step <= max - min
+                    && (min..=max).contains(&default)
+            }
+            SettingKind::Text { default, max_chars } => {
+                (1..=MAX_TEXT_CHARS).contains(max_chars) && is_setting_text(default, *max_chars)
+            }
+            SettingKind::File { extensions } => {
+                let end = |end: &String| {
+                    (1..=MAX_EXTENSION_BYTES).contains(&end.len())
+                        && end
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+                };
+                (1..=MAX_EXTENSIONS).contains(&extensions.len()) && extensions.iter().all(end)
+            }
+            SettingKind::Toggle { .. }
+            | SettingKind::Picture
+            | SettingKind::Color { .. }
+            | SettingKind::Sound => true,
+        }
+    }
+}
+
+/// The settings of `offered` to show for `values`: those whose condition
+/// holds, and whose own condition is shown.
+#[must_use]
+pub fn shown<'a>(offered: &'a [SourceSetting], values: &SettingValues) -> Vec<&'a SourceSetting> {
+    let mut shown: Vec<&SourceSetting> = Vec::new();
+    for setting in offered {
+        let holds = setting.only_when.as_ref().is_none_or(|(key, wanted)| {
+            let mut before = shown.iter();
+            before.any(|other| other.key == *key && other.value_in(values) == *wanted)
+        });
+        if holds {
+            shown.push(setting);
+        }
+    }
+    shown
 }
 
 /// Whether `key` may name a setting: ASCII lower-case letters, digits, `-`
@@ -126,26 +254,23 @@ pub fn is_setting_key(key: &str) -> bool {
     (1..=MAX_KEY_BYTES).contains(&key.len()) && key.bytes().all(allowed)
 }
 
-/// Whether a plugin may offer `settings`: not too many, no key twice, and
-/// choices that hold their first value once each.
+/// Whether a plugin may offer `settings`: not too many, no key twice, what
+/// each holds within its rules, and conditions on settings before them.
 #[must_use]
 pub fn may_be_offered(settings: &[SourceSetting]) -> bool {
     let mut keys = BTreeSet::new();
     settings.len() <= MAX_SETTINGS
         && settings.iter().all(|setting| {
-            let kind = match &setting.kind {
-                SettingKind::Choice { options, default } => {
-                    let mut values = BTreeSet::new();
-                    (1..=MAX_OPTIONS).contains(&options.len())
-                        && options.iter().all(|option| {
-                            is_setting_value(&option.value) && values.insert(option.value.as_str())
-                        })
-                        && values.contains(default.as_str())
-                }
-                SettingKind::Toggle { .. } | SettingKind::Picture => true,
-            };
-            kind && is_setting_key(&setting.key) && keys.insert(setting.key.as_str())
+            let condition = setting.only_when.as_ref();
+            condition.is_none_or(|(key, _)| keys.contains(key.as_str()))
+                && setting.is_sound()
+                && is_setting_key(&setting.key)
+                && keys.insert(setting.key.as_str())
         })
+}
+
+fn is_setting_text(text: &str, max_chars: u16) -> bool {
+    is_setting_value(text) && text.chars().count() <= usize::from(max_chars)
 }
 
 /// Whether `value` may be kept for a setting.
@@ -204,7 +329,72 @@ mod tests {
                 options: vec![option("all"), option("twitch")],
                 default: "all".into(),
             },
+            only_when: None,
         }
+    }
+
+    fn setting(key: &str, kind: SettingKind) -> SourceSetting {
+        SourceSetting {
+            key: key.into(),
+            label: text(key),
+            kind,
+            only_when: None,
+        }
+    }
+
+    const SIZE: SettingKind = SettingKind::Number {
+        min: 0.5,
+        max: 4.0,
+        step: 0.5,
+        default: 1.0,
+    };
+
+    #[test]
+    fn the_kinds_of_0_1_4_give_a_value_the_plugin_may_be_given() {
+        let title = SettingKind::Text {
+            default: "Hi".into(),
+            max_chars: 3,
+        };
+        let tint = SettingKind::Color {
+            default: [1, 2, 3, 4],
+        };
+        for (kind, chosen, given) in [
+            (SIZE, "2.5", "2.5"),
+            (SIZE, "90", "4"),
+            (SIZE, "NaN", "1"),
+            (tint.clone(), "#ABCDEF", "#abcdefff"),
+            (tint, "red", "#01020304"),
+            (title.clone(), "été", "été"),
+            (title.clone(), "", ""),
+            (title, "long", "Hi"),
+            (SettingKind::Sound, "bus-3", "bus-3"),
+        ] {
+            let values = SettingValues::from([("k".into(), chosen.into())]);
+            assert_eq!(setting("k", kind).value_in(&values), given, "{chosen}");
+        }
+        assert!(setting("k", SettingKind::Sound).is_of_0_1_4());
+        assert!(!platform().is_of_0_1_4());
+    }
+
+    #[test]
+    fn a_setting_is_shown_while_what_it_depends_on_has_its_value() {
+        let on = |key: &str, value: &str| Some((key.to_owned(), value.to_owned()));
+        let mut size = setting("size", SIZE);
+        size.only_when = on("platform", "twitch");
+        let mut font = setting("font", SettingKind::Sound);
+        font.only_when = on("size", "2");
+        let offered = [platform(), size, font];
+        assert!(may_be_offered(&offered));
+        assert!(!may_be_offered(&offered[1..]), "depends on none before it");
+        let keys = |values: &[(&str, &str)]| {
+            let values = values.iter().map(|(k, v)| ((*k).into(), (*v).into()));
+            let shown = shown(&offered, &values.collect());
+            shown.iter().map(|one| one.key.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(keys(&[("size", "2")]), ["platform"]);
+        assert_eq!(keys(&[("platform", "twitch")]), ["platform", "size"]);
+        let all = keys(&[("platform", "twitch"), ("size", "2")]);
+        assert_eq!(all, ["platform", "size", "font"]);
     }
 
     #[test]
@@ -282,6 +472,7 @@ mod tests {
                 key: "name".into(),
                 label: text("Name"),
                 kind: SettingKind::Toggle { default: true },
+                only_when: None,
             },
         ];
         keep(&mut values, "platform".into(), "twitch".into(), &offered);
