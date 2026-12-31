@@ -195,15 +195,14 @@ fn a_filtered_capture_is_filtered_on_the_card_and_drawn() {
 }
 
 #[test]
-fn the_card_is_given_back_once_no_scene_needs_it() {
+fn the_card_is_given_back_by_the_first_scene_that_does_not_need_it() {
     let device = D3d11Device::shared(WARP).unwrap();
     let grey = LayerFilter::ColorCorrection(ColorCorrection {
         saturation: 0.0,
         ..ColorCorrection::default()
     });
     let chains = [vec![grey], Vec::new()];
-    let kept_for = std::time::Duration::from_secs(2);
-    let filters = SharedDeviceFilterer::keeping(WARP, kept_for);
+    let filters = SharedDeviceFilterer::new(WARP);
     let draw = |sources: &[VideoFrame]| {
         filters
             .filter_scene(&scene(&[0, 1]), &chains, sources)
@@ -214,11 +213,7 @@ fn the_card_is_given_back_once_no_scene_needs_it() {
     assert!(!filters.holds_the_card(), "nothing needed it");
     draw(&[on_the_card(&device, 40), on_the_cpu(90)]);
     assert!(filters.holds_the_card());
-    // The capture is gone and a filter is still drawn: kept a moment for
-    // a capture that opens again, then given back.
-    draw(&cpu);
-    assert!(filters.holds_the_card());
-    std::thread::sleep(kept_for);
+    // The capture is gone and a filter is still drawn, once: a still scene.
     draw(&cpu);
     assert!(!filters.holds_the_card());
 }
