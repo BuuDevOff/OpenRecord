@@ -10,6 +10,7 @@ use super::*;
 const ALL: Roles = Roles {
     draws: true,
     sets: true,
+    sets_again: true,
     counts: false,
     processes: false,
     filters: false,
