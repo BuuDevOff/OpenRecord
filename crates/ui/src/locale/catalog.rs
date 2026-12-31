@@ -6493,6 +6493,27 @@ keys! {
     OutputEncoderSaved = "settings.output.encoder.saved",
     /// A save that failed, `{reason}`.
     OutputEncoderNotSaved = "settings.output.encoder.not_saved",
+    /// Permission `input-events` (ADR-0461).
+    PluginsConsentInputEvents = "plugins.consent.input_events",
+    /// The shortcut that hides the inputs.
+    HotkeysHideInputs = "settings.hotkeys.hide_inputs",
+    /// The sign while a plugin is told of the inputs.
+    InputsShown = "inputs.shown",
+    /// The sign while the user hides them.
+    InputsHidden = "inputs.hidden",
+    /// The sign while the system tells nothing of them.
+    InputsNotSeen = "inputs.not_seen",
+    /// What the sign says with `{plugins}` and the `{keys}` that hide them.
+    InputsShownTip = "inputs.shown.tip",
+    /// The same while they are hidden.
+    InputsHiddenTip = "inputs.hidden.tip",
+    /// The same with the `{reason}` why nothing is told.
+    InputsProblemTip = "inputs.not_seen.tip",
+    /// Why nothing is told, a sentence, as the three below.
+    InputsNotInThisBuild = "inputs.why.build",
+    InputsLinux = "inputs.why.linux",
+    InputsMacOs = "inputs.why.macos",
+    InputsRefused = "inputs.why.refused",
 }
 
 impl Key {

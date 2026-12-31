@@ -42,6 +42,7 @@ pub mod encoder_settings;
 pub mod filtered_sources;
 pub mod game_picture;
 pub mod import_report;
+pub mod input_share;
 pub mod library_pictures;
 pub mod live;
 pub mod monitor_output;

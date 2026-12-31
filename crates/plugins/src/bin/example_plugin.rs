@@ -20,6 +20,7 @@
 //! | `unasked` | welcomes, then sends a picture nobody asked for |
 //! | `wrong-size` | as `steady`, but answers a picture asked for with fewer bytes than its size needs |
 //! | `large` | as `steady`, with pictures of 1920 x 1080 pixels |
+//! | `inputs` | asks for the keys and shows, as a text, whether it was told it is paused and how many keys are held: never which |
 //! | `undrawn` | as `steady`, but never answers a picture asked for, nor one to filter |
 
 use std::io::{self, Read, Write};
@@ -28,7 +29,8 @@ use std::process::ExitCode;
 use openrecord_plugins::manifest::{decode, MANIFEST_FILE_NAME};
 use openrecord_plugins::protocol::media::{read_payload, samples_to_bytes};
 use openrecord_plugins::protocol::{
-    read_frame, write_frame, write_frame_with, Call, HostMessage, PluginMessage, PROTOCOL_VERSION,
+    read_frame, write_frame, write_frame_with, Call, HostMessage, Input, PluginMessage,
+    PROTOCOL_VERSION,
 };
 
 /// The identifier in the example's manifest.
@@ -120,6 +122,7 @@ fn main() -> ExitCode {
             let _ = write_frame_with(&mut output, &picture(1, 2), &[255; 16]);
             drain(&mut input)
         }
+        "inputs" => inputs(&mut input, &mut output),
         mode => steady(mode, &mut input, &mut output),
     }
 }
@@ -221,6 +224,64 @@ fn steady(mode: &str, input: &mut impl Read, output: &mut impl Write) -> ExitCod
             Ok(Some(_)) | Err(_) => return ExitCode::FAILURE,
         };
         if write_frame(output, &answer).is_err() {
+            return ExitCode::FAILURE;
+        }
+    }
+}
+
+/// Show how many keys are held, as the host tells them.
+fn inputs(input: &mut impl Read, output: &mut impl Write) -> ExitCode {
+    let ask = |output: &mut _, id, call| {
+        write_frame(output, &PluginMessage::Request { id, call }).is_ok()
+    };
+    let watch = Call::WatchInputs {
+        keyboard: true,
+        mouse: false,
+        gamepads: false,
+    };
+    if !ask(output, 1, watch) {
+        return ExitCode::FAILURE;
+    }
+    let (mut held, mut paused, mut id) = (0_usize, false, 1);
+    loop {
+        match read_frame::<_, HostMessage>(input) {
+            Ok(Some(HostMessage::Ping { seq })) => {
+                if write_frame(output, &PluginMessage::Pong { seq }).is_err() {
+                    return ExitCode::FAILURE;
+                }
+                continue;
+            }
+            Ok(Some(HostMessage::DrawFrame { seq, .. })) => {
+                if write_frame(output, &PluginMessage::NoFrame { seq }).is_err() {
+                    return ExitCode::FAILURE;
+                }
+                continue;
+            }
+            Ok(Some(HostMessage::Inputs { events, .. })) => {
+                for event in events {
+                    match event {
+                        Input::Key { down: true, .. } => held += 1,
+                        Input::Key { down: false, .. } => held = held.saturating_sub(1),
+                        _ => return ExitCode::FAILURE,
+                    }
+                }
+            }
+            Ok(Some(HostMessage::InputsPaused { paused: now })) => (held, paused) = (0, now),
+            Ok(Some(HostMessage::Reply { .. })) => continue,
+            Ok(Some(HostMessage::Shutdown {})) => {
+                let _ = write_frame(output, &PluginMessage::Goodbye {});
+                return ExitCode::SUCCESS;
+            }
+            Ok(None) => return ExitCode::SUCCESS,
+            Ok(Some(_)) | Err(_) => return ExitCode::FAILURE,
+        }
+        id += 1;
+        let text = if paused {
+            "paused".to_owned()
+        } else {
+            format!("{held} held")
+        };
+        if !ask(output, id, Call::ShowText { text }) {
             return ExitCode::FAILURE;
         }
     }

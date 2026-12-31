@@ -291,6 +291,9 @@ pub(crate) fn permissions(manifest: &PluginManifest) -> Vec<String> {
                 Capability::GpuFilter => {
                     "change the picture of a source on your graphics card, without seeing it"
                 }
+                Capability::InputEvents => {
+                    "see the keys and buttons you press while its overlay is shown in a scene"
+                }
             }
             .to_owned()
         })

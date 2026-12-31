@@ -53,6 +53,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::french_refusals::TABLE,
     super::french_transports::TABLE,
     super::french_panels::TABLE,
+    super::french_inputs::TABLE,
     super::french_upload::TABLE,
     super::french_setup::TABLE,
     super::french_welcome::TABLE,

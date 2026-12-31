@@ -33,13 +33,14 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use openrecord_application::ports::plugin_host::{
     InstalledPlugin, PackageInspection, PackageReview, PluginHostError, PluginHostPort,
     PluginTrust, StagedPackage,
 };
 use openrecord_application::ports::viewers::PlatformViewers;
+use openrecord_application::services::input_share::InputShare;
 use openrecord_application::services::plugin_catalog::{
     PluginEvent, PluginEventKind, PluginEvents,
 };
@@ -66,6 +67,7 @@ pub struct PluginRuntime {
     events: Arc<PluginEvents>,
     shared: Arc<Shared>,
     copies: Copies,
+    inputs: Arc<InputShare>,
 }
 
 #[derive(Debug, Default)]
@@ -104,7 +106,16 @@ impl PluginRuntime {
             events,
             shared: Arc::new(Shared::default()),
             copies: Copies::default(),
+            inputs: Arc::default(),
         }
+    }
+
+    /// Tell the plugins that asked what the user does, as `inputs` allows
+    /// (ADR-0461). Without it they are refused.
+    #[must_use]
+    pub fn with_inputs(mut self, inputs: Arc<InputShare>) -> Self {
+        self.inputs = inputs;
+        self
     }
 
     /// The host it runs.
@@ -149,6 +160,7 @@ impl PluginRuntime {
         let host = Arc::clone(&self.host);
         let events = Arc::clone(&self.events);
         let shared = Arc::clone(&self.shared);
+        let inputs = Arc::clone(&self.inputs);
         let started = thread::Builder::new()
             .name("plugin-start".into())
             .spawn(move || {
@@ -168,7 +180,7 @@ impl PluginRuntime {
                     }
                 }
                 events.changed();
-                wake(&host, &events, &shared);
+                wake(&host, &events, &shared, &inputs);
             });
         if let Err(error) = started {
             tracing::warn!(%error, "plugins not started: no thread");
@@ -189,13 +201,18 @@ impl PluginRuntime {
     /// Start the polling thread if a plugin has something to do.
     fn wake(&self) {
         self.events.changed();
-        wake(&self.host, &self.events, &self.shared);
+        wake(&self.host, &self.events, &self.shared, &self.inputs);
     }
 }
 
 /// Start the polling thread unless one runs, it is asked to stop, or no
 /// plugin has anything to do.
-fn wake(host: &Arc<PackageHost>, events: &Arc<PluginEvents>, shared: &Arc<Shared>) {
+fn wake(
+    host: &Arc<PackageHost>,
+    events: &Arc<PluginEvents>,
+    shared: &Arc<Shared>,
+    inputs: &Arc<InputShare>,
+) {
     let mut thread = shared.thread();
     if thread.on || shared.stop.load(Ordering::Acquire) || host.is_idle() {
         return;
@@ -204,6 +221,7 @@ fn wake(host: &Arc<PackageHost>, events: &Arc<PluginEvents>, shared: &Arc<Shared
         host: Arc::clone(host),
         events: Arc::clone(events),
         shared: Arc::clone(shared),
+        inputs: Arc::clone(inputs),
     };
     match thread::Builder::new()
         .name("plugin-host".into())
@@ -232,6 +250,7 @@ struct Poller {
     host: Arc<PackageHost>,
     events: Arc<PluginEvents>,
     shared: Arc<Shared>,
+    inputs: Arc<InputShare>,
 }
 
 impl Poller {
@@ -239,10 +258,12 @@ impl Poller {
         let mut calls = AppCalls {
             host: Arc::clone(&self.host),
             events: Arc::clone(&self.events),
+            inputs: Arc::clone(&self.inputs),
             names: HashMap::new(),
         };
         loop {
             if self.shared.stop.load(Ordering::Acquire) {
+                self.inputs.round(&[], Instant::now());
                 self.shared.thread().on = false;
                 return;
             }
@@ -251,11 +272,14 @@ impl Poller {
                 calls.names.insert(change.id.clone(), change.name.clone());
                 tell(&self.events, change);
             }
+            self.host.tell_inputs(&self.inputs, Instant::now());
             {
                 // Under the lock `wake` takes: a plugin turned on now
                 // either keeps this thread going or starts a new one.
                 let mut thread = self.shared.thread();
                 if self.host.is_idle() {
+                    // One may have been turned off since it was told.
+                    self.inputs.round(&[], Instant::now());
                     thread.on = false;
                     return;
                 }
@@ -291,6 +315,7 @@ fn tell(events: &PluginEvents, change: PluginChange) {
 struct AppCalls {
     host: Arc<PackageHost>,
     events: Arc<PluginEvents>,
+    inputs: Arc<InputShare>,
     /// The names of the plugins that ran, from the changes of the polls.
     names: HashMap<PluginId, String>,
 }
@@ -320,6 +345,11 @@ impl CallHandler for AppCalls {
                     Outcome::Refused(Refusal::Failed)
                 }
             }
+            // The supervisor keeps what is asked for.
+            Call::WatchInputs { .. } => match self.inputs.unavailable() {
+                None => Outcome::Done,
+                Some(_) => Outcome::Refused(Refusal::Failed),
+            },
             // The supervisor answers it itself.
             _ => Outcome::Refused(Refusal::Failed),
         }
@@ -460,6 +490,7 @@ mod tests {
         let run = || AppCalls {
             host: Arc::clone(&host),
             events: Arc::default(),
+            inputs: Arc::default(),
             names: HashMap::new(),
         };
         let plugin = PluginId::parse("org.example.notes").unwrap();

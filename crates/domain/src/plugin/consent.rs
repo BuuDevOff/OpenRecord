@@ -95,6 +95,7 @@ pub const fn text_id(capability: Capability) -> &'static str {
         Capability::StreamOutput => "plugins.consent.stream_output",
         Capability::ReadViewers => "plugins.consent.read_viewers",
         Capability::GpuFilter => "plugins.consent.gpu_filter",
+        Capability::InputEvents => "plugins.consent.input_events",
     }
 }
 

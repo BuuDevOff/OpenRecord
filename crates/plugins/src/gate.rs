@@ -80,7 +80,8 @@ impl HostInterface {
             | Capability::VideoFilter
             | Capability::StreamOutput
             | Capability::ReadViewers
-            | Capability::GpuFilter => None,
+            | Capability::GpuFilter
+            | Capability::InputEvents => None,
         }
     }
 }

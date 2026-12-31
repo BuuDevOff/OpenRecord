@@ -88,7 +88,7 @@ pub const MANIFEST_FORMAT: &str = "openrecord.plugin";
 /// Format 2 adds the `stream-output` capability (ADR-0306), format 3
 /// `audio-source` in a component (ADR-0342), format 4 `read-viewers`
 /// (ADR-0450), format 5 the `script` kind (ADR-0454), format 6 the `effect`
-/// kind and `gpu-filter` (ADR-0455).
+/// kind and `gpu-filter` (ADR-0455), and `input-events` (ADR-0461).
 pub const MANIFEST_VERSION: u64 = 6;
 
 /// Largest manifest, in bytes (ADR-0064).
