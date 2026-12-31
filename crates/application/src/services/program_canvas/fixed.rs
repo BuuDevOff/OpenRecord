@@ -45,11 +45,20 @@ impl fmt::Debug for FixedPicture {
 }
 
 impl FixedPicture {
-    /// The picture as the collection is now, and what the canvas draws it
+    /// The picture as the live collection is now, and what the canvas draws it
     /// from.
     pub(super) fn now(&self) -> (Picture, CollectionOnAir) {
         let (_, live, opened) = self.scenes.on_air();
-        let nothing = |scenes| (None, CollectionOnAir { scenes, opened });
+        let nothing = |scenes| {
+            (
+                None,
+                CollectionOnAir {
+                    scenes,
+                    opened,
+                    copy: 0,
+                },
+            )
+        };
         if opened != self.opened {
             return nothing(live);
         }
@@ -68,7 +77,11 @@ impl FixedPicture {
         match picture {
             Some((scene, alone)) => {
                 let scenes = Arc::clone(&alone);
-                let on_air = CollectionOnAir { scenes, opened };
+                let on_air = CollectionOnAir {
+                    scenes,
+                    opened,
+                    copy: 0,
+                };
                 (Some((scene, alone)), on_air)
             }
             None => nothing(live),
