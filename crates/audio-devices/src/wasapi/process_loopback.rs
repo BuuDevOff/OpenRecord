@@ -76,6 +76,29 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for Completion_Impl {
     }
 }
 
+/// A `VT_BLOB` that points at the 12 bytes of `params` without owning
+/// them. Dropping a `PROPVARIANT` clears it, which frees its blob as COM
+/// memory: these bytes belong to the completion handler, and freeing them
+/// twice ends the process with a heap corruption. So it is never dropped.
+fn borrowed_blob(params: *mut u8) -> ManuallyDrop<PROPVARIANT> {
+    ManuallyDrop::new(PROPVARIANT {
+        Anonymous: PROPVARIANT_0 {
+            Anonymous: ManuallyDrop::new(PROPVARIANT_0_0 {
+                vt: VT_BLOB,
+                wReserved1: 0,
+                wReserved2: 0,
+                wReserved3: 0,
+                Anonymous: PROPVARIANT_0_0_0 {
+                    blob: BLOB {
+                        cbSize: 12,
+                        pBlobData: params,
+                    },
+                },
+            }),
+        },
+    })
+}
+
 /// An audio client for `target`'s process loopback, activated and not
 /// initialised.
 fn activate(target: ProcessLoopbackTarget) -> Result<IAudioClient, AudioDeviceError> {
@@ -88,33 +111,16 @@ fn activate(target: ProcessLoopbackTarget) -> Result<IAudioClient, AudioDeviceEr
         _params: params,
     }
     .into();
-    let variant = PROPVARIANT {
-        Anonymous: PROPVARIANT_0 {
-            Anonymous: ManuallyDrop::new(PROPVARIANT_0_0 {
-                vt: VT_BLOB,
-                wReserved1: 0,
-                wReserved2: 0,
-                wReserved3: 0,
-                Anonymous: PROPVARIANT_0_0_0 {
-                    blob: BLOB {
-                        cbSize: 12,
-                        // The handler owns the 12 bytes; moving the box
-                        // into it did not move them.
-                        pBlobData: params_ptr,
-                    },
-                },
-            }),
-        },
-    };
+    let variant = borrowed_blob(params_ptr);
     // SAFETY: the path is a static NUL-terminated string, the IID is
     // `IAudioClient`'s, `variant` lives until the call returns and its
     // blob lives as long as the handler, which the operation holds until
-    // it completes. `PROPVARIANT` has no `Drop`: nothing frees the blob.
+    // it completes. `variant` is never dropped: nothing frees the blob.
     let operation = unsafe {
         ActivateAudioInterfaceAsync(
             VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
             &IAudioClient::IID,
-            Some(&raw const variant),
+            Some(&raw const *variant),
             &handler,
         )
     }
@@ -185,4 +191,27 @@ pub(super) fn initialise(target: ProcessLoopbackTarget) -> Result<Initialised, A
         wave,
         period,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::borrowed_blob;
+
+    /// Freed twice, the bytes end the test process with a heap corruption,
+    /// as they ended Open Record when an application's sound was added.
+    #[test]
+    fn the_activation_parameters_are_freed_once_by_their_owner() {
+        for _ in 0..1_000 {
+            let mut params = Box::new([7_u8; 12]);
+            let variant = borrowed_blob(params.as_mut_ptr());
+            // SAFETY: the union was written as a blob just above.
+            let blob = unsafe { variant.Anonymous.Anonymous.Anonymous.blob };
+            assert_eq!(blob.cbSize, 12);
+            assert_eq!(blob.pBlobData, params.as_mut_ptr());
+            // The end of its scope, where a plain `PROPVARIANT` frees.
+            let _ = variant;
+            assert_eq!(*params, [7; 12]);
+            drop(params);
+        }
+    }
 }
