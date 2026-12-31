@@ -129,6 +129,7 @@ pub fn with_plugins(
     services.plugins = Some(Arc::new(catalog));
     services.plugin_pictures = Some(crate::plugin_pictures::shared());
     services.source_filters = Arc::new(crate::plugin_filters::shared());
+    services.card_effects = crate::card_effects::shared();
     if safe_mode {
         info!("safe mode: no plugin is started");
     } else {
@@ -228,7 +229,7 @@ fn host_config(data_dir: std::path::PathBuf, trust: TrustStore) -> HostConfig {
 pub fn at_launch(services: UiServices, mode: StartupMode) -> (UiServices, RunningPlugins) {
     let config_dir = openrecord_storage::config_dir();
     let (services, running) = for_run(services, config_dir.as_deref(), mode);
-    show_and_hear(&running);
+    show_and_hear(&running, &services);
     (services, running)
 }
 
@@ -244,19 +245,26 @@ fn for_run(
 
 /// From now on the scenes that show a plugin find it (ADR-0306), and the
 /// audio engine the ones whose sound the routing plays (ADR-0342), and Go
-/// Live those that take the stream (ADR-0452).
-fn show_and_hear(running: &RunningPlugins) {
+/// Live those that take the stream (ADR-0452). The effects on the graphics
+/// card are read again at each change of a plugin (ADR-0467).
+fn show_and_hear(running: &RunningPlugins, services: &UiServices) {
     if let Some(runtime) = &running.runtime {
         crate::plugin_pictures::follow(runtime);
         crate::plugin_sounds::follow(runtime);
         crate::plugin_destinations::follow(runtime);
         crate::plugin_filters::follow(runtime);
+        if let Some(catalog) = &services.plugins {
+            crate::card_effects::follow(runtime, catalog.events(), &services.plugin_actions);
+        }
     }
 }
 
 #[cfg(test)]
 #[path = "plugins_component_tests.rs"]
 mod component_tests;
+#[cfg(all(test, windows))]
+#[path = "plugins_effect_tests.rs"]
+mod effect_tests;
 #[cfg(test)]
 #[path = "plugins_install_tests.rs"]
 mod install_tests;

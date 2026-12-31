@@ -52,6 +52,8 @@
 //! composed frame delivered with it (ADR-0240).
 
 #[cfg(test)]
+mod card_effect_tests;
+#[cfg(test)]
 mod device_tests;
 #[cfg(test)]
 mod edit_tests;
@@ -115,7 +117,7 @@ use crate::ports::resources::{NoRenderMetrics, RenderMetrics};
 use crate::ports::text::TextRasterizer;
 use crate::services::alerts::AlertService;
 use crate::services::browser_pages::BrowserPages;
-use crate::services::card_effects::CardEffects;
+use crate::services::card_effects::{CardEffects, EffectsView};
 use crate::services::chat::ChatService;
 use crate::services::filtered_sources::FilteredSources;
 use crate::services::game_picture::{GamePicture, GAME_FRAME};
@@ -763,6 +765,8 @@ impl Runner {
     fn run(mut self, stop: &Receiver<()>) {
         let mut inputs = self.inputs();
         let mut masks = Masks::new(Arc::clone(&self.ports.images), self.filterer.is_some());
+        let mut effects = self.card_effects.view();
+        effects.paced_at(frame_interval(self.frame_rate));
         let mut game = self.game_view();
         let game_frame = CaptureSourceId::new(GAME_FRAME);
         let interval = frame_interval(self.frame_rate);
@@ -797,9 +801,15 @@ impl Runner {
                     (Shot::of(active), collection)
                 };
             inputs.follow_collection(collection.opened);
+            effects.follow_collection(collection.opened);
             let shown = (&showing, &*collection.scenes);
-            let (mut laid, waiting) =
-                self.lay_out(&mut inputs, &mut masks, holding.is_some(), shown);
+            let (mut laid, waiting) = self.lay_out(
+                &mut inputs,
+                &mut masks,
+                &mut effects,
+                holding.is_some(),
+                shown,
+            );
             if let Some(until) = holding {
                 if waiting > 0 && Instant::now() < until {
                     // The first frame waits for the sources still opening.
@@ -814,7 +824,7 @@ impl Runner {
                     warn!(waiting, "the program canvas starts without every source");
                     // Laid out again, so the missing sources are said not
                     // drawn from the first frame on.
-                    (laid, _) = self.lay_out(&mut inputs, &mut masks, false, shown);
+                    (laid, _) = self.lay_out(&mut inputs, &mut masks, &mut effects, false, shown);
                 }
             }
             // Drawn over nothing of the scene, its transition included.
@@ -959,6 +969,7 @@ impl Runner {
         &self,
         inputs: &mut Inputs,
         masks: &mut Masks,
+        effects: &mut EffectsView,
         holding: bool,
         (shot, collection): (&Shot, &SceneCollection),
     ) -> (Laid, usize) {
@@ -1002,11 +1013,12 @@ impl Runner {
             lock(reconnects).close_asked(inputs, collection, &needed);
         }
         inputs.reconcile(collection, &needed);
-        let drawn = Other::drawn(other.as_ref(), (&list, &layer_effects));
         // One moment for every layer, those of an outgoing scene included.
-        let card = self.card_effects.now();
+        let all = Other::masked(other.as_ref(), &layer_effects);
+        let card = effects.begin(all.iter());
+        let drawn = Other::drawn(other.as_ref(), (&list, &layer_effects));
         let (mut sources, placed) = inputs.frames_for(drawn, &card);
-        masks.want(&Other::masked(other.as_ref(), &layer_effects));
+        masks.want(&all, &card);
         let mask_indices = masks.append(&mut sources);
         let effects::EffectScene {
             scene,

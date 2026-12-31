@@ -3,9 +3,11 @@
 //! Every view of the scenes shares one [`CardEffects`]. It reads the
 //! installed effects again at each [`refresh`](CardEffects::refresh), which
 //! the plugin host asks for when a plugin is turned on, off, changed or
-//! removed, and has the shaders of those turned on compiled. Both take a
-//! thread of their own, which ends when there is nothing left to do: a view
-//! never waits, it draws the source without an effect that is not ready.
+//! removed, and has the shaders of those turned on compiled, with those of
+//! the files the user chose. Both take a thread of their own: a view never
+//! waits, it draws the source without an effect that is not ready. The
+//! thread ends when nothing is left to do; while a view runs a file of the
+//! user's it looks every [`FILES_LOOKED_EVERY`] whether the file changed.
 //!
 //! A view takes one [`EffectsNow`] per picture, so that every layer of it,
 //! and both scenes of a transition, have the same moment. An effect that
@@ -15,28 +17,41 @@
 //!
 //! The program of an effect stays the same one while its files do: what
 //! draws keeps its shaders by it.
+//!
+//! An effect too slow for a view on one item is turned off there, in every
+//! view, until the user changes its values or asks to try again.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
 use std::task::{Context, Poll};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use futures::channel::mpsc;
 use futures::Stream;
+use openrecord_domain::ids::SceneItemId;
 use openrecord_domain::plugin::effect::EffectDescription;
 use openrecord_domain::plugin::settings::SettingValues;
 use openrecord_domain::plugin::PluginId;
-use openrecord_domain::scene::{LayerEffects, PluginFilter, SourceFilter};
+use openrecord_domain::scene::PluginFilter;
 use tracing::warn;
 
-use crate::ports::card_effects::{CardEffectPlugins, EffectSource, InstalledEffect};
-use crate::ports::compositor::{EffectCompiler, EffectProgram, EffectRun, LayerFilter};
+use self::presses::Presses;
+pub(crate) use self::view::{any_moves, EffectsNow, EffectsView};
+use crate::ports::card_effects::{CardEffectPlugins, EffectSource, FileStamp, InstalledEffect};
+use crate::ports::compositor::{EffectCompiler, EffectProgram};
+use crate::services::plugin_actions::{NewAction, Offering, PluginActions};
 
+mod presses;
 #[cfg(test)]
 mod tests;
+mod view;
+
+/// How often the files of the user's shaders are looked at while a view
+/// runs them.
+const FILES_LOOKED_EVERY: Duration = Duration::from_secs(1);
 
 /// Where an effect stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,8 +62,14 @@ pub enum EffectStanding {
     Preparing,
     /// The plugin is turned off.
     Off,
-    /// A shader does not run: why, for the plugin's author.
+    /// A shader does not run: why, for who wrote it.
     Failed(String),
+    /// The user has not chosen the file of its shader.
+    NoFile,
+    /// The file of its shader is not there, is no text or is too long.
+    FileUnreadable,
+    /// It took the graphics card too long on this item, and was turned off.
+    TooSlow,
     /// This system draws no effect of a plugin.
     NotHere,
 }
@@ -60,10 +81,21 @@ pub struct OfferedEffect {
     pub plugin: PluginId,
     /// Its name.
     pub name: String,
-    /// Where it stands.
-    pub standing: EffectStanding,
     /// What the user sets on it, while the plugin is turned on.
     pub description: Option<Arc<EffectDescription>>,
+}
+
+/// One effect of one item of a scene.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ItemEffect {
+    /// The collection the item is of, by the scene service's `opened()`.
+    pub opened: u64,
+    /// The item.
+    pub item: SceneItemId,
+    /// The plugin.
+    pub plugin: PluginId,
+    /// How many effects of the same plugin come before it on the item.
+    pub place: usize,
 }
 
 /// An effect turned on.
@@ -71,10 +103,16 @@ pub struct OfferedEffect {
 struct Loaded {
     source: Arc<EffectSource>,
     description: Arc<EffectDescription>,
-    /// `None` while it is compiled.
-    program: Option<Result<Arc<EffectProgram>, String>>,
+    /// The shaders of its package, by place, `None` for those of the user;
+    /// `None` while they are compiled.
+    code: Option<Result<Vec<Option<Arc<[u8]>>>, String>>,
+    /// What runs, for an effect without a file of the user's.
+    program: Option<Arc<EffectProgram>>,
     /// When it was turned on: its time counts from there.
     since: Instant,
+    presses: Arc<Presses>,
+    /// Keeps its actions offered.
+    _offering: Option<Arc<Offering>>,
 }
 
 #[derive(Debug, Clone)]
@@ -83,8 +121,52 @@ struct Entry {
     on: Option<Loaded>,
 }
 
-/// The installed effects.
-type Table = BTreeMap<PluginId, Entry>;
+/// An effect with the files its shaders come from, by the place of each.
+type Files = (PluginId, Vec<String>);
+
+/// An effect that runs files of the user's.
+#[derive(Debug, Clone)]
+struct UserProgram {
+    /// The effect it was made for.
+    source: Arc<EffectSource>,
+    stamps: Vec<Option<FileStamp>>,
+    made: Result<Arc<EffectProgram>, EffectStanding>,
+}
+
+/// What the views read. Replaced whole at each change.
+#[derive(Debug, Clone, Default)]
+struct State {
+    /// The installed effects.
+    table: BTreeMap<PluginId, Entry>,
+    /// Those that run files of the user's.
+    users: BTreeMap<Files, UserProgram>,
+    /// Those too slow, with the values they had.
+    stopped: HashMap<ItemEffect, SettingValues>,
+}
+
+impl State {
+    /// The files `filter` runs; `None` without one, or before they are all
+    /// chosen.
+    fn files(&self, filter: &PluginFilter) -> Option<Files> {
+        let on = self.table.get(&filter.plugin)?.on.as_ref()?;
+        let keys = on.description.user_shaders.values();
+        let files: Option<Vec<String>> = keys
+            .map(|key| filter.settings.get(key).filter(|f| !f.is_empty()).cloned())
+            .collect();
+        files
+            .filter(|files| !files.is_empty())
+            .map(|files| (filter.plugin.clone(), files))
+    }
+
+    /// What `filter` runs, when it is ready.
+    fn program(&self, filter: &PluginFilter) -> Option<&Arc<EffectProgram>> {
+        let on = self.table.get(&filter.plugin)?.on.as_ref()?;
+        if on.description.user_shaders.is_empty() {
+            return on.program.as_ref();
+        }
+        self.users.get(&self.files(filter)?)?.made.as_ref().ok()
+    }
+}
 
 /// The effects of the app's plugins. Cheap to clone: every clone is the
 /// same.
@@ -97,16 +179,22 @@ struct Shared {
     plugins: Arc<dyn CardEffectPlugins>,
     /// `None` on a system that draws no effect.
     compiler: Option<Arc<dyn EffectCompiler>>,
-    table: RwLock<Arc<Table>>,
-    /// Grows with each change of the table.
+    /// Where the actions of effects are offered, once given.
+    actions: OnceLock<Arc<PluginActions>>,
+    state: RwLock<Arc<State>>,
+    /// Grows with each change a view has to draw.
     generation: AtomicU64,
+    views: AtomicU64,
+    /// The files each view runs.
+    wants: Mutex<HashMap<u64, BTreeSet<Files>>>,
     work: Mutex<Work>,
+    asked: Condvar,
     watchers: Mutex<Vec<mpsc::Sender<()>>>,
 }
 
 #[derive(Debug, Default)]
 struct Work {
-    /// The plugins changed since they were read.
+    /// Something changed since the thread looked.
     asked: bool,
     /// The thread runs.
     working: bool,
@@ -130,6 +218,14 @@ impl CardEffectPlugins for NoPlugins {
     fn card_effects(&self) -> Vec<InstalledEffect> {
         Vec::new()
     }
+
+    fn stamp(&self, _: &str) -> Option<FileStamp> {
+        None
+    }
+
+    fn shader(&self, _: &str) -> Option<Arc<str>> {
+        None
+    }
 }
 
 impl Default for CardEffects {
@@ -152,42 +248,38 @@ impl CardEffects {
             shared: Arc::new(Shared {
                 plugins,
                 compiler,
-                table: RwLock::default(),
+                actions: OnceLock::new(),
+                state: RwLock::default(),
                 generation: AtomicU64::new(0),
+                views: AtomicU64::new(0),
+                wants: Mutex::default(),
                 work: Mutex::default(),
+                asked: Condvar::new(),
                 watchers: Mutex::default(),
             }),
         }
     }
 
+    /// Offer the actions of the effects in `actions` from the next
+    /// [`refresh`](Self::refresh) on. The first call counts.
+    pub fn offer_actions(&self, actions: Arc<PluginActions>) {
+        let _ = self.shared.actions.set(actions);
+    }
+
     /// The plugins changed: read them again and make ready what is new, on
     /// a thread of its own. Returns at once.
     pub fn refresh(&self) {
-        let mut work = lock(&self.shared.work);
-        work.asked = true;
-        if work.working {
-            return;
-        }
-        let shared = Arc::clone(&self.shared);
-        let started = std::thread::Builder::new()
-            .name("effect-compile".into())
-            .spawn(move || shared.work());
-        match started {
-            Ok(_) => work.working = true,
-            Err(error) => warn!(%error, "the effects of plugins are not read: no thread"),
-        }
+        self.shared.ask();
     }
 
-    /// The effects as they are now, for one picture.
-    #[must_use]
-    pub fn now(&self) -> EffectsNow {
-        EffectsNow {
-            table: self.shared.table(),
-            at: Instant::now(),
-        }
+    /// A view that draws them.
+    pub(crate) fn view(&self) -> EffectsView {
+        let id = self.shared.views.fetch_add(1, Ordering::Relaxed);
+        EffectsView::new(Arc::clone(&self.shared), id)
     }
 
-    /// A number that grows when an effect is ready, fails, or goes.
+    /// A number that grows when a view has to draw again: an effect is
+    /// ready, fails, goes, or was asked for an action.
     #[must_use]
     pub fn generation(&self) -> u64 {
         self.shared.generation.load(Ordering::Acquire)
@@ -205,43 +297,89 @@ impl CardEffects {
     /// The installed effects, by name.
     #[must_use]
     pub fn offered(&self) -> Vec<OfferedEffect> {
-        let here = self.shared.compiler.is_some();
-        let table = self.shared.table();
-        let mut offered: Vec<OfferedEffect> = table
+        let state = self.shared.state();
+        let mut offered: Vec<OfferedEffect> = state
+            .table
             .iter()
             .map(|(plugin, entry)| OfferedEffect {
                 plugin: plugin.clone(),
                 name: entry.name.clone(),
-                standing: entry.standing(here),
                 description: entry.on.as_ref().map(|on| Arc::clone(&on.description)),
             })
             .collect();
         offered.sort_by(|a, b| (&a.name, &a.plugin).cmp(&(&b.name, &b.plugin)));
         offered
     }
-}
 
-impl Entry {
-    fn standing(&self, here: bool) -> EffectStanding {
-        match &self.on {
-            _ if !here => EffectStanding::NotHere,
-            None => EffectStanding::Off,
-            Some(on) => match &on.program {
-                None => EffectStanding::Preparing,
-                Some(Ok(_)) => EffectStanding::Ready,
-                Some(Err(why)) => EffectStanding::Failed(why.clone()),
-            },
+    /// Where the effect `of`, with these `settings`, stands; `None` for a
+    /// plugin that is not an effect.
+    #[must_use]
+    pub fn standing(&self, of: &ItemEffect, settings: &SettingValues) -> Option<EffectStanding> {
+        let state = self.shared.state();
+        let entry = state.table.get(&of.plugin)?;
+        if self.shared.compiler.is_none() {
+            return Some(EffectStanding::NotHere);
         }
+        let Some(on) = &entry.on else {
+            return Some(EffectStanding::Off);
+        };
+        match &on.code {
+            None => return Some(EffectStanding::Preparing),
+            Some(Err(why)) => return Some(EffectStanding::Failed(why.clone())),
+            Some(Ok(_)) => {}
+        }
+        if state.stopped.get(of) == Some(settings) {
+            return Some(EffectStanding::TooSlow);
+        }
+        if on.description.user_shaders.is_empty() {
+            return Some(EffectStanding::Ready);
+        }
+        let filter = PluginFilter {
+            plugin: of.plugin.clone(),
+            settings: settings.clone(),
+        };
+        let Some(files) = state.files(&filter) else {
+            return Some(EffectStanding::NoFile);
+        };
+        let made = state.users.get(&files).map(|user| &user.made);
+        Some(match made {
+            None => EffectStanding::Preparing,
+            Some(Ok(_)) => EffectStanding::Ready,
+            Some(Err(why)) => why.clone(),
+        })
+    }
+
+    /// Draw the effect `of` again, which was too slow.
+    pub fn try_again(&self, of: &ItemEffect) {
+        let of = of.clone();
+        self.shared
+            .change(move |state| state.stopped.remove(&of).is_some());
     }
 }
 
 impl Shared {
-    fn table(&self) -> Arc<Table> {
-        Arc::clone(&self.table.read().unwrap_or_else(PoisonError::into_inner))
+    fn state(&self) -> Arc<State> {
+        Arc::clone(&self.state.read().unwrap_or_else(PoisonError::into_inner))
     }
 
-    fn put(&self, table: Table) {
-        *self.table.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(table);
+    /// Change the state, and tell the views when `change` says it did.
+    fn change(&self, change: impl FnOnce(&mut State) -> bool) {
+        let before;
+        {
+            let mut state = self.state.write().unwrap_or_else(PoisonError::into_inner);
+            let mut next = State::clone(&state);
+            if !change(&mut next) {
+                return;
+            }
+            before = std::mem::replace(&mut *state, Arc::new(next));
+        }
+        // What goes with it may withdraw its actions: not under the lock.
+        drop(before);
+        self.tell();
+    }
+
+    /// Have every view draw again.
+    fn tell(&self) {
         self.generation.fetch_add(1, Ordering::Release);
         lock(&self.watchers).retain_mut(|watcher| match watcher.try_send(()) {
             Ok(()) => true,
@@ -249,168 +387,243 @@ impl Shared {
         });
     }
 
-    /// The thread: read and compile until nothing more was asked.
-    fn work(self: Arc<Self>) {
-        loop {
-            {
-                let mut work = lock(&self.work);
-                if !work.asked {
-                    work.working = false;
-                    return;
-                }
-                work.asked = false;
-            }
-            self.read();
-            while let Some(plugin) = self.next_to_compile() {
-                self.compile(&plugin);
-                if lock(&self.work).asked {
-                    // It may be off already.
-                    break;
-                }
-            }
+    /// Have the thread look again, starting it when it does not run.
+    fn ask(self: &Arc<Self>) {
+        let mut work = lock(&self.work);
+        work.asked = true;
+        if work.working {
+            self.asked.notify_one();
+            return;
+        }
+        let shared = Arc::clone(self);
+        let started = std::thread::Builder::new()
+            .name("effect-compile".into())
+            .spawn(move || shared.work());
+        match started {
+            Ok(_) => work.working = true,
+            Err(error) => warn!(%error, "the effects of plugins are not read: no thread"),
         }
     }
 
-    /// The table of the plugins as they are now. An effect whose files did
-    /// not change keeps its program and its time.
-    fn read(&self) {
-        let before = self.table();
-        let mut changed = false;
-        let mut table = Table::new();
-        for InstalledEffect { plugin, name, on } in self.plugins.card_effects() {
-            let known = before.get(&plugin);
-            let on = on.map(|source| {
-                let kept = known.and_then(|entry| entry.on.as_ref());
-                match kept.filter(|kept| *kept.source == source) {
-                    Some(kept) => kept.clone(),
-                    None => {
-                        changed = true;
-                        Loaded {
-                            description: Arc::new(source.description.clone()),
-                            source: Arc::new(source),
-                            program: None,
-                            since: Instant::now(),
-                        }
-                    }
-                }
-            });
-            changed |= known.is_none_or(|k| k.name != name || k.on.is_some() != on.is_some());
-            table.insert(plugin, Entry { name, on });
+    /// The view `id` runs `files` from now on.
+    fn want(self: &Arc<Self>, id: u64, files: BTreeSet<Files>) {
+        {
+            let mut wants = lock(&self.wants);
+            let before = if files.is_empty() {
+                wants.remove(&id).unwrap_or_default()
+            } else {
+                wants.insert(id, files.clone()).unwrap_or_default()
+            };
+            if before == files {
+                return;
+            }
         }
-        if changed || table.len() != before.len() {
-            self.put(table);
+        self.ask();
+    }
+
+    /// The effect `of` is too slow with these `settings`.
+    fn stop(&self, of: ItemEffect, settings: SettingValues) {
+        warn!(plugin = %of.plugin, "an effect takes the graphics card too long: it is turned off on one source");
+        self.change(move |state| {
+            // Those of another collection are not shown any more.
+            state.stopped.retain(|other, _| other.opened == of.opened);
+            state.stopped.insert(of, settings);
+            true
+        });
+    }
+
+    /// The thread: read and compile until nothing more is asked and no view
+    /// runs a file of the user's.
+    fn work(self: Arc<Self>) {
+        let mut idle = false;
+        loop {
+            {
+                let mut work = lock(&self.work);
+                if !work.asked && idle {
+                    let waited = self.asked.wait_timeout(work, FILES_LOOKED_EVERY);
+                    work = waited.unwrap_or_else(PoisonError::into_inner).0;
+                }
+                let files = !lock(&self.wants).is_empty();
+                if !work.asked && !files {
+                    work.working = false;
+                    return;
+                }
+                let asked = std::mem::take(&mut work.asked);
+                drop(work);
+                if asked {
+                    self.read();
+                }
+            }
+            while let Some(plugin) = self.next_to_compile() {
+                self.compile(&plugin);
+            }
+            self.follow_files();
+            idle = true;
+        }
+    }
+
+    /// Read the plugins as they are now. An effect whose files did not
+    /// change keeps its program, its time and what was asked of it.
+    fn read(self: &Arc<Self>) {
+        let installed = self.plugins.card_effects();
+        self.change(|state| {
+            let mut before = std::mem::take(&mut state.table);
+            let count = before.len();
+            let mut changed = false;
+            for InstalledEffect { plugin, name, on } in installed {
+                let known = before.remove(&plugin);
+                let same_name = known.as_ref().is_some_and(|known| known.name == name);
+                let was_on = known.as_ref().is_some_and(|known| known.on.is_some());
+                changed |= !same_name || was_on != on.is_some();
+                let mut kept = known.and_then(|known| known.on);
+                let on = on.map(|source| match kept.take() {
+                    Some(kept) if *kept.source == source => kept,
+                    _ => {
+                        changed = true;
+                        self.loaded(&plugin, &name, source)
+                    }
+                });
+                if on.is_none() {
+                    state.stopped.retain(|of, _| of.plugin != plugin);
+                }
+                state.table.insert(plugin, Entry { name, on });
+            }
+            changed || state.table.len() != count
+        });
+    }
+
+    fn loaded(self: &Arc<Self>, plugin: &PluginId, name: &str, source: EffectSource) -> Loaded {
+        let actions = &source.description.actions;
+        let presses = Arc::new(Presses::new(actions, Arc::downgrade(self)));
+        let offered: Vec<NewAction> = actions
+            .iter()
+            .map(|action| NewAction {
+                action: action.id.clone(),
+                label: action.label.clone(),
+            })
+            .collect();
+        let table = self.actions.get().filter(|_| !offered.is_empty());
+        let offering = table.filter(|_| self.compiler.is_some()).and_then(|table| {
+            let target = Arc::clone(&presses);
+            table.offer(plugin, name, offered, target)
+        });
+        Loaded {
+            description: Arc::new(source.description.clone()),
+            source: Arc::new(source),
+            code: None,
+            program: None,
+            since: Instant::now(),
+            presses,
+            _offering: offering.map(Arc::new),
         }
     }
 
     fn next_to_compile(&self) -> Option<PluginId> {
         self.compiler.as_ref()?;
-        let table = self.table();
-        let waits = |entry: &Entry| entry.on.as_ref().is_some_and(|on| on.program.is_none());
-        let found = table.iter().find(|(_, entry)| waits(entry));
+        let state = self.state();
+        let waits = |entry: &Entry| entry.on.as_ref().is_some_and(|on| on.code.is_none());
+        let found = state.table.iter().find(|(_, entry)| waits(entry));
         found.map(|(plugin, _)| plugin.clone())
     }
 
+    /// Compile the shaders of the package of `plugin`.
     fn compile(&self, plugin: &PluginId) {
-        let Some(compiler) = &self.compiler else {
+        let state = self.state();
+        let on = state.table.get(plugin).and_then(|entry| entry.on.as_ref());
+        let (Some(compiler), Some(on)) = (&self.compiler, on) else {
             return;
         };
-        let mut table = Table::clone(&self.table());
-        let Some(on) = table.get_mut(plugin).and_then(|entry| entry.on.as_mut()) else {
-            return;
-        };
-        let code: Result<Vec<_>, String> = on
-            .source
-            .shaders
-            .iter()
-            .map(|shader| compiler.compile(shader))
+        let shaders = on.source.shaders.iter().enumerate();
+        let code: Result<Vec<_>, String> = shaders
+            .map(|(place, shader)| {
+                let users = on.description.user_shaders.contains_key(&place);
+                (!users).then(|| compiler.compile(shader)).transpose()
+            })
             .collect();
         if let Err(why) = &code {
             warn!(plugin = %plugin, %why, "an effect does not run");
         }
-        on.program = Some(code.map(|code| {
-            Arc::new(EffectProgram {
-                passes: on.description.passes.clone(),
-                moves: on.description.moves,
-                code,
+        let whole = code.as_ref().ok().and_then(|code| {
+            let code: Option<Vec<_>> = code.iter().cloned().collect();
+            Some(Arc::new(program(&on.description, code?)))
+        });
+        self.change(|state| {
+            // Only this thread changes the table.
+            let Some(on) = state.table.get_mut(plugin).and_then(|e| e.on.as_mut()) else {
+                return false;
+            };
+            (on.code, on.program) = (Some(code), whole);
+            true
+        });
+    }
+
+    /// Compile the files the views run that are new or changed, and forget
+    /// the others.
+    fn follow_files(&self) {
+        let wanted: BTreeSet<Files> = lock(&self.wants).values().flatten().cloned().collect();
+        let state = self.state();
+        if state.users.keys().any(|files| !wanted.contains(files)) {
+            self.change(|state| {
+                state.users.retain(|files, _| wanted.contains(files));
+                true
+            });
+        }
+        for files in wanted {
+            let on = state
+                .table
+                .get(&files.0)
+                .and_then(|entry| entry.on.as_ref());
+            let Some(on) = on else { continue };
+            let Some(Ok(code)) = &on.code else { continue };
+            let stamps: Vec<_> = files.1.iter().map(|f| self.plugins.stamp(f)).collect();
+            let same =
+                |user: &UserProgram| Arc::ptr_eq(&user.source, &on.source) && user.stamps == stamps;
+            if state.users.get(&files).is_some_and(same) {
+                continue;
+            }
+            let made = self.compile_files(on, code, &files.1);
+            let user = UserProgram {
+                source: Arc::clone(&on.source),
+                stamps,
+                made,
+            };
+            self.change(|state| {
+                state.users.insert(files, user);
+                true
+            });
+        }
+    }
+
+    /// `on` with the shaders of `files` in the places of the user's.
+    fn compile_files(
+        &self,
+        on: &Loaded,
+        code: &[Option<Arc<[u8]>>],
+        files: &[String],
+    ) -> Result<Arc<EffectProgram>, EffectStanding> {
+        let compiler = self.compiler.as_ref().ok_or(EffectStanding::NotHere)?;
+        let mut files = files.iter();
+        let code: Result<Vec<_>, EffectStanding> = code
+            .iter()
+            .map(|ready| {
+                if let Some(ready) = ready {
+                    return Ok(Arc::clone(ready));
+                }
+                let text = files.next().and_then(|file| self.plugins.shader(file));
+                let text = text.ok_or(EffectStanding::FileUnreadable)?;
+                compiler.compile(&text).map_err(EffectStanding::Failed)
             })
-        }));
-        // Only this thread changes the table.
-        self.put(table);
+            .collect();
+        Ok(Arc::new(program(&on.description, code?)))
     }
 }
 
-/// The effects at one moment.
-#[derive(Debug, Clone)]
-pub struct EffectsNow {
-    table: Arc<Table>,
-    at: Instant,
-}
-
-impl EffectsNow {
-    /// None, for a view without them.
-    #[must_use]
-    pub fn none() -> Self {
-        Self {
-            table: Arc::default(),
-            at: Instant::now(),
-        }
+fn program(description: &EffectDescription, code: Vec<Arc<[u8]>>) -> EffectProgram {
+    EffectProgram {
+        passes: description.passes.clone(),
+        remembers: description.remembers,
+        code,
     }
-
-    /// Whether `plugin` is an effect, turned on or not. The other plugins
-    /// that filter are programs (ADR-0451).
-    #[must_use]
-    pub fn has(&self, plugin: &PluginId) -> bool {
-        self.table.contains_key(plugin)
-    }
-
-    /// The plugins of `effects` that are programs, in order.
-    pub(crate) fn programs<'a>(
-        &'a self,
-        effects: &'a LayerEffects,
-    ) -> impl Iterator<Item = &'a PluginId> {
-        effects.plugins().filter(|plugin| !self.has(plugin))
-    }
-
-    /// What `filter` draws now; `None` while it is not ready, and for a
-    /// plugin that is not an effect.
-    #[must_use]
-    pub fn layer(&self, filter: &PluginFilter) -> Option<LayerFilter> {
-        let on = self.table.get(&filter.plugin)?.on.as_ref()?;
-        let program = on.program.as_ref()?.as_ref().ok()?;
-        let time = if moves(&on.description, &filter.settings) {
-            self.at.saturating_duration_since(on.since).as_secs_f32()
-        } else {
-            0.0
-        };
-        Some(LayerFilter::Effect(Box::new(EffectRun {
-            program: Arc::clone(program),
-            params: on.description.params(&filter.settings),
-            time,
-        })))
-    }
-
-    /// The filter to draw for `filter` of an item, `mask` being the place
-    /// of its mask image, if it has one.
-    pub(crate) fn filter(&self, filter: &SourceFilter, mask: Option<usize>) -> Option<LayerFilter> {
-        match filter {
-            SourceFilter::Plugin(made) => self.layer(made),
-            _ => LayerFilter::from_scene(filter, mask),
-        }
-    }
-}
-
-/// Whether the effect described moves for an item with these `values`.
-const fn moves(description: &EffectDescription, _values: &SettingValues) -> bool {
-    description.moves
-}
-
-/// Whether a layer of `chains` changes with time.
-pub(crate) fn any_moves(chains: &[Vec<LayerFilter>]) -> bool {
-    let moving = |filter: &LayerFilter| match filter {
-        LayerFilter::Effect(run) => run.program.moves,
-        _ => false,
-    };
-    chains.iter().flatten().any(moving)
 }
 
 /// Tells of changes, from [`CardEffects::changes`]. It ends when the

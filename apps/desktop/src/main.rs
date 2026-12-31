@@ -124,6 +124,7 @@ mod accounts;
 mod adaptive;
 mod background;
 mod browser_pages;
+mod card_effects;
 mod chat_wiring;
 mod clip_feedback;
 mod clip_shelf;

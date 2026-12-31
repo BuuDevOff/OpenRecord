@@ -13,8 +13,14 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::SettingFileClear, "Remove"),
     (Key::SettingFilePrompt, "Choose a file: {label}"),
     (Key::SettingSoundMix, "The whole mix"),
-    (Key::SettingSoundGone, "A sound that is no longer in the mixer"),
+    (
+        Key::SettingSoundGone,
+        "A sound that is no longer in the mixer",
+    ),
     (Key::InspectPluginSettings, "Settings of {name}"),
     (Key::PluginSettingsOpen, "Plugin settings…"),
-    (Key::PluginFileNotThatKind, "This plugin does not take this kind of file."),
+    (
+        Key::PluginFileNotThatKind,
+        "This plugin does not take this kind of file.",
+    ),
 ];

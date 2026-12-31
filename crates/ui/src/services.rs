@@ -68,6 +68,7 @@ use openrecord_application::services::adaptive_policy::AdaptiveService;
 use openrecord_application::services::alerts::AlertService;
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::capabilities::CapabilityService;
+use openrecord_application::services::card_effects::CardEffects;
 use openrecord_application::services::chat::ChatService;
 use openrecord_application::services::destinations::DestinationService;
 use openrecord_application::services::encoder_settings::output_plan::{
@@ -508,6 +509,9 @@ pub struct UiServices {
     /// What the user can ask of the plugins, by a shortcut or a button
     /// (ADR-0462); empty without plugins.
     pub plugin_actions: Arc<PluginActions>,
+    /// The effects of plugins on the graphics card (ADR-0467); none without
+    /// plugins.
+    pub card_effects: CardEffects,
     /// The filters plugins offer for the sources, and how they go
     /// (ADR-0451).
     pub source_filters: Arc<dyn SourceFilterOffers>,
@@ -679,6 +683,7 @@ impl UiServices {
             audio_inputs: Arc::new(NoAudioInputOffers),
             plugin_pictures: None,
             plugin_actions: Arc::default(),
+            card_effects: CardEffects::default(),
             source_filters: NoSourceFilters::shared(),
             media: MediaServices::none(),
             notifications: None,

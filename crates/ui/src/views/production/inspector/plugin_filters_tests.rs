@@ -138,7 +138,10 @@ fn an_installed_filter_is_offered_by_name_and_its_card_follows_its_plugin() {
     let add = rig.cx.debug_bounds("inspector-add-plugin-0").unwrap();
     rig.cx.simulate_click(add.center(), Modifiers::none());
     rig.draw();
-    assert_eq!(rig.chain(), [SourceFilter::Plugin(PluginFilter::new(gray()))]);
+    assert_eq!(
+        rig.chain(),
+        [SourceFilter::Plugin(PluginFilter::new(gray()))]
+    );
     assert!(rig.cx.debug_bounds("inspector-plugin-0").is_some());
     let said = |key| ("Shades of gray".to_owned(), Some(say(key).to_owned()));
     assert_eq!(rig.card(), said(Key::InspectPluginOff));

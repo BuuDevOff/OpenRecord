@@ -489,6 +489,29 @@ keys! {
     BackupWhySettings = "settings.backup.why_settings",
     BackupWhyInside = "settings.backup.why_inside",
     BackupWhyUnwritable = "settings.backup.why_unwritable",
+    // The effects of plugins on the graphics card (ADR-0467).
+    /// It is drawn.
+    EffectReady = "production.inspector.effect.ready",
+    /// Its shaders are being made ready.
+    EffectPreparing = "production.inspector.effect.preparing",
+    /// A shader does not run, with the `{error}` of its author.
+    EffectFailed = "production.inspector.effect.failed",
+    /// The user has not chosen the file of its shader.
+    EffectNoFile = "production.inspector.effect.no_file",
+    /// That file cannot be used.
+    EffectFileUnreadable = "production.inspector.effect.file_unreadable",
+    /// It was turned off for taking too long.
+    EffectTooSlow = "production.inspector.effect.too_slow",
+    /// This system draws no effect.
+    EffectNotHere = "production.inspector.effect.not_here",
+    /// The button that draws it again.
+    EffectTryAgain = "production.inspector.effect.try_again",
+    /// Beside the menu of its presets.
+    EffectPreset = "production.inspector.effect.preset",
+    /// In that menu, values that are those of no preset.
+    EffectOwnValues = "production.inspector.effect.own_values",
+    /// The button that puts its first values back.
+    EffectReset = "production.inspector.effect.reset",
     // The settings of plugins (ADR-0468).
     SettingValueOf = "setting.value_of",
     SettingPartOf = "setting.part_of",

@@ -26,6 +26,9 @@
 
 mod draw;
 mod model;
+mod plugin_effects;
+#[cfg(test)]
+mod plugin_effects_tests;
 mod plugin_filters;
 #[cfg(test)]
 mod plugin_filters_tests;
@@ -182,6 +185,16 @@ enum Stop {
     Clear(usize),
     /// Reconnect a lost source (ADR-0197).
     Reconnect,
+    /// Draw an effect that was too slow again.
+    EffectAgain(usize),
+    /// The presets of an effect.
+    EffectPreset(usize),
+    /// Part of the settings of an effect, by its place.
+    EffectSetting(usize, usize),
+    /// An action of an effect, by its place.
+    EffectAction(usize, usize),
+    /// Put the settings of an effect back.
+    EffectReset(usize),
 }
 
 impl Stop {
@@ -199,7 +212,12 @@ impl Stop {
             | Self::Channel(slot, _)
             | Self::Invert(slot)
             | Self::Choose(slot)
-            | Self::Clear(slot) => Some(slot),
+            | Self::Clear(slot)
+            | Self::EffectAgain(slot)
+            | Self::EffectPreset(slot)
+            | Self::EffectSetting(slot, _)
+            | Self::EffectAction(slot, _)
+            | Self::EffectReset(slot) => Some(slot),
             Self::Knob(control) => control.slot,
         }
     }
@@ -260,6 +278,9 @@ pub struct SourceInspector {
     plugins: Option<Vec<plugin_filters::FilterPlugin>>,
     /// Reads them while the inspector is open.
     reading: Task<()>,
+    /// The effects of the item (ADR-0467).
+    effects: plugin_effects::EffectCards,
+    _effects: Task<()>,
     _watch: Task<()>,
     /// Reads the status again about once a second.
     _status: Task<()>,
@@ -321,6 +342,8 @@ impl SourceInspector {
             status: None,
             plugins: None,
             reading: Task::ready(()),
+            effects: plugin_effects::EffectCards::default(),
+            _effects: Self::watch_effects(cx),
             _watch: watch,
             _status: crate::views::production::scenes::source_status::poll(
                 cx,
@@ -372,6 +395,7 @@ impl SourceInspector {
             self.shown = None;
             self.stops.clear();
             self.tracks.clear();
+            self.effects = plugin_effects::EffectCards::default();
             self.notice = None;
             self.status = None;
             drop(std::mem::replace(&mut self.reading, Task::ready(())));
@@ -397,7 +421,8 @@ impl SourceInspector {
             self.close(cx);
             return;
         };
-        let shown = model::shown(&snapshot, found, self.plugins.as_deref());
+        let mut shown = model::shown(&snapshot, found, self.plugins.as_deref());
+        self.show_effects(&mut shown, cx);
         let count = shown.filters.len();
         self.stops
             .retain(|stop, _| stop.slot().is_none_or(|slot| slot < count));
@@ -467,6 +492,7 @@ impl SourceInspector {
         if let Some((_, gesture)) = self.gesture.take() {
             self.service.end_gesture(gesture);
         }
+        self.end_effect_gesture();
     }
 
     // ----------------------------------------------------------------

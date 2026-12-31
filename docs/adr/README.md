@@ -366,6 +366,7 @@ supersede an earlier one; we never edit history.
 | [0456](0456-a-small-crate-for-plugins.md) | A small crate for plugins | Proposed |
 | [0457](0457-report-of-an-import-from-obs.md) | The report of an import from OBS Studio | Proposed |
 | [0458](0458-instances-of-a-source.md) | Instances of a source: placed again, an opacity, and which item stands for which | Proposed |
+| [0467](0467-effects-of-plugins-on-the-items-of-a-scene.md) | Effects of plugins on the items of a scene: values for each item, ready before they are drawn, set in the inspector | Proposed |
 
 ## Writing a new ADR
 

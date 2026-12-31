@@ -74,7 +74,7 @@ use crate::ports::resources::RenderMetrics;
 use crate::ports::text::TextRasterizer;
 use crate::services::alerts::AlertService;
 use crate::services::browser_pages::BrowserPages;
-use crate::services::card_effects::{any_moves, CardEffects};
+use crate::services::card_effects::{any_moves, CardEffects, EffectsView};
 use crate::services::chat::ChatService;
 use crate::services::filtered_sources::FilteredSources;
 use crate::services::scene::sounds::{SoundBoard, SoundRank};
@@ -954,6 +954,7 @@ impl Inner {
             waker.clone(),
             self.filters.is_some(),
         );
+        let mut effects = self.card_effects.view();
         let mut changes = scene_changes(&self.scenes);
         let mut effect_changes = self.card_effects.changes();
         let mut studio_changes = self
@@ -1027,8 +1028,17 @@ impl Inner {
                     collection: &collection.scenes,
                 };
                 inputs.follow_collection(collection.opened);
+                effects.follow_collection(collection.opened);
+                effects.paced_at(pace.interval);
                 // A frame put off is asked again at the next tick.
-                if self.draw(&mut inputs, &mut masks, &frame, shot, &mut laid) {
+                if self.draw(
+                    &mut inputs,
+                    &mut masks,
+                    &mut effects,
+                    &frame,
+                    shot,
+                    &mut laid,
+                ) {
                     drawn = Some(Drawn {
                         generation: inputs.generation(),
                         masks: masks.generation(),
@@ -1080,6 +1090,7 @@ impl Inner {
         &self,
         inputs: &mut Inputs,
         masks: &mut Masks,
+        effects: &mut EffectsView,
         frame: &Frame<'_>,
         shot: Shot,
         laid: &mut Vec<(SceneId, Scene)>,
@@ -1114,6 +1125,7 @@ impl Inner {
         } = self.prepare(
             inputs,
             masks,
+            effects,
             (collection, &ids, asked),
             scale,
             &mut problem,
@@ -1203,6 +1215,7 @@ impl Inner {
         &self,
         inputs: &mut Inputs,
         masks: &mut Masks,
+        card_effects: &mut EffectsView,
         (collection, ids, asked): (&SceneCollection, &[SceneId], &HashSet<SourceId>),
         scale: f64,
         problem: &mut Option<String>,
@@ -1237,7 +1250,9 @@ impl Inner {
             .iter()
             .flat_map(|(_, (_, effects))| effects.iter().cloned())
             .collect();
-        masks.want(&effects);
+        // One moment for every layer of both scenes of a transition.
+        let card = card_effects.begin(effects.iter());
+        masks.want(&effects, &card);
         let mut prepared = Prepared::default();
         if laid.is_empty() {
             return prepared;
@@ -1246,8 +1261,6 @@ impl Inner {
             let sources = list.layers.iter().map(|layer| layer.source);
             sources.zip(effects)
         });
-        // One moment for every layer of both scenes of a transition.
-        let card = self.card_effects.now();
         let (mut sources, placed) = inputs.frames_for(layers, &card);
         let mask_indices = masks.append(&mut sources);
         let mut skipped = Vec::new();

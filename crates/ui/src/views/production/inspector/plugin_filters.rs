@@ -17,6 +17,7 @@ use openrecord_domain::plugin::PluginId;
 use openrecord_domain::scene::{ItemContent, PluginFilter, SourceFilter};
 
 use super::draw::{caption, keep_press, text_button};
+use super::plugin_effects::{offered, problems_of};
 use super::{SourceInspector, Stop};
 use crate::locale::{say, say_with, Key};
 use crate::services::UiServices;
@@ -32,6 +33,9 @@ pub(super) const READ_PERIOD: Duration = Duration::from_secs(1);
 pub(super) struct FilterPlugin {
     pub(super) plugin: PluginSoundSource,
     pub(super) standing: Option<FilterStanding>,
+    /// Whether it is an effect on the graphics card (ADR-0467), not a
+    /// program.
+    pub(super) effect: bool,
 }
 
 /// What `plugin` is called: its name, or its identifier until it is known.
@@ -51,7 +55,10 @@ fn found<'a>(plugin: &PluginId, known: Option<&'a [FilterPlugin]>) -> Option<&'a
 /// read.
 pub(super) fn words(plugin: &PluginId, known: Option<&[FilterPlugin]>) -> Option<SharedString> {
     known?;
-    let Some(FilterPlugin { plugin, standing }) = found(plugin, known) else {
+    let Some(FilterPlugin {
+        plugin, standing, ..
+    }) = found(plugin, known)
+    else {
         return Some(say(Key::InspectPluginMissing).into());
     };
     let said = say(match (plugin.state, standing) {
@@ -80,20 +87,28 @@ impl SourceInspector {
             return Task::ready(());
         };
         let offers = Arc::clone(&cx.global::<UiServices>().source_filters);
+        let pictures = cx.global::<UiServices>().plugin_pictures.clone();
         cx.spawn(async move |this, cx| loop {
-            let offers = Arc::clone(&offers);
+            let files = this.read_with(cx, |inspector, cx| inspector.effect_pictures(cx));
+            let Ok(files) = files else { return };
+            let (offers, pictures) = (Arc::clone(&offers), pictures.clone());
             let read = cx.background_spawn(async move {
                 let plugins = offers.filters().into_iter();
                 let with_standing = plugins.map(|plugin| FilterPlugin {
                     standing: offers.standing(source, &plugin.plugin),
                     plugin,
+                    effect: false,
                 });
-                with_standing.collect::<Vec<_>>()
+                let problems = problems_of(files, pictures.as_deref());
+                (with_standing.collect::<Vec<_>>(), problems)
             });
-            let read = read.await;
+            let (mut read, problems) = read.await;
             let shown = this.update(cx, |inspector, cx| {
-                if inspector.plugins.as_ref() != Some(&read) {
+                read.extend(offered(cx));
+                let same = inspector.plugins.as_ref() == Some(&read);
+                if !same || inspector.effects.problems != problems {
                     inspector.plugins = Some(read);
+                    inspector.effects.problems = problems;
                     inspector.sync(cx);
                     cx.notify();
                 }
@@ -137,7 +152,10 @@ impl SourceInspector {
             } else {
                 let element =
                     element.on_click(cx.listener(move |inspector, _: &ClickEvent, _, cx| {
-                        inspector.add(SourceFilter::Plugin(PluginFilter::new(plugin.plugin.clone())), cx);
+                        inspector.add(
+                            SourceFilter::Plugin(PluginFilter::new(plugin.plugin.clone())),
+                            cx,
+                        );
                     }));
                 let stop = Stop::AddPlugin(number);
                 self.reach(keep_press(element), stop, order, palette, window, cx)

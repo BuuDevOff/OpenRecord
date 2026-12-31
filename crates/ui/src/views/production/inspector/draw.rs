@@ -857,6 +857,9 @@ impl SourceInspector {
                     .child(words),
             );
         }
+        if let Some(effect) = &row.effect {
+            card = card.child(self.effect_section(slot, effect, order, palette, window, cx));
+        }
         for knob in &row.knobs {
             card =
                 card.child(self.slider(Some(slot), knob, !row.enabled, order, palette, window, cx));

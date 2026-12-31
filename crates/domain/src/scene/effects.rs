@@ -20,7 +20,7 @@
 
 use std::fmt;
 
-use crate::plugin::settings::SettingValues;
+use crate::plugin::settings::{SettingValues, MAX_SETTINGS};
 use crate::plugin::PluginId;
 
 /// How an item is mixed with the items under it (ADR-0103).
@@ -145,6 +145,16 @@ impl PluginFilter {
         Self {
             plugin,
             settings: SettingValues::new(),
+        }
+    }
+
+    /// Set `key` to `value`. When they become too many, those `known` does
+    /// not say its plugin has go: a plugin that changed its settings does
+    /// not keep the user from setting the new ones.
+    pub fn set(&mut self, key: String, value: String, known: impl Fn(&str) -> bool) {
+        self.settings.insert(key, value);
+        if self.settings.len() > MAX_SETTINGS {
+            self.settings.retain(|key, _| known(key));
         }
     }
 }
