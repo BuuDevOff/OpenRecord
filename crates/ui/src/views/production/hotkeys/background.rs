@@ -10,6 +10,9 @@
 //! work in the background, or another program holds them, the page says
 //! so in words.
 //!
+//! The shortcuts the user gives the actions of plugins are registered as
+//! soon as they have keys (ADR-0462).
+//!
 //! One registration holds every shortcut switched on (the port takes one
 //! at a time). A change of a switch or of the keys drops it and registers
 //! the new set on the background executor, under a lock that makes
@@ -21,7 +24,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use gpui::{Action, App, AppContext, Context, Entity, EventEmitter, Global};
+use gpui::{Action, App, AppContext, Context, Entity, EventEmitter, Global, SharedString};
 use openrecord_application::ports::global_hotkeys::{
     Chord, ChordKey, GlobalHotkeys, HotkeyBinding, HotkeyError, HotkeyId, HotkeyRegistration,
     HotkeyState, Modifiers, PressWake,
@@ -32,14 +35,16 @@ use openrecord_application::ports::preferences::{BackgroundHotkeys, PreferencesS
 use super::custom::parse;
 use super::keymap::{on_change, table};
 use super::parts::Part;
+use super::plugins;
 use super::shortcut_label;
 use super::sources;
 use crate::locale::{say_with, Key, Sentence};
 use crate::services::UiServices;
+use crate::views::input_sign;
 use crate::views::production::actions::{
     DelayDecrease, DelayEmergency, DelayIncrease, DelayOff, DelayOn, DelayPresetNext,
-    DelayReturnToLive, SaveClip, SaveClip1, SaveClip2, SaveClip3, StudioCanvas, StudioSwap,
-    StudioTransition, ToggleRecord, ToggleStudioMode,
+    DelayReturnToLive, HideInputs, SaveClip, SaveClip1, SaveClip2, SaveClip3, StudioCanvas,
+    StudioSwap, StudioTransition, ToggleRecord, ToggleStudioMode,
 };
 use crate::views::production::delay_control::DelayShortcut;
 use crate::views::production::studio::StudioBar;
@@ -74,6 +79,7 @@ pub fn offered(id: &str) -> bool {
         StudioTransition::name_for_type(),
         StudioSwap::name_for_type(),
         StudioCanvas::name_for_type(),
+        HideInputs::name_for_type(),
     ]
     .contains(&id)
         || delay_shortcut(id).is_some()
@@ -103,7 +109,7 @@ fn delay_shortcut(id: &str) -> Option<DelayShortcut> {
 /// calls it as it is made.
 pub fn attach(cx: &mut Context<'_, ProductionView>) {
     let shortcuts = BackgroundShortcuts::get(cx);
-    cx.subscribe(&shortcuts, |view, _, press, cx| run(view, press.0, cx))
+    cx.subscribe(&shortcuts, |view, _, press, cx| run(view, &press.0, cx))
         .detach();
 }
 
@@ -121,6 +127,10 @@ fn clip_length(id: &str) -> Option<ClipLength> {
 
 /// Run the action `id`, pressed in the background.
 fn run(view: &mut ProductionView, id: &str, cx: &mut Context<'_, ProductionView>) {
+    if id == HideInputs::name_for_type() {
+        // Before anything else: it works whatever the window shows.
+        return input_sign::toggle(cx);
+    }
     if access_closed(cx) {
         return;
     }
@@ -143,6 +153,9 @@ fn run(view: &mut ProductionView, id: &str, cx: &mut Context<'_, ProductionView>
         sources::toggle(recording, cx);
     } else if let Some(place) = scene_shortcuts::place(id) {
         scene_shortcuts::show(&view.scenes, place, cx);
+    } else {
+        // One that is gone, or that its plugin could not take, does nothing.
+        let _ = plugins::ask(id, cx);
     }
 }
 
@@ -264,8 +277,8 @@ impl Standing {
 
 /// A shortcut pressed while it works in the background: the identifier
 /// of its action.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BackgroundPress(pub &'static str);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundPress(pub SharedString);
 
 /// The shortcuts switched on, their standing and the live registration.
 pub struct BackgroundShortcuts {
@@ -273,11 +286,14 @@ pub struct BackgroundShortcuts {
     preferences: Arc<dyn PreferencesStore>,
     /// The actions switched on.
     on: BTreeSet<&'static str>,
+    /// The one that hides the inputs works in the background whatever its
+    /// switch says: a plugin sees them.
+    hide_inputs: bool,
     /// Where each one switched on stands.
-    standing: HashMap<&'static str, Standing>,
+    standing: HashMap<SharedString, Standing>,
     /// What was asked of the system last: the action of each identifier,
     /// with its chord.
-    asked: Vec<(&'static str, Chord)>,
+    asked: Vec<(SharedString, Chord)>,
     /// The registration, shared with the background executor, which
     /// replaces it one change at a time.
     held: Arc<Mutex<Held>>,
@@ -329,6 +345,7 @@ impl BackgroundShortcuts {
         if let Some(shared) = cx.try_global::<Shared>() {
             return shared.0.clone();
         }
+        plugins::follow(cx);
         let (hotkeys, preferences) = cx.try_global::<UiServices>().map_or_else(
             || {
                 let services = UiServices::in_memory();
@@ -348,6 +365,7 @@ impl BackgroundShortcuts {
                 hotkeys,
                 preferences,
                 on: BTreeSet::new(),
+                hide_inputs: false,
                 standing: HashMap::new(),
                 asked: Vec::new(),
                 held: Arc::default(),
@@ -372,6 +390,23 @@ impl BackgroundShortcuts {
     #[must_use]
     pub fn is_on(&self, id: &str) -> bool {
         self.on.contains(id)
+    }
+
+    /// Whether `id` works in the background, or tries to.
+    fn wanted(&self) -> BTreeSet<&'static str> {
+        let mut wanted = self.on.clone();
+        if self.hide_inputs {
+            wanted.insert(HideInputs::name_for_type());
+        }
+        wanted
+    }
+
+    /// Have the shortcut that hides the inputs work in the background while
+    /// `needed`, whatever its switch says (ADR-0461).
+    pub(crate) fn keep_hide_inputs(&mut self, needed: bool, cx: &mut Context<'_, Self>) {
+        if std::mem::replace(&mut self.hide_inputs, needed) != needed {
+            self.refresh(cx);
+        }
     }
 
     /// Where `id` stands, while it is switched on.
@@ -491,14 +526,19 @@ impl BackgroundShortcuts {
         let keys = table(cx);
         let mut standing = HashMap::new();
         let mut asked = Vec::new();
-        for id in &self.on {
-            let Some(keys) = keys.keys(id) else {
-                continue;
-            };
+        let wanted = self.wanted();
+        let own = wanted.iter().filter_map(|id| {
+            let keys = keys.keys(id)?;
+            Some((SharedString::new_static(id), keys))
+        });
+        // Those of the plugins work everywhere without a switch (ADR-0462).
+        let theirs = keys.plugins().iter();
+        let theirs = theirs.map(|one| (one.id.clone(), one.keys.as_str()));
+        for (id, keys) in own.chain(theirs) {
             match chord(keys) {
-                Ok(chord) => asked.push((*id, chord)),
+                Ok(chord) => asked.push((id, chord)),
                 Err(unfit) => {
-                    standing.insert(*id, Standing::Unfit(unfit));
+                    standing.insert(id, Standing::Unfit(unfit));
                 }
             }
         }
@@ -506,7 +546,7 @@ impl BackgroundShortcuts {
         // keys to be started from anywhere (ADR-0465).
         for (place, source) in sources::PLACES.iter().zip(&keys.sources) {
             if let Ok(chord) = chord(&source.keys) {
-                asked.push((*place, chord));
+                asked.push(((*place).into(), chord));
             }
         }
         if asked == self.asked {
@@ -518,7 +558,7 @@ impl BackgroundShortcuts {
             return;
         }
         for (id, _) in &asked {
-            standing.insert(*id, Standing::Waiting);
+            standing.insert(id.clone(), Standing::Waiting);
         }
         self.standing = standing;
         self.asked = asked;
@@ -538,7 +578,7 @@ impl BackgroundShortcuts {
             .filter_map(|(index, (id, chord))| {
                 Some(HotkeyBinding {
                     id: HotkeyId(u16::try_from(index).ok()?),
-                    description: (*id).to_owned(),
+                    description: id.to_string(),
                     chord: *chord,
                 })
             })
@@ -567,7 +607,7 @@ impl BackgroundShortcuts {
             Outcome::Registered(states, wake) => (states, wake),
             Outcome::Failed(error) => {
                 for (id, _) in &self.asked {
-                    self.standing.insert(id, Standing::Failed(error));
+                    self.standing.insert(id.clone(), Standing::Failed(error));
                 }
                 // Nothing holds the chords: ask again at the next change.
                 self.asked.clear();
@@ -584,7 +624,7 @@ impl BackgroundShortcuts {
                 HotkeyState::Taken => Standing::Taken,
                 HotkeyState::Refused => Standing::Refused,
             };
-            self.standing.insert(id, standing);
+            self.standing.insert(id.clone(), standing);
         }
         let any_active = states
             .iter()
@@ -626,10 +666,14 @@ impl BackgroundShortcuts {
         else {
             return Read::Busy;
         };
-        let pressed: Vec<&'static str> = registration
+        let pressed: Vec<SharedString> = registration
             .pressed
             .try_iter()
-            .filter_map(|hotkey| self.asked.get(usize::from(hotkey.0)).map(|(id, _)| *id))
+            .filter_map(|hotkey| {
+                self.asked
+                    .get(usize::from(hotkey.0))
+                    .map(|(id, _)| id.clone())
+            })
             .collect();
         drop(held);
         for id in pressed {

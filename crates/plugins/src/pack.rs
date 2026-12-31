@@ -171,17 +171,18 @@ impl Draft {
 
     /// The effect described by the file `description`. `files` are all its
     /// files, as in [`Self::of_script`]; `entry`, one of them, says its
-    /// passes and settings (ADR-0455).
+    /// passes and settings (ADR-0455). The description may name it too: an
+    /// effect has no other.
     pub fn of_effect(
         description: &Path,
         entry: &str,
         files: Vec<(String, Vec<u8>)>,
     ) -> Result<Self, PackError> {
-        let manifest = describe(description)?;
+        let entry = Map::from_iter([("any".to_owned(), json!(entry))]);
+        let manifest = describe_with(description, Some(&entry))?;
         if manifest.get("kind").and_then(Value::as_str) != Some("effect") {
             return Err(PackError::NotAnEffect);
         }
-        let entry = Map::from_iter([("any".to_owned(), json!(entry))]);
         Self::new(manifest, entry, files)
     }
 
@@ -240,10 +241,21 @@ impl Draft {
 
 /// The manifest in the file `description`, which lacks `entry` and `files`.
 fn describe(description: &Path) -> Result<Map<String, Value>, PackError> {
+    describe_with(description, None)
+}
+
+/// The same, whose `entry` may be the one it is `known` to have.
+fn describe_with(
+    description: &Path,
+    known: Option<&Map<String, Value>>,
+) -> Result<Map<String, Value>, PackError> {
     let bytes = read(description)?;
-    let Ok(Value::Object(manifest)) = serde_json::from_slice(&bytes) else {
+    let Ok(Value::Object(mut manifest)) = serde_json::from_slice(&bytes) else {
         return Err(PackError::Description);
     };
+    if known.is_some() && manifest.get("entry").and_then(Value::as_object) == known {
+        manifest.remove("entry");
+    }
     if bytes.len() > MAX_MANIFEST_BYTES
         || manifest.contains_key("entry")
         || manifest.contains_key("files")

@@ -641,7 +641,8 @@ fn filter(value: &SourceFilter) -> Result<(), EffectProblem> {
         SourceFilter::ColorCorrection(correction) => color_correction(correction),
         SourceFilter::ChromaKey(key) => chroma_key(key),
         // An identifier is valid once made.
-        SourceFilter::Plugin(_) => Ok(()),
+        SourceFilter::Plugin(made) if may_be_kept(&made.settings) => Ok(()),
+        SourceFilter::Plugin(_) => Err(EffectProblem::PluginSettings),
         SourceFilter::ImageMask(mask) => {
             mask.file
                 .as_deref()

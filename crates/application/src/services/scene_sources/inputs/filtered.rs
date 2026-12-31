@@ -13,6 +13,7 @@ use openrecord_domain::scene::LayerEffects;
 use openrecord_media_core::VideoFrame;
 
 use super::{frame_size, Input, Inputs};
+use crate::services::card_effects::EffectsNow;
 use crate::services::filtered_sources::{FilterView, FilteredKey, FilteredSources};
 use crate::services::scene_sources::layers::FrameInfo;
 
@@ -94,6 +95,7 @@ fn same(one: Option<&VideoFrame>, other: Option<&VideoFrame>) -> bool {
 pub(crate) struct Placed {
     sources: HashMap<SourceId, FrameInfo>,
     filtered: Vec<(SourceId, Vec<PluginId>, FrameInfo)>,
+    card: EffectsNow,
 }
 
 impl Placed {
@@ -102,8 +104,8 @@ impl Placed {
     pub(crate) fn of(&self, source: SourceId, effects: &LayerEffects) -> Option<FrameInfo> {
         let frame = self.sources.get(&source)?;
         let mut filtered = self.filtered.iter();
-        let found =
-            filtered.find(|(of, plugins, _)| *of == source && effects.plugins().eq(plugins));
+        let found = filtered
+            .find(|(of, plugins, _)| *of == source && self.card.programs(effects).eq(plugins));
         Some(found.map_or(*frame, |(_, _, filtered)| *filtered))
     }
 }
@@ -122,20 +124,23 @@ impl Inputs {
     }
 
     /// The frames to draw `layers`, each a source and its effects, the
-    /// filtered ones after those of the sources, and where each is.
+    /// filtered ones after those of the sources, and where each is. The
+    /// plugins of `card` are effects: no program filters for them.
     pub(crate) fn frames_for<'a>(
         &mut self,
         layers: impl Iterator<Item = (SourceId, &'a LayerEffects)>,
+        card: &EffectsNow,
     ) -> (Vec<VideoFrame>, Placed) {
         let mut keys: Vec<FilteredKey> = Vec::new();
         for (source, effects) in layers {
-            if effects.plugins().next().is_none() {
+            let plugins: Vec<PluginId> = card.programs(effects).cloned().collect();
+            if plugins.is_empty() {
                 continue;
             }
             let key = FilteredKey {
                 opened: self.opened,
                 source,
-                plugins: effects.plugins().cloned().collect(),
+                plugins,
             };
             if !keys.contains(&key) {
                 keys.push(key);
@@ -156,6 +161,11 @@ impl Inputs {
             filtered.push((key.source, key.plugins.clone(), info));
             frames.push(frame.clone());
         }
-        (frames, Placed { sources, filtered })
+        let placed = Placed {
+            sources,
+            filtered,
+            card: card.clone(),
+        };
+        (frames, placed)
     }
 }

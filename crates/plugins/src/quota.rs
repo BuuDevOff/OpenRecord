@@ -83,6 +83,10 @@ pub enum QuotaExceeded {
     /// second offer is refused.
     #[error("the plugin offered its settings more often than allowed")]
     Offers,
+    /// The plugin's actions offered twice in a second: the second offer is
+    /// refused.
+    #[error("the plugin offered its actions more often than allowed")]
+    Actions,
     /// A store would keep more bytes than the plugin's quota, or the
     /// plugin holds no storage: the store is refused.
     #[error("the plugin's storage quota would be exceeded")]
@@ -97,6 +101,7 @@ pub struct QuotaMeter {
     logs: Window,
     notifications: Window,
     offers: Window,
+    actions: Window,
     logs_dropped: u64,
     stored: BTreeMap<String, u64>,
     stored_bytes: u64,
@@ -138,6 +143,7 @@ impl QuotaMeter {
             logs: window,
             notifications: window,
             offers: window,
+            actions: window,
             logs_dropped: 0,
             stored: BTreeMap::new(),
             stored_bytes: 0,
@@ -204,6 +210,15 @@ impl QuotaMeter {
             Ok(())
         } else {
             Err(QuotaExceeded::Offers)
+        }
+    }
+
+    /// Whether the actions offered at `now` are taken.
+    pub fn admit_actions(&mut self, now: Instant) -> Result<(), QuotaExceeded> {
+        if self.actions.admit(now, OFFER_EVERY, 1) {
+            Ok(())
+        } else {
+            Err(QuotaExceeded::Actions)
         }
     }
 
@@ -276,6 +291,9 @@ mod tests {
         let soon = start + OFFER_EVERY / 2;
         assert_eq!(meter.admit_offer(soon), Err(QuotaExceeded::Offers));
         assert_eq!(meter.admit_offer(start + OFFER_EVERY), Ok(()));
+        // The actions are counted apart: both are offered at the start.
+        assert_eq!(meter.admit_actions(start), Ok(()));
+        assert_eq!(meter.admit_actions(soon), Err(QuotaExceeded::Actions));
     }
 
     #[test]

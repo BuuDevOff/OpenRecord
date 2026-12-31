@@ -14,7 +14,7 @@
 use std::any::TypeId;
 use std::time::{Duration, Instant};
 
-use gpui::Action;
+use gpui::{Action, SharedString};
 
 /// Longer than any repeat takes to come: the first after a press comes
 /// within a second at the slowest setting of Windows.
@@ -22,17 +22,25 @@ const REPEAT_LIMIT: Duration = Duration::from_millis(1_200);
 
 /// The shortcut kept down, if any, and when it last came.
 #[derive(Debug, Default)]
-pub(super) struct HeldShortcut(Option<(TypeId, Instant)>);
+pub(super) struct HeldShortcut(Option<(TypeId, SharedString, Instant)>);
 
 impl HeldShortcut {
     /// Whether `A`, which came at `now`, is a new press: not the repeat of
     /// one still held.
     pub(super) fn is_new<A: Action>(&mut self, now: Instant) -> bool {
+        self.is_new_of::<A>(SharedString::default(), now)
+    }
+
+    /// The same for one action that stands for several, told apart by
+    /// `which`: those of plugins.
+    pub(super) fn is_new_of<A: Action>(&mut self, which: SharedString, now: Instant) -> bool {
         let shortcut = TypeId::of::<A>();
-        let repeats = self.0.is_some_and(|(held, last)| {
-            held == shortcut && now.saturating_duration_since(last) < REPEAT_LIMIT
+        let repeats = self.0.as_ref().is_some_and(|(held, held_one, last)| {
+            *held == shortcut
+                && *held_one == which
+                && now.saturating_duration_since(*last) < REPEAT_LIMIT
         });
-        self.0 = Some((shortcut, now));
+        self.0 = Some((shortcut, which, now));
         !repeats
     }
 
@@ -46,6 +54,7 @@ impl HeldShortcut {
 mod tests {
     use super::*;
     use crate::views::production::actions::{ToggleChat, ToggleRecord};
+    use crate::views::production::hotkeys::AskPlugin;
 
     #[test]
     fn repeats_are_held_back_until_a_release_or_a_pause() {
@@ -60,7 +69,11 @@ mod tests {
         }
         held.release();
         assert!(held.is_new::<ToggleRecord>(at(10_010)));
-        // Another shortcut is another press.
+        // Another shortcut is another press, and so is another action of a
+        // plugin.
+        assert!(held.is_new_of::<AskPlugin>("a.b:c".into(), at(10_012)));
+        assert!(!held.is_new_of::<AskPlugin>("a.b:c".into(), at(10_014)));
+        assert!(held.is_new_of::<AskPlugin>("a.b:d".into(), at(10_016)));
         assert!(held.is_new::<ToggleChat>(at(10_020)));
         assert!(held.is_new::<ToggleRecord>(at(10_030)));
         // Its release never came.

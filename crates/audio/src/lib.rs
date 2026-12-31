@@ -44,11 +44,14 @@
 //! - [`clip_sound`]: the sound of a recording played in the Library tab,
 //!   straight to the listening device and never through the engine
 //!   (ADR-0354);
+//! - [`analysis`]: levels, bands and wave of the sounds plugins listen to
+//!   (ADR-0459);
 //! - [`testing`]: test doubles that need no hardware.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod analysis;
 pub mod applications;
 pub mod clip_sound;
 pub mod config;

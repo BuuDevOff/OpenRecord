@@ -21,6 +21,7 @@ mod pointer_sheen;
 mod progress;
 mod segmented;
 mod select;
+mod setting_controls;
 mod slider;
 mod splitter;
 mod stat;
@@ -49,6 +50,9 @@ pub use pointer_sheen::{paint_pointer_sheen, REACH as POINTER_REACH};
 pub use progress::progress;
 pub use segmented::segmented;
 pub use select::{choice, select, Choice};
+pub use setting_controls::{
+    NumberRange, SettingChoice, SettingControl, SettingControls, SettingEvent, SettingRow,
+};
 pub use slider::slider;
 pub use splitter::{
     splitter, splitter_drag_value, Grows, Splitter, SplitterAxis, SplitterInput, SplitterValue,

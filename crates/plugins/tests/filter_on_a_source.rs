@@ -26,7 +26,7 @@ use openrecord_application::services::program_preview::{
 };
 use openrecord_application::services::scene::SceneService;
 use openrecord_domain::plugin::PluginId;
-use openrecord_domain::scene::SourceFilter;
+use openrecord_domain::scene::{PluginFilter, SourceFilter};
 use openrecord_domain::source::SourceKind;
 use openrecord_media_core::{
     ColorSpace, FrameRate, PixelFormat, SystemMediaClock, Timestamp, VideoFrame,
@@ -256,7 +256,7 @@ fn a_filter_plugin_changes_the_picture_of_a_source_in_every_view_while_it_runs()
 
     // Off, the filter leaves the picture as it is; on, it is gray. The
     // preview, at rest by then, sees it come.
-    let gray = SourceFilter::Plugin(rig.plugin.clone());
+    let gray = SourceFilter::Plugin(PluginFilter::new(rig.plugin.clone()));
     scenes.add_item_filter(scene, item, gray).unwrap();
     both("the plugin off", ORANGE);
     std::thread::sleep(Duration::from_millis(300));

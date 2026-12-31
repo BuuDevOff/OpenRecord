@@ -14,6 +14,7 @@ use openrecord_domain::scene::{
     SceneItem, SourceFilter,
 };
 
+use super::plugin_effects::EffectRow;
 use super::plugin_filters::{self, FilterPlugin};
 use crate::locale::{current, fill, text, Key};
 
@@ -434,6 +435,8 @@ pub(super) struct FilterRow {
     pub(super) title: SharedString,
     /// What is said of the plugin that makes it, if one does.
     pub(super) plugin: Option<SharedString>,
+    /// What an effect of a plugin shows (ADR-0467).
+    pub(super) effect: Option<EffectRow>,
     pub(super) enabled: bool,
     pub(super) knobs: Vec<KnobRow>,
     /// The key colour of a chroma key.
@@ -462,7 +465,7 @@ pub(super) struct Shown {
 }
 
 /// The file name of `path`, its last part after a slash or a backslash.
-fn file_name(path: &str) -> SharedString {
+pub(super) fn file_name(path: &str) -> SharedString {
     path.rsplit(['/', '\\'])
         .find(|part| !part.is_empty())
         .unwrap_or(path)
@@ -514,7 +517,7 @@ pub(super) fn shown(
         .enumerate()
         .map(|(index, filter)| {
             let made_by = match filter {
-                SourceFilter::Plugin(plugin) => Some(plugin),
+                SourceFilter::Plugin(made) => Some(&made.plugin),
                 _ => None,
             };
             let kind = FilterKind::of(filter);
@@ -550,6 +553,7 @@ pub(super) fn shown(
             };
             FilterRow {
                 plugin: made_by.and_then(|plugin| plugin_filters::words(plugin, plugins)),
+                effect: None,
                 enabled,
                 knobs,
                 key,

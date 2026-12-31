@@ -366,6 +366,12 @@ supersede an earlier one; we never edit history.
 | [0456](0456-a-small-crate-for-plugins.md) | A small crate for plugins | Proposed |
 | [0457](0457-report-of-an-import-from-obs.md) | The report of an import from OBS Studio | Proposed |
 | [0458](0458-instances-of-a-source.md) | Instances of a source: placed again, an opacity, and which item stands for which | Proposed |
+| [0459](0459-plugins-that-listen-to-a-sound.md) | Plugins that listen to a sound: levels, bands and wave, never the samples | Proposed |
+| [0460](0460-what-the-computer-plays-for-plugins.md) | What the computer plays, told to the plugins that may know it | Proposed |
+| [0462](0462-actions-and-scenes-for-plugins.md) | Actions of plugins the user gives shortcuts to, and the scenes told to plugins | Proposed |
+| [0467](0467-effects-of-plugins-on-the-items-of-a-scene.md) | Effects of plugins on the items of a scene: values for each item, ready before they are drawn, set in the inspector | Proposed |
+| [0468](0468-controls-of-plugin-settings.md) | The controls of what plugins let the user set: numbers, colors, texts, files and sounds | Proposed |
+| [0461](0461-inputs-shown-by-plugins.md) | Inputs shown by plugins: who is told, when, and how the user stops it | Proposed |
 | [0465](0465-recordings-of-sources.md) | Recordings of sources: several at once, each of its own target and settings | Proposed |
 
 ## Writing a new ADR

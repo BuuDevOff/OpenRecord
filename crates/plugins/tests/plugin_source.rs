@@ -55,6 +55,7 @@ fn view(id: &PluginId) -> PluginView {
     PluginView {
         plugin: id.clone(),
         settings: SettingValues::new(),
+        place: None,
     }
 }
 

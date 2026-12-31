@@ -124,6 +124,7 @@ mod accounts;
 mod adaptive;
 mod background;
 mod browser_pages;
+mod card_effects;
 mod chat_wiring;
 mod clip_feedback;
 mod clip_shelf;
@@ -138,6 +139,7 @@ mod notices;
 mod one_instance;
 mod opus_outputs;
 mod performance;
+mod plugin_analysis;
 mod plugin_destinations;
 mod plugin_filters;
 mod plugin_pictures;
@@ -847,9 +849,10 @@ fn audio_engine(
     open: impl Fn() -> bool + Send + 'static,
 ) -> Arc<sound::AppAudio> {
     let destinations = Arc::clone(&services.destination_service);
-    Arc::new(
-        start_audio(clock, routing, open).with_opus(opus_outputs::OpusOutputs::new(destinations)),
-    )
+    let audio =
+        start_audio(clock, routing, open).with_opus(opus_outputs::OpusOutputs::new(destinations));
+    plugin_analysis::follow(audio.analysed(Arc::clone(clock)));
+    Arc::new(audio)
 }
 
 /// Start the audio engine with `routing`, or the default routing when it

@@ -34,8 +34,7 @@ use gpui::{Action as _, App, Context, Global, KeyBinding, SharedString, Subscrip
 use openrecord_application::ports::preferences::{HotkeyOverrides, UserDelayPreset};
 
 use super::custom::ShortcutTable;
-use super::parts;
-use super::sources;
+use super::{parts, plugins, sources};
 use crate::locale::{language, Language};
 use crate::services::UiServices;
 use crate::views::production::actions::{
@@ -142,9 +141,10 @@ pub fn table(cx: &App) -> ShortcutTable {
         .try_global::<UiServices>()
         .and_then(|services| services.preferences.hotkey_overrides().ok())
         .unwrap_or_default();
-    ShortcutTable::new(&saved)
+    let table = ShortcutTable::new(&saved)
         .with_presets(&presets(cx))
-        .with_sources(&sources::kept(cx))
+        .with_sources(&sources::kept(cx));
+    plugins::add_to(table, cx)
 }
 
 /// What `read` finds in the shortcuts with the user's changes, without a
@@ -169,6 +169,7 @@ fn presets(cx: &App) -> Vec<UserDelayPreset> {
 /// Bind the tab's shortcuts: the defaults, then the user's changes over
 /// them. The Production view calls it as it is made.
 pub fn bind(cx: &mut App) {
+    plugins::follow(cx);
     let table = table(cx);
     cx.bind_keys(actions::bindings());
     let live = table
@@ -186,6 +187,7 @@ pub fn set(cx: &mut App, overrides: &HotkeyOverrides) {
     let table = ShortcutTable::new(overrides)
         .with_presets(&presets)
         .with_sources(&sources::kept(cx));
+    let table = plugins::add_to(table, cx);
     rebind(cx, table, presets);
 }
 
@@ -193,13 +195,22 @@ pub fn set(cx: &mut App, overrides: &HotkeyOverrides) {
 /// the keys of a preset that has none any more, or that was deleted, do
 /// nothing.
 pub fn set_presets(cx: &mut App, presets: &[UserDelayPreset]) {
-    let table = table(cx).with_presets(presets);
+    let table = plugins::add_to(table(cx).with_presets(presets), cx);
     rebind(cx, table, presets.to_vec());
 }
 
 /// Bind the shortcuts of the recordings of sources as they are kept now.
 pub fn set_sources(cx: &mut App) {
     let table = table(cx).with_sources(&sources::kept(cx));
+    let table = plugins::add_to(table, cx);
+    let presets = presets(cx);
+    rebind(cx, table, presets);
+}
+
+/// Bind the shortcuts again, as the actions of the plugins changed or their
+/// keys did.
+pub(super) fn bind_again(cx: &mut App) {
+    let table = plugins::add_to(table(cx), cx);
     let presets = presets(cx);
     rebind(cx, table, presets);
 }
@@ -307,6 +318,7 @@ fn apply(
     }
     cx.bind_keys(bindings);
     parts::apply(cx, &table, false);
+    plugins::apply(cx, &table, load);
     let shown = table
         .rows()
         .iter()

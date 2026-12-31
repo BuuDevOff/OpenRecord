@@ -114,6 +114,7 @@ impl ShortcutTable {
         let own = |source: &SourceShortcut| Some(source.id) == id && source.keys == keys;
         if !self.sources.iter().any(own) {
             self.free_of_presets(&keys, None)?;
+            self.free_of_plugins(&keys, None)?;
         }
         meets_the_rules(&keystroke, &keys, Part::Tab, true)?;
         Ok(keys)

@@ -46,6 +46,11 @@ object) and
   ([ADR-0449](../adr/0449-audio-effects-made-by-plugins.md)). One that holds
   `stream-output` is a destination of Go Live
   ([ADR-0452](../adr/0452-plugins-as-destinations-of-go-live.md)).
+- Since host API 0.1.4 a source's settings may be numbers, colors, texts, files
+  and sounds, set with real controls in the source inspector
+  ([ADR-0468](../adr/0468-controls-of-plugin-settings.md)), and a plugin of the
+  kind `effect` is made of shaders that run on the graphics card
+  ([ADR-0455](../adr/0455-effects-of-plugins-on-the-graphics-card.md)).
 - **Installing** a package folder, updating, going back and uninstalling
   are on the Plugins page (`manage.rs` there, over
   `PluginCatalog::plan_install` and `install_planned`): a package is
@@ -70,6 +75,10 @@ object) and
 | `crates/plugins` (`openrecord-plugins`) | The host: below |
 | `crates/platform/src/plugin_launcher*` | `SystemPluginLauncher`, the Windows job object |
 | `crates/ui/src/views/settings/plugins*` | The Plugins page and its permission prompt |
+| `crates/ui/src/components/setting_controls/` | `SettingControls`: sliders, colors, texts, lists, switches and files, for any list of settings |
+| `crates/ui/src/views/production/inspector/source_settings.rs` | Those of a plugin source |
+| `apps/cli/src/author*` | `or plugin new`, `check` and `pack`; `effect.rs` for the kind `effect` |
+| `sdk/js`, `sdk/lua`, `sdk/go` | The types of scripts, held to the engines by a test, and the kit for Go |
 | `apps/desktop/src/plugins.rs` | The wiring ([In the app](#in-the-app)) |
 
 The modules of `openrecord-plugins`:
@@ -80,13 +89,16 @@ The modules of `openrecord-plugins`:
 | `package` | Reads a package folder and checks every file against the manifest; `write_package` makes one |
 | `signature`, `trust` | Ed25519 signatures of manifests and of the registry index; the user's `plugin-trust.json` |
 | `registry` | The registry index, the folder mirror (`FolderRegistry`) and the same folder read file by file (`WebRegistry`) |
-| `compatibility` | Whether a plugin runs on this host: its host API range (`HOST_API_VERSION` is 0.1.3), its entry for this system, its kind |
+| `compatibility` | Whether a plugin runs on this host: its host API range (`HOST_API_VERSION` is 0.1.4), its entry for this system, its kind |
 | `gate`, `quota` | What the host grants, and the limits it checks on a running plugin |
-| `protocol` | The kit's, and what the host makes of the settings and the viewers in the domain |
+| `protocol` | The kit's, and what the host makes of the settings and the viewers in the domain. `setting_kinds_tests.rs` and `tests.rs` hold the rules of the kit and of the domain together: a new kind of setting goes in both |
 | `process`, `supervisor`, `lifecycle` | One plugin process: handshake, heartbeats, gated requests, faults, restarts |
 | `host` | `PackageHost`: inspect, review, install, enable, disable, roll back, uninstall, poll; implements `PluginHostPort` |
 | `runtime` | `PluginRuntime`: polls the host on a thread of its own while a plugin runs |
 | `media` | `PluginMedia`: pictures, sound and streams exchanged with a running plugin, shared by its supervisor and its users |
+| `media/pictures.rs` | The pictures a plugin draws. `with` gives one to each set of values; `of` keeps the one of a source while its settings change, for host API 0.1.4 |
+| `runtime/views.rs` | What a scene is given of a plugin, and the copies of the user's pictures and files in its data folder |
+| `card_effect` | Reads `effect.json`; `read_or_why` says the line of a mistake, for `or plugin check` |
 | `sounds` | The sound of the running plugins for the audio engine: `PluginRuntime` implements the port `PluginSounds` |
 | `pack` | Packages and signs a plugin for its author; `or plugin pack` (`apps/cli/src/author`) and `openrecord-plugin-pack` on the command line |
 | `component` | Runs a component plugin on wasmtime: `ComponentLauncher` speaks protocol 1 for it, so the supervisor treats it as a process; the sandbox, its limits and the check of its imports |

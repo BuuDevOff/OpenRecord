@@ -48,6 +48,7 @@ use crate::services::scene::SceneService;
 mod frozen;
 #[cfg(test)]
 mod frozen_tests;
+mod names;
 mod previews;
 pub mod saved;
 #[cfg(test)]
@@ -102,6 +103,9 @@ pub(crate) struct CollectionOnAir {
     pub scenes: Arc<SceneCollection>,
     /// The scene service's [`SceneService::opened`] they go with.
     pub opened: u64,
+    /// Which copy it is: 0 for the live collection, another for the one each
+    /// canvas's Program keeps in studio mode.
+    pub copy: u32,
 }
 
 impl CollectionOnAir {
@@ -109,7 +113,13 @@ impl CollectionOnAir {
     /// of that scene.
     pub(crate) fn live(scenes: &SceneService) -> (Option<SceneId>, Self) {
         let (active, scenes, opened) = scenes.on_air();
-        (active, Self { scenes, opened })
+        let copy = 0;
+        let live = Self {
+            scenes,
+            opened,
+            copy,
+        };
+        (active, live)
     }
 }
 
@@ -271,9 +281,13 @@ impl StudioService {
                 self.reconcile();
             }
             let value = read();
-            let scenes = self
-                .program_scenes(canvas)
-                .unwrap_or_else(|| self.scenes.snapshot());
+            let own = self.program_scenes(canvas);
+            let copy = match canvas {
+                _ if own.is_none() => 0,
+                StudioCanvas::Pc => 1,
+                StudioCanvas::Mobile => 2,
+            };
+            let scenes = own.unwrap_or_else(|| self.scenes.snapshot());
             let removed = |scene| scenes.scene(scene).is_none();
             if !repaired && self.program(canvas).is_some_and(removed) {
                 self.reconcile();
@@ -281,7 +295,12 @@ impl StudioService {
                 continue;
             }
             if self.opened() == opened && self.scenes.opened() == opened {
-                return (value, CollectionOnAir { scenes, opened });
+                let on_air = CollectionOnAir {
+                    scenes,
+                    opened,
+                    copy,
+                };
+                return (value, on_air);
             }
         }
     }

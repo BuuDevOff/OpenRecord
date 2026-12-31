@@ -70,6 +70,20 @@ pub enum Capability {
     /// Change the picture of a source on the graphics card, without being
     /// given it (effects only, host API 0.1.4, ADR-0455).
     GpuFilter,
+    /// Know the level and the frequencies of a sound of the mixer, never
+    /// given the sound itself (media plugins and scripts, host API 0.1.4,
+    /// ADR-0459). Elevated: it tells when somebody speaks.
+    AudioAnalysis,
+    /// Be told what the computer plays (host API 0.1.4, media plugins and
+    /// scripts only, ADR-0460).
+    MediaSession,
+    /// Offer actions the user gives shortcuts to (host API 0.1.4, media
+    /// plugins and scripts only, ADR-0462).
+    Hotkeys,
+    /// Be told which keys, mouse buttons and gamepad controls are used,
+    /// while a source of the plugin is shown (media plugins only, host API
+    /// 0.1.4, ADR-0461).
+    InputEvents,
 }
 
 impl Capability {
@@ -81,6 +95,7 @@ impl Capability {
             | Self::ReadOutputState
             | Self::ReadViewers
             | Self::GpuFilter
+            | Self::Hotkeys
             | Self::Notify
             | Self::Storage { .. } => CapabilityRisk::Low,
             Self::SwitchScenes
@@ -91,18 +106,25 @@ impl Capability {
             | Self::AudioSource
             | Self::AudioEffect
             | Self::VideoFilter
-            | Self::StreamOutput => CapabilityRisk::Elevated,
+            | Self::StreamOutput
+            | Self::AudioAnalysis
+            | Self::MediaSession
+            | Self::InputEvents => CapabilityRisk::Elevated,
         }
     }
 
     /// Whether a plugin of `kind` may ask for this capability: a component
     /// takes part in no media but its own sound, which is small enough for
     /// it (ADR-0342); media plugins and scripts may ask for all of them but
-    /// the one of effects, which is the only one effects have.
+    /// the one of effects, which is the only one effects have, and a script
+    /// is not told what the user types (ADR-0461).
     #[must_use]
     pub fn allowed_for(&self, kind: PluginKind) -> bool {
         if kind == PluginKind::Effect || matches!(self, Self::GpuFilter) {
             return kind == PluginKind::Effect && matches!(self, Self::GpuFilter);
+        }
+        if matches!(self, Self::InputEvents) {
+            return kind == PluginKind::MediaProcess;
         }
         let media_only = matches!(
             self,
@@ -111,6 +133,9 @@ impl Capability {
                 | Self::VideoFilter
                 | Self::StreamOutput
                 | Self::ReadViewers
+                | Self::AudioAnalysis
+                | Self::MediaSession
+                | Self::Hotkeys
         );
         !media_only || kind != PluginKind::Component
     }
@@ -142,7 +167,7 @@ impl Capability {
 mod tests {
     use super::*;
 
-    const ALL: [Capability; 13] = [
+    const ALL: [Capability; 16] = [
         Capability::ReadScenes,
         Capability::SwitchScenes,
         Capability::ReadOutputState,
@@ -156,6 +181,9 @@ mod tests {
         Capability::AudioEffect,
         Capability::VideoFilter,
         Capability::StreamOutput,
+        Capability::AudioAnalysis,
+        Capability::MediaSession,
+        Capability::Hotkeys,
     ];
 
     #[test]
@@ -171,6 +199,7 @@ mod tests {
                 Capability::ReadOutputState,
                 Capability::Notify,
                 Capability::Storage { quota_bytes: 1 },
+                Capability::Hotkeys,
             ]
         );
     }
@@ -208,8 +237,24 @@ mod tests {
                 Capability::AudioEffect,
                 Capability::VideoFilter,
                 Capability::StreamOutput,
+                Capability::AudioAnalysis,
+                Capability::MediaSession,
+                Capability::Hotkeys,
             ]
         );
+    }
+
+    #[test]
+    fn what_the_user_types_is_for_programs_only_and_needs_a_check_box() {
+        assert_eq!(Capability::InputEvents.risk(), CapabilityRisk::Elevated);
+        assert!(Capability::InputEvents.allowed_for(PluginKind::MediaProcess));
+        for kind in [
+            PluginKind::Component,
+            PluginKind::Script,
+            PluginKind::Effect,
+        ] {
+            assert!(!Capability::InputEvents.allowed_for(kind), "{kind:?}");
+        }
     }
 
     #[test]

@@ -7,9 +7,10 @@
 //! never the effects at the same index of the port scene.
 
 use openrecord_domain::ids::SourceId;
-use openrecord_domain::scene::{LayerEffects, RenderList, SourceFilter};
+use openrecord_domain::scene::{LayerEffects, RenderList};
 
 use crate::ports::compositor::{LayerFilter, Scene};
+use crate::services::card_effects::EffectsNow;
 use crate::services::scene_sources::layers::{preview_scene, FrameInfo, Skipped};
 
 /// A canvas scene with its layers' effects.
@@ -30,14 +31,16 @@ pub(super) struct EffectScene {
 /// `list` in order. `frame_of` finds a source's frame, and `mask_of` the
 /// index among the sources of a mask image by its path; a mask without
 /// one is left out and the layer drawn unmasked, as when its file is
-/// missing.
-pub(super) fn effect_scene(
+/// missing. `card` holds the effects of plugins:
+/// one that is not ready is left out too.
+pub(super) fn effect_scene_with(
     list: &RenderList,
     effects: &[LayerEffects],
     scale: f64,
     background: [u8; 3],
     frame_of: &dyn Fn(SourceId, &LayerEffects) -> Option<FrameInfo>,
     mask_of: &dyn Fn(&str) -> Option<usize>,
+    card: &EffectsNow,
 ) -> EffectScene {
     let mut scene = Scene {
         background,
@@ -66,11 +69,7 @@ pub(super) fn effect_scene(
         for mut port_layer in drawn.layers {
             port_layer.blend = effects.blend.into();
             port_layer.opacity = effects.opacity();
-            let mut chain = effects
-                .filters
-                .iter()
-                .filter_map(|filter| LayerFilter::from_scene(filter, mask_index(filter, mask_of)))
-                .collect::<Vec<_>>();
+            let mut chain = card.chain(&layer.path, effects, mask_of);
             if layer.background {
                 chain.push(LayerFilter::Backdrop {
                     crop: port_layer.crop.take(),
@@ -90,13 +89,18 @@ pub(super) fn effect_scene(
     }
 }
 
-/// The index of `filter`'s mask image, if it is an image mask whose image
-/// is among the sources.
-fn mask_index(filter: &SourceFilter, mask_of: &dyn Fn(&str) -> Option<usize>) -> Option<usize> {
-    match filter {
-        SourceFilter::ImageMask(mask) => mask.file.as_deref().and_then(mask_of),
-        _ => None,
-    }
+/// [`effect_scene_with`] without an effect of a plugin.
+#[cfg(test)]
+pub(super) fn effect_scene(
+    list: &RenderList,
+    effects: &[LayerEffects],
+    scale: f64,
+    background: [u8; 3],
+    frame_of: &dyn Fn(SourceId, &LayerEffects) -> Option<FrameInfo>,
+    mask_of: &dyn Fn(&str) -> Option<usize>,
+) -> EffectScene {
+    let card = EffectsNow::none();
+    effect_scene_with(list, effects, scale, background, frame_of, mask_of, &card)
 }
 
 #[cfg(test)]

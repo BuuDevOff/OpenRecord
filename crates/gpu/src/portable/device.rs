@@ -234,6 +234,8 @@ impl WgpuDevice {
         let (info, adapter) = pick(preference)?;
         let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("Open Record"),
+            // To tell what an effect of a plugin costs, where the card can.
+            required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
             required_limits: limits(&adapter),
             // Small blocks: a pipeline makes a handful of buffers.
             memory_hints: wgpu::MemoryHints::MemoryUsage,

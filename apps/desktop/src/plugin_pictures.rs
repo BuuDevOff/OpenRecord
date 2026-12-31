@@ -63,6 +63,10 @@ impl PluginPictures for AppPlugins {
     fn picture_problem(&self, file: &Path) -> Option<PictureProblem> {
         self.runtime()?.picture_problem(file)
     }
+
+    fn file_problem(&self, file: &Path, extensions: &[String]) -> Option<PictureProblem> {
+        self.runtime()?.file_problem(file, extensions)
+    }
 }
 
 fn app_plugins() -> &'static Arc<AppPlugins> {

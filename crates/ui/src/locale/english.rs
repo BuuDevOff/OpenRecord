@@ -45,6 +45,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::english_notices::TABLE,
     super::english_output::TABLE,
     super::english_plugins::TABLE,
+    super::english_plugin_actions::TABLE,
     super::english_startup::TABLE,
     super::english_upkeep::TABLE,
     super::english_adaptive::TABLE,
@@ -66,9 +67,12 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::english_refusals::TABLE,
     super::english_transports::TABLE,
     super::english_panels::TABLE,
+    super::english_inputs::TABLE,
     super::english_upload::TABLE,
     super::english_setup::TABLE,
     super::english_welcome::TABLE,
+    super::english_setting_controls::TABLE,
+    super::english_card_effects::TABLE,
     super::english_source_recordings::TABLE,
 ];
 

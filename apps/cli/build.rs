@@ -10,7 +10,7 @@ const ICON: &str = "../desktop/assets/openrecord.ico";
 const TEMPLATES: &str = "../../templates/plugins";
 /// The languages with a folder of their own there. Those in Rust, which the
 /// tests of `openrecord-plugins` build, are beside them.
-const LANGUAGES: [&str; 4] = ["js", "ts", "lua", "go"];
+const LANGUAGES: [&str; 5] = ["js", "ts", "lua", "go", "wgsl"];
 /// What tells an editor what Open Record offers, by language: each template
 /// has a copy.
 const TYPES: [(&str, &str); 3] = [

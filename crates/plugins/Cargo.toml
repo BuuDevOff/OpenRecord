@@ -17,6 +17,14 @@ path = "src/bin/example_plugin.rs"
 test = false
 doc = false
 
+# Listens to a sound and says what it heard, for the tests (ADR-0459). Not
+# shipped.
+[[bin]]
+name = "openrecord-plugin-example-listener"
+path = "src/bin/listener_plugin.rs"
+test = false
+doc = false
+
 # The plugin templates of `docs/guide/plugin-sdk.md` (TASK.md 12.5), each
 # a process speaking protocol 1 through `sdk`, built here so the tests
 # package, install and run what a plugin's author copies. Not shipped.

@@ -311,14 +311,15 @@ const LIVE_PARTS: usize = 8;
 /// The taps the engine needs for `per_pipeline` on every canvas a set
 /// may run at once, each on a pipeline of its own (ADR-0276), on every
 /// stream with an encode of its own (ADR-0321) and every recording of a
-/// source (ADR-0465), one for each device of the
-/// monitoring bus (ADR-0361) and each device output (ADR-0323), and [`LIVE_PARTS`]. A closed tap
-/// costs an empty slot.
+/// source (ADR-0465), one for each device of the monitoring bus (ADR-0361)
+/// and each device output (ADR-0323), [`LIVE_PARTS`], and one for each sound
+/// plugins listen to (ADR-0459). A closed tap costs an empty slot.
 fn engine_taps(per_pipeline: usize) -> usize {
     per_pipeline * (MAX_CANVASES + MAX_STREAMS_BESIDE + MAX_SOURCE_RECORDINGS)
         + MAX_MONITOR_DEVICES
         + MAX_DEVICE_OUTPUTS
         + LIVE_PARTS
+        + openrecord_audio::analysis::MAX_ANALYSED_SOUNDS
 }
 
 /// Encode every streamed mix of `audio`, in AAC or in Opus for WHIP
@@ -493,6 +494,27 @@ impl AppAudio {
             inputs: Arc::new(NoAudioInputOffers),
             devices: Arc::new(NoAudioDeviceSettings),
             kept: OnceLock::new(),
+        }
+    }
+
+    /// Finds the engine, stamped on `clock`, for the plugins that listen to
+    /// its sounds (ADR-0459): none until it runs and once it stopped. Never
+    /// keeps it, nor starts it.
+    pub fn analysed(
+        &self,
+        clock: Arc<dyn MediaClock>,
+    ) -> impl Fn() -> Option<openrecord_audio::analysis::Mixer> + Send + Sync + 'static {
+        let shared = Arc::downgrade(&self.shared);
+        move || {
+            let shared = shared.upgrade()?;
+            let engine = match &*shared.lock() {
+                Slot::Running(engine) => Arc::clone(engine),
+                _ => return None,
+            };
+            Some(openrecord_audio::analysis::Mixer {
+                engine,
+                clock: Arc::clone(&clock),
+            })
         }
     }
 

@@ -23,12 +23,17 @@ mod keymap;
 mod parts;
 #[cfg(test)]
 mod parts_tests;
+mod plugins;
+#[cfg(test)]
+mod plugins_tests;
 #[cfg(test)]
 mod preset_tests;
 #[cfg(test)]
 mod shown_tests;
 mod sources;
 
+#[cfg(test)]
+pub(crate) use self::background::chord as chord_of;
 pub use self::background::{
     attach as attach_background_shortcuts, offered as works_in_background, BackgroundShortcuts,
     Standing,
@@ -43,6 +48,10 @@ pub(crate) use self::parts::{
     follow as follow_part_shortcuts, is_pressed as is_part_shortcut, named as part_keys,
     named_of as part_keys_of, NamedKeys, Part, DUPLICATE, INSPECT, RENAME,
 };
+pub use self::plugins::{
+    ask as ask_plugin, offered as offered_by_plugins, saved as plugin_shortcuts,
+    set as set_plugin_shortcuts, AskPlugin,
+};
 pub use self::sources::toggle as toggle_source_recording;
 pub(crate) use crate::locale::shortcut_label;
 
@@ -50,8 +59,8 @@ use crate::locale::Key;
 
 use super::actions::{
     Shortcut, CANVAS, CHAT, CLOSE, DELAY_DECREASE, DELAY_EMERGENCY, DELAY_INCREASE, DELAY_OFF,
-    DELAY_ON, DELAY_PRESET, DELAY_RETURN, LIBRARY, MIXER, PERFORMANCE, PREVIEW_ONLY, RECORD,
-    SAVE_CLIP, SAVE_CLIP_1, SAVE_CLIP_2, SAVE_CLIP_3, STUDIO_MODE, SWAP, TRANSITION,
+    DELAY_ON, DELAY_PRESET, DELAY_RETURN, HIDE_INPUTS, LIBRARY, MIXER, PERFORMANCE, PREVIEW_ONLY,
+    RECORD, SAVE_CLIP, SAVE_CLIP_1, SAVE_CLIP_2, SAVE_CLIP_3, STUDIO_MODE, SWAP, TRANSITION,
 };
 
 /// A shortcut and what it does.
@@ -71,6 +80,11 @@ pub(crate) fn titles(part: Part) -> (Key, Key) {
         Part::Scenes => (Key::HotkeysScenes, Key::HotkeysScenesScope),
         Part::Preview => (Key::HotkeysPreview, Key::HotkeysPreviewScope),
     }
+}
+
+/// The keys that hide the inputs from the plugins now.
+pub(crate) fn hide_inputs_shortcut(cx: &gpui::App) -> keymap::ShownKeys {
+    shown_shortcut(cx, HIDE_INPUTS)
 }
 
 /// The rows the list of `part` ends with, which are not changed there.
@@ -125,6 +139,7 @@ pub(crate) fn production() -> Vec<Hotkey> {
     ]
     .into_iter()
     .chain(delay_rows())
+    .chain([written(HIDE_INPUTS, Key::HotkeysHideInputs)])
     .collect()
 }
 

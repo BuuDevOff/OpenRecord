@@ -46,17 +46,19 @@ pub(super) type PluginSettings = BTreeMap<String, Vec<SourceSetting>>;
 pub(super) type PictureProblems = BTreeMap<String, PictureProblem>;
 
 /// `problem` in a sentence.
-const fn picture_problem(problem: PictureProblem) -> Key {
+pub(in crate::views::production) const fn picture_problem(problem: PictureProblem) -> Key {
     match problem {
         PictureProblem::NotFound => Key::PluginPictureNotFound,
         PictureProblem::NotAPicture => Key::PluginPictureNotOne,
         PictureProblem::TooLarge => Key::PluginPictureTooLarge,
+        PictureProblem::NotThatKind => Key::PluginFileNotThatKind,
     }
 }
 
 /// The settings the plugin of `source` offers, with the ones in use
 /// marked: a caption, then an entry per option. A picture among `problems`
-/// says why it is not shown.
+/// says why it is not shown. A plugin that offers more than a menu can hold
+/// has one entry, which opens the inspector (ADR-0468).
 pub(super) fn setting_lines(
     source: SourceId,
     offered: &[SourceSetting],
@@ -65,6 +67,13 @@ pub(super) fn setting_lines(
 ) -> Vec<MenuLine> {
     let language = current().code();
     let mut lines = Vec::new();
+    if offered.iter().any(SourceSetting::is_of_0_1_4) {
+        // Sliders, colors and texts are no lines of a menu.
+        let open = say(Key::PluginSettingsOpen);
+        lines.push(MenuLine::Separator);
+        lines.push(entry(open, &[], Command::InspectItem));
+        return lines;
+    }
     for (index, setting) in offered.iter().enumerate() {
         let label = setting.label.in_language(language).to_owned();
         let value = setting.value_in(values);
@@ -96,6 +105,8 @@ pub(super) fn setting_lines(
                 }
                 lines.push(option(say(Key::RailChooseImage).into(), 0, false));
             }
+            // Set in the inspector, as said above.
+            _ => {}
         }
     }
     lines
@@ -143,6 +154,7 @@ impl ScenesRail {
     /// Read the installed plugins again. Reading them opens their
     /// manifests, so it is done off the interface's thread.
     pub(super) fn refresh_plugins(&mut self, cx: &mut Context<'_, Self>) {
+        self.captures.plugin_actions = cx.global::<UiServices>().plugin_actions.all();
         if self.plugins_task.is_some() {
             return;
         }
@@ -287,6 +299,7 @@ impl ScenesRail {
                 });
                 return;
             }
+            _ => return,
         };
         self.keep_plugin_setting(source, &plugin.key, setting.key, value, cx);
     }

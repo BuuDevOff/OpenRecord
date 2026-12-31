@@ -54,7 +54,8 @@ mod model;
 mod network_settings;
 #[cfg(test)]
 mod network_settings_tests;
-mod plugin_settings;
+mod plugin_actions;
+pub(super) mod plugin_settings;
 mod projector_menu;
 mod scale_filter;
 mod scene_list;
@@ -1144,6 +1145,7 @@ impl ScenesRail {
             Command::ChooseArea(source) => self.open_picker(source, cx),
             Command::ChooseImage(source) => self.choose_image(source, cx),
             Command::PluginSetting(source, chosen) => self.set_plugin_setting(source, chosen, cx),
+            Command::AskPlugin(source, index) => self.ask_plugin(source, index, cx),
             Command::SetColor(source, rgba) => self.set_color(source, rgba, cx),
             Command::Text(source, edit) => self.edit_text(source, edit, cx),
             Command::ChooseSlides(source, folder) => self.choose_slides(source, folder, cx),
@@ -1186,6 +1188,9 @@ impl ScenesRail {
             Command::ShowSafeAreas(show) => self.safe_areas = show,
             Command::Reconnect(source) => self.reconnect_source(source, cx),
             Command::Project(display) => self.project(display, cx),
+            Command::InspectItem => {
+                window.dispatch_action(Box::new(super::inspector::InspectItem), cx);
+            }
             Command::EditTransform => {
                 window.dispatch_action(Box::new(super::transform::EditTransform), cx);
             }

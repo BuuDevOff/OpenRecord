@@ -40,6 +40,7 @@ mod delay_effects;
 mod delay_live;
 mod delay_plan;
 mod delay_policy;
+mod plugin_hotkeys;
 mod processing;
 mod startup;
 mod upkeep;
@@ -65,6 +66,8 @@ pub use delay_policy::{
     DelayFailure, DelayPolicyPreferences, DelayProfile, DelayStorageMode, MAX_DELAY_DISK_GIB,
     MAX_DELAY_MEMORY_MIB, MIN_DELAY_MEMORY_MIB,
 };
+
+pub use plugin_hotkeys::{PluginHotkeys, MAX_PLUGIN_HOTKEYS};
 
 pub use processing::{thread_choices, ProcessingPreferences, MAX_SOFTWARE_THREADS};
 
@@ -1283,6 +1286,21 @@ pub trait PreferencesStore: Send + Sync {
         let _ = hotkeys;
         Err(ApplicationError::NotImplemented(
             "this preferences store does not keep the background shortcuts",
+        ))
+    }
+
+    /// The shortcuts of the actions of plugins (ADR-0462), none at first. A
+    /// store that does not keep them reads as none.
+    fn plugin_hotkeys(&self) -> Result<PluginHotkeys, ApplicationError> {
+        Ok(PluginHotkeys::default())
+    }
+
+    /// Keep `hotkeys` in place of the saved ones. Fails without changing
+    /// anything when the store does not keep them.
+    fn save_plugin_hotkeys(&self, hotkeys: &PluginHotkeys) -> Result<(), ApplicationError> {
+        let _ = hotkeys;
+        Err(ApplicationError::NotImplemented(
+            "this preferences store does not keep the shortcuts of plugins",
         ))
     }
 }

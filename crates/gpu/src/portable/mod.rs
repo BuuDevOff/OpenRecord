@@ -4,7 +4,8 @@
 //! ([`SceneEngine`]), the ports of the Direct3D 11 ones to WGSL.
 //!
 //! Frames come from CPU memory and go back to it: no capture gives textures
-//! here yet. A texture imported from the system (a DMA-BUF, an IOSurface)
+//! here yet. Only the effects of plugins ([`EffectEngine`], ADR-0455) give
+//! theirs to the compositor of the same device. A texture imported from the system (a DMA-BUF, an IOSurface)
 //! would be one more way to make a [`SourceTexture`]; nothing after it would
 //! change.
 //!
@@ -17,7 +18,9 @@
 //! padding textures have.
 
 mod device;
+mod effect;
 mod engine;
+mod frames;
 mod layout;
 mod passes;
 mod upload;
@@ -25,9 +28,12 @@ mod upload;
 pub use device::{
     enumerate_adapters, AdapterInfo, AdapterPreference, DeviceId, WgpuDevice, WgpuDeviceFactory,
 };
+pub use effect::{Effect, EffectEngine, EffectStep, TextureStore};
 pub use engine::{LayerDraw, OutputFormat, SceneEngine};
+pub use frames::{Rows, BACKEND};
 pub use upload::{SourceTexture, UploadSlot};
 
+pub use crate::effect::EffectParams;
 pub use crate::params::{
     ClipLines, FitPlacement, LayerBlend, LayerFilter, LayerParams, TransitionMix, YuvMatrix,
 };

@@ -64,7 +64,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::SourceRecShortcutHelp, "Il démarre et arrête cet enregistrement, même avec Open Record en arrière-plan quand les touches le permettent."),
     (Key::SourceRecWithMain, "Démarrer et arrêter avec l’enregistrement principal"),
     (Key::SourceRecCancel, "Annuler"),
-    (Key::SourceRecLocked, "Arrêtez-le pour changer ses réglages."),
     // What the services say.
     (Key::ServiceThisRecordingWasRemoved, "Cet enregistrement a été retiré."),
     (Key::ServiceStopThisRecordingFirst, "Arrêtez d’abord cet enregistrement."),

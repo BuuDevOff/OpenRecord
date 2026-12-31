@@ -857,6 +857,9 @@ impl SourceInspector {
                     .child(words),
             );
         }
+        if let Some(effect) = &row.effect {
+            card = card.child(self.effect_section(slot, effect, order, palette, window, cx));
+        }
         for knob in &row.knobs {
             card =
                 card.child(self.slider(Some(slot), knob, !row.enabled, order, palette, window, cx));
@@ -933,6 +936,9 @@ impl Render for SourceInspector {
         });
         let instance_rows = usize::from(instances.is_some());
         panel = panel.children(instances);
+        let settings = self.settings_section(&mut order, &palette, window, cx);
+        let setting_rows = usize::from(settings.is_some());
+        panel = panel.children(settings);
         if shown.source {
             let full = shown.filters.len() >= openrecord_domain::scene::limits::MAX_FILTERS;
             panel = panel
@@ -949,9 +955,10 @@ impl Render for SourceInspector {
                 .child(caption(say(Key::InspectFilters), palette.text_muted))
                 .child(self.add_row(full, &mut order, &palette, window, cx));
             let plugins = self.add_plugins(full, &mut order, &palette, window, cx);
-            // Heading, status, instances, blend mode, opacity, caption and
+            // Heading, status, instances, settings, blend mode, opacity, caption and
             // Add buttons come first.
-            self.first_card = 5 + status_rows + instance_rows + usize::from(plugins.is_some());
+            self.first_card =
+                5 + status_rows + instance_rows + setting_rows + usize::from(plugins.is_some());
             panel = panel.children(plugins);
             if shown.filters.is_empty() {
                 panel = panel.child(caption(say(Key::InspectNoFilter), palette.text_muted));

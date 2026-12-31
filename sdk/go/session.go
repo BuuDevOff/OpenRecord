@@ -165,12 +165,17 @@ func (s *session) take(m *hostMessage) error {
 	if !ok {
 		return errMalformed
 	}
-	if m.kind == kindPacket {
+	if m.kind == kindPacket || m.kind == kindInputs {
 		s.waitForRoom(bytes)
 	}
 	var payload []byte
-	if from := s.poolOf(m.kind); from != nil {
+	from := s.poolOf(m.kind)
+	if from != nil {
 		payload = from.get(bytes)
+	} else if bytes > 0 {
+		payload = make([]byte, bytes) // The plugin may keep it.
+	}
+	if payload != nil {
 		if err := s.in.fill(payload); err != nil {
 			return err
 		}
@@ -207,6 +212,9 @@ func (s *session) waitForRoom(bytes int) {
 func (s *session) push(e event) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.replaces(e) {
+		return
+	}
 	if s.head > 0 && len(s.queue) == cap(s.queue) {
 		// Move what waits to the front instead of growing for ever.
 		n := copy(s.queue, s.queue[s.head:])
@@ -214,7 +222,7 @@ func (s *session) push(e event) {
 		s.queue, s.head = s.queue[:n], 0
 	}
 	s.queue = append(s.queue, e)
-	if e.message.kind == kindPacket {
+	if e.message.kind == kindPacket || e.message.kind == kindInputs {
 		s.packets++
 		s.packetBytes += len(e.payload)
 	}
@@ -254,7 +262,7 @@ func (s *session) pop(into *event) bool {
 	switch into.message.kind {
 	case kindPing:
 		s.tickWaits = false
-	case kindPacket:
+	case kindPacket, kindInputs:
 		s.packets--
 		s.packetBytes -= len(into.payload)
 		s.changed.Broadcast()
@@ -424,6 +432,8 @@ func (s *session) handle(e *event) error {
 		if p.StreamEnd != nil {
 			s.report("StreamEnd", p.StreamEnd(s.host))
 		}
+	default:
+		s.handleLive(e)
 	}
 	return nil
 }

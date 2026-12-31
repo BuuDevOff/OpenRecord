@@ -64,7 +64,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::SourceRecShortcutHelp, "It starts and stops this recording, with Open Record in the background too when the keys allow it."),
     (Key::SourceRecWithMain, "Start and stop with the main recording"),
     (Key::SourceRecCancel, "Cancel"),
-    (Key::SourceRecLocked, "Stop it to change its settings."),
     // What the services say.
     (Key::ServiceThisRecordingWasRemoved, "This recording was removed."),
     (Key::ServiceStopThisRecordingFirst, "Stop this recording first."),
