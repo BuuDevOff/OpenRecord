@@ -84,8 +84,10 @@ fn apply_work(
     spare: Option<Arc<[u8]>>,
 ) -> Result<VideoFrame, CompositorError> {
     match *filter {
-        LayerFilter::ColorCorrection(correction) => color_pass(&correction.into(), work, spare),
-        LayerFilter::ChromaKey(key) => key_pass(&key.into(), work, spare),
+        LayerFilter::ColorCorrection(ref correction) => {
+            color_pass(&(*correction).into(), work, spare)
+        }
+        LayerFilter::ChromaKey(ref key) => key_pass(&(*key).into(), work, spare),
         LayerFilter::ImageMask {
             mask,
             channel,
@@ -97,6 +99,8 @@ fn apply_work(
             spare,
         ),
         LayerFilter::Backdrop { crop } => backdrop(crop, work.frame()),
+        // The processor runs no shader (ADR-0455).
+        LayerFilter::Effect(_) => Ok(work.frame().clone()),
     }
 }
 

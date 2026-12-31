@@ -63,6 +63,8 @@ mod d3d11_hdr;
 mod d3d11_preview;
 #[cfg(windows)]
 mod d3d11_uploads;
+#[cfg(windows)]
+mod effects;
 mod engine_params;
 pub mod filters;
 pub mod hdr;
@@ -88,6 +90,9 @@ mod wgpu_preview;
 #[cfg(not(windows))]
 mod wgpu_uploads;
 mod wrap;
+
+#[cfg(windows)]
+pub use effects::D3d11EffectCompiler;
 
 pub use alert_widget::SystemFontAlertWidget;
 pub use blend::LayerBlend;

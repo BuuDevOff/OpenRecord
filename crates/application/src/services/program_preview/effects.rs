@@ -331,7 +331,7 @@ mod tests {
         assert_eq!(
             drawn.chains,
             [
-                vec![correction, LayerFilter::Backdrop { crop }],
+                vec![correction.clone(), LayerFilter::Backdrop { crop }],
                 vec![correction]
             ]
         );

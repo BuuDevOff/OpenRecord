@@ -9,16 +9,19 @@
 //! several sizes each keep their own); a frame returns its texture to the
 //! pool when its last clone drops.
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
-use openrecord_application::ports::compositor::{CompositorError, Crop, LayerFilter};
+use openrecord_application::ports::compositor::{
+    CompositorError, Crop, EffectProgram, EffectRun, LayerFilter,
+};
 use openrecord_gpu::d3d11::{
-    dxgi_format, filter_output_bind_flags, BackdropParams, ChromaKeyParams, ColorFilterParams,
-    ContextGuard, D3d11Device, MaskParams, PooledTexture, SourceFilterEngine, TexturePool,
-    TexturePoolConfig, UploadSlot,
+    dxgi_format, filter_output_bind_flags, write_texture, BackdropParams, ChromaKeyParams,
+    ColorFilterParams, ContextGuard, D3d11Device, Effect, EffectParams, MaskParams, PooledTexture,
+    SourceFilterEngine, TexturePool, TexturePoolConfig, UploadSlot,
 };
 use openrecord_media_core::{PixelFormat, VideoFrame};
 
+use crate::cpu_scene::RgbaImage;
 use crate::d3d11::{gpu_source, upload};
 use crate::engine_params::gpu_error;
 use crate::filters::{
@@ -52,6 +55,8 @@ pub struct D3d11SourceFilters {
     pools: Vec<OutputPool>,
     /// The CPU mask images on the device.
     masks: MaskUploads,
+    /// The shaders of the effects drawn, one for each of their programs.
+    effects: Vec<(Weak<EffectProgram>, Vec<Effect>)>,
 }
 
 /// The output textures of one pixel format and size.
@@ -137,6 +142,7 @@ impl D3d11SourceFilters {
             engine: SourceFilterEngine::new(device).map_err(gpu_error)?,
             pools: Vec::new(),
             masks: MaskUploads::default(),
+            effects: Vec::new(),
         })
     }
 
@@ -238,7 +244,81 @@ impl D3d11SourceFilters {
                 mask_image(sources, mask)?,
             ),
             LayerFilter::Backdrop { crop } => self.backdrop(crop, source),
+            LayerFilter::Effect(ref effect) => self.effect(effect, source),
         }
+    }
+
+    /// `source` on the device: itself, or a CPU frame uploaded.
+    pub(crate) fn on_the_card(
+        &mut self,
+        source: &VideoFrame,
+    ) -> Result<VideoFrame, CompositorError> {
+        if let VideoFrame::Gpu { .. } = source {
+            return Ok(source.clone());
+        }
+        let image = RgbaImage::of(source)?;
+        let size = (image.width, image.height);
+        let output = self.output(image.format, size)?;
+        let guard = self.engine.device().lock_context();
+        write_texture(&guard, output.texture(), image.data, image.stride).map_err(gpu_error)?;
+        drop(guard);
+        Ok(filtered_frame(source, image.format, size, output))
+    }
+
+    /// `source` through every pass of a plugin's effect (ADR-0455).
+    fn effect(
+        &mut self,
+        run: &EffectRun,
+        source: &VideoFrame,
+    ) -> Result<VideoFrame, CompositorError> {
+        let device = Arc::clone(self.engine.device());
+        let original = gpu_source(source, &device)?;
+        let format = filtered_format(source)?;
+        let shaders = self.ready(&run.program)?;
+        let mut last: Option<PooledTexture> = None;
+        for (index, pass) in (0_u32..).zip(&run.program.passes) {
+            let (width, height) = source.size();
+            let shrunk = |side: u32| side.div_ceil(pass.shrink.max(1));
+            let output = self.output(format, (shrunk(width), shrunk(height)))?;
+            let shader = self.effects[shaders].1.get(pass.shader).ok_or_else(|| {
+                CompositorError::Unsupported("an effect names a shader it does not have".into())
+            })?;
+            #[allow(clippy::cast_precision_loss)] // A texture has 16384 pixels a side at most.
+            let params = EffectParams {
+                size: [output.size().0 as f32, output.size().1 as f32],
+                time: run.time,
+                pass_index: index,
+                params: run.params,
+            };
+            let guard = device.lock_context();
+            let input = last.as_ref().unwrap_or(original);
+            self.engine
+                .run_effect(&guard, shader, &params, input, original, &output)
+                .map_err(gpu_error)?;
+            drop(guard);
+            last = Some(output);
+        }
+        Ok(match last {
+            Some(output) => filtered_frame(source, format, source.size(), output),
+            None => source.clone(),
+        })
+    }
+
+    /// Where the shaders of `program` are, made on the device the first
+    /// time. Those of effects nobody holds any more go.
+    fn ready(&mut self, program: &Arc<EffectProgram>) -> Result<usize, CompositorError> {
+        let held = Arc::downgrade(program);
+        if let Some(at) = self.effects.iter().position(|(kept, _)| kept.ptr_eq(&held)) {
+            return Ok(at);
+        }
+        self.effects.retain(|(kept, _)| kept.strong_count() > 0);
+        let shaders = program
+            .code
+            .iter()
+            .map(|code| self.engine.effect(code).map_err(gpu_error))
+            .collect::<Result<_, _>>()?;
+        self.effects.push((held, shaders));
+        Ok(self.effects.len() - 1)
     }
 
     /// The blurred background of `crop` of `source`, as

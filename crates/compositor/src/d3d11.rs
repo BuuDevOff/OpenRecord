@@ -219,7 +219,7 @@ impl D3d11Compositor {
                 filters,
                 sources,
                 |chain, source, originals| match source {
-                    VideoFrame::Cpu { .. } => {
+                    VideoFrame::Cpu { .. } if !has_effect(chain) => {
                         for filter in chain {
                             if let SourceFilter::ImageMask { mask, .. } = filter {
                                 if let VideoFrame::Gpu { .. } = mask_image(originals, *mask)? {
@@ -232,14 +232,14 @@ impl D3d11Compositor {
                         }
                         Ok(None)
                     }
-                    VideoFrame::Gpu { .. } => {
+                    _ => {
                         let engine = match gpu_filters {
                             Some(engine) => engine,
                             None => {
                                 gpu_filters.insert(D3d11SourceFilters::new(Arc::clone(&device))?)
                             }
                         };
-                        let mut frame = source.clone();
+                        let mut frame = engine.on_the_card(source)?;
                         for filter in chain {
                             frame = engine.apply(filter, &frame, originals)?;
                         }
@@ -448,6 +448,13 @@ pub(crate) fn gpu_source<'a>(
 }
 
 /// Upload a CPU BGRA8/RGBA8 frame into `slot`.
+/// Whether `chain` can only run on the card.
+fn has_effect(chain: &[SourceFilter]) -> bool {
+    chain
+        .iter()
+        .any(|filter| matches!(filter, SourceFilter::Effect(_)))
+}
+
 pub(crate) fn upload<'a>(
     slot: &'a mut UploadSlot,
     guard: &openrecord_gpu::d3d11::ContextGuard<'_>,

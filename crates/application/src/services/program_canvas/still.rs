@@ -73,12 +73,13 @@ impl Made {
 
 /// Whether `filter` gives the same picture whatever the time. A filter that
 /// moves must be said here not to: its layers would stand still.
-const fn timeless(filter: &LayerFilter) -> bool {
+fn timeless(filter: &LayerFilter) -> bool {
     match filter {
         LayerFilter::ColorCorrection(_)
         | LayerFilter::ChromaKey(_)
         | LayerFilter::ImageMask { .. }
         | LayerFilter::Backdrop { .. } => true,
+        LayerFilter::Effect(effect) => !effect.program.moves,
     }
 }
 

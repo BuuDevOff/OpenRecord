@@ -383,19 +383,27 @@ mod tests {
         let still = mask();
         let at = |pts| [card(&window, pts), still.clone()];
 
-        let (ran, first) = run(&mut cache, &[warm(), masked], &at(1));
+        let (ran, first) = run(&mut cache, &[warm(), masked.clone()], &at(1));
         assert_eq!(ran, 1);
-        let (ran, again) = run(&mut cache, &[warm(), masked], &at(2));
+        let (ran, again) = run(&mut cache, &[warm(), masked.clone()], &at(2));
         assert_eq!(ran, 0);
         assert!(same_buffer(&first, &again));
         assert_eq!(again.pts(), Timestamp::from_nanos(2));
         // Another chain, another mask, another texture.
-        assert_eq!(run(&mut cache, &[masked], &at(3)).0, 1);
+        assert_eq!(run(&mut cache, std::slice::from_ref(&masked), &at(3)).0, 1);
         let masks = [card(&window, 4), mask()];
-        assert_eq!(run(&mut cache, &[masked], &masks).0, 1);
+        assert_eq!(run(&mut cache, std::slice::from_ref(&masked), &masks).0, 1);
         // The first has gone unused for two calls.
         assert_eq!(cache.len(), 2);
-        assert_eq!(run(&mut cache, &[masked], &[card(&other, 5), mask()]).0, 1);
+        assert_eq!(
+            run(
+                &mut cache,
+                std::slice::from_ref(&masked),
+                &[card(&other, 5), mask()]
+            )
+            .0,
+            1
+        );
         // The window's textures went before that call filtered: only the
         // one shown now is held.
         assert_eq!(cache.len(), 1);
