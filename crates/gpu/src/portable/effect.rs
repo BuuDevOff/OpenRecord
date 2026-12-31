@@ -405,8 +405,8 @@ fn write_params(slot: &mut [u8], params: &EffectParams) {
                 .flatten()
                 .map(|value| value.to_ne_bytes()),
         );
-    for (bytes, word) in slot.chunks_exact_mut(4).zip(words) {
-        bytes.copy_from_slice(&word);
+    for (bytes, word) in slot.as_chunks_mut::<4>().0.iter_mut().zip(words) {
+        *bytes = word;
     }
 }
 
