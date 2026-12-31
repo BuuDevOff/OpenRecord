@@ -351,6 +351,7 @@ unsafe fn write(state: &mut State, crash: &EXCEPTION_POINTERS) {
             header: &state.header,
             unix_ms,
             doing,
+            step_ms: breadcrumbs::began_ms(),
             thread: state.thread.as_str(),
             cause,
             frames: &state.frames[..count],

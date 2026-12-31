@@ -4,8 +4,9 @@
 //! [`RecentLog`] is a writer for a subscriber's own layer, under
 //! [`RedactedLog`](crate::RedactedLog) as every log of the app, and a
 //! layer that tells of each error of the app's crates (ADR-0417) to
-//! whoever [watches](RecentLog::watch). Nothing is written to the disk
-//! here and nothing is sent.
+//! whoever [watches](RecentLog::watch). Nothing is sent here, and nothing
+//! is written to the disk unless the run asked to
+//! [keep the last lines there](RecentLog::keep_on_disk) (ADR-0470).
 
 use std::collections::VecDeque;
 use std::fmt::{self, Write as _};
@@ -95,14 +96,16 @@ impl RecentLog {
     }
 
     fn keep(&self, line: &str) {
-        let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
         let mut end = line.len().min(MAX_RECENT_BYTES);
         while !line.is_char_boundary(end) {
             end -= 1;
         }
+        // Before the lines are held: a slow disk does not keep a crash
+        // log or a report from reading them.
         if let Some(tail) = &*self.tail.lock().unwrap_or_else(PoisonError::into_inner) {
             tail.keep(&line[..end]);
         }
+        let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
         lines.bytes += end;
         lines.kept.push_back(line[..end].to_owned());
         while lines.bytes > MAX_RECENT_BYTES {

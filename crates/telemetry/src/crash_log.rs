@@ -96,6 +96,12 @@ impl CrashReport {
         );
         let _ = writeln!(text, "time (unix ms): {unix_ms}");
         let _ = writeln!(text, "doing: {}", breadcrumbs::last());
+        let step = u64::try_from(unix_ms)
+            .ok()
+            .and_then(breadcrumbs::seconds_before);
+        if let Some(seconds) = step {
+            let _ = writeln!(text, "{STEP_BEGAN}{seconds}");
+        }
         let thread = self
             .thread
             .as_deref()
@@ -132,6 +138,10 @@ fn cut(mut text: String, max: usize) -> String {
     text
 }
 
+/// The start of the line that says how long before the end the step of
+/// `doing:` began.
+pub(crate) const STEP_BEGAN: &str = "step began (s before): ";
+
 /// Who wrote a crash log (ADR-0470).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum CrashKind {
@@ -155,6 +165,9 @@ pub struct KeptCrash {
     /// What the run was doing; `None` in the logs of older versions, or
     /// when the line is not made of a breadcrumb's words.
     pub doing: Option<Breadcrumb>,
+    /// How many seconds before the end that step began; `None` when the
+    /// log does not say.
+    pub step_began_s: Option<u64>,
     /// The version of Open Record that crashed.
     pub version: String,
     /// `file:line:column` of the panic.
@@ -186,6 +199,7 @@ impl KeptCrash {
             unix_ms,
             kind,
             doing: line("doing: ").and_then(Breadcrumb::read),
+            step_began_s: line(STEP_BEGAN).and_then(|seconds| seconds.parse().ok()),
             version: version.to_owned(),
             location: location.to_owned(),
             message: message.to_owned(),

@@ -257,6 +257,9 @@ pub(crate) struct Facts<'a> {
     pub(crate) header: &'a str,
     pub(crate) unix_ms: u64,
     pub(crate) doing: Breadcrumb,
+    /// When that step began, in milliseconds since the Unix epoch; zero
+    /// when it is not known.
+    pub(crate) step_ms: u64,
     /// Empty when it has none or it is not known yet.
     pub(crate) thread: &'a str,
     pub(crate) cause: Cause,
@@ -274,6 +277,10 @@ pub(crate) fn render<const N: usize>(out: &mut Text<N>, facts: &Facts<'_>) {
     let _ = writeln!(out, "kind: {NATIVE_KIND}");
     let _ = out.write_str("doing: ");
     let _ = facts.doing.write(out);
+    if facts.step_ms != 0 {
+        let seconds = facts.unix_ms.saturating_sub(facts.step_ms) / 1000;
+        let _ = write!(out, "\n{}{seconds}", crate::crash_log::STEP_BEGAN);
+    }
     let thread = if facts.thread.is_empty() {
         "(unnamed)"
     } else {
@@ -351,6 +358,7 @@ mod tests {
             header: "Open Record crash log\nversion: 9.9.9\nsystem: windows x86_64\n",
             unix_ms: 1_700_000_000_123,
             doing: Breadcrumb::of(Step::OpeningSavedSources),
+            step_ms: 1_700_000_000_123 - 2_500,
             thread: "",
             cause: Cause {
                 family: "exception",
@@ -365,7 +373,7 @@ mod tests {
             text.as_str(),
             "Open Record crash log\nversion: 9.9.9\nsystem: windows x86_64\n\
              time (unix ms): 1700000000123\nkind: native\n\
-             doing: opening-saved-sources\nthread: (unnamed)\n\
+             doing: opening-saved-sources\nstep began (s before): 2\nthread: (unnamed)\n\
              location: libc.so.6+0x1234\n\
              message: native crash: exception 0xc0000005 (access violation, write at 0x0) \
              in libc.so.6+0x1234\n\

@@ -9,8 +9,9 @@
 //! One store per step: leave one where something is opened or started,
 //! not in a loop.
 
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 use std::sync::OnceLock;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use openrecord_domain::audio_routing::InputKind;
 use openrecord_domain::source::SourceKindTag;
@@ -323,12 +324,16 @@ impl std::fmt::Display for Breadcrumb {
 /// The last one left in this process.
 static LAST: AtomicU16 = AtomicU16::new(0);
 
+/// When the last one was left, in milliseconds since the Unix epoch.
+static BEGAN: AtomicU64 = AtomicU64::new(0);
+
 /// Whoever is told of each one.
 static LISTENER: OnceLock<Box<dyn Fn(Breadcrumb) + Send + Sync>> = OnceLock::new();
 
 /// Say what the program does from now on.
 pub fn leave(breadcrumb: Breadcrumb) {
     LAST.store(breadcrumb.packed(), Ordering::Relaxed);
+    BEGAN.store(now_ms(), Ordering::Relaxed);
     if let Some(told) = LISTENER.get() {
         told(breadcrumb);
     }
@@ -339,6 +344,38 @@ pub fn leave(breadcrumb: Breadcrumb) {
 #[must_use]
 pub fn last() -> Breadcrumb {
     Breadcrumb::unpacked(LAST.load(Ordering::Relaxed))
+}
+
+/// When the last one was left, in milliseconds since the Unix epoch; zero
+/// before the first. A step says what began last, not what goes on: a
+/// fault long after it has little to do with it.
+#[must_use]
+pub fn began_ms() -> u64 {
+    BEGAN.load(Ordering::Relaxed)
+}
+
+/// How many seconds before `unix_ms` the last one was left; `None`
+/// before the first.
+#[must_use]
+pub fn seconds_before(unix_ms: u64) -> Option<u64> {
+    match began_ms() {
+        0 => None,
+        began => Some(unix_ms.saturating_sub(began) / 1000),
+    }
+}
+
+/// How many seconds ago the last one was left; `None` before the first.
+#[must_use]
+pub fn seconds_since() -> Option<u64> {
+    seconds_before(now_ms())
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|since| u64::try_from(since.as_millis()).ok())
+        .unwrap_or_default()
 }
 
 /// Tell `told` of each breadcrumb from now on, on the thread that leaves

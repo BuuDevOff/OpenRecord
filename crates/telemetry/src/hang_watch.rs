@@ -105,6 +105,7 @@ pub fn start(pulse: Arc<Pulse>, mut each_look: impl FnMut() + Send + 'static) ->
 pub fn tell(length: Duration) {
     error!(
         target: HANG_TARGET,
+        step_began_s = breadcrumbs::seconds_since(),
         "the interface did not answer for {} s: {}",
         length.as_secs(),
         breadcrumbs::last()

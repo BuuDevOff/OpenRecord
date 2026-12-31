@@ -279,6 +279,7 @@ unsafe fn write(
             header: &state.header,
             unix_ms,
             doing,
+            step_ms: breadcrumbs::began_ms(),
             thread: state.thread.as_str(),
             cause,
             frames: &frames,

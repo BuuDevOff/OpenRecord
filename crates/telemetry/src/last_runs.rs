@@ -167,6 +167,10 @@ pub fn unclosed_text(run: &LeftRun, system: Option<&SystemRecord>) -> String {
     let _ = writeln!(text, "time (unix ms): {}", run.last_ms);
     let _ = writeln!(text, "kind: {UNCLOSED_KIND}");
     let _ = writeln!(text, "doing: {doing}");
+    if let Some(began) = run.step_ms {
+        let seconds = run.last_ms.saturating_sub(began) / 1000;
+        let _ = writeln!(text, "{}{seconds}", crate::crash_log::STEP_BEGAN);
+    }
     let _ = writeln!(text, "thread: (unknown)");
     let _ = writeln!(
         text,

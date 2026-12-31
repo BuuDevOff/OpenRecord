@@ -18,7 +18,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use openrecord_application::services::breadcrumbs::{Breadcrumb, MAX_WORDS};
 
@@ -39,6 +39,8 @@ const PREFIX: &str = "run-";
 const RUN_SUFFIX: &str = ".txt";
 const TAIL_SUFFIX: &str = ".log";
 const DOING: &str = "doing: ";
+/// Before the time a step began, in its field.
+const BEGAN: &str = "since ";
 const ALIVE: &str = "alive (unix ms): ";
 
 /// The folder of the run files.
@@ -90,7 +92,7 @@ impl RunFolder {
         let _ = writeln!(text, "pid: {pid}");
         text.push_str(DOING);
         let doing_at = text.len() as u64;
-        let _ = writeln!(text, "{}", padded(Breadcrumb::default()));
+        let _ = writeln!(text, "{}", padded(Breadcrumb::default(), started_ms));
         text.push_str(ALIVE);
         let alive_at = text.len() as u64;
         let _ = writeln!(text, "{started_ms:020}");
@@ -158,12 +160,15 @@ impl RunFolder {
             .max()
             .unwrap_or(started_ms)
             .max(started_ms);
+        let (doing, step_ms) = line(DOING).map_or((None, None), read_doing);
         LeftRun {
             version: line("version: ").map_or_default(safe_version),
             started_ms,
             pid,
             last_ms,
-            doing: line(DOING).and_then(Breadcrumb::read),
+            doing,
+            // A file's time may be a few milliseconds behind the clock.
+            step_ms: step_ms.map(|at| at.min(last_ms)),
             log: read_tail(&tail),
             files: [run, tail],
         }
@@ -186,12 +191,32 @@ fn safe_version(version: &str) -> String {
 }
 
 /// The words of `doing` in a field of a fixed width.
-fn padded(doing: Breadcrumb) -> String {
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|since| u64::try_from(since.as_millis()).ok())
+        .unwrap_or_default()
+}
+
+/// The words of `doing` and when it began, in a field of a fixed width.
+fn padded(doing: Breadcrumb, began_ms: u64) -> String {
     let mut words = doing.to_string();
     while words.len() < MAX_WORDS {
         words.push(' ');
     }
+    // Writing to a `String` cannot fail.
+    let _ = write!(words, " {BEGAN}{began_ms:020}");
     words
+}
+
+/// What [`padded`] wrote: the step, and when it began.
+fn read_doing(field: &str) -> (Option<Breadcrumb>, Option<u64>) {
+    let (words, began) = field.split_once(BEGAN).unwrap_or((field, ""));
+    (
+        Breadcrumb::read(words.trim_end()),
+        began.trim().parse().ok(),
+    )
 }
 
 /// The last [`MAX_RECENT_BYTES`] of the log tail at `path`, from the start
@@ -237,7 +262,9 @@ impl RunFile {
 
     /// Write that the run does `doing` from now on.
     pub fn doing(&self, doing: Breadcrumb) {
-        let _ = write_at(&self.file, padded(doing).as_bytes(), self.doing_at);
+        let now = now_ms();
+        let _ = write_at(&self.file, padded(doing, now).as_bytes(), self.doing_at);
+        self.alive(now);
     }
 
     /// Write that the run was alive at `unix_ms`.
@@ -335,6 +362,8 @@ pub struct LeftRun {
     /// What it was doing; `None` when the file does not say it in the
     /// words of a [`Breadcrumb`].
     pub doing: Option<Breadcrumb>,
+    /// When that step began, never after the last sign of life.
+    pub step_ms: Option<u64>,
     /// The last lines of its log, redacted as they were logged.
     pub log: String,
     files: [PathBuf; 2],
@@ -392,6 +421,8 @@ mod tests {
         assert_eq!(left[0].version, "1.0.0-beta.1");
         assert_eq!((left[0].started_ms, left[0].pid), (1_000, 42));
         assert_eq!(left[0].doing, Some(Breadcrumb::of(Step::Ready)));
+        let began = left[0].step_ms.expect("the step says when it began");
+        assert!(began >= 5_000 && began <= left[0].last_ms, "{began}");
         // The files were written now, long after the times of this test.
         assert!(left[0].last_ms > 31_000);
         assert_eq!(left[0].log, "INFO openrecord: one\nINFO openrecord: two\n");
