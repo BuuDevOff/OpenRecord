@@ -54,6 +54,7 @@ pub mod own_files;
 pub mod packet_store;
 pub mod pause;
 pub mod picture_fit;
+pub mod plugin_actions;
 pub mod plugin_catalog;
 pub mod plugin_news;
 pub mod plugin_shelf;
