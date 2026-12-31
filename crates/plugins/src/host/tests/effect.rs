@@ -44,14 +44,14 @@ fn an_effect_is_on_without_a_program_and_gone_when_it_is_off() {
     rig.host.set_enabled(&id(), true).unwrap();
     let effect = rig.host.card_effect(&id()).unwrap();
     assert_eq!(&*effect.shaders[0], "fn effect() {}");
-    assert!(rig.host.lock().supervisors.is_empty(), "no program");
+    assert_eq!(rig.host.lock().supervisors.len(), 0, "no program");
     let status = |host: &PackageHost| host.installed().unwrap()[0].status;
     assert_eq!(status(&rig.host), PluginStatus::Running);
 
     // It is on again at the next launch.
     let again = PackageHost::open(config(rig.data(), trust())).unwrap();
     assert_eq!(status(&again), PluginStatus::NotStarted);
-    assert_eq!(rig.host.lock().supervisors.len(), 0, "no program");
+    assert_eq!(again.start_enabled(), []);
     assert!(again.card_effect(&id()).is_some());
 
     rig.host.set_enabled(&id(), false).unwrap();

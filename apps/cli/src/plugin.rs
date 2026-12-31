@@ -248,6 +248,7 @@ fn describe(package: &CheckedPackage, new: &Added, out: &mut dyn Write) {
         match manifest.kind {
             PluginKind::MediaProcess => "as a program, with your rights",
             PluginKind::Component | PluginKind::Script => "in a sandbox",
+            PluginKind::Effect => "on your graphics card, checked by Open Record",
         },
     );
     for (at, permission) in permissions(manifest).iter().enumerate() {
