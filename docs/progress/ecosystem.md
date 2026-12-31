@@ -11,7 +11,7 @@ measured; nothing copied from a plugin of OBS.
 
 | Asked | Today | What is missing |
 |---|---|---|
-| Source Instances | One capture already feeds several items | "Place an existing source", opacity of an item, settings of a plugin per item |
+| Source Instances | Placed again from the Add menus, an opacity each, told apart on both canvases (ADR-0458) | Settings of a plugin per item, animations of an item (Motion Engine) |
 | Motion Engine | Cut, fade, wipe, stinger; one for each canvas | Matching of sources, curves, keyframes, a transition for a pair of scenes, change of mind without a jump |
 | Persistent Layers | A nested scene placed everywhere | The layers, their transitions, canvases and outputs |
 | Independent recording | PC, Mobile or both | One source, scene, group or window, each with its settings |
@@ -36,7 +36,16 @@ measured; nothing copied from a plugin of OBS.
 
 ## 2. Native features
 
-- [ ] Source Instances
+- [ ] Source Instances (ADR-0458)
+  - [x] A source of the collection placed again, on one canvas or both
+  - [x] An opacity for each item, on both canvases, one undo step per drag
+  - [x] Which item of one canvas stands for which of the other, with several
+        instances; scene file version 21, older files read
+  - [x] In how many places a source is used; removing one keeps the others
+  - [x] One capture for all the instances of a source, on PC and Mobile; a still
+        scene of instances composed once
+  - [ ] Settings of a plugin for each item
+  - [ ] Seen on screen by a person
 - [ ] Motion Engine
 - [ ] Persistent Layers
 - [ ] Independent Source Recording
