@@ -148,6 +148,7 @@ pub(super) fn tell(state: &mut State, now: Instant) {
             message,
             payload,
             _queued: None,
+            _alone: None,
         };
         if send(&wire.outbound, outbound).is_ok() {
             told.playing_sent = true;
