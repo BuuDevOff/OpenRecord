@@ -50,7 +50,7 @@ use openrecord_domain::audio_routing::limits::{
 };
 use openrecord_domain::audio_routing::node_editor::camera::sanitize;
 use openrecord_domain::audio_routing::{
-    default_document, validate, AudioRoutingState, CommandError, Connection, ConnectionId,
+    single_track_document, validate, AudioRoutingState, CommandError, Connection, ConnectionId,
     DestinationMix, Effect, EffectChain, EffectError, EffectPresetId, EffectSlot, Input, InputId,
     MonitorError, NodeRef, PresetId, RoutingCommand, RoutingDocument, RoutingIssue, RoutingPreset,
     Strip, ValidatedRouting, Viewport,
@@ -241,8 +241,8 @@ impl std::fmt::Debug for AudioRoutingService {
 
 impl AudioRoutingService {
     /// Load the stored routing. A stored document that does not validate
-    /// is replaced by the default routing in memory (nothing is written
-    /// until the next edit).
+    /// is replaced in memory by the routing a profile starts with, one
+    /// track (ADR-0471); nothing is written until the next edit.
     pub fn open(
         repository: Arc<dyn AudioRoutingRepository>,
         codec: Arc<dyn AudioPresetCodec>,
@@ -251,9 +251,9 @@ impl AudioRoutingService {
         if let Err(issues) = validate(&state.document) {
             error!(
                 issues = issues.len(),
-                "stored audio routing does not validate: default routing used"
+                "stored audio routing does not validate: starting routing used"
             );
-            state.document = default_document();
+            state.document = single_track_document();
         }
         Ok(Self {
             repository,
@@ -1108,6 +1108,49 @@ pub(crate) mod tests {
             engine,
             service,
         }
+    }
+
+    #[test]
+    fn a_stored_routing_that_does_not_validate_opens_as_the_one_track_routing() {
+        let mut state = AudioRoutingState::default();
+        // No recorded track at all: the routing is refused.
+        state.document.routes.recording.clear();
+        assert!(validate(&state.document).is_err());
+        let repository = Arc::new(InMemoryAudioRoutingRepository::with(state));
+        let service =
+            AudioRoutingService::open(repository.clone(), Arc::new(MemoryCodec::default()))
+                .unwrap();
+        assert_eq!(service.draft(), single_track_document());
+        assert_eq!(service.document().tracks.len(), 1);
+        assert_eq!(repository.saves(), 0, "nothing is written until an edit");
+    }
+
+    #[test]
+    fn every_source_added_to_the_one_track_routing_lands_on_its_track() {
+        let repository = Arc::new(InMemoryAudioRoutingRepository::with(
+            AudioRoutingState::first_run(),
+        ));
+        let service =
+            AudioRoutingService::open(repository, Arc::new(MemoryCodec::default())).unwrap();
+        service
+            .add_input("Microphone", InputKind::DefaultCapture)
+            .unwrap();
+        let headset = InputKind::Loopback(openrecord_domain::audio_routing::DeviceRef {
+            endpoint_id: "headset".into(),
+            name_hint: Some("Headset".into()),
+            stable_id: None,
+        });
+        service.add_input("Headset", headset).unwrap();
+        let document = service.document();
+        assert_eq!(document.tracks.len(), 1);
+        assert_eq!(document.inputs.len(), 3);
+        let track = document.tracks[0].id;
+        let matrix = document.matrix();
+        for input in &document.inputs {
+            let cell = matrix.cell(input.id, track).unwrap();
+            assert!(cell.reaches(), "{} is on the track", input.name);
+        }
+        assert_eq!(document.routes.recording.len(), 1);
     }
 
     #[test]

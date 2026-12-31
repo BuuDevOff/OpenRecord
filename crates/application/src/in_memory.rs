@@ -812,7 +812,9 @@ impl crate::ports::workspace::WorkspaceStore for InMemoryWorkspaceStore {
 }
 
 /// The audio routing state kept in memory. It starts empty: loading
-/// returns the default state until something is saved.
+/// returns the default state, six tracks, until something is saved. The
+/// store of the app starts with one track instead (ADR-0471); tests that
+/// need it give [`AudioRoutingState::first_run`] to [`Self::with`].
 #[derive(Debug, Default)]
 pub struct InMemoryAudioRoutingRepository {
     state: Mutex<Option<AudioRoutingState>>,

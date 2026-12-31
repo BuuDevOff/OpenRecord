@@ -1,0 +1,336 @@
+{
+  "format": "openrecord.audio-routing",
+  "version": 15,
+  "document": {
+    "next_id": 15,
+    "inputs": [
+      {
+        "id": 7,
+        "name": "Desktop Audio",
+        "kind": {
+          "type": "default_loopback"
+        },
+        "trim": 1.0,
+        "monitor": "off",
+        "sync_offset_ms": 0,
+        "color": null,
+        "strip": {
+          "gain": 1.0,
+          "muted": false,
+          "solo": false,
+          "pan": 0.0
+        }
+      },
+      {
+        "id": 11,
+        "name": "Microphone",
+        "kind": {
+          "type": "default_capture"
+        },
+        "trim": 1.0,
+        "monitor": "off",
+        "sync_offset_ms": 0,
+        "color": null,
+        "strip": {
+          "gain": 1.0,
+          "muted": false,
+          "solo": false,
+          "pan": 0.0
+        }
+      },
+      {
+        "id": 12,
+        "name": "Game",
+        "kind": {
+          "type": "loopback",
+          "device": {
+            "endpoint_id": "game",
+            "name_hint": "Game",
+            "stable_id": null
+          }
+        },
+        "trim": 1.0,
+        "monitor": "off",
+        "sync_offset_ms": 0,
+        "color": null,
+        "strip": {
+          "gain": 1.0,
+          "muted": false,
+          "solo": false,
+          "pan": 0.0
+        }
+      }
+    ],
+    "tracks": [
+      {
+        "id": 1,
+        "name": "Track 1",
+        "color": "#4f8cff",
+        "layout": "stereo",
+        "language": "und",
+        "metadata": [],
+        "strip": {
+          "gain": 1.0,
+          "muted": false,
+          "solo": false,
+          "pan": 0.0
+        }
+      },
+      {
+        "id": 2,
+        "name": "Track 2",
+        "color": "#2bb673",
+        "layout": "stereo",
+        "language": "und",
+        "metadata": [],
+        "strip": {
+          "gain": 1.0,
+          "muted": false,
+          "solo": false,
+          "pan": 0.0
+        }
+      },
+      {
+        "id": 3,
+        "name": "Track 3",
+        "color": "#f5a623",
+        "layout": "stereo",
+        "language": "und",
+        "metadata": [],
+        "strip": {
+          "gain": 1.0,
+          "muted": false,
+          "solo": false,
+          "pan": 0.0
+        }
+      },
+      {
+        "id": 4,
+        "name": "Track 4",
+        "color": "#e5484d",
+        "layout": "stereo",
+        "language": "und",
+        "metadata": [],
+        "strip": {
+          "gain": 1.0,
+          "muted": false,
+          "solo": false,
+          "pan": 0.0
+        }
+      },
+      {
+        "id": 5,
+        "name": "Track 5",
+        "color": "#9b6bff",
+        "layout": "stereo",
+        "language": "und",
+        "metadata": [],
+        "strip": {
+          "gain": 1.0,
+          "muted": false,
+          "solo": false,
+          "pan": 0.0
+        }
+      },
+      {
+        "id": 6,
+        "name": "Track 6",
+        "color": "#12b5cb",
+        "layout": "stereo",
+        "language": "und",
+        "metadata": [],
+        "strip": {
+          "gain": 1.0,
+          "muted": false,
+          "solo": false,
+          "pan": 0.0
+        }
+      }
+    ],
+    "buses": [
+      {
+        "id": 8,
+        "name": "Master",
+        "kind": "master",
+        "layout": "stereo",
+        "color": "#e6e8ee",
+        "strip": {
+          "gain": 1.0,
+          "muted": false,
+          "solo": false,
+          "pan": 0.0
+        }
+      }
+    ],
+    "processors": [],
+    "connections": [
+      {
+        "id": 9,
+        "from": {
+          "input": 7
+        },
+        "to": {
+          "bus": 8
+        },
+        "gain": 1.0,
+        "muted": false,
+        "tap": "post_fader",
+        "map": null
+      },
+      {
+        "id": 10,
+        "from": {
+          "bus": 8
+        },
+        "to": {
+          "track": 1
+        },
+        "gain": 1.0,
+        "muted": false,
+        "tap": "post_fader",
+        "map": null
+      },
+      {
+        "id": 13,
+        "from": {
+          "input": 11
+        },
+        "to": {
+          "track": 2
+        },
+        "gain": 1.0,
+        "muted": false,
+        "tap": "post_fader",
+        "map": null
+      },
+      {
+        "id": 14,
+        "from": {
+          "input": 12
+        },
+        "to": {
+          "track": 3
+        },
+        "gain": 1.0,
+        "muted": false,
+        "tap": "post_fader",
+        "map": null
+      }
+    ],
+    "routes": {
+      "recording": [
+        {
+          "track": 1,
+          "codec": "aac_lc",
+          "bitrate_kbps": 160
+        },
+        {
+          "track": 2,
+          "codec": "aac_lc",
+          "bitrate_kbps": 160
+        },
+        {
+          "track": 3,
+          "codec": "aac_lc",
+          "bitrate_kbps": 160
+        },
+        {
+          "track": 4,
+          "codec": "aac_lc",
+          "bitrate_kbps": 160
+        },
+        {
+          "track": 5,
+          "codec": "aac_lc",
+          "bitrate_kbps": 160
+        },
+        {
+          "track": 6,
+          "codec": "aac_lc",
+          "bitrate_kbps": 160
+        }
+      ],
+      "default_playback": 1,
+      "streaming": {
+        "bus": 8
+      },
+      "vod": null,
+      "monitoring": {
+        "bus": null,
+        "device": null,
+        "also": []
+      },
+      "device_outputs": [],
+      "destination_mixes": []
+    },
+    "editor": {
+      "positions": [
+        {
+          "node": {
+            "input": 7
+          },
+          "x": 0.0,
+          "y": 0.0
+        },
+        {
+          "node": {
+            "bus": 8
+          },
+          "x": 320.0,
+          "y": 0.0
+        },
+        {
+          "node": {
+            "track": 1
+          },
+          "x": 640.0,
+          "y": 0.0
+        },
+        {
+          "node": {
+            "track": 2
+          },
+          "x": 640.0,
+          "y": 64.0
+        },
+        {
+          "node": {
+            "track": 3
+          },
+          "x": 640.0,
+          "y": 128.0
+        },
+        {
+          "node": {
+            "track": 4
+          },
+          "x": 640.0,
+          "y": 192.0
+        },
+        {
+          "node": {
+            "track": 5
+          },
+          "x": 640.0,
+          "y": 256.0
+        },
+        {
+          "node": {
+            "track": 6
+          },
+          "x": 640.0,
+          "y": 320.0
+        }
+      ],
+      "groups": [],
+      "viewport": {
+        "x": 0.0,
+        "y": 0.0,
+        "zoom": 1.0
+      }
+    },
+    "effects": []
+  },
+  "presets": [],
+  "effect_presets": []
+}

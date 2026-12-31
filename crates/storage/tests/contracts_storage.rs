@@ -24,6 +24,7 @@ use openrecord_application::ports::destinations::DestinationRepository;
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::scenes::SceneCollectionRepository;
 use openrecord_application::ports::workspace::WorkspaceStore;
+use openrecord_domain::audio_routing::AudioRoutingState;
 use openrecord_storage::delay_ring::{FsDelayRing, HybridMedium, RingIo, RingLayout};
 use openrecord_storage::workspace::JsonWorkspaceStore;
 use openrecord_storage::{
@@ -110,11 +111,14 @@ fn the_json_workspace_keeps_the_contract() {
 fn json_audio_routing_keeps_the_contract() {
     let dir = TempDir::new("audio-routing");
     let path = dir.file("audio-routing.json");
-    stores::audio_routing(&|| {
-        let store: Arc<dyn AudioRoutingRepository> =
-            Arc::new(JsonAudioRoutingRepository::open(&path).unwrap().repository);
-        store
-    });
+    stores::audio_routing(
+        &|| {
+            let store: Arc<dyn AudioRoutingRepository> =
+                Arc::new(JsonAudioRoutingRepository::open(&path).unwrap().repository);
+            store
+        },
+        &AudioRoutingState::first_run(),
+    );
     assert_eq!(files(&dir.0), ["audio-routing.json"]);
 }
 
