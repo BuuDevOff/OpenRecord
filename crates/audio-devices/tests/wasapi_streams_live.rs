@@ -97,3 +97,46 @@ fn the_first_application_with_sessions_opens_as_a_48_khz_stereo_process_loopback
     );
     drop(pending);
 }
+
+/// Counts what a stream delivers; keeps no sample.
+#[derive(Debug, Default)]
+struct Counting;
+
+impl openrecord_application::ports::audio::AudioInputSink for Counting {
+    fn on_packet(&mut self, _packet: openrecord_application::ports::audio::InputPacket<'_>) {}
+
+    fn on_stream_end(&mut self, _end: openrecord_application::ports::audio::StreamEnd) {}
+}
+
+#[test]
+#[ignore = "runs a process loopback stream of every application with sound for a second"]
+fn every_application_with_sessions_runs_and_stops() {
+    let backend = backend();
+    let sources = match backend.application_sources() {
+        Ok(sources) => sources,
+        Err(AudioDeviceError::Unsupported(reason)) => {
+            println!("{reason}");
+            return;
+        }
+        Err(error) => panic!("{error}"),
+    };
+    println!("{} applications", sources.len());
+    for (index, source) in sources.iter().enumerate() {
+        let pending = match backend.open_application(&source.id) {
+            Ok(pending) => pending,
+            Err(error) => {
+                println!("{index}: not opened: {error}");
+                continue;
+            }
+        };
+        let running = pending.start(Box::new(Counting)).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let metrics = running.metrics();
+        let ended = running.has_ended();
+        drop(running.stop());
+        println!(
+            "{index}: {} packets, {} frames, ended early: {ended}",
+            metrics.packets, metrics.frames
+        );
+    }
+}
