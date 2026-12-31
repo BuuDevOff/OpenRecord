@@ -540,26 +540,6 @@ fn to_json(value: &Value, depth: u8, left: &mut usize) -> mlua::Result<serde_jso
 
 /// The requests written as a table (ADR-0468).
 fn offer_requests(lua: &Lua, host: &Rc<dyn Host>, to: &Table) -> mlua::Result<()> {
-    /// `table` with the values left out taken from `first`.
-    fn filled(table: Option<Table>, first: serde_json::Value) -> mlua::Result<serde_json::Value> {
-        let mut asked = first;
-        let Some(table) = table.filter(|table| !table.is_empty()) else {
-            return Ok(asked);
-        };
-        let given = to_json(&Value::Table(table), MAX_DEPTH, &mut { MOST_TEXT })?;
-        let (Some(asked), serde_json::Value::Object(given)) = (asked.as_object_mut(), given) else {
-            return Err(Error::runtime("a table of names and values is needed"));
-        };
-        asked.extend(given);
-        Ok(std::mem::take(asked).into())
-    }
-    let h = Rc::clone(host);
-    let watch = move |_: &Lua, wanted: Option<Table>| {
-        let first = json!({ "keyboard": false, "mouse": false, "gamepads": false });
-        let asked = filled(wanted, first)?;
-        h.request("watch-inputs", asked).map_err(Error::runtime)
-    };
-    to.set("watch_inputs", lua.create_function(watch)?)?;
     let h = Rc::clone(host);
     let actions = move |_: &Lua, actions: Table| {
         let actions = to_json(&Value::Table(actions), MAX_DEPTH, &mut { MOST_TEXT })?;

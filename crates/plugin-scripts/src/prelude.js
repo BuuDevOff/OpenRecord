@@ -35,8 +35,6 @@
     stopListening: (listener) => raw.stopListening(Number(listener)),
     recolor: (picture, { red, green, blue, alpha } = {}) =>
       raw.recolor(picture.rgba, [red, green, blue, alpha].map((table) => (table ? Array.from(table) : null))),
-    watchInputs: ({ keyboard = false, mouse = false, gamepads = false } = {}) =>
-      request("watch-inputs", { keyboard, mouse, gamepads }),
     offerActions: (actions) => request("offer-actions", { actions }),
     colorMatrix: (picture, matrix) => raw.colorMatrix(picture.rgba, Array.from(matrix)),
   });

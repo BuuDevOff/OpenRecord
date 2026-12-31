@@ -27,8 +27,6 @@
 ---@field packet? fun(host: openrecord.Host, packet: openrecord.Packet) One encoded packet of the stream.
 ---@field stream_end? fun(host: openrecord.Host) The stream ended.
 ---@field now_playing? fun(host: openrecord.Host, now: openrecord.NowPlaying) What the computer plays, when it changed. Needs `media-session`.
----@field inputs? fun(host: openrecord.Host, inputs: openrecord.Inputs) What the user did, of what was asked for with `host.watch_inputs`. Needs `input-events`.
----@field inputs_paused? fun(host: openrecord.Host, paused: boolean) Nothing is told until it is called again with false: let go of every key shown.
 ---@field action? fun(host: openrecord.Host, id: string) The user asked for an action offered with `host.offer_actions`. Needs `hotkeys`.
 ---@field scenes? fun(host: openrecord.Host, scenes: openrecord.Scenes) The scene on air, first and when it changes. Needs `read-scenes`.
 ---@field stop? fun(host: openrecord.Host) The last call. `notify` and `store` raise an error here: Open Record no longer answers.
@@ -50,7 +48,6 @@
 ---@field samples fun(count: integer): openrecord.Samples New samples, all 0: count those of every channel.
 ---@field recolor fun(picture: {rgba: openrecord.Pixels}, tables: openrecord.ColorTables) Replace each value of a picture by the one its channel's table gives, much faster than a loop.
 ---@field color_matrix fun(picture: {rgba: openrecord.Pixels}, matrix: number[]) Mix the colors of a picture, much faster than a loop. 12 numbers: for each of red, green and blue, how much of red, green and blue it takes, and what is added, from 0 to 255.
----@field watch_inputs fun(wanted: {keyboard?: boolean, mouse?: boolean, gamepads?: boolean}): boolean Be told of these kinds of inputs, and of no other. None stops it. Needs `input-events`.
 ---@field offer_actions fun(actions: openrecord.OfferedAction[]): boolean Let the user give each action a shortcut: at most 16. False when it is refused; the log says why. Needs `hotkeys`.
 
 ---Each table has 256 numbers, the first for the value 0. A channel without one stays.
@@ -61,7 +58,7 @@
 ---@field alpha? number[]
 
 ---A permission, as in `plugin.json`.
----@alias openrecord.Capability "notify"|"storage"|"video-source"|"audio-source"|"audio-effect"|"video-filter"|"stream-output"|"read-viewers"|"audio-analysis"|"media-session"|"input-events"|"hotkeys"|"read-scenes"
+---@alias openrecord.Capability "notify"|"storage"|"video-source"|"audio-source"|"audio-effect"|"video-filter"|"stream-output"|"read-viewers"|"audio-analysis"|"media-session"|"hotkeys"|"read-scenes"
 
 ---A text, in English, or one for each language, English at least: `{ en = "Side", fr = "Côté" }`.
 ---@alias openrecord.Label string|table<string, string>
@@ -102,48 +99,6 @@
 ---@field position_ms integer Where it was at `at_us`, in milliseconds.
 ---@field duration_ms integer 0 when it is not known.
 ---@field at_us integer When `position_ms` was true, on the clock of `DrawAsk`.
-
----What the user did, in order.
----@class openrecord.Inputs
----@field time_us integer When, on the clock of `DrawAsk`.
----@field events (openrecord.KeyInput|openrecord.ButtonInput|openrecord.MoveInput|openrecord.WheelInput|openrecord.PadButtonInput|openrecord.PadAxisInput)[]
-
----A key, by its place on the keyboard: `KeyA`, `Digit1`, `ShiftLeft`.
----@class openrecord.KeyInput
----@field what "key"
----@field code string
----@field down boolean
-
----A button of the mouse: 1 left, 2 right, 3 middle, 4 back, 5 forward.
----@class openrecord.ButtonInput
----@field what "button"
----@field button integer
----@field down boolean
-
----How far the mouse moved, to the right and down.
----@class openrecord.MoveInput
----@field what "move"
----@field dx integer
----@field dy integer
-
----The wheel, down, 120 for a step.
----@class openrecord.WheelInput
----@field what "wheel"
----@field dy integer
-
----`south`, `east`, `west`, `north`, `l1`, `r1`, `l3`, `r3`, `select`, `start`, `guide`, `up`, `down`, `left` or `right`.
----@class openrecord.PadButtonInput
----@field what "pad-button"
----@field pad integer Which gamepad, from 0.
----@field button string
----@field down boolean
-
----`lx`, `ly`, `rx`, `ry`, from -32767 to 32767, right and down are more; `l2` and `r2` from 0.
----@class openrecord.PadAxisInput
----@field what "pad-axis"
----@field pad integer Which gamepad, from 0.
----@field axis string
----@field value integer
 
 ---The scenes of the user, by name.
 ---@class openrecord.Scenes

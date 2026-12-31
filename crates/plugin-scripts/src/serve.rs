@@ -210,8 +210,6 @@ impl<R: Read, W: Write> Server<'_, R, W> {
             sdk::Event::Packet(packet) => self.tell(Event::Packet(packet)),
             sdk::Event::StreamEnd => self.tell(Event::StreamEnd),
             sdk::Event::Spectrum(heard) => self.tell(Event::Spectrum(heard)),
-            sdk::Event::Inputs { time_us, events } => self.tell(Event::Inputs { time_us, events }),
-            sdk::Event::InputsPaused(paused) => self.tell(Event::InputsPaused(paused)),
             sdk::Event::NowPlaying { playing, art } => {
                 self.tell(Event::NowPlaying { playing, art })?;
                 self.draw_text_again()

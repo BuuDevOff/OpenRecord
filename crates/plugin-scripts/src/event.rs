@@ -5,7 +5,7 @@ use std::fmt;
 
 use openrecord_plugins::protocol::media::{StreamAudio, StreamVideo};
 use openrecord_plugins::protocol::settings::{Audience, OnAir};
-use openrecord_plugins::protocol::{Input, Playing, MAX_TEXT_CHARS};
+use openrecord_plugins::protocol::{Playing, MAX_TEXT_CHARS};
 use openrecord_plugins::sdk::{Packet, Spectrum};
 
 /// Why a script stopped, as the user reads it: `main.js:12: x is not
@@ -108,11 +108,6 @@ pub(crate) enum Event {
         playing: Option<Playing>,
         art: Vec<u8>,
     },
-    Inputs {
-        time_us: u64,
-        events: Vec<Input>,
-    },
-    InputsPaused(bool),
     Action(String),
     Scenes {
         active: Option<String>,
@@ -184,8 +179,6 @@ impl Event {
             Self::StreamEnd => ("streamEnd", "stream_end"),
             Self::Spectrum(_) => ("spectrum", "spectrum"),
             Self::NowPlaying { .. } => ("nowPlaying", "now_playing"),
-            Self::Inputs { .. } => ("inputs", "inputs"),
-            Self::InputsPaused(_) => ("inputsPaused", "inputs_paused"),
             Self::Action(_) => ("action", "action"),
             Self::Scenes { .. } => ("scenes", "scenes"),
             Self::Stop => ("stop", "stop"),
@@ -263,14 +256,6 @@ impl Event {
                 fields.extend(playing.map(|playing| ("playing", what_plays(playing))));
                 Given::Fields(fields)
             }
-            Self::Inputs { time_us, events } => Given::Fields(vec![
-                ("time_us", whole(time_us)),
-                (
-                    "events",
-                    Given::List(events.into_iter().filter_map(input).collect()),
-                ),
-            ]),
-            Self::InputsPaused(paused) => Given::Yes(paused),
             Self::Action(action) => Given::Text(action),
             Self::Scenes { active, names } => {
                 let names = names.into_iter().map(Given::Text).collect();
@@ -293,43 +278,6 @@ fn what_plays(playing: Playing) -> Given {
         ("duration_ms", whole(playing.duration_ms)),
         ("at_us", whole(playing.at_us)),
     ])
-}
-
-/// `None` for a kind this version does not know.
-fn input(input: Input) -> Option<Given> {
-    let of = |what: &str, mut fields: Vec<(&'static str, Given)>| {
-        fields.push(("what", Given::Text(what.to_owned())));
-        Some(Given::Fields(fields))
-    };
-    match input {
-        Input::Key { code, down } => of(
-            "key",
-            vec![("code", Given::Text(code)), ("down", Given::Yes(down))],
-        ),
-        Input::Button { button, down } => of(
-            "button",
-            vec![("button", whole(button)), ("down", Given::Yes(down))],
-        ),
-        Input::Move { dx, dy } => of("move", vec![("dx", whole(dx)), ("dy", whole(dy))]),
-        Input::Wheel { dy } => of("wheel", vec![("dy", whole(dy))]),
-        Input::PadButton { pad, button, down } => of(
-            "pad-button",
-            vec![
-                ("pad", whole(pad)),
-                ("button", Given::Text(button)),
-                ("down", Given::Yes(down)),
-            ],
-        ),
-        Input::PadAxis { pad, axis, value } => of(
-            "pad-axis",
-            vec![
-                ("pad", whole(pad)),
-                ("axis", Given::Text(axis)),
-                ("value", whole(value)),
-            ],
-        ),
-        _ => None,
-    }
 }
 
 fn audience(of: Audience) -> Given {

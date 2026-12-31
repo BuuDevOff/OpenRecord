@@ -50,10 +50,6 @@ declare module "openrecord" {
     streamEnd?(host: Host): void | Promise<void>;
     /** What the computer plays, when it changed. Needs `media-session`. */
     nowPlaying?(host: Host, now: NowPlaying): void | Promise<void>;
-    /** What the user did, of what was asked for with `host.watchInputs`. Needs `input-events`. */
-    inputs?(host: Host, inputs: Inputs): void | Promise<void>;
-    /** Nothing is told until it is called again with `false`: let go of every key shown. */
-    inputsPaused?(host: Host, paused: boolean): void | Promise<void>;
     /** The user asked for an action offered with `host.offerActions`, by its `id`. Needs `hotkeys`. */
     action?(host: Host, id: string): void | Promise<void>;
     /** The scene on air, first and when it changes. Needs `read-scenes`. */
@@ -90,8 +86,6 @@ declare module "openrecord" {
     recolor(picture: { rgba: Uint8Array }, tables: ColorTables): void;
     /** Mix the colors of a picture, much faster than a loop. 12 numbers: for each of red, green and blue, how much of red, green and blue it takes, and what is added, from 0 to 255. */
     colorMatrix(picture: { rgba: Uint8Array }, matrix: ArrayLike<number>): void;
-    /** Be told of these kinds of inputs, and of no other. None stops it. Needs `input-events`. */
-    watchInputs(wanted: { keyboard?: boolean; mouse?: boolean; gamepads?: boolean }): boolean;
     /** Let the user give each action a shortcut: at most 16. `false` when it is refused; the log says why. Needs `hotkeys`. */
     offerActions(actions: OfferedAction[]): boolean;
   }
@@ -116,7 +110,6 @@ declare module "openrecord" {
     | "read-viewers"
     | "audio-analysis"
     | "media-session"
-    | "input-events"
     | "hotkeys"
     | "read-scenes";
 
@@ -175,60 +168,6 @@ declare module "openrecord" {
     durationMs: number;
     /** When `positionMs` was true, on the clock of `DrawAsk`. */
     atUs: number;
-  }
-
-  /** What the user did, in order. */
-  export interface Inputs {
-    /** When, on the clock of `DrawAsk`. */
-    timeUs: number;
-    events: Input[];
-  }
-
-  export type Input = KeyInput | ButtonInput | MoveInput | WheelInput | PadButtonInput | PadAxisInput;
-
-  /** A key, by its place on the keyboard: `KeyA`, `Digit1`, `ShiftLeft`. */
-  export interface KeyInput {
-    what: "key";
-    code: string;
-    down: boolean;
-  }
-
-  /** A button of the mouse: 1 left, 2 right, 3 middle, 4 back, 5 forward. */
-  export interface ButtonInput {
-    what: "button";
-    button: number;
-    down: boolean;
-  }
-
-  /** How far the mouse moved, to the right and down. */
-  export interface MoveInput {
-    what: "move";
-    dx: number;
-    dy: number;
-  }
-
-  /** The wheel, down, 120 for a step. */
-  export interface WheelInput {
-    what: "wheel";
-    dy: number;
-  }
-
-  /** `south`, `east`, `west`, `north`, `l1`, `r1`, `l3`, `r3`, `select`, `start`, `guide`, `up`, `down`, `left` or `right`. */
-  export interface PadButtonInput {
-    what: "pad-button";
-    /** Which gamepad, from 0. */
-    pad: number;
-    button: string;
-    down: boolean;
-  }
-
-  /** `lx`, `ly`, `rx`, `ry`, from -32767 to 32767, right and down are more; `l2` and `r2` from 0. */
-  export interface PadAxisInput {
-    what: "pad-axis";
-    /** Which gamepad, from 0. */
-    pad: number;
-    axis: string;
-    value: number;
   }
 
   /** The scenes of the user, by name. */
