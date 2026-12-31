@@ -60,7 +60,9 @@ APPS={
    cmd=[OR_EXE],cwd=S),
  'obs':dict(name='OBS Studio',vk=0x86,rec=S+'/rec-obs',slot=SLOTS[1],
    cmd=[OBS+'/bin/64bit/obs64.exe','--portable','--multi','--disable-updater','--disable-missing-files-check','--profile','Bench','--collection','Bench'],cwd=OBS+'/bin/64bit')}
-if ARGS.against: APPS={'or':APPS['or'],'was':dict(APPS['or'],name='Open Record before',cmd=[os.path.abspath(ARGS.against)])}
+if ARGS.against:
+    was=dict(APPS['or'],name='Open Record before',cmd=[os.path.abspath(ARGS.against)])
+    APPS={'or':APPS['or'],'was':was,'obs':APPS['obs']} if ARGS.obs else {'or':APPS['or'],'was':was}
 OTHER=[a for a in APPS if a!='or'][0]
 SIZE=(1080,900)
 now=time.perf_counter
@@ -270,7 +272,7 @@ def setup(W_,H,Kb):
     # The first steps seen, and every statistic and report refused.
     open(c+'/welcome.json','w').write('{ "format": "openrecord.welcome", "version": 1, "seen": true }\n')
     for n in('telemetry','performance','usage'): open(f'{c}/{n}-consent.txt','w').write('off\n')
-    if ARGS.against: return
+    if 'obs' not in APPS: return
     o=OBS+'/config/obs-studio'; T=HERE+'/../obs-profile'
     f=o+'/basic/profiles/Bench'; os.makedirs(f,exist_ok=True); os.makedirs(o+'/basic/scenes',exist_ok=True)
     for n in os.listdir(T):
@@ -377,7 +379,11 @@ def shown():
     _,x,y=display(); on=[r for _,r in windows(player.pid) if r[0]<=x+90<r[2] and r[1]<=y+90<r[3]]
     if not on: sys.exit('the clip is not on the display any more: run this again')
 def campaign(what):
-    order=lambda n:('or',OTHER) if n%2 else (OTHER,'or')
+    keys=list(APPS); order=lambda n:keys[n%len(keys):]+keys[:n%len(keys)]
+    TAG={'solo':'1080p','qhd':'1440p','uhd':'2160p'}.get(what,what)
+    # a campaign that was stopped goes on where it was: what is in the results is not measured again
+    done={(r['app'],r['run']) for r in map(json.loads,open(R))} if os.path.exists(R) else set()
+    done={(a,n) for a,n in done if any(r['tag']==TAG and r['app']==a and r['run']==n and 'busy' not in r for r in map(json.loads,open(R)))}
     size={'uhd':(3840,2160,40000),'qhd':(2560,1440,20000)}.get(what,(1920,1080,12000)); setup(*size)
     def one(a,n):
         if what in('still','video','minimised'): rest(a,what,n)
@@ -389,6 +395,7 @@ def campaign(what):
     # run 0 of the starts fills the caches and is left out of the table
     for n in range(0 if what=='start' else 1,ARGS.runs+1):
         for a in (('or',) if what=='both' else order(n)):
+            if (a,n) in done: continue
             for left in(2,1,0):
                 calm()
                 try: one(a,n); break
@@ -407,7 +414,7 @@ if __name__=='__main__':
     if runs:
         if not(ARGS.openrecord and (ARGS.obs or ARGS.against) and ARGS.clip): sys.exit('give --openrecord, --obs or --against, and --clip')
         if any(p.info['name'] in('openrecord.exe','obs64.exe') and os.path.normcase(p.info['exe'] or '') in mine() for p in psutil.process_iter(['name','exe'])): sys.exit('close Open Record and OBS first')
-        if 'obs64.exe' in others() and not ARGS.against: sys.exit('close the other OBS Studio first: it holds the shortcut')
+        if 'obs64.exe' in others() and 'obs' in APPS: sys.exit('close the other OBS Studio first: it holds the shortcut')
     try:
         for x in runs:
             if x=='still' and player: player.kill(); player=None; time.sleep(3)
