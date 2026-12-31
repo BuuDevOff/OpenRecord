@@ -184,6 +184,7 @@ fn an_effect_goes_from_its_package_to_the_pixels_of_every_view() {
         },
         Arc::new(SystemMediaClock::new()),
     )
+    .laid_out_as_on_the_stage()
     .with_filterer(Arc::new(SharedDeviceFilterer::new(warp)))
     .with_card_effects(services.card_effects.clone());
     let at = VideoCaptureConfig {

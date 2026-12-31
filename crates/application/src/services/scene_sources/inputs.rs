@@ -1347,6 +1347,7 @@ mod places;
 mod playlist;
 mod plugin;
 mod recovery;
+mod sized;
 mod slideshow;
 mod sounds;
 mod video_file;
