@@ -489,6 +489,7 @@ pub(crate) fn tap_tag(tap: TapId) -> f32 {
         TapId::Bus(id) => (100, id.get()),
         TapId::Destination(id) => (200, id.get()),
         TapId::Master => (300, 0),
+        TapId::Input(key) => (400, key.0),
     };
     // Small identifiers in tests: exact in an f32.
     #[allow(clippy::cast_precision_loss)]
