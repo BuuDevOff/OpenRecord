@@ -9,7 +9,7 @@ use ::windows::Win32::Media::Audio::{
     IMMDeviceEnumerator, IMMEndpoint, MMDeviceEnumerator, PKEY_AudioEngine_DeviceFormat,
     DEVICE_STATE, DEVICE_STATE_ACTIVE, DEVICE_STATE_DISABLED, DEVICE_STATE_UNPLUGGED,
 };
-use ::windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PROPVARIANT};
+use ::windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use ::windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL, STGM_READ};
 use ::windows::Win32::System::Variant::{VT_BLOB, VT_CLSID, VT_LPWSTR};
 use ::windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
@@ -190,16 +190,9 @@ pub(crate) fn open_device(
     Ok(device)
 }
 
-/// A property value, cleared on drop.
+/// A property value. The variant clears itself when dropped, which frees
+/// its string or its blob once: nothing here clears it a second time.
 pub(super) struct PropertyValue(PROPVARIANT);
-
-impl Drop for PropertyValue {
-    fn drop(&mut self) {
-        // SAFETY: the value came from `IPropertyStore::GetValue` and is
-        // cleared once.
-        let _ = unsafe { PropVariantClear(&raw mut self.0) };
-    }
-}
 
 impl PropertyValue {
     fn vt(&self) -> u16 {
@@ -251,4 +244,23 @@ impl PropertyValue {
 pub(super) fn read_property(store: &IPropertyStore, key: &PROPERTYKEY) -> Option<PropertyValue> {
     // SAFETY: valid store and key.
     unsafe { store.GetValue(key) }.ok().map(PropertyValue)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A value that owns memory is freed by the variant alone. Freed
+    /// twice, it would end the test process with a heap corruption.
+    #[test]
+    fn a_property_value_frees_what_it_owns_once() {
+        for _ in 0..1_000 {
+            let value = PropertyValue(PROPVARIANT::from("Studio Mic"));
+            // A string of COM's, not the wide string of a device's name.
+            assert_ne!(value.vt(), 0);
+            assert_eq!(value.string(), None);
+            assert_eq!(value.blob(), None);
+            drop(value);
+        }
+    }
 }
