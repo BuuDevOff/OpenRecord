@@ -343,7 +343,13 @@ fn an_action_is_offered_while_the_effect_is_on_and_reaches_its_shader() {
 
     rig.have(None);
     rig.wait_for(Some(&EffectStanding::Off));
-    assert_eq!(actions.all(), []);
+    // They go with the last holder of what was offered: the thread that
+    // read the plugins again lets go of it just after the effect is off.
+    let deadline = Instant::now() + PATIENCE;
+    while !actions.all().is_empty() {
+        assert!(Instant::now() < deadline, "{:?}", actions.all());
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 #[test]
