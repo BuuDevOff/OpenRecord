@@ -4,6 +4,7 @@
 //! system's part is a stand-in: nothing of this computer is read.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -120,20 +121,26 @@ fn id() -> PluginId {
     PluginId::parse("org.openrecord.example").unwrap()
 }
 
-fn package(root: &Path, key: &SigningKey, host_api: PluginVersion) -> (PathBuf, Vec<Capability>) {
+fn package(
+    root: &Path,
+    key: &SigningKey,
+    host_api: PluginVersion,
+    more: &[Capability],
+) -> (PathBuf, Vec<Capability>) {
     let entry = if cfg!(windows) {
         "bin/example.exe"
     } else {
         "bin/example"
     };
     let binary = std::fs::read(EXAMPLE).unwrap();
-    let capabilities = vec![
+    let mut capabilities = vec![
         Capability::Notify,
         Capability::Storage { quota_bytes: 4096 },
         Capability::ReadScenes,
         Capability::MediaSession,
         Capability::Hotkeys,
     ];
+    capabilities.extend_from_slice(more);
     let manifest = PluginManifest {
         id: id(),
         name: "Example".into(),
@@ -155,6 +162,11 @@ fn package(root: &Path, key: &SigningKey, host_api: PluginVersion) -> (PathBuf, 
 }
 
 fn rig(name: &str, host_api: PluginVersion, unavailable: bool) -> Rig {
+    rig_asking(name, host_api, unavailable, &[])
+}
+
+/// [`rig`] whose plugin also asks for `more`.
+fn rig_asking(name: &str, host_api: PluginVersion, unavailable: bool, more: &[Capability]) -> Rig {
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("told-plugin")
         .join(format!("{name}-{}", std::process::id()));
@@ -168,7 +180,7 @@ fn rig(name: &str, host_api: PluginVersion, unavailable: bool) -> Rig {
     };
     let trust = TrustStore::new(None, vec![publisher]).unwrap();
     let host = PackageHost::open(HostConfig::new(root.join("data"), trust)).unwrap();
-    let (package, granted) = package(&root, &key, host_api);
+    let (package, granted) = package(&root, &key, host_api, more);
     let review = host.review(&package).unwrap();
     host.install(review, &granted).unwrap();
     let data = host.data_folder(&id());
@@ -277,5 +289,41 @@ fn a_system_that_does_not_tell_what_plays_is_said_once() {
         .iter()
         .filter(|event| event.kind == PluginEventKind::PlayingNotTold);
     assert_eq!(said.count(), 1, "{events:?}");
+    rig.end();
+}
+
+/// What counts the viewers for the plugins starts from this: nothing looks
+/// while no plugin that asked runs.
+#[test]
+fn the_app_hears_of_the_viewers_only_while_a_plugin_that_counts_them_runs() {
+    let counter = || {
+        let said = Arc::new(AtomicU32::new(0));
+        let count = Arc::clone(&said);
+        (said, move || {
+            count.fetch_add(1, Ordering::Relaxed);
+        })
+    };
+    let rig = rig("not-counting", PluginVersion::new(0, 1, 4), false);
+    let (said, count) = counter();
+    rig.runtime.when_counting(count);
+    rig.runtime.set_enabled(&id(), true).unwrap();
+    rig.wait_stored("playing", "nothing 0");
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(said.load(Ordering::Relaxed), 0);
+    rig.end();
+
+    let more = [Capability::ReadViewers];
+    let rig = rig_asking("counting", PluginVersion::new(0, 1, 4), false, &more);
+    let (said, count) = counter();
+    rig.runtime.when_counting(count);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(said.load(Ordering::Relaxed), 0, "it does not run yet");
+    rig.runtime.set_enabled(&id(), true).unwrap();
+    wait("the word", || said.load(Ordering::Relaxed) > 0);
+    rig.runtime.set_enabled(&id(), false).unwrap();
+    wait("the end of the polls", || !rig.runtime.is_polling());
+    let before = said.load(Ordering::Relaxed);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(said.load(Ordering::Relaxed), before);
     rig.end();
 }
