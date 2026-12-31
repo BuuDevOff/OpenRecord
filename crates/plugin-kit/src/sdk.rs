@@ -51,8 +51,8 @@ use crate::protocol::media::{
 };
 use crate::protocol::settings::{Audience, Setting};
 use crate::protocol::{
-    is_key, read_frame, write_frame, write_frame_with, Call, HostMessage, Outcome, PluginMessage,
-    ProtocolError, Refusal, MAX_FRAME_BYTES, PROTOCOL_VERSION,
+    is_key, read_frame, write_frame, write_frame_with, Call, HostMessage, Input, OfferedAction,
+    Outcome, Playing, PluginMessage, ProtocolError, Refusal, MAX_FRAME_BYTES, PROTOCOL_VERSION,
 };
 
 /// The folder of a plugin's data folder that holds what it stored, a file
@@ -212,6 +212,55 @@ pub enum Event {
     Packet(Packet),
     /// The stream ended.
     StreamEnd,
+    /// The sound the plugin listens to: [`PluginSession::listen`]. Needs
+    /// `audio-analysis`.
+    Spectrum(Spectrum),
+    /// What the computer plays changed. Needs `media-session`.
+    NowPlaying {
+        /// Nothing when nothing plays.
+        playing: Option<Playing>,
+        /// The picture of the album, PNG or JPEG; empty without one, or
+        /// when it is the one given last.
+        art: Vec<u8>,
+    },
+    /// What the user did with the keyboard, the mouse and the gamepads.
+    /// Needs `input-events`.
+    Inputs {
+        /// When, on the clock of [`Draw::time_us`].
+        time_us: u64,
+        /// In order.
+        events: Vec<Input>,
+    },
+    /// Nothing is told until it comes again with `false`: let go of every
+    /// key shown.
+    InputsPaused(bool),
+    /// The user asked for this action, by its `id`. Needs `hotkeys`.
+    Action(String),
+    /// The scene on air, first and when it changes. Needs `read-scenes`.
+    Scenes {
+        /// The one on air.
+        active: Option<String>,
+        /// All of them.
+        names: Vec<String>,
+    },
+}
+
+/// What was heard of a sound: `HostMessage::Spectrum` says how each number
+/// is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spectrum {
+    /// The number given to [`PluginSession::listen`].
+    pub listener: u32,
+    /// When, on the clock of [`Draw::time_us`].
+    pub time_us: u64,
+    /// The highest sample, left and right.
+    pub peak: Vec<u16>,
+    /// The level, left and right.
+    pub rms: Vec<u16>,
+    /// The bands, low to high, left then right.
+    pub bands: Vec<u16>,
+    /// The points of the wave.
+    pub wave: Vec<u16>,
 }
 
 /// A plugin's side of a connection to the host.
@@ -352,6 +401,46 @@ impl<R: Read, W: Write> PluginSession<R, W> {
     pub fn show_text(&mut self, text: &str) -> Result<Outcome, SdkError> {
         self.request(Call::ShowText {
             text: text.to_owned(),
+        })
+    }
+
+    /// Listen to `sound`, the value of a setting of the type `sound`, or the
+    /// whole mix when it is empty, as number `listener`: `bands` for each
+    /// side and `wave` points, `per_second` times at most. Asking again
+    /// changes it.
+    pub fn listen(
+        &mut self,
+        listener: u32,
+        sound: &str,
+        (bands, wave): (u16, u16),
+        per_second: u8,
+    ) -> Result<Outcome, SdkError> {
+        self.request(Call::Listen {
+            listener,
+            sound: sound.to_owned(),
+            bands,
+            wave,
+            per_second,
+        })
+    }
+
+    /// Let the user give each of `actions` a shortcut.
+    pub fn offer_actions(&mut self, actions: Vec<OfferedAction>) -> Result<Outcome, SdkError> {
+        self.request(Call::OfferActions { actions })
+    }
+
+    /// Be told what the user does with the keyboard, the mouse and the
+    /// gamepads.
+    pub fn watch_inputs(
+        &mut self,
+        keyboard: bool,
+        mouse: bool,
+        gamepads: bool,
+    ) -> Result<Outcome, SdkError> {
+        self.request(Call::WatchInputs {
+            keyboard,
+            mouse,
+            gamepads,
         })
     }
 
@@ -605,6 +694,29 @@ impl<R: Read, W: Write> PluginSession<R, W> {
             }),
             HostMessage::EndFilter { instance } => Event::FilterEnd(instance),
             HostMessage::StreamEnd {} => Event::StreamEnd,
+            HostMessage::Spectrum {
+                listener,
+                time_us,
+                peak,
+                rms,
+                bands,
+                wave,
+            } => Event::Spectrum(Spectrum {
+                listener,
+                time_us,
+                peak,
+                rms,
+                bands,
+                wave,
+            }),
+            HostMessage::NowPlaying { playing, .. } => Event::NowPlaying {
+                playing,
+                art: payload,
+            },
+            HostMessage::Inputs { time_us, events } => Event::Inputs { time_us, events },
+            HostMessage::InputsPaused { paused } => Event::InputsPaused(paused),
+            HostMessage::Action { action } => Event::Action(action),
+            HostMessage::Scenes { active, names } => Event::Scenes { active, names },
             HostMessage::Hello { .. }
             | HostMessage::Ping { .. }
             | HostMessage::Reply { .. }

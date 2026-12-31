@@ -68,7 +68,7 @@ fn an_unknown_kind_and_one_of_a_plugin_keep_their_identifier() {
     assert_eq!(told.state, ImportState::PluginNeeded);
     assert_eq!(told.id, "ndi_source");
     let plugin = told.plugin.as_ref().expect("a plugin");
-    assert_eq!(plugin.as_str(), "org.openrecord.network");
+    assert_eq!(plugin.as_str(), "studio.openrecord.network");
 }
 
 #[test]

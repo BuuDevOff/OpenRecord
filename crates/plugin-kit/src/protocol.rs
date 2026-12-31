@@ -218,7 +218,165 @@ pub enum HostMessage {
     },
     /// The stream ended.
     StreamEnd {},
+    /// The sound the plugin listens to (ADR-0459). Never answered. Needs
+    /// `audio-analysis` and host API 0.1.4.
+    Spectrum {
+        /// The number the plugin gave in [`Call::Listen`].
+        listener: u32,
+        /// When it was heard, on the clock of [`HostMessage::DrawFrame`].
+        time_us: u64,
+        /// The highest sample of the left and of the right, 65535 for full
+        /// scale.
+        peak: Vec<u16>,
+        /// The level of the left and of the right (RMS), likewise.
+        rms: Vec<u16>,
+        /// The bands asked for, low to high, left then right: 0 for -90 dBFS
+        /// or less, 65535 for full scale, evenly in decibels between them.
+        bands: Vec<u16>,
+        /// The points of the wave asked for, both sides mixed: 32768 is
+        /// silence.
+        wave: Vec<u16>,
+    },
+    /// What the computer plays, when it changes (ADR-0460). Never answered.
+    /// Needs `media-session` and host API 0.1.4.
+    NowPlaying {
+        /// Nothing when nothing plays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        playing: Option<Playing>,
+        /// The picture of the album that follows, PNG or JPEG; 0 without
+        /// one, or when it is the one sent last.
+        art_bytes: u32,
+    },
+    /// What the user does with the keyboard, the mouse and the gamepads, in
+    /// order (ADR-0461). Never answered. Needs `input-events` and host API
+    /// 0.1.4.
+    Inputs {
+        /// When they were gathered, on the clock of
+        /// [`HostMessage::DrawFrame`].
+        time_us: u64,
+        /// At most 64.
+        events: Vec<Input>,
+    },
+    /// Nothing is told until this comes again with `false`: the user hides
+    /// the keys, or types a password. Everything held counts as let go.
+    InputsPaused {
+        /// Whether they are.
+        paused: bool,
+    },
+    /// The user asked for an action the plugin offered, by a shortcut or a
+    /// button (ADR-0462). Never answered. Needs `hotkeys` and host API 0.1.4.
+    Action {
+        /// The action's `id`.
+        action: String,
+    },
+    /// The scene on air, first and when it changes (ADR-0462). Never
+    /// answered. Needs `read-scenes` and host API 0.1.4.
+    Scenes {
+        /// The name of the one on air, when there is one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        active: Option<String>,
+        /// The names of all of them, in order.
+        names: Vec<String>,
+    },
 }
+
+/// What the computer plays.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Playing {
+    /// The player's name, such as `Spotify`; empty when it is not known.
+    pub player: String,
+    /// The title; empty when it is not known, as the two below.
+    pub title: String,
+    /// The artist.
+    pub artist: String,
+    /// The album.
+    pub album: String,
+    /// Whether it plays, rather than being paused.
+    pub playing: bool,
+    /// Where it was at `at_us`, in milliseconds.
+    pub position_ms: u64,
+    /// How long it is, in milliseconds; 0 when it is not known.
+    pub duration_ms: u64,
+    /// When `position_ms` was true, on the clock of
+    /// [`HostMessage::DrawFrame`]: count on from there while it plays.
+    pub at_us: u64,
+}
+
+/// One thing done with a keyboard, a mouse or a gamepad.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "what", rename_all = "kebab-case", deny_unknown_fields)]
+#[non_exhaustive]
+pub enum Input {
+    /// A key, by its place on the keyboard and not by what it writes: the
+    /// `code` of the web, such as `KeyA`, `Digit1`, `ShiftLeft` or `F5`.
+    Key {
+        /// The place.
+        code: String,
+        /// Whether it is held.
+        down: bool,
+    },
+    /// A button of the mouse: 1 left, 2 right, 3 middle, 4 back, 5 forward.
+    Button {
+        /// Which.
+        button: u8,
+        /// Whether it is held.
+        down: bool,
+    },
+    /// How far the mouse moved since the last time, not where it is.
+    Move {
+        /// To the right.
+        dx: i32,
+        /// Down.
+        dy: i32,
+    },
+    /// The wheel, 120 for a step.
+    Wheel {
+        /// Down.
+        dy: i32,
+    },
+    /// A button of a gamepad: `south`, `east`, `west`, `north`, `l1`, `r1`,
+    /// `l3`, `r3`, `select`, `start`, `guide`, `up`, `down`, `left`, `right`.
+    PadButton {
+        /// Which gamepad, from 0.
+        pad: u8,
+        /// Which button.
+        button: String,
+        /// Whether it is held.
+        down: bool,
+    },
+    /// An axis of a gamepad: `lx`, `ly`, `rx`, `ry` (down and right are
+    /// more), `l2` and `r2` from 0.
+    PadAxis {
+        /// Which gamepad, from 0.
+        pad: u8,
+        /// Which axis.
+        axis: String,
+        /// -32767 to 32767.
+        value: i16,
+    },
+}
+
+/// Something the user can ask of the plugin, by a shortcut of their choice.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OfferedAction {
+    /// What [`HostMessage::Action`] names: the rule of a setting's key.
+    pub id: String,
+    /// What the user reads.
+    pub label: settings::Label,
+}
+
+/// The largest picture of an album, in bytes.
+pub const MAX_ART_BYTES: u32 = 4 * 1024 * 1024;
+/// Most actions a plugin offers.
+pub const MAX_ACTIONS: usize = 16;
+/// Most sounds a plugin listens to at once.
+pub const MAX_LISTENERS: usize = 8;
+/// Most bands of a side, and most points of a wave.
+pub const MAX_BANDS: u16 = 128;
+/// Most points of a wave.
+pub const MAX_WAVE_POINTS: u16 = 512;
 
 impl HostMessage {
     /// The raw bytes that follow the message's frame, `None` when its
@@ -235,6 +393,9 @@ impl HostMessage {
                 bytes,
                 ..
             } => media::filter_bytes(*width, *height).filter(|whole| whole == bytes),
+            Self::NowPlaying { art_bytes, .. } => {
+                (*art_bytes <= MAX_ART_BYTES).then_some(*art_bytes)
+            }
             Self::Packet { bytes, .. } => (1..=media::MAX_PACKET_BYTES)
                 .contains(bytes)
                 .then_some(*bytes),
@@ -250,13 +411,18 @@ impl HostMessage {
             | Self::EndAudio { .. }
             | Self::EndFilter { .. }
             | Self::StreamStart { .. }
-            | Self::StreamEnd {} => Some(0),
+            | Self::StreamEnd {}
+            | Self::Spectrum { .. }
+            | Self::Inputs { .. }
+            | Self::InputsPaused { .. }
+            | Self::Action { .. }
+            | Self::Scenes { .. } => Some(0),
         }
     }
 }
 
 /// What a plugin sends to the host.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
 #[non_exhaustive]
 pub enum PluginMessage {
@@ -349,7 +515,7 @@ pub enum PluginMessage {
 }
 
 /// A request of protocol 1, each needing one capability.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
 #[non_exhaustive]
 pub enum Call {
@@ -384,6 +550,42 @@ pub enum Call {
         /// At most 16.
         settings: Vec<Setting>,
     },
+    /// Listen to a sound, or change what is asked of it (ADR-0459). Needs
+    /// `audio-analysis` and host API 0.1.4.
+    Listen {
+        /// A number of the plugin's, 0 to 7.
+        listener: u32,
+        /// The value of a setting of the type `sound`; empty for the whole
+        /// mix.
+        sound: String,
+        /// How many bands for each side, 0 to [`MAX_BANDS`].
+        bands: u16,
+        /// How many points of the wave, 0 to [`MAX_WAVE_POINTS`].
+        wave: u16,
+        /// How many times a second at most, 1 to 60.
+        per_second: u8,
+    },
+    /// Stop listening. Needs `audio-analysis`.
+    StopListening {
+        /// The number given to [`Call::Listen`].
+        listener: u32,
+    },
+    /// Be told what the user does, of these kinds only; none stops it. Needs
+    /// `input-events` and host API 0.1.4.
+    WatchInputs {
+        /// Keys.
+        keyboard: bool,
+        /// Buttons, moves and wheel.
+        mouse: bool,
+        /// Gamepads.
+        gamepads: bool,
+    },
+    /// Let the user give each of these a shortcut. Needs `hotkeys` and host
+    /// API 0.1.4.
+    OfferActions {
+        /// At most [`MAX_ACTIONS`], no `id` twice.
+        actions: Vec<OfferedAction>,
+    },
 }
 
 impl Call {
@@ -395,6 +597,22 @@ impl Call {
             Self::Store { key, .. } => is_key(key),
             Self::ShowText { text } => is_widget_text(text),
             Self::OfferSettings { settings } => may_be_offered(settings),
+            Self::Listen {
+                listener,
+                sound,
+                bands,
+                wave,
+                per_second,
+            } => {
+                (*listener as usize) < MAX_LISTENERS
+                    && settings::is_value(sound)
+                    && *bands <= MAX_BANDS
+                    && *wave <= MAX_WAVE_POINTS
+                    && (1..=60).contains(per_second)
+            }
+            Self::StopListening { listener } => (*listener as usize) < MAX_LISTENERS,
+            Self::WatchInputs { .. } => true,
+            Self::OfferActions { actions } => settings::are_actions(actions),
         }
     }
 }
@@ -573,10 +791,23 @@ pub fn read_frame<R: Read, M: DeserializeOwned>(
 }
 
 /// The fields of the messages that hold a list of objects.
-const OBJECT_LISTS: [&str; 4] = ["audio", "platforms", "settings", "options"];
+const OBJECT_LISTS: [&str; 6] = [
+    "audio",
+    "platforms",
+    "settings",
+    "options",
+    "events",
+    "actions",
+];
 
-/// Whether `value` is an object whose only arrays are a `"granted"` list
-/// of strings and the lists of objects of [`OBJECT_LISTS`]: no message or
+/// Those that hold a list of texts.
+const TEXT_LISTS: [&str; 4] = ["granted", "names", "extensions", "only_when"];
+
+/// Those that hold a list of numbers.
+const NUMBER_LISTS: [&str; 4] = ["peak", "rms", "bands", "wave"];
+
+/// Whether `value` is an object whose only arrays are those of
+/// [`OBJECT_LISTS`], [`TEXT_LISTS`] and [`NUMBER_LISTS`]: no message or
 /// call of protocol 1 is written as an array.
 fn is_message_shape(value: &Value) -> bool {
     fn fields_have_shape(fields: &serde_json::Map<String, Value>) -> bool {
@@ -584,7 +815,12 @@ fn is_message_shape(value: &Value) -> bool {
             Value::Array(items) if OBJECT_LISTS.contains(&key.as_str()) => {
                 items.iter().all(is_message_shape)
             }
-            Value::Array(items) => key == "granted" && items.iter().all(Value::is_string),
+            Value::Array(items) if NUMBER_LISTS.contains(&key.as_str()) => {
+                items.iter().all(Value::is_number)
+            }
+            Value::Array(items) => {
+                TEXT_LISTS.contains(&key.as_str()) && items.iter().all(Value::is_string)
+            }
             Value::Object(inner) => fields_have_shape(inner),
             _ => true,
         })

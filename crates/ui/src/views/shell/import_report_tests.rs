@@ -21,7 +21,7 @@ use crate::theme::ThemeSettings;
 use crate::views::a11y_audit::{frame, press, tree, walk_tab_stops};
 use crate::views::import_report;
 
-const BLUR: &str = "org.openrecord.blur";
+const BLUR: &str = "studio.openrecord.blur";
 
 fn plugin(id: &str) -> PluginId {
     PluginId::parse(id).expect("an identifier")
@@ -56,7 +56,7 @@ fn lines() -> Vec<ImportLine> {
         line("Screen", "monitor_capture", ImportState::Compatible),
         text,
         needs("Soft", "obs_composite_blur", BLUR),
-        needs("Halo", "obs_glow_filter", "org.openrecord.glow"),
+        needs("Halo", "obs_glow_filter", "studio.openrecord.glow"),
         line("Odd", "some_plugin", ImportState::NotSupported),
     ]
 }

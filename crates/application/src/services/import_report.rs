@@ -126,15 +126,15 @@ mod tests {
             vec![line(
                 "Blur",
                 ImportState::PluginNeeded,
-                Some("org.openrecord.blur"),
+                Some("studio.openrecord.blur"),
             )]
         };
-        let offered = ImportReport::new(blur(), Some(&shelf("org.openrecord.blur")));
+        let offered = ImportReport::new(blur(), Some(&shelf("studio.openrecord.blur")));
         assert_eq!(offered.count(ImportState::PluginNeeded), 1);
         assert_eq!(offered.lines[0].offered.as_ref().unwrap().name, "OR Blur");
         assert!(!offered.lines[0].no_equivalent_yet);
 
-        for shelf in [None, Some(&shelf("org.openrecord.glow"))] {
+        for shelf in [None, Some(&shelf("studio.openrecord.glow"))] {
             let report = ImportReport::new(blur(), shelf);
             assert_eq!(report.count(ImportState::PluginNeeded), 0);
             assert_eq!(report.count(ImportState::NotSupported), 1);

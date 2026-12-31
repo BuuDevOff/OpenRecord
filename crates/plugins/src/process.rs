@@ -73,7 +73,7 @@ pub struct Launch {
 }
 
 /// What came from the plugin.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Inbound {
     /// A message.
     Message(PluginMessage),

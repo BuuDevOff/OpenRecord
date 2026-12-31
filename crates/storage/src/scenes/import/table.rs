@@ -34,7 +34,7 @@ pub(super) enum Here {
     Sound,
     /// A filter of a sound: an effect of the mixer.
     SoundEffect,
-    /// The plugin `org.openrecord.<name>`, once the registry offers it.
+    /// The plugin `studio.openrecord.<name>`, once the registry offers it.
     Plugin(&'static str),
     Nothing,
 }
@@ -264,7 +264,7 @@ pub(super) fn row(id: &str) -> Option<&'static Row> {
 
 /// The identifier of the plugin of Open Record called `name`.
 pub(super) fn plugin(name: &str) -> Option<PluginId> {
-    PluginId::parse(&format!("org.openrecord.{name}")).ok()
+    PluginId::parse(&format!("studio.openrecord.{name}")).ok()
 }
 
 /// `id` without the `_v2` of a later version.

@@ -400,3 +400,66 @@ fn a_widget_shows_lines_but_no_other_control_character() {
     assert!(!show("a\tb"));
     assert!(!show("a\u{1b}[0m"));
 }
+
+#[test]
+fn the_messages_of_host_api_0_1_4_come_back_as_they_went() {
+    let label = || settings::Label::from([("en".to_owned(), "A".to_owned())]);
+    let told = [
+        HostMessage::Spectrum {
+            listener: 1,
+            time_us: 5,
+            peak: vec![1, 2],
+            rms: vec![3, 4],
+            bands: vec![0, 65535],
+            wave: vec![32768],
+        },
+        HostMessage::Inputs {
+            time_us: 5,
+            events: vec![
+                Input::Key {
+                    code: "KeyA".into(),
+                    down: true,
+                },
+                Input::Move { dx: -1, dy: 2 },
+            ],
+        },
+        HostMessage::Scenes {
+            active: Some("Game".into()),
+            names: vec!["Game".into()],
+        },
+    ];
+    for message in told {
+        let mut bytes = Vec::new();
+        write_frame(&mut bytes, &message).unwrap();
+        let back: HostMessage = read_frame(&mut bytes.as_slice()).unwrap().unwrap();
+        assert_eq!(back, message);
+    }
+    let number = settings::Setting::Number {
+        key: "size".into(),
+        label: label(),
+        min: 0.0,
+        max: 1.0,
+        step: 0.1,
+        default: 0.5,
+        only_when: Some(("on".into(), "true".into())),
+    };
+    let on = settings::Setting::Toggle {
+        key: "on".into(),
+        label: label(),
+        default: true,
+    };
+    let offer = |settings| Call::OfferSettings { settings };
+    assert!(offer(vec![on.clone(), number.clone()]).is_well_formed());
+    assert!(
+        !offer(vec![number.clone(), on]).is_well_formed(),
+        "not before it"
+    );
+    let asked = PluginMessage::Request {
+        id: 1,
+        call: offer(vec![number]),
+    };
+    let mut bytes = Vec::new();
+    write_frame(&mut bytes, &asked).unwrap();
+    let back: PluginMessage = read_frame(&mut bytes.as_slice()).unwrap().unwrap();
+    assert_eq!(back, asked);
+}
