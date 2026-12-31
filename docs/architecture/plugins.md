@@ -155,7 +155,7 @@ before a plugin is installed (ADR-0290) and before it is turned on
 
 ## 4. The host interface: protocol 1 on standard input and output *(built)*
 
-`crates/plugins/src/protocol.rs`.
+`crates/plugin-kit/src/protocol.rs`.
 
 **Transport.** The host starts the plugin's executable with its standard
 input and output piped. Anonymous pipes have no name another program
