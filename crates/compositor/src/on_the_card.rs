@@ -10,7 +10,6 @@ use std::fmt;
 #[cfg(windows)]
 use std::sync::Arc;
 use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, Instant};
 
 use openrecord_application::ports::compositor::{
     CanvasFormat, CompositorError, LayerFilter, PreviewTransition, PreviewTransitionRenderer,
@@ -44,12 +43,6 @@ const CANVAS: CanvasFormat = CanvasFormat {
     color_space: ColorSpace::BT709_SDR,
 };
 
-/// How long the compositor of the card is kept after the last scene that
-/// needed it, while the scenes drawn since are filtered on the CPU. A
-/// capture that opens again within that time finds it; after it, its
-/// textures and shaders are given back.
-const CARD_KEPT_FOR: Duration = Duration::from_secs(2);
-
 /// Passes the previews' layers through their filters: on the shared device
 /// when a source is one of its textures or a layer has an effect of a plugin
 /// (ADR-0455), on the CPU otherwise, as a scene without a capture has it. The CPU's copies are kept from one frame
@@ -57,11 +50,8 @@ const CARD_KEPT_FOR: Duration = Duration::from_secs(2);
 pub struct SharedDeviceFilterer {
     preference: AdapterPreference,
     cpu: CpuSceneFilterer,
-    /// [`CARD_KEPT_FOR`], or shorter in a test.
-    kept_for: Duration,
-    /// Made for the first scene that needs it, and again on a new device,
-    /// with when a scene last needed it.
-    gpu: Mutex<Option<(CardCompositor, Instant)>>,
+    /// Made for the first scene that needs it, and again on a new device.
+    gpu: Mutex<Option<CardCompositor>>,
 }
 
 impl fmt::Debug for SharedDeviceFilterer {
@@ -76,42 +66,20 @@ impl SharedDeviceFilterer {
     /// Filters on the device shared on the adapter `preference` picks.
     #[must_use]
     pub fn new(preference: AdapterPreference) -> Self {
-        Self::keeping(preference, CARD_KEPT_FOR)
-    }
-
-    /// The same, keeping the compositor of the card for `kept_for` after
-    /// the last scene that needed it.
-    #[must_use]
-    pub fn keeping(preference: AdapterPreference, kept_for: Duration) -> Self {
         Self {
             preference,
             cpu: CpuSceneFilterer::new(),
-            kept_for,
             gpu: Mutex::new(None),
         }
     }
+}
 
+impl SharedDeviceFilterer {
     /// Whether the compositor of the card is held, with its textures.
     #[must_use]
     pub fn holds_the_card(&self) -> bool {
         let gpu = self.gpu.lock().unwrap_or_else(PoisonError::into_inner);
         gpu.is_some()
-    }
-}
-
-impl SharedDeviceFilterer {
-    /// A scene is filtered on the CPU at `now`: give back what the card
-    /// holds once no scene needed it for a while. Without this
-    /// the textures of an effect that was taken away would stay for as
-    /// long as another filter is drawn.
-    fn let_go_of_the_card(&self, now: Instant) {
-        let mut gpu = self.gpu.lock().unwrap_or_else(PoisonError::into_inner);
-        let unused = |(_, used): &(CardCompositor, Instant)| {
-            now.saturating_duration_since(*used) >= self.kept_for
-        };
-        if gpu.as_ref().is_some_and(unused) {
-            *gpu = None;
-        }
     }
 }
 
@@ -124,7 +92,10 @@ impl SceneFilterer for SharedDeviceFilterer {
     ) -> Result<(Scene, Vec<VideoFrame>), CompositorError> {
         let effects = filters.iter().any(|chain| has_effect(chain));
         if !effects && !sources.iter().any(on_the_card) {
-            self.let_go_of_the_card(Instant::now());
+            // Nothing of this scene needs the card: what an effect or a
+            // capture that is gone left there is given back now, since a
+            // still scene is not drawn a second time.
+            self.rest();
             return self.cpu.filter_scene(scene, filters, sources);
         }
         let card = sources.iter().any(on_the_card);
@@ -140,19 +111,15 @@ impl SceneFilterer for SharedDeviceFilterer {
         let mut gpu = self.gpu.lock().unwrap_or_else(PoisonError::into_inner);
         if gpu
             .as_ref()
-            .is_some_and(|(made, _)| made.device().id() != device.id())
+            .is_some_and(|made| made.device().id() != device.id())
         {
             *gpu = None;
         }
-        let now = Instant::now();
-        let (made, used) = match &mut *gpu {
+        match &mut *gpu {
             Some(made) => made,
-            empty => empty.insert((CardCompositor::new(device, CANVAS)?, now)),
-        };
-        let filtered = made.filter_scene(scene, filters, sources);
-        // After the work, which is long the first time.
-        *used = Instant::now();
-        filtered
+            empty => empty.insert(CardCompositor::new(device, CANVAS)?),
+        }
+        .filter_scene(scene, filters, sources)
     }
 
     fn rest(&self) {
