@@ -42,6 +42,8 @@
 //!   stream relay in a versioned JSON file, written atomically (ADR-0179);
 //! - [`audio_buffers`]: the buffer sizes chosen for the audio inputs in a
 //!   versioned JSON file, written atomically (ADR-0285);
+//! - [`automation`]: the rules of Advanced Automation in a versioned JSON
+//!   file, and the files of rules the user shares (ADR-0466);
 //! - [`removed_destinations`]: the destinations removed while the audio
 //!   routing was closed, whose mixes the next start drops (ADR-0265);
 //! - [`welcome`]: that the first steps were shown (ADR-0373);
@@ -55,6 +57,7 @@
 mod atomic;
 pub mod audio_buffers;
 pub mod audio_routing;
+pub mod automation;
 pub mod browser_switch;
 mod claim;
 pub mod clip_book;
@@ -87,6 +90,7 @@ pub use audio_routing::{
     AudioRoutingFileError, JsonAudioPresetCodec, JsonAudioRoutingRepository, JsonEffectPresetFiles,
     OpenedAudioRouting, AUDIO_ROUTING_FILE,
 };
+pub use automation::{JsonAutomationStore, JsonRulesFiles, OpenedAutomation, AUTOMATION_FILE};
 pub use browser_switch::{JsonBrowserSwitch, BROWSER_SWITCH_FILE};
 pub use clip_book::{FsClipBook, FsClipFiles, CLIP_BOOK_FILE};
 pub use clip_import::FsOtherProgramClips;

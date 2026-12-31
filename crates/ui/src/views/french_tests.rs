@@ -168,7 +168,7 @@ fn an_open_destination_form_follows_a_change_of_language_at_once() {
     press(&mut cx, "right");
     press(&mut cx, "enter");
     tab_to(&mut cx, RAIL);
-    for _ in 0..4 {
+    for _ in 0..5 {
         press(&mut cx, "down");
     }
     tab_to(&mut cx, "\"add-destination\"");

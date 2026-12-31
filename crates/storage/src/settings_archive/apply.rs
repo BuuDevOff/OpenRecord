@@ -28,7 +28,7 @@ use openrecord_domain::ids::DestinationId;
 use thiserror::Error;
 use tracing::{info, warn};
 
-use super::entries::{companion_in, names_in, path_of, read_capped, Entry, MAX_FILE_BYTES};
+use super::entries::{companions_in, names_in, path_of, read_capped, Entry, MAX_FILE_BYTES};
 use super::format::{decode_pending, Pending, PendingProblem, MAX_PENDING_BYTES};
 use super::pairing::unpaired;
 use super::PENDING_SETTINGS_FILE;
@@ -297,7 +297,7 @@ fn forget_secrets(path: &Path, secrets: SecretsOf<'_>) -> usize {
     left
 }
 
-/// Move every file of `kind` in `dir`, and with `companion` the file kept
+/// Move every file of `kind` in `dir`, and with `companion` the files kept
 /// with them, to a free `.<label>-<seconds>[-n]` name beside it; the names
 /// they went to.
 fn move_aside_all(
@@ -309,7 +309,7 @@ fn move_aside_all(
 ) -> io::Result<Vec<PathBuf>> {
     let mut moved = Vec::new();
     if companion {
-        if let Some(name) = companion_in(dir, kind)? {
+        for name in companions_in(dir, kind)? {
             moved.push(move_aside(&dir.join(name), label, seconds)?);
         }
     }

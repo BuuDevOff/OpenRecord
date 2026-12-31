@@ -60,6 +60,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::french_upload::TABLE,
     super::french_setup::TABLE,
     super::french_welcome::TABLE,
+    super::french_automation::TABLE,
 ];
 
 /// The keys spelled as in English of the areas with their own lists, beside
@@ -90,6 +91,7 @@ pub(super) const MORE_SAME_AS_ENGLISH: &[&[Key]] = &[
     super::french_inspect::SAME_AS_ENGLISH,
     super::french_delay::SAME_AS_ENGLISH,
     super::french_studio::SAME_AS_ENGLISH,
+    super::french_automation::SAME_AS_ENGLISH,
     super::french_plugin_actions::SAME_AS_ENGLISH,
 ];
 
