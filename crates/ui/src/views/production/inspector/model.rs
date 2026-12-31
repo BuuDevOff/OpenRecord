@@ -514,7 +514,7 @@ pub(super) fn shown(
         .enumerate()
         .map(|(index, filter)| {
             let made_by = match filter {
-                SourceFilter::Plugin(plugin) => Some(plugin),
+                SourceFilter::Plugin(made) => Some(&made.plugin),
                 _ => None,
             };
             let kind = FilterKind::of(filter);
