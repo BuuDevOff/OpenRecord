@@ -205,27 +205,102 @@ fn process_of(window: HWND) -> u32 {
     process
 }
 
-/// The window in front, if there is one.
-fn front(wanted: &ProgramsWanted) -> Option<FrontWindow> {
+/// What is known of the program of a process.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Named {
+    /// Its name, as rules name it.
+    Is(String),
+    /// It was not among the processes just listed.
+    Unknown,
+    /// It is not in the last list, and no list is taken before then.
+    Later(Instant),
+}
+
+/// The names of the processes as last listed, and the program of the window
+/// in front: a title that changes, or windows that come in front one after
+/// another, do not list the processes each time (ADR-0466).
+#[derive(Debug, Default)]
+struct Names {
+    listed: Option<Instant>,
+    names: HashMap<u32, String>,
+    /// The process of the window last in front, and its program.
+    front: Option<(u32, String)>,
+}
+
+impl Names {
+    /// Keep the processes just listed.
+    fn keep(&mut self, names: HashMap<u32, String>, now: Instant) {
+        self.names = names;
+        self.listed = Some(now);
+    }
+
+    /// The program of `process`, whose window is in front; `came` when it
+    /// may be another window than at the last call, and not only a title
+    /// that changed. The processes are listed with `list` when the last
+    /// list is [`LIST_AT_MOST`] old.
+    fn of(
+        &mut self,
+        process: u32,
+        came: bool,
+        now: Instant,
+        list: impl FnOnce() -> Option<HashMap<u32, String>>,
+    ) -> Named {
+        let same = self.front.as_ref().filter(|(of, _)| !came && *of == process);
+        if let Some((_, program)) = same {
+            return Named::Is(program.clone());
+        }
+        let last = self.listed.filter(|at| now.saturating_duration_since(*at) < LIST_AT_MOST);
+        if last.is_none() {
+            let Some(names) = list() else {
+                return Named::Unknown;
+            };
+            self.keep(names, now);
+        }
+        match (self.names.get(&process), last) {
+            (Some(program), _) => {
+                self.front = Some((process, program.clone()));
+                Named::Is(program.clone())
+            }
+            (None, Some(listed)) => Named::Later(listed + LIST_AT_MOST),
+            (None, None) => Named::Unknown,
+        }
+    }
+}
+
+/// What is in front.
+enum Front {
+    Window(FrontWindow),
+    /// No window, or one of a process that is not listed.
+    Nothing,
+    /// A window whose program is known at this time at the earliest.
+    Later(Instant),
+}
+
+/// The window in front, if there is one; `came` as for [`Names::of`].
+fn front(wanted: &ProgramsWanted, names: &mut Names, came: bool, now: Instant) -> Front {
     // SAFETY: takes no argument.
     let window = unsafe { GetForegroundWindow() };
     if window.is_invalid() {
-        return None;
+        return Front::Nothing;
     }
-    let program = processes()?.remove(&process_of(window))?;
+    let program = match names.of(process_of(window), came, now, processes) {
+        Named::Is(program) => program,
+        Named::Unknown => return Front::Nothing,
+        Named::Later(at) => return Front::Later(at),
+    };
     let title = if wanted.titles {
         title_of(window)
     } else {
         String::new()
     };
-    Some(FrontWindow { program, title })
+    Front::Window(FrontWindow { program, title })
 }
 
-/// Whether each of `wanted` runs.
-fn running(wanted: &BTreeSet<String>) -> Option<BTreeMap<String, bool>> {
-    let running: BTreeSet<String> = processes()?.into_values().collect();
+/// Whether each of `wanted` is among `processes`.
+fn running(wanted: &BTreeSet<String>, processes: &HashMap<u32, String>) -> BTreeMap<String, bool> {
+    let running: BTreeSet<&String> = processes.values().collect();
     let runs = |program: &String| (program.clone(), running.contains(program));
-    Some(wanted.iter().map(runs).collect())
+    wanted.iter().map(runs).collect()
 }
 
 /// Ends the thread of a watch.
@@ -284,6 +359,7 @@ fn run(wanted: &ProgramsWanted, told: &ProgramsTold) {
         .filter_map(|(_, event)| Hook::on(event))
         .collect();
     let mut seen: Option<ProgramsSeen> = None;
+    let mut names = Names::default();
     let mut schedule = Schedule::new(!wanted.running.is_empty(), Instant::now());
     NOTED.set(Noted {
         front: wanted.front,
@@ -296,17 +372,24 @@ fn run(wanted: &ProgramsWanted, told: &ProgramsTold) {
         if noted.windows {
             schedule.windows_changed(now);
         }
-        if noted.front || noted.title || schedule.front_again.is_some_and(|at| at <= now) {
+        let due = |at: Option<Instant>| at.is_some_and(|at| at <= now);
+        if noted.front || noted.title || due(schedule.front_again) || due(schedule.name_again) {
             let again = schedule.front_again.take().is_some();
-            match front(wanted) {
-                Some(front) => next.front = Some(front),
-                None if again || next.front.is_none() => next.front = None,
-                None => schedule.front_again = Some(now + NOTHING_IN_FRONT),
+            let came = noted.front || again || schedule.name_again.take().is_some();
+            match front(wanted, &mut names, came, now) {
+                Front::Window(front) => next.front = Some(front),
+                // What was in front is told until this one has a name.
+                Front::Later(at) => schedule.name_again = Some(at),
+                Front::Nothing if again || next.front.is_none() => next.front = None,
+                Front::Nothing => schedule.front_again = Some(now + NOTHING_IN_FRONT),
             }
+            // A list taken for it counts for the list of the programs.
+            schedule.listed = schedule.listed.max(names.listed);
         }
         if schedule.lists_at(now) {
-            if let Some(running) = running(&wanted.running) {
-                next.running = running;
+            if let Some(processes) = processes() {
+                next.running = running(&wanted.running, &processes);
+                names.keep(processes, now);
             }
         }
         if seen.as_ref() != Some(&next) {
@@ -325,8 +408,13 @@ fn run(wanted: &ProgramsWanted, told: &ProgramsTold) {
 #[derive(Debug)]
 struct Schedule {
     list: Option<Instant>,
+    /// When they were last listed, for the programs or for the window in
+    /// front.
     listed: Option<Instant>,
     front_again: Option<Instant>,
+    /// When the window in front, whose program was not in the last list, is
+    /// looked at again.
+    name_again: Option<Instant>,
 }
 
 impl Schedule {
@@ -335,6 +423,7 @@ impl Schedule {
             list: lists.then_some(now),
             listed: None,
             front_again: None,
+            name_again: None,
         }
     }
 
@@ -344,18 +433,25 @@ impl Schedule {
         self.list = self.list.map(|at| at.min((now + SETTLE).max(least)));
     }
 
-    /// Whether to list now; the next list is then set.
+    /// Whether to list now; the next list is then set. A list that is due
+    /// less than [`LIST_AT_MOST`] after the last one is put off until then.
     fn lists_at(&mut self, now: Instant) -> bool {
-        let due = self.list.is_some_and(|at| at <= now);
-        if due {
-            self.listed = Some(now);
-            self.list = Some(now + LIST_EVERY);
+        if !self.list.is_some_and(|at| at <= now) {
+            return false;
         }
-        due
+        let least = self.listed.map_or(now, |listed| listed + LIST_AT_MOST);
+        if least > now {
+            self.list = Some(least);
+            return false;
+        }
+        self.listed = Some(now);
+        self.list = Some(now + LIST_EVERY);
+        true
     }
 
     fn next(&self) -> Option<Instant> {
-        [self.list, self.front_again].into_iter().flatten().min()
+        let all = [self.list, self.front_again, self.name_again];
+        all.into_iter().flatten().min()
     }
 }
 
@@ -423,11 +519,67 @@ mod tests {
     }
 
     #[test]
+    fn a_title_that_changes_often_lists_the_processes_once() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let lists = Cell::new(0_u32);
+        let list = || {
+            lists.set(lists.get() + 1);
+            Some(HashMap::from([(7, "game".to_owned())]))
+        };
+        let game = Named::Is("game".to_owned());
+        let mut names = Names::default();
+        // It comes in front, then writes its title at each picture.
+        assert_eq!(names.of(7, true, start, list), game);
+        for ms in (16..10_000).step_by(16) {
+            assert_eq!(names.of(7, false, at(ms), list), game);
+        }
+        assert_eq!(lists.get(), 1);
+    }
+
+    #[test]
+    fn windows_that_come_in_front_list_the_processes_once_a_second_at_most() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let lists = Cell::new(0_u32);
+        let list = || {
+            lists.set(lists.get() + 1);
+            Some(HashMap::from([(7, "game".to_owned()), (8, "chat".to_owned())]))
+        };
+        let mut names = Names::default();
+        for ms in (0..3_000).step_by(50) {
+            let process = 7 + u32::from(ms % 100 == 0);
+            assert!(matches!(names.of(process, true, at(ms), list), Named::Is(_)));
+        }
+        assert_eq!(lists.get(), 3);
+        // A program just started is not in the last list: it is looked at
+        // again once a second has passed, and is unknown if still not there.
+        assert_eq!(names.of(9, true, at(2_990), list), Named::Later(at(3_000)));
+        assert_eq!(lists.get(), 3);
+        assert_eq!(names.of(9, true, at(3_000), list), Named::Unknown);
+        assert_eq!(lists.get(), 4);
+    }
+
+    #[test]
+    fn a_list_for_the_window_in_front_puts_off_the_one_of_the_programs() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut schedule = Schedule::new(true, start);
+        assert!(schedule.lists_at(start));
+        schedule.windows_changed(at(2_000));
+        assert_eq!(schedule.next(), Some(at(2_300)));
+        schedule.listed = Some(at(2_200));
+        assert!(!schedule.lists_at(at(2_300)));
+        assert_eq!(schedule.next(), Some(at(3_200)));
+        assert!(schedule.lists_at(at(3_200)));
+    }
+
+    #[test]
     fn this_test_runs_and_another_name_does_not() {
         let mine = std::env::current_exe().unwrap();
         let mine = program_key(&mine.to_string_lossy());
         let wanted = BTreeSet::from([mine.clone(), "no-such-program-here".to_owned()]);
-        let running = running(&wanted).unwrap();
+        let running = running(&wanted, &processes().unwrap());
         assert!(running[&mine]);
         assert!(!running["no-such-program-here"]);
     }
