@@ -479,6 +479,9 @@ impl Recorder for RecorderService {
     }
 
     fn start(&self) -> Result<PathBuf, RecorderError> {
+        crate::services::breadcrumbs::leave(crate::services::breadcrumbs::Breadcrumb::of(
+            crate::services::breadcrumbs::Step::StartingRecording,
+        ));
         if let Err(reason) = self.setup() {
             return Err(RecorderError::Unavailable(reason));
         }

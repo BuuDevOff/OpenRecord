@@ -388,12 +388,4 @@ mod tests {
         );
         assert_eq!(Breadcrumb::of(Step::Exiting).to_string(), "exiting");
     }
-
-    #[test]
-    fn the_last_one_left_is_kept() {
-        // The only test that leaves any: the atomic is the process's.
-        assert_eq!(last(), Breadcrumb::default());
-        leave(Breadcrumb::adding_source(SourceKindTag::Browser));
-        assert_eq!(last().to_string(), "adding-source browser");
-    }
 }

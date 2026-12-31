@@ -117,6 +117,9 @@ impl AudioRoutingService {
     /// not hold the input: nothing changes then. The other errors of an
     /// edit (storage, engine).
     pub fn add_input(&self, name: &str, kind: InputKind) -> Result<EditOutcome, AudioRoutingError> {
+        crate::services::breadcrumbs::leave(
+            crate::services::breadcrumbs::Breadcrumb::adding_audio_input(&kind),
+        );
         let mut full = None;
         let outcome = self.edit_with(|draft| {
             if draft.inputs.iter().any(|i| same_capture(&i.kind, &kind)) {

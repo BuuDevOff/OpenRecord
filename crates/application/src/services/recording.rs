@@ -422,6 +422,11 @@ impl Recording {
         let mut session = RecordingSession::new(plan.id, plan.title.clone());
         session.apply(RecordingCommand::Start, clock.now())?;
 
+        crate::services::breadcrumbs::leave(
+            crate::services::breadcrumbs::Breadcrumb::opening_encoder(
+                plan.encoder_backend.as_str(),
+            ),
+        );
         let encoder = encoding_port
             .open_video_encoder(&plan.encoder_backend, plan.encoder.clone())
             .await?;

@@ -451,6 +451,9 @@ impl SceneService {
         kind: SourceKind,
         name: Option<&str>,
     ) -> Result<(SourceId, Placed), SceneError> {
+        crate::services::breadcrumbs::leave(
+            crate::services::breadcrumbs::Breadcrumb::adding_source(kind.tag()),
+        );
         self.run(EditLabel::AddSource, None, |collection, ids| {
             let opened = Opened::of(collection, scene, ids)?;
             let name = new_source_name(collection, &kind, name)?;
