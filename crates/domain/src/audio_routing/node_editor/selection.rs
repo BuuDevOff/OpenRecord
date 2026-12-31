@@ -92,6 +92,9 @@ impl Selection {
                     self.set([], [connection]);
                 }
             }
+            // A wire draws a route: it is made and taken away from its
+            // ends, and is not part of a selection.
+            Some(Hit::Wire { .. }) => {}
             Some(Hit::Frame(group)) => {
                 let members: Vec<Item> = scene
                     .frames()

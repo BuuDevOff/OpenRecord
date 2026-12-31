@@ -57,7 +57,9 @@ pub use geometry::{LinkCurve, Rect};
 pub use layout::auto_layout;
 pub use minimap::Minimap;
 pub use path::{signal_path, SignalPath};
-pub use scene::{GroupFrame, Hit, Item, NodeCategory, PortSide, Scene, SceneLink, SceneNode};
+pub use scene::{
+    GroupFrame, Hit, Item, NodeCategory, PortSide, Scene, SceneLink, SceneNode, SceneWire, SinkBox,
+};
 pub use selection::Selection;
 pub use sinks::{
     check_wire, sink_links, unwire_command, wire_command, Sink, SinkError, SinkLink, Wiring,

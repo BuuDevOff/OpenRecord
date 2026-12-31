@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use super::geometry::{point, LinkCurve, Rect};
 use super::layout::{auto_layout, ROW_GAP};
+use super::sinks::{sink_links, Sink};
 use crate::audio_routing::ids::{ConnectionId, GroupId};
 use crate::audio_routing::model::{
     Bus, BusKind, Connection, NodeRef, Point, Processor, ProcessorKind, Rgb, RoutingDocument,
@@ -27,6 +28,8 @@ pub const PORT_OFFSET: f32 = 24.0;
 pub const PORT_RADIUS: f32 = 6.0;
 /// Space between a group frame and its members.
 pub const FRAME_PADDING: f32 = 16.0;
+/// Space between the rightmost box and the column of sinks.
+pub const SINK_GAP: f32 = 144.0;
 
 /// What a box of the editor stands for: one node, or a collapsed group
 /// standing for its members.
@@ -36,6 +39,20 @@ pub enum Item {
     Node(NodeRef),
     /// A collapsed group.
     Group(GroupId),
+    /// Where the program's sound ends: the recording or a stream channel
+    /// (ADR-0471). Not a node of the routing: it cannot be moved, copied,
+    /// grouped or removed.
+    Sink(Sink),
+}
+
+/// A sink to draw, with the title the view gives it: the routing knows
+/// the channels by their identifiers only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SinkBox {
+    /// The sink.
+    pub sink: Sink,
+    /// Its title.
+    pub title: String,
 }
 
 /// The kind of a box, for its look.
@@ -51,6 +68,8 @@ pub enum NodeCategory {
     Processor,
     /// A collapsed group.
     Group,
+    /// The recording or a stream channel.
+    Sink,
 }
 
 /// A side of a box where links attach.
@@ -100,6 +119,8 @@ pub struct SceneNode {
     pub muted: bool,
     /// Whether it has an input port: every node but an input does.
     pub has_input: bool,
+    /// Whether it has an output port: every box but a sink does.
+    pub has_output: bool,
     /// The nodes it stands for: itself, or a collapsed group's members.
     pub members: Vec<NodeRef>,
 }
@@ -123,7 +144,7 @@ impl SceneNode {
     pub fn port(&self, side: PortSide) -> Option<Point> {
         match side {
             PortSide::Input => self.input_port(),
-            PortSide::Output => Some(self.output_port()),
+            PortSide::Output => self.has_output.then(|| self.output_port()),
         }
     }
 }
@@ -153,6 +174,28 @@ pub struct SceneLink {
     pub tap: TapPoint,
     /// The source's colour, when it has one: links take their source's
     /// colour, so a path can be followed.
+    pub color: Option<Rgb>,
+}
+
+/// A wire into a sink (ADR-0471): what the recording or a channel
+/// carries. It draws a route, not a connection, so it has no gain, mute
+/// or tap of its own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneWire {
+    /// The track or the bus it leaves.
+    pub from: NodeRef,
+    /// The sink it enters.
+    pub to: Sink,
+    /// The box it leaves.
+    pub from_item: Item,
+    /// Whether the user made it; `false` for the stream mix of a channel
+    /// nothing else was chosen for.
+    pub own: bool,
+    /// Its curve.
+    pub curve: LinkCurve,
+    /// Bounds of the curve, kept for culling and hit-testing.
+    pub bounds: Rect,
+    /// The source's colour, when it has one.
     pub color: Option<Rgb>,
 }
 
@@ -195,6 +238,13 @@ pub enum Hit {
     Frame(GroupId),
     /// A link.
     Link(ConnectionId),
+    /// A wire into a sink.
+    Wire {
+        /// The track or the bus it leaves.
+        from: NodeRef,
+        /// The sink it enters.
+        to: Sink,
+    },
 }
 
 /// The editor's geometry of one document.
@@ -202,6 +252,7 @@ pub enum Hit {
 pub struct Scene {
     nodes: Vec<SceneNode>,
     links: Vec<SceneLink>,
+    wires: Vec<SceneWire>,
     frames: Vec<GroupFrame>,
     index: BTreeMap<Item, usize>,
     owner: BTreeMap<NodeRef, Item>,
@@ -215,6 +266,25 @@ impl Scene {
     /// [`auto_layout`], below the placed ones when there are any.
     #[must_use]
     pub fn build(document: &RoutingDocument, overrides: &[(NodeRef, Point)]) -> Self {
+        Self::build_with_sinks(document, overrides, &[])
+    }
+
+    /// [`build`](Self::build) with the boxes of `sinks` in a column at
+    /// the right of every other box, in the order given, and the wires
+    /// into them. The column follows the graph: a sink has no position
+    /// of its own.
+    #[must_use]
+    pub fn build_with_sinks(
+        document: &RoutingDocument,
+        overrides: &[(NodeRef, Point)],
+        sinks: &[SinkBox],
+    ) -> Self {
+        let mut scene = Self::of_nodes(document, overrides);
+        scene.add_sinks(document, sinks);
+        scene
+    }
+
+    fn of_nodes(document: &RoutingDocument, overrides: &[(NodeRef, Point)]) -> Self {
         let positions = positions(document, overrides);
         let mut owner: BTreeMap<NodeRef, Item> = BTreeMap::new();
         let mut frames = Vec::new();
@@ -244,6 +314,7 @@ impl Scene {
                     color: Some(group.color),
                     muted: false,
                     has_input: members.iter().any(|n| !matches!(n, NodeRef::Input(_))),
+                    has_output: true,
                     members,
                 });
             } else {
@@ -309,10 +380,65 @@ impl Scene {
         Self {
             nodes,
             links,
+            wires: Vec::new(),
             frames,
             index,
             owner,
             positions,
+        }
+    }
+
+    /// Add the column of `sinks` and the wires into them.
+    fn add_sinks(&mut self, document: &RoutingDocument, sinks: &[SinkBox]) {
+        if sinks.is_empty() {
+            return;
+        }
+        let around = self.bounds();
+        let left = around.map_or(0.0, |b| b.max.x + SINK_GAP);
+        let top = around.map_or(0.0, |b| b.min.y);
+        for (row, sink) in sinks.iter().enumerate() {
+            #[allow(clippy::cast_precision_loss)]
+            let y = top + row as f32 * (NODE_HEIGHT + ROW_GAP);
+            let item = Item::Sink(sink.sink);
+            self.index.insert(item, self.nodes.len());
+            self.nodes.push(SceneNode {
+                item,
+                rect: node_rect(point(left, y)),
+                title: sink.title.clone(),
+                category: NodeCategory::Sink,
+                color: None,
+                muted: false,
+                has_input: true,
+                has_output: false,
+                members: Vec::new(),
+            });
+        }
+        let channels: Vec<_> = sinks
+            .iter()
+            .filter_map(|sink| match sink.sink {
+                Sink::Channel(channel) => Some(channel),
+                Sink::Recording => None,
+            })
+            .collect();
+        for link in sink_links(document, &channels) {
+            let (Some(&from_item), Some(target)) =
+                (self.owner.get(&link.from), self.node(Item::Sink(link.to)))
+            else {
+                continue;
+            };
+            let Some(end) = target.input_port() else {
+                continue;
+            };
+            let curve = LinkCurve::between(self.nodes[self.index[&from_item]].output_port(), end);
+            self.wires.push(SceneWire {
+                from: link.from,
+                to: link.to,
+                from_item,
+                own: link.own,
+                curve,
+                bounds: curve.bounds(),
+                color: node_color(document, link.from),
+            });
         }
     }
 
@@ -326,6 +452,25 @@ impl Scene {
     #[must_use]
     pub fn links(&self) -> &[SceneLink] {
         &self.links
+    }
+
+    /// Every wire into a sink.
+    #[must_use]
+    pub fn wires(&self) -> &[SceneWire] {
+        &self.wires
+    }
+
+    /// The wire from `from` into `to`.
+    #[must_use]
+    pub fn wire(&self, from: NodeRef, to: Sink) -> Option<&SceneWire> {
+        self.wires.iter().find(|w| w.from == from && w.to == to)
+    }
+
+    /// The wires whose curve may cross `visible`.
+    pub fn visible_wires(&self, visible: Rect) -> impl Iterator<Item = &SceneWire> + '_ {
+        self.wires
+            .iter()
+            .filter(move |w| w.bounds.intersects(&visible))
     }
 
     /// The frames of expanded groups.
@@ -410,13 +555,24 @@ impl Scene {
         if let Some(frame) = self.frames.iter().rev().find(|f| f.header().contains(p)) {
             return Some(Hit::Frame(frame.group));
         }
-        self.links
+        let links = self
+            .links
             .iter()
             .filter(|l| l.bounds.inflate(tolerance).contains(p))
-            .map(|l| (l.curve.distance(p), l.connection))
+            .map(|l| (l.curve.distance(p), Hit::Link(l.connection)));
+        let wires = self
+            .wires
+            .iter()
+            .filter(|w| w.bounds.inflate(tolerance).contains(p))
+            .map(|w| {
+                let (from, to) = (w.from, w.to);
+                (w.curve.distance(p), Hit::Wire { from, to })
+            });
+        links
+            .chain(wires)
             .filter(|(distance, _)| *distance <= tolerance)
             .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, connection)| Hit::Link(connection))
+            .map(|(_, hit)| hit)
     }
 
     /// The boxes that touch `rect`, for a selection rectangle.
@@ -546,6 +702,7 @@ fn scene_node(document: &RoutingDocument, node: NodeRef, at: Point) -> SceneNode
         color: node_color(document, node),
         muted: document.strip(node).is_some_and(|s| s.muted),
         has_input: !matches!(node, NodeRef::Input(_)),
+        has_output: true,
         members: vec![node],
     }
 }
@@ -745,5 +902,120 @@ mod tests {
         assert_eq!(scene.links_in(all).len(), scene.links().len());
         let far = Rect::new(point(-1e5, -1e5), 1.0, 1.0);
         assert_eq!(scene.items_in(far).len(), 0);
+    }
+
+    fn sinks() -> Vec<SinkBox> {
+        use crate::ids::DestinationId;
+        vec![
+            SinkBox {
+                sink: Sink::Recording,
+                title: "Recording".into(),
+            },
+            SinkBox {
+                sink: Sink::Channel(DestinationId::from_raw(7)),
+                title: "Twitch".into(),
+            },
+        ]
+    }
+
+    #[test]
+    fn sinks_stand_in_a_column_at_the_right_with_what_they_carry_wired_in() {
+        let document = placed();
+        let plain = Scene::build(&document, &[]);
+        let scene = Scene::build_with_sinks(&document, &[], &sinks());
+        let graph = plain.bounds().unwrap();
+        assert!(plain.wires().is_empty());
+        assert_eq!(scene.nodes().len(), plain.nodes().len() + 2);
+        assert_eq!(scene.links(), plain.links());
+
+        let recording = scene.node(Item::Sink(Sink::Recording)).unwrap();
+        let twitch = scene.node(Item::Sink(sinks()[1].sink)).unwrap();
+        assert_eq!(recording.title, "Recording");
+        assert_eq!(recording.category, NodeCategory::Sink);
+        assert_eq!(recording.rect.min.x, graph.max.x + SINK_GAP);
+        assert_eq!(recording.rect.min.y, graph.min.y);
+        assert_eq!(twitch.rect.min.x, recording.rect.min.x);
+        assert!(twitch.rect.min.y >= recording.rect.max.y);
+        // A sink takes sound and gives none: no port on its right.
+        assert!(recording.members.is_empty());
+        assert_eq!(recording.port(PortSide::Output), None);
+        assert_eq!(
+            scene.hit(recording.output_port(), 1.0),
+            Some(Hit::Node(recording.item))
+        );
+        assert_eq!(
+            scene.hit(recording.input_port().unwrap(), 1.0),
+            Some(Hit::Port {
+                item: recording.item,
+                side: PortSide::Input
+            })
+        );
+
+        // The six recorded tracks, then Master on the channel.
+        let master = NodeRef::Bus(document.master().unwrap().id);
+        let wired: Vec<(NodeRef, Sink, bool)> = scene
+            .wires()
+            .iter()
+            .map(|w| (w.from, w.to, w.own))
+            .collect();
+        assert_eq!(wired.len(), 7);
+        for (track, wire) in document.tracks.iter().zip(&wired) {
+            assert_eq!(*wire, (NodeRef::Track(track.id), Sink::Recording, true));
+        }
+        assert_eq!(wired[6], (master, sinks()[1].sink, false));
+        let wire = scene.wire(master, sinks()[1].sink).unwrap();
+        assert_eq!(
+            wire.curve.from,
+            scene.node(Item::Node(master)).unwrap().output_port()
+        );
+        assert_eq!(wire.curve.to, twitch.input_port().unwrap());
+        assert_eq!(
+            scene.hit(wire.curve.at(0.5), 2.0),
+            Some(Hit::Wire {
+                from: master,
+                to: sinks()[1].sink
+            })
+        );
+        // The whole scene, sinks included, is what is fitted to the view.
+        assert_eq!(scene.bounds().unwrap().max.x, recording.rect.max.x);
+    }
+
+    #[test]
+    fn the_column_of_sinks_follows_the_rightmost_box() {
+        let document = placed();
+        let track = NodeRef::Track(document.tracks[0].id);
+        let before = Scene::build_with_sinks(&document, &[], &sinks());
+        let far = point(before.bounds().unwrap().max.x + 400.0, 0.0);
+        let after = Scene::build_with_sinks(&document, &[(track, far)], &sinks());
+        let column = |scene: &Scene| scene.node(Item::Sink(Sink::Recording)).unwrap().rect.min.x;
+        assert_eq!(column(&after), far.x + NODE_WIDTH + SINK_GAP);
+        assert!(column(&after) > column(&before));
+        // Selecting everything takes the sinks as boxes and no wire.
+        let mut selection = crate::audio_routing::node_editor::Selection::default();
+        selection.select_all(&after);
+        assert!(selection.has_item(Item::Sink(Sink::Recording)));
+        assert!(!selection.nodes(&after).is_empty());
+        assert_eq!(selection.nodes(&after).len(), document.nodes().count());
+    }
+
+    #[test]
+    fn a_wire_from_inside_a_collapsed_group_leaves_the_group() {
+        let mut document = placed();
+        let track = NodeRef::Track(document.tracks[0].id);
+        let id = GroupId::from_raw(document.allocate_id());
+        document.editor.groups.push(NodeGroup {
+            id,
+            name: "Mix".into(),
+            color: Rgb::new(1, 2, 3),
+            collapsed: true,
+            nodes: vec![track],
+        });
+        let scene = Scene::build_with_sinks(&document, &[], &sinks());
+        let wire = scene.wire(track, Sink::Recording).unwrap();
+        assert!(matches!(wire.from_item, Item::Group(_)));
+        assert_eq!(
+            wire.curve.from,
+            scene.node(wire.from_item).unwrap().output_port()
+        );
     }
 }
