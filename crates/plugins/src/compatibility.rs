@@ -41,6 +41,13 @@ pub const FILTER_HOST_API: PluginVersion = PluginVersion::new(0, 1, 3);
 /// (ADR-0459). A plugin built for an earlier one would not know the
 /// message.
 pub const ANALYSIS_HOST_API: PluginVersion = PluginVersion::new(0, 1, 4);
+/// The host API that first told a plugin what plays and the scenes, and let
+/// it offer actions (ADR-0460, ADR-0462). A plugin built for an earlier one
+/// is told nothing, and its actions are refused.
+pub const TELLING_HOST_API: PluginVersion = PluginVersion::new(0, 1, 4);
+/// The host API that first told a plugin what the user does with the
+/// keyboard, the mouse and the gamepads (ADR-0461).
+pub const INPUT_HOST_API: PluginVersion = PluginVersion::new(0, 1, 4);
 
 /// Why a plugin does not run on this host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Error)]

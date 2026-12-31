@@ -69,6 +69,7 @@ mod transport_tests;
 mod upload_warning_tests;
 mod workspace;
 
+use self::hotkeys::{ask_plugin, AskPlugin};
 pub(crate) use self::scenes::alert_phrases;
 pub(in crate::views) use self::scenes::collections::add_from_file;
 
@@ -88,7 +89,7 @@ use openrecord_application::services::destinations::DestinationError;
 use openrecord_domain::ids::DestinationId;
 
 use self::actions::{
-    CloseDrawer, SaveClip, SaveClip1, SaveClip2, SaveClip3, StudioCanvas, StudioSwap,
+    CloseDrawer, HideInputs, SaveClip, SaveClip1, SaveClip2, SaveClip3, StudioCanvas, StudioSwap,
     StudioTransition, ToggleChat, ToggleLibrary, ToggleMixer, TogglePerformance, TogglePreviewOnly,
     ToggleRecord, ToggleStudioMode, KEY_CONTEXT,
 };
@@ -117,6 +118,7 @@ use self::surfaces::{Drawer, Surfaces};
 use self::transform::TransformEditor;
 use self::transport::TransportFocus;
 use self::workspace::{StageHost, Workspace};
+use super::input_sign;
 use super::on_air_switch::switch_alone;
 use super::settings::telemetry_consent::access_closed;
 use super::settings::AudioDevicesDialog;
@@ -1156,6 +1158,14 @@ impl ProductionView {
             .on_action(once(cx, |view, _: &StudioCanvas, cx| {
                 view.studio.update(cx, StudioBar::cycle_target);
             }))
+            .on_action(cx.listener(|view, ask: &AskPlugin, _, cx| {
+                let now = cx.background_executor().now();
+                if view.held.is_new_of::<AskPlugin>(ask.id.clone(), now) {
+                    // Nothing to say where it is not offered any more.
+                    let _ = ask_plugin(&ask.id, cx);
+                }
+            }))
+            .on_action(once(cx, |_, _: &HideInputs, cx| input_sign::toggle(cx)))
             .map(|root| delay_control::on_actions(root, &self.delay))
             .map(|root| scene_shortcuts::on_actions(root, &self.scenes))
     }

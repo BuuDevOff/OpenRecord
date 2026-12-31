@@ -20,6 +20,8 @@ declare module "openrecord" {
   export interface Plugin {
     /** What the user can set on each source that shows the plugin. Needs `video-source`. */
     settings?: Setting[];
+    /** What the user can ask for, by a shortcut of theirs or a button. Needs `hotkeys` and host API 0.1.4. */
+    actions?: Action[];
     /** Called once, first. */
     start?(host: Host): void | Promise<void>;
     /** Called about once a second. */
@@ -42,18 +44,18 @@ declare module "openrecord" {
     viewers?(host: Host, platforms: Audience[]): void | Promise<void>;
     /** What was heard of a sound asked for with `host.listen`. Not called while it is silent, but once as it falls silent. Needs `audio-analysis`. */
     spectrum?(host: Host, heard: Spectrum): void | Promise<void>;
+    /** What the computer plays, when it changed. Needs `media-session` and host API 0.1.4. */
+    nowPlaying?(host: Host, now: NowPlaying): void | Promise<void>;
+    /** The user asked for one of `actions`, by its `id`. Needs `hotkeys`. */
+    action?(host: Host, id: string): void | Promise<void>;
+    /** The scenes, first and when they changed. Needs `read-scenes` and host API 0.1.4. */
+    scenes?(host: Host, scenes: Scenes): void | Promise<void>;
     /** A stream starts. Needs `stream-output`. */
     streamStart?(host: Host, stream: Stream): void | Promise<void>;
     /** One encoded packet of the stream. */
     packet?(host: Host, packet: Packet): void | Promise<void>;
     /** The stream ended. */
     streamEnd?(host: Host): void | Promise<void>;
-    /** What the computer plays, when it changed. Needs `media-session`. */
-    nowPlaying?(host: Host, now: NowPlaying): void | Promise<void>;
-    /** The user asked for an action offered with `host.offerActions`, by its `id`. Needs `hotkeys`. */
-    action?(host: Host, id: string): void | Promise<void>;
-    /** The scene on air, first and when it changes. Needs `read-scenes`. */
-    scenes?(host: Host, scenes: Scenes): void | Promise<void>;
     /** The last call. `notify` and `store` throw here: Open Record no longer answers. */
     stop?(host: Host): void | Promise<void>;
   }
@@ -86,8 +88,8 @@ declare module "openrecord" {
     recolor(picture: { rgba: Uint8Array }, tables: ColorTables): void;
     /** Mix the colors of a picture, much faster than a loop. 12 numbers: for each of red, green and blue, how much of red, green and blue it takes, and what is added, from 0 to 255. */
     colorMatrix(picture: { rgba: Uint8Array }, matrix: ArrayLike<number>): void;
-    /** Let the user give each action a shortcut: at most 16. `false` when it is refused; the log says why. Needs `hotkeys`. */
-    offerActions(actions: OfferedAction[]): boolean;
+    /** Offer these actions in place of those offered before, 16 at most. `false` when it is refused; the log says why. Needs `hotkeys`. */
+    offerActions(actions: Action[]): boolean;
   }
 
   /** The tables of `recolor`: a channel without one stays. */
@@ -139,41 +141,38 @@ declare module "openrecord" {
   /** Show a setting only while another one, before it in the list, has a value: `["key", "value"]`. */
   export type OnlyWhen = [key: string, value: string];
 
-  /** Something the user can ask of the plugin, by a shortcut of their choice. */
-  export interface OfferedAction {
-    /** What `action` is given: `a-z`, `0-9`, `-` and `_`. */
-    id: string;
-    label: Label;
-  }
+  /** Something the user can ask for. No shortcut is given by default. */
+  export type Action = { id: string; label: Label };
 
   /** What the computer plays. */
   export interface NowPlaying {
     /** Left out when nothing plays. */
     playing?: Playing;
-    /** The picture of the album, PNG or JPEG; empty without one, or when it is the one given last. Only there until `nowPlaying` returns. */
-    art: Uint8Array;
+    /** The picture of the album, PNG or JPEG, once for each piece: left out when it is the one given last, or when there is none. */
+    art?: Uint8Array;
   }
 
-  /** A text is empty when it is not known. */
+  /** A piece of music, a video. A text that is not known is empty. */
   export interface Playing {
     player: string;
     title: string;
     artist: string;
     album: string;
-    /** Whether it plays, rather than being paused. */
+    /** `false` while it is paused. */
     playing: boolean;
-    /** Where it was at `atUs`, in milliseconds. */
+    /** Where it was at `atUs`: count on from there while it plays. */
     positionMs: number;
     /** 0 when it is not known. */
     durationMs: number;
-    /** When `positionMs` was true, on the clock of `DrawAsk`. */
+    /** On the clock of `DrawAsk.timeUs`; 0 before the first `draw`. */
     atUs: number;
   }
 
-  /** The scenes of the user, by name. */
+  /** The scenes, by name. */
   export interface Scenes {
-    /** The one on air, when there is one. */
+    /** The one on air, if there is one. */
     active?: string;
+    /** All of them, in order. */
     names: string[];
   }
 

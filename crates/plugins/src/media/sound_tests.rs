@@ -22,6 +22,9 @@ const SOUNDS: Roles = Roles {
     receives: false,
     sounds: true,
     sets_again: false,
+    plays: false,
+    acts: false,
+    reads_scenes: false,
 };
 
 /// 20 ms of mono at 8 kHz: 160 samples.

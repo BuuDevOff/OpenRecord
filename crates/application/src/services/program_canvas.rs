@@ -1082,8 +1082,7 @@ impl Runner {
 
 /// `inputs` and `parts` are of the scenes of `collection` from now on.
 fn follow(inputs: &mut Inputs, parts: &mut FilterParts, collection: &CollectionOnAir) {
-    inputs.follow_collection(collection.opened);
-    inputs.follow_copy(collection.copy);
+    inputs.follow_on_air(collection);
     parts.effects.follow_collection(collection.opened);
 }
 

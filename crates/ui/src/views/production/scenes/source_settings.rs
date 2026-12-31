@@ -15,7 +15,9 @@ use std::sync::Arc;
 
 use gpui::Context;
 use openrecord_application::ports::capture::GAME_SOURCE_ID;
+use openrecord_application::services::plugin_actions::PluginAction;
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
+use openrecord_domain::plugin::settings::SettingValues;
 use openrecord_domain::scene::SceneError;
 use openrecord_domain::scene::{ItemContent, SceneCollection, SceneItem};
 use openrecord_domain::source::{
@@ -28,6 +30,7 @@ use openrecord_domain::studio::StudioCanvas;
 use super::device_settings::{device_lines, DeviceModes};
 use super::menus::{entry, entry_unless, first_available, hinted, Command, MenuKind, MenuLine};
 use super::model::kind_label;
+use super::plugin_actions::action_lines;
 use super::plugin_settings::{plugin_lines, setting_lines, PictureProblems, PluginSettings};
 use super::words::align_words;
 use super::{Pane, ScenesRail};
@@ -122,6 +125,8 @@ pub(super) struct CaptureLists {
     /// What each plugin lets the user set on a source, by its identifier
     /// (ADR-0450).
     pub plugin_settings: PluginSettings,
+    /// What the user can ask of the plugins that run (ADR-0462).
+    pub plugin_actions: Vec<PluginAction>,
     /// The pictures chosen for plugins that cannot be given to them.
     pub picture_problems: PictureProblems,
 }
@@ -257,18 +262,26 @@ pub(super) fn settings_lines(
             ));
         }
         SourceKind::Plugin { plugin, settings } => {
-            lines.extend(plugin_lines(id, plugin.as_ref(), &lists.plugins));
-            let offered = plugin.as_ref();
-            let offered = offered.and_then(|plugin| lists.plugin_settings.get(&plugin.key));
-            lines.extend(setting_lines(
-                id,
-                offered.map_or(&[], Vec::as_slice),
-                settings,
-                &lists.picture_problems,
-            ));
+            lines.extend(lines_of_plugin(id, plugin.as_ref(), settings, lists));
         }
     }
     lines.push(MenuLine::Separator);
+    lines
+}
+
+/// The plugin a source shows, its settings and what can be asked of it.
+fn lines_of_plugin(
+    source: SourceId,
+    plugin: Option<&CaptureTarget>,
+    settings: &SettingValues,
+    lists: &CaptureLists,
+) -> Vec<MenuLine> {
+    let mut lines = plugin_lines(source, plugin, &lists.plugins);
+    let offered = plugin.and_then(|plugin| lists.plugin_settings.get(&plugin.key));
+    let offered = offered.map_or(&[][..], Vec::as_slice);
+    let problems = &lists.picture_problems;
+    lines.extend(setting_lines(source, offered, settings, problems));
+    lines.extend(action_lines(source, plugin, &lists.plugin_actions));
     lines
 }
 

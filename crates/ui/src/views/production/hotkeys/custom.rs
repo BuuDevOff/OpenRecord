@@ -25,6 +25,7 @@ use openrecord_application::ports::preferences::{
 use openrecord_domain::stream::delay::StreamDelay;
 
 use super::parts::{self, Part};
+use super::plugins::PluginShortcut;
 use super::production;
 use crate::locale::{Key, Sentence};
 use crate::native::notifications;
@@ -217,6 +218,13 @@ pub enum Refusal {
     Notifications,
     /// The user's delay preset named here has these keys.
     TakenByPreset(String),
+    /// An action of a plugin has these keys (ADR-0462).
+    TakenByPlugin {
+        /// The name of the plugin.
+        plugin: String,
+        /// What the action does.
+        action: String,
+    },
 }
 
 impl Refusal {
@@ -236,11 +244,15 @@ impl Refusal {
             Self::Mixer => Key::HotkeysHeldByMixer,
             Self::Notifications => Key::HotkeyOpensNotifications,
             Self::TakenByPreset(_) => Key::HotkeysTakenByPreset,
+            Self::TakenByPlugin { .. } => Key::HotkeysTakenByPlugin,
         };
         let said = Sentence::new(key).with_shortcut("keys", keys);
         match self {
             Self::Taken(action) => said.with_said("action", *action),
             Self::TakenByPreset(name) => said.with("name", name),
+            Self::TakenByPlugin { plugin, action } => {
+                said.with("name", plugin).with("action", action)
+            }
             _ => said,
         }
     }
@@ -358,7 +370,7 @@ fn heard_by_the_mixer(keys: &str) -> bool {
 /// Whether `keystroke`, kept as `keys`, meets the rules of a new shortcut
 /// of `part` heard `near_fields` or not, and is not the notifications'
 /// keys. Those of the whole tab are heard in the mixer too.
-fn meets_the_rules(
+pub(super) fn meets_the_rules(
     keystroke: &Keystroke,
     keys: &str,
     part: Part,
@@ -398,7 +410,7 @@ type MovedDefault = (fn() -> &'static str, [[&'static str; 4]; 2]);
 /// The actions whose default keys changed, or are new, after a build let the user choose
 /// keys, by their GPUI name, each with the spare keys it takes when the user
 /// already has another action, or a delay preset, on its new default.
-pub(super) const MOVED_DEFAULTS: [MovedDefault; 6] = [
+pub(super) const MOVED_DEFAULTS: [MovedDefault; 7] = [
     (
         actions::DelayDecrease::name_for_type,
         [
@@ -444,6 +456,24 @@ pub(super) const MOVED_DEFAULTS: [MovedDefault; 6] = [
             ["alt-f7", "alt-f9", "alt-f6", "alt-f5"],
         ],
     ),
+    // New in ADR-0461.
+    (
+        actions::HideInputs::name_for_type,
+        [
+            [
+                "cmd-shift-f10",
+                "cmd-shift-f7",
+                "cmd-shift-f6",
+                "cmd-shift-f5",
+            ],
+            [
+                "ctrl-shift-f10",
+                "ctrl-shift-f7",
+                "ctrl-shift-f6",
+                "ctrl-shift-f5",
+            ],
+        ],
+    ),
 ];
 
 /// The shortcuts of the tab with the user's changes: what each action is
@@ -457,6 +487,8 @@ pub struct ShortcutTable {
     overrides: HotkeyOverrides,
     /// The delay presets' shortcuts that work.
     presets: Vec<PresetShortcut>,
+    /// The shortcuts of the actions of plugins that work.
+    pub(super) plugins: Vec<PluginShortcut>,
 }
 
 impl ShortcutTable {
@@ -471,7 +503,13 @@ impl ShortcutTable {
             tab,
             overrides: HotkeyOverrides::new(),
             presets: Vec::new(),
+            plugins: Vec::new(),
         }
+    }
+
+    /// Every shortcut, whatever its part.
+    pub(super) fn all_rows(&self) -> &[Changeable] {
+        &self.rows
     }
 
     /// The table with the `saved` changes that pass the checks together,
@@ -572,12 +610,13 @@ impl ShortcutTable {
             return Err(Refusal::Taken(row.action));
         }
         self.free_of_presets(&keys, Some(index))?;
+        self.free_of_plugins(&keys, None)?;
         meets_the_rules(&keystroke, &keys, Part::Tab, true)?;
         Ok(keys)
     }
 
     /// Whether no delay preset but the one at `except` has `keys`.
-    fn free_of_presets(&self, keys: &str, except: Option<usize>) -> Result<(), Refusal> {
+    pub(super) fn free_of_presets(&self, keys: &str, except: Option<usize>) -> Result<(), Refusal> {
         self.presets
             .iter()
             .find(|preset| Some(preset.index) != except && preset.keys == keys)
@@ -697,6 +736,7 @@ impl ShortcutTable {
             }
         }
         self.free_of_presets(&keys, None)?;
+        self.free_of_plugins(&keys, None)?;
         if row.defaults().contains(&keys.as_str()) {
             // The defaults were chosen to live with one another.
             return Ok(());

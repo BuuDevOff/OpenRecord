@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::{Inputs, State};
 use crate::ports::plugin_pictures::PluginPlace;
+use crate::services::studio::CollectionOnAir;
 
 /// A number no other inputs of the app have.
 pub(super) fn new_view() -> u64 {
@@ -13,9 +14,15 @@ pub(super) fn new_view() -> u64 {
 }
 
 impl Inputs {
+    /// Say which collection the next frame shows, and which copy of it.
+    pub(crate) fn follow_on_air(&mut self, on_air: &CollectionOnAir) {
+        self.follow_collection(on_air.opened);
+        self.follow_copy(on_air.copy);
+    }
+
     /// Say which copy of the collection the sources are read from: 0 for the
     /// one the user edits.
-    pub(crate) fn follow_copy(&mut self, copy: u32) {
+    pub(super) fn follow_copy(&mut self, copy: u32) {
         if self.copy != copy {
             self.copy = copy;
             self.place_plugins();

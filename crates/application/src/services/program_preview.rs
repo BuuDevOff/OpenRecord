@@ -1401,8 +1401,7 @@ fn follow(
     collection: &CollectionOnAir,
     interval: Duration,
 ) {
-    inputs.follow_collection(collection.opened);
-    inputs.follow_copy(collection.copy);
+    inputs.follow_on_air(collection);
     parts.effects.follow_collection(collection.opened);
     parts.effects.paced_at(interval);
 }

@@ -6532,6 +6532,53 @@ keys! {
     OutputEncoderSaved = "settings.output.encoder.saved",
     /// A save that failed, `{reason}`.
     OutputEncoderNotSaved = "settings.output.encoder.not_saved",
+    /// Permission `media-session`.
+    PluginsConsentMediaSession = "plugins.consent.media_session",
+    /// Permission `hotkeys`.
+    PluginsConsentHotkeys = "plugins.consent.hotkeys",
+    /// The plugin `{name}` cannot be told what plays on this system.
+    NoticePlayingNotTold = "plugins.notice.playing_not_told",
+    /// What that changes.
+    NoticePlayingNotToldBody = "plugins.notice.playing_not_told_body",
+    /// The Hotkeys page's panel of the actions of plugins.
+    HotkeysPlugins = "settings.hotkeys.plugins",
+    /// What it lists.
+    HotkeysPluginsHint = "settings.hotkeys.plugins_hint",
+    /// One of them: `{action}` of the plugin `{name}`.
+    HotkeysPluginAction = "settings.hotkeys.plugin_action",
+    /// The button that takes its shortcut away.
+    HotkeysPluginRemove = "settings.hotkeys.plugin_remove",
+    /// Its accessible name.
+    HotkeysPluginRemoveName = "settings.hotkeys.plugin_remove_name",
+    /// Its keys were given to something else since.
+    HotkeysPluginIdle = "settings.hotkeys.plugin_idle",
+    /// Keys refused: `{action}` of the plugin `{name}` has them.
+    HotkeysTakenByPlugin = "settings.hotkeys.taken_by_plugin",
+    /// The section of a plugin's actions in the menu of its source.
+    RailPluginActions = "rail.plugin_actions",
+    /// An action that did not reach the plugin.
+    RailPluginActionLost = "rail.plugin_action_lost",
+    /// Permission `input-events` (ADR-0461).
+    PluginsConsentInputEvents = "plugins.consent.input_events",
+    /// The shortcut that hides the inputs.
+    HotkeysHideInputs = "settings.hotkeys.hide_inputs",
+    /// The sign while a plugin is told of the inputs.
+    InputsShown = "inputs.shown",
+    /// The sign while the user hides them.
+    InputsHidden = "inputs.hidden",
+    /// The sign while the system tells nothing of them.
+    InputsNotSeen = "inputs.not_seen",
+    /// What the sign says with `{plugins}` and the `{keys}` that hide them.
+    InputsShownTip = "inputs.shown.tip",
+    /// The same while they are hidden.
+    InputsHiddenTip = "inputs.hidden.tip",
+    /// The same with the `{reason}` why nothing is told.
+    InputsProblemTip = "inputs.not_seen.tip",
+    /// Why nothing is told, a sentence, as the three below.
+    InputsNotInThisBuild = "inputs.why.build",
+    InputsLinux = "inputs.why.linux",
+    InputsMacOs = "inputs.why.macos",
+    InputsRefused = "inputs.why.refused",
 }
 
 impl Key {

@@ -81,6 +81,11 @@ pub(crate) fn notification(event: &PluginEvent, language: Language) -> Notificat
         PluginEventKind::Said(said) => {
             Notification::new(NotificationTone::Info, event.name.clone()).with_body(said.clone())
         }
+        PluginEventKind::PlayingNotTold => Notification::new(
+            NotificationTone::Info,
+            fill(Key::NoticePlayingNotTold, language, &name),
+        )
+        .with_body(text(Key::NoticePlayingNotToldBody, language)),
     }
 }
 
@@ -184,6 +189,7 @@ mod tests {
             PluginEventKind::TurnedOff { reason: None },
             PluginEventKind::NotStarted(PluginHostError::Damaged),
             PluginEventKind::Said("Ready".into()),
+            PluginEventKind::PlayingNotTold,
         ];
         for language in Language::ALL {
             for kind in &kinds {

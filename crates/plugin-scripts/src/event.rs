@@ -97,13 +97,6 @@ pub(crate) enum Event {
         ms: u32,
     },
     Viewers(Vec<Audience>),
-    StreamStart {
-        video: StreamVideo,
-        audio: Vec<StreamAudio>,
-    },
-    Packet(Packet),
-    StreamEnd,
-    Spectrum(Spectrum),
     NowPlaying {
         playing: Option<Playing>,
         art: Vec<u8>,
@@ -113,6 +106,13 @@ pub(crate) enum Event {
         active: Option<String>,
         names: Vec<String>,
     },
+    StreamStart {
+        video: StreamVideo,
+        audio: Vec<StreamAudio>,
+    },
+    Packet(Packet),
+    StreamEnd,
+    Spectrum(Spectrum),
     Stop,
 }
 
@@ -152,8 +152,9 @@ pub(crate) trait Engine {
     /// Whether the script gives a function for `event`.
     fn takes(&self, event: &Event) -> bool;
 
-    /// What it lets the user set, as it wrote it.
-    fn settings(&self) -> Result<Option<serde_json::Value>, Fault>;
+    /// The list `name` of the plugin, `settings` or `actions`, as it wrote
+    /// it.
+    fn list(&self, name: &'static str) -> Result<Option<serde_json::Value>, Fault>;
 
     /// Call the script's function for `event`, and hand what it answers to
     /// `answer`: once, unless the call failed.
@@ -174,13 +175,13 @@ impl Event {
             Self::FilterEnd(_) => ("filterEnd", "filter_end"),
             Self::Sound { .. } => ("sound", "sound"),
             Self::Viewers(_) => ("viewers", "viewers"),
+            Self::NowPlaying { .. } => ("nowPlaying", "now_playing"),
+            Self::Action(_) => ("action", "action"),
+            Self::Scenes { .. } => ("scenes", "scenes"),
             Self::StreamStart { .. } => ("streamStart", "stream_start"),
             Self::Packet(_) => ("packet", "packet"),
             Self::StreamEnd => ("streamEnd", "stream_end"),
             Self::Spectrum(_) => ("spectrum", "spectrum"),
-            Self::NowPlaying { .. } => ("nowPlaying", "now_playing"),
-            Self::Action(_) => ("action", "action"),
-            Self::Scenes { .. } => ("scenes", "scenes"),
             Self::Stop => ("stop", "stop"),
         }
     }
@@ -242,6 +243,9 @@ impl Event {
             ]),
             Self::Sound { ms } => Given::Fields(vec![("ms", whole(ms))]),
             Self::Viewers(platforms) => Given::List(platforms.into_iter().map(audience).collect()),
+            Self::NowPlaying { playing, art } => now_playing(playing, art),
+            Self::Action(action) => Given::Text(action),
+            Self::Scenes { active, names } => scenes(active, names),
             Self::StreamStart { video, audio } => Given::Fields(vec![
                 ("video", video_track(video)),
                 (
@@ -251,33 +255,8 @@ impl Event {
             ]),
             Self::Packet(packet) => stream_packet(packet),
             Self::Spectrum(heard) => spectrum(heard),
-            Self::NowPlaying { playing, art } => {
-                let mut fields = vec![("art", Given::Bytes(art))];
-                fields.extend(playing.map(|playing| ("playing", what_plays(playing))));
-                Given::Fields(fields)
-            }
-            Self::Action(action) => Given::Text(action),
-            Self::Scenes { active, names } => {
-                let names = names.into_iter().map(Given::Text).collect();
-                let mut fields = vec![("names", Given::List(names))];
-                fields.extend(active.map(|active| ("active", Given::Text(active))));
-                Given::Fields(fields)
-            }
         })
     }
-}
-
-fn what_plays(playing: Playing) -> Given {
-    Given::Fields(vec![
-        ("player", Given::Text(playing.player)),
-        ("title", Given::Text(playing.title)),
-        ("artist", Given::Text(playing.artist)),
-        ("album", Given::Text(playing.album)),
-        ("playing", Given::Yes(playing.playing)),
-        ("position_ms", whole(playing.position_ms)),
-        ("duration_ms", whole(playing.duration_ms)),
-        ("at_us", whole(playing.at_us)),
-    ])
 }
 
 fn audience(of: Audience) -> Given {
@@ -304,6 +283,35 @@ fn spectrum(heard: Spectrum) -> Given {
         ("bands", list(heard.bands)),
         ("wave", list(heard.wave)),
     ])
+}
+
+/// Neither field when nothing plays; `art` alone is left out without a new
+/// picture.
+fn now_playing(playing: Option<Playing>, art: Vec<u8>) -> Given {
+    let playing = playing.map(|of| {
+        Given::Fields(vec![
+            ("player", Given::Text(of.player)),
+            ("title", Given::Text(of.title)),
+            ("artist", Given::Text(of.artist)),
+            ("album", Given::Text(of.album)),
+            ("playing", Given::Yes(of.playing)),
+            ("position_ms", whole(of.position_ms)),
+            ("duration_ms", whole(of.duration_ms)),
+            ("at_us", whole(of.at_us)),
+        ])
+    });
+    let mut fields: Vec<_> = playing.map(|of| ("playing", of)).into_iter().collect();
+    if !art.is_empty() {
+        fields.push(("art", Given::Bytes(art)));
+    }
+    Given::Fields(fields)
+}
+
+fn scenes(active: Option<String>, names: Vec<String>) -> Given {
+    let names = names.into_iter().map(Given::Text).collect();
+    let mut fields = vec![("names", Given::List(names))];
+    fields.extend(active.map(|active| ("active", Given::Text(active))));
+    Given::Fields(fields)
 }
 
 fn video_track(video: StreamVideo) -> Given {

@@ -154,6 +154,7 @@ impl ScenesRail {
     /// Read the installed plugins again. Reading them opens their
     /// manifests, so it is done off the interface's thread.
     pub(super) fn refresh_plugins(&mut self, cx: &mut Context<'_, Self>) {
+        self.captures.plugin_actions = cx.global::<UiServices>().plugin_actions.all();
         if self.plugins_task.is_some() {
             return;
         }

@@ -81,7 +81,10 @@ impl HostInterface {
             | Capability::StreamOutput
             | Capability::ReadViewers
             | Capability::GpuFilter
-            | Capability::AudioAnalysis => None,
+            | Capability::AudioAnalysis
+            | Capability::MediaSession
+            | Capability::Hotkeys
+            | Capability::InputEvents => None,
         }
     }
 }

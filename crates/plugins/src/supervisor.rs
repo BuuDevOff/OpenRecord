@@ -28,6 +28,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use openrecord_application::ports::audio::{NoRealtimeThreads, RealtimeThreads};
+use openrecord_application::ports::input_watch::InputKinds;
 use openrecord_application::ports::plugin_process::{LimitHit, PluginLauncher, ProcessLimits};
 use openrecord_application::ports::sound_analysis::{NoSoundAnalysis, SoundAnalysis};
 use openrecord_domain::plugin::{Capability, PluginId, PluginKind, PluginManifest};
@@ -35,7 +36,8 @@ use thiserror::Error;
 
 use crate::compatibility::{
     check_host_api, CompatibilityError, ANALYSIS_HOST_API, CONTROLS_HOST_API, EFFECT_HOST_API,
-    FILTER_HOST_API, HOST_API_VERSION, MEDIA_HOST_API, SETTINGS_HOST_API, SOUND_HOST_API,
+    FILTER_HOST_API, HOST_API_VERSION, INPUT_HOST_API, MEDIA_HOST_API, SETTINGS_HOST_API,
+    SOUND_HOST_API, TELLING_HOST_API,
 };
 use crate::component::{self, ComponentLauncher};
 use crate::gate::{CapabilityGate, GateError};
@@ -221,6 +223,7 @@ impl Supervisor {
     /// has media.
     fn roles(&self) -> Roles {
         let known = self.knows_media();
+        let is_told = self.manifest.host_api.min() >= TELLING_HOST_API;
         Roles {
             draws: known && self.gate.permits(Capability::VideoSource),
             sets: self.manifest.host_api.min() >= SETTINGS_HOST_API,
@@ -236,6 +239,9 @@ impl Supervisor {
             sounds: self.manifest.host_api.min() >= SOUND_HOST_API
                 && self.gate.permits(Capability::AudioSource),
             sets_again: self.manifest.host_api.min() >= CONTROLS_HOST_API,
+            plays: is_told && self.gate.permits(Capability::MediaSession),
+            acts: is_told && self.gate.permits(Capability::Hotkeys),
+            reads_scenes: is_told && self.gate.permits(Capability::ReadScenes),
         }
     }
 
@@ -595,9 +601,51 @@ impl Supervisor {
                 let analysis = self.analysis.as_ref();
                 return session.listeners.answer(call, analysis, outbound);
             }
+            Call::OfferActions { .. } => {
+                if !self.gate.permits(Capability::Hotkeys) {
+                    return Outcome::Refused(Refusal::NotGranted);
+                }
+                if !self.roles().acts {
+                    return Outcome::Refused(Refusal::Invalid);
+                }
+                if meter.admit_actions(now).is_err() {
+                    return Outcome::Refused(Refusal::OverQuota);
+                }
+            }
+            &Call::WatchInputs {
+                keyboard,
+                mouse,
+                gamepads,
+            } => {
+                let kinds = InputKinds {
+                    keyboard,
+                    mouse,
+                    gamepads,
+                };
+                return self.watch_inputs(kinds, call, handler);
+            }
             // The kit has a call this host does not answer yet.
             _ => return Outcome::Refused(Refusal::Invalid),
         }
+        handler.call(&self.manifest.id, call)
+    }
+
+    /// Tell the plugin of `kinds` from now on (ADR-0461), as `call` asks.
+    /// What it asked for is kept even where this computer tells nothing: the
+    /// interface says why.
+    fn watch_inputs(
+        &self,
+        kinds: InputKinds,
+        call: &Call,
+        handler: &mut dyn CallHandler,
+    ) -> Outcome {
+        if !self.gate.permits(Capability::InputEvents) {
+            return Outcome::Refused(Refusal::NotGranted);
+        }
+        if self.manifest.host_api.min() < INPUT_HOST_API {
+            return Outcome::Refused(Refusal::Invalid);
+        }
+        self.media.watch_inputs(kinds);
         handler.call(&self.manifest.id, call)
     }
 

@@ -211,12 +211,15 @@ files to what the engines give. Names are written `likeThis` in JavaScript and
 | `filter` | with a picture of a source, changed in place | `video-filter` |
 | `viewers` | when the number of viewers changed | `read-viewers` |
 | `spectrum` | with what was heard of a sound asked for with `host.listen` | `audio-analysis` |
+| `nowPlaying`, `now_playing` in Lua | when what the computer plays changed | `media-session` |
+| `scenes` | at the start and when the scenes or the one on air changed | `read-scenes` |
+| `action` | when the user asks for one of the plugin's `actions` | `hotkeys` |
 | `streamStart`, `packet`, `streamEnd` | with the encoded stream | `stream-output` |
 | `pictureEnd`, `audioEnd`, `filterEnd` | when a picture, a place of the mixer or a source is gone | |
 
 `settings` lists what the user can set on each source. `host` has `notify`,
 `store`, `load`, `log`, `holds`, `readText`, `readBytes`, `listen` and
-`stopListening`.
+`stopListening` and `offerActions`.
 
 **What a script has, and has not.** Its language and the files of its package.
 No network, file, process, environment or timer: no `fetch`, `setTimeout` or
@@ -516,6 +519,11 @@ outside the frame's length.
 | host to plugin | `picture-settings` | `picture`, `settings` (values by key) | none; host API 0.1.3, never answered |
 | host to plugin | `end-picture` | `picture` | none; host API 0.1.3, never answered |
 | host to plugin | `viewers` | `platforms`: a list of `platform`, `state` (`live`, `offline` or `unknown`), `viewers` (when live) | none; host API 0.1.3 and `read-viewers`, never answered |
+| host to plugin | `now-playing` | `playing` (`player`, `title`, `artist`, `album`, `playing`, `position_ms`, `duration_ms`, `at_us`; left out when nothing plays), `art_bytes` | the picture of the album, PNG or JPEG, at most 4 MiB; host API 0.1.4 and `media-session`, never answered |
+| host to plugin | `scenes` | `active` (when there is one), `names` | none; host API 0.1.4 and `read-scenes`, never answered |
+| host to plugin | `action` | `action`, the `id` of one offered | none; host API 0.1.4 and `hotkeys`, never answered |
+| host to plugin | `inputs` | `time_us`, `events`: a list of objects with `what` (`key`, `button`, `move`, `wheel`, `pad-button`, `pad-axis`) and its fields | none; host API 0.1.4 and `input-events`, never answered |
+| host to plugin | `inputs-paused` | `paused` | none; host API 0.1.4, never answered |
 | host to plugin | `process-audio` | `seq`, `sample_rate`, `channels`, `instance` (host API 0.1.3), `bytes` | 32-bit little-endian floats, channels interleaved; at most 8,192 samples of 8 channels |
 | plugin to host | `audio-block` | `seq`, `bytes` | as many as came |
 | host to plugin | `end-audio` | `instance` | none; host API 0.1.3, never answered |
@@ -577,6 +585,48 @@ silent. A muted sound is silent, and so is one that is gone. A plugin that is
 behind misses messages and never gets old ones: draw the last you were told. The
 same listener asked again gives the new numbers from the reply on. Ask for no
 more than you draw.
+
+**What the computer plays.** A plugin that holds `media-session` says
+`"version": 6` and `"host_api": "0.1.4"`. It is told once that is known, then
+when the piece, its state or its picture changes, or when somebody jumps in it,
+not as time goes by: count on from `position_ms`. `at_us` is on the clock of
+`draw-frame`, and 0 before the first one; the message comes again with it. The
+picture is sent once for a piece: with another title, artist, album or player, 0
+bytes say that there is none, or none yet. Windows and Linux tell it. macOS has
+no public interface for it: the plugin is told that nothing plays, and the user
+that this system does not say. Open Record writes none of it to a log.
+
+**The scenes.** A plugin that holds `read-scenes` and says
+`"host_api": "0.1.4"` is told the names of the scenes and the one on air on the
+PC canvas, at the start and when they change. Names past 48 KiB are left out.
+
+**Actions.** A plugin that holds `hotkeys` says `"version": 6` and
+`"host_api": "0.1.4"`, and asks for `offer-actions` with at most 16 `actions`,
+each an `id` (the rule of a setting's key) and a `label` by language. The user
+gives each a shortcut in Settings > Hotkeys, none at first, which works in every
+program, and finds a button for each in the menu of the plugin's source. The
+actions are offered until the process ends, or until it offers others, once a
+second at most.
+
+**The inputs.** For an input overlay or a mascot. A media plugin that holds
+`input-events` says `"version": 6` and `"host_api": "0.1.4"` in its manifest, and
+asks for what it shows:
+
+```rust
+session.watch_inputs(true, true, false)?; // keys, mouse, no gamepad
+```
+
+`Event::Inputs` then comes at most 60 times a second with at most 64 events in
+order: a key by its place (`KeyA`, `ShiftLeft`, `F5`) and not by what it writes, a
+button, how far the mouse moved, the wheel, a button or an axis of a gamepad. A
+held key comes once. You are told only while a source of the plugin is shown, and
+not while the user hides the inputs or types a password. `Event::InputsPaused(true)`
+says so: let go of every key you draw. What was held then is not told again until
+it is pressed again. Draw nothing new while nothing changed, and keep nothing.
+
+The request is refused (`failed`) on Linux and macOS, `not-granted` without the
+permission, and `invalid` below host API 0.1.4. Scripts and components cannot hold
+the permission.
 
 **An audio effect.** Say `"host_api": "0.1.3"`: the mixer offers no plugin
 that says less. The user puts the plugin on a source, a bus or a track, in
@@ -698,7 +748,7 @@ what it asks. An older Open Record does not install one that says 0.1.4.
 | [settings](#numbers-colors-texts-files-and-sounds) | `video-source` | `settings` | `offer_settings` | `Plugin.Settings` |
 | [a sound](#a-sound-of-the-mixer) | `audio-analysis` | `host.listen`, `spectrum` | `listen`, `Event::Spectrum` | `Host.Listen`, `Spectrum` |
 | [what plays](#what-the-computer-plays) | `media-session` | `nowPlaying` | `Event::NowPlaying` | `NowPlaying` |
-| [actions](#actions-with-a-shortcut) | `hotkeys` | `host.offerActions`, `action` | `offer_actions`, `Event::Action` | `Host.OfferActions`, `Action` |
+| [actions](#actions-with-a-shortcut) | `hotkeys` | `actions` or `host.offerActions`, `action` | `offer_actions`, `Event::Action` | `Host.OfferActions`, `Action` |
 | [scenes](#the-scene-on-air) | `read-scenes` | `scenes` | `Event::Scenes` | `Scenes` |
 | [inputs](#the-keyboard-the-mouse-and-the-gamepads) | `input-events` | no | `watch_inputs`, `Event::Inputs`, `Event::InputsPaused` | `Host.WatchInputs`, `Inputs`, `InputsPaused` |
 
@@ -826,7 +876,8 @@ export default definePlugin({
 You offer actions, 16 at most; the user gives each a shortcut in Settings > Hotkeys,
 or presses its button in the menu of the source. None has a shortcut at first, and
 you are told no key ([ADR-0462](../adr/0462-actions-and-scenes-for-plugins.md)).
-Offering again replaces those offered before.
+A script whose actions never change lists them in `actions`, as its `settings`.
+`host.offerActions` replaces them, once a second at most.
 
 ```js
 import { definePlugin } from "openrecord";
