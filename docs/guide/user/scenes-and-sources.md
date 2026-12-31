@@ -26,6 +26,25 @@ have to choose again, such as a window it did not find. The scene collections of
 Streamlabs Desktop (`%APPDATA%\slobs-client\SceneCollections`) are read too, but
 this was not tried on a real file yet.
 
+After an import from one of these programs, the **Import report** lists each
+scene, group, source and filter of the file with what became of it:
+
+- **Compatible**: brought as it was.
+- **Converted**: the same result by another way, such as a crop filter that
+  becomes the crop of the item.
+- **Partly brought**: something was lost, and the report says what, such as the
+  font of a text.
+- **Plugin needed**: a plugin of the Marketplace is made for it. **See in the
+  Marketplace** opens its page. Nothing is installed until you have seen what the
+  plugin asks for and accepted it. You then add it to your scenes yourself.
+- **Not supported**: left out, with the reason. A kind that Open Record does not
+  know is shown with its own identifier.
+
+The choice above the list shows one state alone. Keyboard shortcuts, transitions
+and scripts are not imported; the report names those it finds in a file of OBS
+Studio. The file is only read, never changed. **Settings > Advanced > From another
+program** shows the last report again until you close the app.
+
 After an import, the app names the sources whose files are not on this
 computer: choose each file again in the source's menu. A file on a server
 (a path that starts with `\\`) is not looked for.

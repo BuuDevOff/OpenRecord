@@ -9,6 +9,8 @@ use std::time::Duration;
 
 use gpui::{px, size, Entity, TestAppContext, VisualTestContext, Window};
 use openrecord_application::errors::ApplicationError;
+use openrecord_application::ports::scene_import::SceneImport;
+use openrecord_application::ports::scene_report::{ImportLine, ImportState, ImportedThing};
 use openrecord_application::ports::scenes::{SceneCollectionFiles, SceneDocument};
 use openrecord_application::services::scene::SceneService;
 
@@ -33,6 +35,24 @@ impl SceneCollectionFiles for Files {
             .get(path)
             .cloned()
             .ok_or_else(|| ApplicationError::Adapter("the file is not a scene collection".into()))
+    }
+
+    /// A file under `C:/obs` is one of another program, with one line.
+    fn read_import(&self, path: &Path) -> Result<SceneImport, ApplicationError> {
+        let mut read = SceneImport::from(self.read(path)?);
+        if path.starts_with("C:/obs") {
+            read.lines.push(ImportLine {
+                name: "Odd".to_owned(),
+                id: "some_plugin".to_owned(),
+                thing: ImportedThing::Source,
+                of: None,
+                state: ImportState::NotSupported,
+                reasons: Vec::new(),
+                settings: Vec::new(),
+                plugin: None,
+            });
+        }
+        Ok(read)
     }
 
     fn write(&self, path: &Path, document: &SceneDocument) -> Result<(), ApplicationError> {

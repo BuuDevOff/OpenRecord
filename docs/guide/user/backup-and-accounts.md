@@ -58,8 +58,9 @@ Settings > Advanced also has a **From another program** section. Open Record
 only reads the files of the other programs, and never your stream keys.
 
 - **Scene collections** of OBS Studio and Streamlabs found on this computer.
-  **Import** adds one as a new collection and opens it, and says what was left
-  out.
+  **Import** adds one as a new collection and opens it, then shows the
+  [import report](scenes-and-sources.md). **Show the last import report** opens
+  it again.
 - **Profiles** of OBS Studio. **See changes** shows each setting as it is and as
   it would be; nothing changes until you press **Change settings**. A profile can
   bring the recording format, the video bitrate, the size and frame rate of the

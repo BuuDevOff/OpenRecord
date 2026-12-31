@@ -44,6 +44,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::french_platforms::TABLE,
     super::french_backup::TABLE,
     super::french_other_programs::TABLE,
+    super::french_import_report::TABLE,
     super::french_controls::TABLE,
     super::french_effects::TABLE,
     super::french_inspect::TABLE,
@@ -62,6 +63,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
 #[cfg(test)]
 pub(super) const MORE_SAME_AS_ENGLISH: &[&[Key]] = &[
     super::french_indicators::SAME_AS_ENGLISH,
+    super::french_import_report::SAME_AS_ENGLISH,
     super::french_panels::SAME_AS_ENGLISH,
     super::french_library::SAME_AS_ENGLISH,
     super::french_scenes::SAME_AS_ENGLISH,

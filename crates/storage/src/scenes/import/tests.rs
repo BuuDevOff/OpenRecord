@@ -4,6 +4,7 @@
 use openrecord_application::ports::scene_import::{
     ImportLoss, ImportNote, NoOtherProgramDevices, OtherProgram, OtherProgramDevices, SceneImport,
 };
+use openrecord_application::ports::scene_report::ImportState;
 use openrecord_domain::scene::{BlendMode, ItemContent, Scene, SceneItem, SourceFilter};
 use openrecord_domain::source::{BrowserPage, CaptureTarget, SourceKind};
 use serde_json::{json, Value};
@@ -39,11 +40,11 @@ fn target(key: &str, label: &str) -> Option<CaptureTarget> {
     })
 }
 
-fn import(file: &Value) -> SceneImport {
+pub(super) fn import(file: &Value) -> SceneImport {
     read(&serde_json::to_vec(file).unwrap(), &Everything).expect("a collection")
 }
 
-fn item(uuid: &str, change: Value) -> Value {
+pub(super) fn item(uuid: &str, change: Value) -> Value {
     let mut item = json!({
         "source_uuid": uuid, "visible": true, "locked": false, "rot": 0.0, "align": 5,
         "pos": {"x": 0.0, "y": 0.0}, "scale": {"x": 1.0, "y": 1.0}, "bounds_type": 0,
@@ -58,15 +59,15 @@ fn item(uuid: &str, change: Value) -> Value {
     item
 }
 
-fn scene(name: &str, items: &Value) -> Value {
+pub(super) fn scene(name: &str, items: &Value) -> Value {
     json!({"id": "scene", "uuid": format!("s-{name}"), "name": name, "settings": {"items": items}})
 }
 
-fn source(uuid: &str, id: &str, settings: &Value) -> Value {
+pub(super) fn source(uuid: &str, id: &str, settings: &Value) -> Value {
     json!({"id": id, "uuid": uuid, "name": format!("The {uuid}"), "settings": settings})
 }
 
-fn obs(size: (u32, u32), order: &[&str], sources: &[Value]) -> Value {
+pub(super) fn obs(size: (u32, u32), order: &[&str], sources: &[Value]) -> Value {
     json!({
         "name": "Show", "current_scene": order.last(),
         "resolution": {"x": size.0, "y": size.1},
@@ -447,7 +448,7 @@ fn a_broken_or_hostile_file_costs_only_what_is_wrong_in_it() {
     );
 }
 
-fn streamlabs() -> Value {
+pub(super) fn streamlabs() -> Value {
     json!({"nodeType": "RootNode", "data": {
         "baseResolutions": {"horizontal": {"baseWidth": 1920, "baseHeight": 1080}},
         "scenes": {"nodeType": "ScenesNode", "items": [
@@ -515,5 +516,16 @@ fn a_real_file_is_read() {
     for loss in ImportLoss::ALL {
         let count = import.notes.iter().filter(|note| note.loss == loss).count();
         println!("{loss:?}: {count}");
+    }
+    for state in ImportState::ALL {
+        let count = import.lines.iter().filter(|l| l.state == state).count();
+        println!("{state:?}: {count}");
+    }
+    for line in &import.lines {
+        // Identifiers and names of settings are the program's own.
+        println!(
+            "{:?} {} {:?} {:?}",
+            line.thing, line.id, line.reasons, line.settings
+        );
     }
 }

@@ -6,13 +6,15 @@
 //! colour correction are around 0 there and around 1 here; how strongly
 //! each acts was not compared.
 
+use openrecord_application::ports::scene_report::{ImportLine, ImportReason};
 use openrecord_domain::scene::limits::MAX_FILTERS;
 use openrecord_domain::scene::{
     ChromaKey, ColorCorrection, DisabledFilters, ImageMask, MaskChannel, SourceFilter,
 };
 use serde_json::Value;
 
-use super::{flag, number, text, RawFilter};
+use super::table::{self, Here};
+use super::{flag, lines, number, text, RawFilter};
 
 /// The filters of a source.
 #[derive(Default)]
@@ -21,53 +23,63 @@ pub(super) struct Filters {
     pub disabled: DisabledFilters,
     /// Left, top, right, bottom.
     pub crop: [f64; 4],
-    /// Whether one was left out.
-    pub lost: bool,
 }
 
-pub(super) fn map(raw: &[RawFilter]) -> Filters {
+/// The filters of a source that was brought, and a line for each.
+pub(super) fn map(raw: &[RawFilter], of: &str) -> (Filters, Vec<ImportLine>) {
     let mut filters = Filters::default();
-    for filter in raw {
+    let lines = raw
+        .iter()
+        .map(|filter| {
+            let mut line = lines::of_filter(filter, of);
+            filters.add(filter, &mut line);
+            line
+        })
+        .collect();
+    (filters, lines)
+}
+
+impl Filters {
+    /// Bring `filter` if something stands for it. Its `line` says what its
+    /// kind becomes, and is corrected by what this one holds.
+    fn add(&mut self, filter: &RawFilter, line: &mut ImportLine) {
         let s = &filter.settings;
-        let mapped = match without_version(&filter.id) {
-            "chroma_key_filter" => Some(SourceFilter::ChromaKey(chroma_key(s))),
-            "color_filter" => Some(SourceFilter::ColorCorrection(color(s))),
-            "mask_filter" => mask(s),
-            // A crop from the edges; one that says a size and a place needs
-            // the size of the picture.
-            "crop_filter" if flag(s, "relative", true) => {
-                if filter.enabled {
-                    for (edge, key) in filters
-                        .crop
-                        .iter_mut()
-                        .zip(["left", "top", "right", "bottom"])
-                    {
-                        *edge += number(s, key, 0.0);
-                    }
-                }
-                continue;
+        let here = table::row(&filter.id).map_or(Here::Nothing, |row| row.here);
+        let mapped = match here {
+            Here::ChromaKey => SourceFilter::ChromaKey(chroma_key(s)),
+            Here::ColorCorrection => {
+                line.lose(ImportReason::Strength);
+                SourceFilter::ColorCorrection(color(s))
             }
-            // Filters of the sound of a video: they are set in the mixer.
-            _ => None,
+            Here::Mask => match mask(s) {
+                Some(mask) => mask,
+                None => return lines::leave_out(line, Some(ImportReason::MaskKind)),
+            },
+            Here::Crop => return self.crop(filter, line),
+            // What its kind says is all there is to say.
+            _ => return,
         };
-        match mapped {
-            Some(mapped) if filters.chain.len() < MAX_FILTERS => {
-                filters.disabled = filters.disabled.with(filters.chain.len(), !filter.enabled);
-                filters.chain.push(mapped);
-            }
-            _ => filters.lost = true,
+        if self.chain.len() == MAX_FILTERS {
+            return lines::leave_out(line, Some(ImportReason::TooMany));
+        }
+        self.disabled = self.disabled.with(self.chain.len(), !filter.enabled);
+        self.chain.push(mapped);
+    }
+
+    /// A crop from the edges, added to the item's own; one that says a size
+    /// and a place needs the size of the picture.
+    fn crop(&mut self, filter: &RawFilter, line: &mut ImportLine) {
+        let s = &filter.settings;
+        if !flag(s, "relative", true) {
+            return lines::leave_out(line, Some(ImportReason::CropBySize));
+        }
+        if !filter.enabled {
+            return lines::leave_out(line, Some(ImportReason::CropOff));
+        }
+        for (edge, key) in self.crop.iter_mut().zip(["left", "top", "right", "bottom"]) {
+            *edge += number(s, key, 0.0);
         }
     }
-    filters
-}
-
-/// `id` without the `_v2` of a later version of the filter.
-fn without_version(id: &str) -> &str {
-    id.rsplit_once("_v")
-        .filter(|(_, version)| {
-            !version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit())
-        })
-        .map_or(id, |(id, _)| id)
 }
 
 /// `value` as a filter keeps it, between `low` and `high`.

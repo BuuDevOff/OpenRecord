@@ -12,13 +12,23 @@
 use std::collections::{HashMap, HashSet};
 
 use openrecord_application::ports::scene_import::OtherProgram;
+use openrecord_application::ports::scene_report::ImportedThing;
 use serde_json::Value;
 
 use super::{
-    canvas, flag, list, number, pair, text, RawBounds, RawCollection, RawContent, RawFilter,
-    RawItem, RawScene, RawSource,
+    canvas, flag, lines, list, number, pair, text, RawBounds, RawCollection, RawContent, RawExtra,
+    RawFilter, RawGroup, RawItem, RawScene, RawSource,
 };
 
+/// The devices of sound of the whole collection, kept beside the sources.
+const DEVICES: [&str; 6] = [
+    "DesktopAudioDevice1",
+    "DesktopAudioDevice2",
+    "AuxAudioDevice1",
+    "AuxAudioDevice2",
+    "AuxAudioDevice3",
+    "AuxAudioDevice4",
+];
 const SCENE: &str = "scene";
 const GROUP: &str = "group";
 
@@ -75,6 +85,8 @@ pub(super) fn read(file: &Value) -> Option<RawCollection> {
                 name: text(source, "name").to_owned(),
                 canvas: size,
                 items: reader.items(raw_items, true),
+                filters: filters_of(source),
+                lost: Vec::new(),
             },
         ));
     }
@@ -91,10 +103,83 @@ pub(super) fn read(file: &Value) -> Option<RawCollection> {
         sources: sources
             .iter()
             .filter(|source| !is(source, SCENE))
+            .chain(DEVICES.iter().filter_map(|device| file.get(device)))
             .map(source)
             .collect(),
         scenes,
+        groups: groups
+            .iter()
+            .map(|group| RawGroup {
+                key: key(group).to_owned(),
+                name: text(group, "name").to_owned(),
+                filters: filters_of(group),
+            })
+            .collect(),
+        extras: extras(file, groups, sources),
     })
+}
+
+/// What the file holds of shortcuts, transitions and scripts. Every file has
+/// the places of them, most often empty: only one that holds something is
+/// told.
+fn extras(file: &Value, groups: &[Value], sources: &[Value]) -> Vec<RawExtra> {
+    let transitions = list(file, "transitions");
+    let shortcuts = sources
+        .iter()
+        .chain(groups)
+        .chain(DEVICES.iter().filter_map(|device| file.get(device)))
+        .filter(|source| has_shortcuts(source))
+        .map(|source| extra(ImportedThing::Shortcuts, text(source, "name"), ""));
+    let transitions = transitions.iter().map(|transition| {
+        extra(
+            ImportedThing::Transition,
+            text(transition, "name"),
+            text(transition, "id"),
+        )
+    });
+    let scripts = file
+        .get("modules")
+        .map_or(&[][..], |modules| list(modules, "scripts-tool"))
+        .iter()
+        .map(|script| {
+            // The folder it is in is the user's own.
+            let name = text(script, "path").rsplit(['/', '\\']).next();
+            extra(ImportedThing::Script, name.unwrap_or_default(), "")
+        });
+    shortcuts.chain(transitions).chain(scripts).collect()
+}
+
+fn extra(thing: ImportedThing, name: &str, id: &str) -> RawExtra {
+    RawExtra {
+        thing,
+        name: name.to_owned(),
+        id: id.to_owned(),
+    }
+}
+
+/// Whether a key is set for one of the actions of `source`: each has a list
+/// of keys, empty when there is none.
+fn has_shortcuts(source: &Value) -> bool {
+    source
+        .get("hotkeys")
+        .and_then(Value::as_object)
+        .is_some_and(|actions| {
+            actions
+                .values()
+                .any(|keys| keys.as_array().is_some_and(|keys| !keys.is_empty()))
+        })
+}
+
+fn filters_of(source: &Value) -> Vec<RawFilter> {
+    list(source, "filters")
+        .iter()
+        .map(|filter| RawFilter {
+            id: text(filter, "id").to_owned(),
+            name: text(filter, "name").to_owned(),
+            enabled: flag(filter, "enabled", true),
+            settings: filter.get("settings").cloned().unwrap_or_default(),
+        })
+        .collect()
 }
 
 fn is(source: &Value, kind: &str) -> bool {
@@ -121,14 +206,8 @@ fn source(value: &Value) -> RawSource {
         id: text(value, "id").to_owned(),
         name: text(value, "name").to_owned(),
         settings: value.get("settings").cloned().unwrap_or_default(),
-        filters: list(value, "filters")
-            .iter()
-            .map(|filter| RawFilter {
-                id: text(filter, "id").to_owned(),
-                enabled: flag(filter, "enabled", true),
-                settings: filter.get("settings").cloned().unwrap_or_default(),
-            })
-            .collect(),
+        filters: filters_of(value),
+        own_volume: lines::own_volume(value),
     }
 }
 
@@ -143,30 +222,29 @@ impl Reader<'_> {
     fn items(&self, raw: &[Value], groups: bool) -> Vec<RawItem> {
         raw.iter()
             .filter(|item| !flag(item, "group_item_backup", false))
-            .filter_map(|value| self.item(value, groups))
+            .map(|value| self.item(value, groups))
             .collect()
     }
 
-    fn item(&self, value: &Value, groups: bool) -> Option<RawItem> {
+    fn item(&self, value: &Value, groups: bool) -> RawItem {
         let source = self
             .by_key
             .get(text(value, "source_uuid"))
-            .or_else(|| self.by_name.get(text(value, "name")))?;
-        let shows = if is(source, GROUP) {
-            if !groups {
-                return None;
+            .or_else(|| self.by_name.get(text(value, "name")));
+        let shows = match source {
+            Some(source) if !is(source, GROUP) => RawContent::Key(key(source).to_owned()),
+            Some(source) if groups => {
+                let settings = source.get("settings").unwrap_or(&Value::Null);
+                RawContent::Group {
+                    key: key(source).to_owned(),
+                    size: (number(settings, "cx", 0.0), number(settings, "cy", 0.0)),
+                    items: self.items(items_of(source), false),
+                }
             }
-            let settings = source.get("settings").unwrap_or(&Value::Null);
-            RawContent::Group {
-                name: text(source, "name").to_owned(),
-                size: (number(settings, "cx", 0.0), number(settings, "cy", 0.0)),
-                items: self.items(items_of(source), false),
-            }
-        } else {
-            RawContent::Key(key(source).to_owned())
+            _ => RawContent::Missing(text(value, "name").to_owned()),
         };
         let kind = value.get("bounds_type").and_then(Value::as_u64);
-        Some(RawItem {
+        RawItem {
             shows,
             visible: flag(value, "visible", true),
             locked: flag(value, "locked", false),
@@ -185,7 +263,13 @@ impl Reader<'_> {
             crop: ["crop_left", "crop_top", "crop_right", "crop_bottom"]
                 .map(|edge| number(value, edge, 0.0)),
             blend: text(value, "blend_type").to_owned(),
+            blend_method: !matches!(text(value, "blend_method"), "" | "default"),
             scale_filter: text(value, "scale_filter").to_owned(),
-        })
+            animated: ["show_transition", "hide_transition"].iter().any(|when| {
+                value
+                    .get(when)
+                    .is_some_and(|played| !text(played, "id").is_empty())
+            }),
+        }
     }
 }

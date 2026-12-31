@@ -364,6 +364,7 @@ supersede an earlier one; we never edit history.
 | [0454](0454-script-plugins-in-javascript-and-lua.md) | Script plugins, in JavaScript and Lua | Proposed |
 | [0455](0455-effects-of-plugins-on-the-graphics-card.md) | Effects of plugins on the graphics card | Proposed |
 | [0456](0456-a-small-crate-for-plugins.md) | A small crate for plugins | Proposed |
+| [0457](0457-report-of-an-import-from-obs.md) | The report of an import from OBS Studio | Proposed |
 
 ## Writing a new ADR
 

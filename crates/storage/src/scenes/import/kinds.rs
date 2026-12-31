@@ -3,7 +3,8 @@
 
 use std::path::Path;
 
-use openrecord_application::ports::scene_import::{ImportLoss, OtherProgramDevices};
+use openrecord_application::ports::scene_import::OtherProgramDevices;
+use openrecord_application::ports::scene_report::ImportReason;
 use openrecord_domain::canvas::Size;
 use openrecord_domain::scene::limits::{
     MAX_CAPTURE_KEY_BYTES, MAX_CAPTURE_LABEL_BYTES, MAX_EDGE, MAX_FADE_MS, MAX_PATH_BYTES,
@@ -21,43 +22,34 @@ use openrecord_domain::source::{
 use openrecord_media_core::FrameRate;
 use serde_json::Value;
 
+use super::table::Here;
 use super::{flag, list, number, text};
 
 /// A source of ours, and what is missing of it.
+#[derive(Default)]
 pub(super) struct Mapped {
     /// `None` when nothing stands for it.
     pub kind: Option<SourceKind>,
-    pub loss: Option<ImportLoss>,
+    pub loss: Option<ImportReason>,
+    /// The setting that has no equal here, among those that are read.
+    pub setting: Option<&'static str>,
 }
 
 impl From<SourceKind> for Mapped {
     fn from(kind: SourceKind) -> Self {
         Self {
             kind: Some(kind),
-            loss: None,
+            ..Self::default()
         }
-    }
-}
-
-const fn lost(loss: ImportLoss) -> Mapped {
-    Mapped {
-        kind: None,
-        loss: Some(loss),
     }
 }
 
 /// Endings of sound files: a media source plays both.
 const SOUND_FILES: [&str; 8] = ["mp3", "wav", "ogg", "opus", "flac", "aac", "m4a", "wma"];
 
-pub(super) fn map(id: &str, s: &Value, devices: &dyn OtherProgramDevices) -> Mapped {
-    match id {
-        // Windows; Linux; macOS.
-        "monitor_capture"
-        | "xshm_input"
-        | "xshm_input_v2"
-        | "pipewire-desktop-capture-source"
-        | "pipewire-screen-capture-source"
-        | "display_capture" => {
+pub(super) fn map(here: Here, s: &Value, devices: &dyn OtherProgramDevices) -> Mapped {
+    match here {
+        Here::Display => {
             let found = Some(text(s, "monitor_id"))
                 .filter(|interface| !interface.is_empty())
                 .and_then(|interface| devices.display(interface));
@@ -66,34 +58,39 @@ pub(super) fn map(id: &str, s: &Value, devices: &dyn OtherProgramDevices) -> Map
                 cursor: flag(s, "capture_cursor", true) && flag(s, "show_cursor", true),
             })
         }
-        "window_capture" | "xcomposite_input" | "pipewire-window-capture-source" => {
-            target(window(text(s, "window"), devices), |target| {
-                SourceKind::Window {
-                    target,
-                    cursor: flag(s, "cursor", true),
-                }
-            })
-        }
-        "game_capture" => {
+        Here::Window => target(window(text(s, "window"), devices), |target| {
+            SourceKind::Window {
+                target,
+                cursor: flag(s, "cursor", true),
+            }
+        }),
+        Here::Game => {
             // One named window, or the game in front.
-            let found = if text(s, "capture_mode") == "window" {
+            let mode = text(s, "capture_mode");
+            let found = if mode == "window" {
                 window(text(s, "window"), devices)
             } else {
                 devices.game()
             };
-            target(found, |target| SourceKind::Window {
-                target,
-                cursor: flag(s, "capture_cursor", true),
-            })
+            Mapped {
+                // The game in front when a key is pressed.
+                setting: (mode == "hotkey").then_some("capture_mode"),
+                ..target(found, |target| SourceKind::Window {
+                    target,
+                    cursor: flag(s, "capture_cursor", true),
+                })
+            }
         }
-        "dshow_input" | "v4l2_input" | "av_capture_input" | "av_capture_input_v2" => {
-            camera(s, devices)
+        Here::Camera => camera(s, devices),
+        Here::Image => {
+            let file = path(text(s, "file"));
+            Mapped {
+                loss: (file.is_none() && !text(s, "file").is_empty())
+                    .then_some(ImportReason::Content),
+                ..SourceKind::Image { file }.into()
+            }
         }
-        "image_source" => SourceKind::Image {
-            file: path(text(s, "file")),
-        }
-        .into(),
-        "color_source" | "color_source_v2" | "color_source_v3" => {
+        Here::Color => {
             let [r, g, b] = rgb(s, "color", [0xD1, 0xD1, 0xD1]);
             SourceKind::Color {
                 rgba: u32::from_be_bytes([r, g, b, alpha(s, "color")]),
@@ -101,21 +98,21 @@ pub(super) fn map(id: &str, s: &Value, devices: &dyn OtherProgramDevices) -> Map
             }
             .into()
         }
-        "text_gdiplus" | "text_gdiplus_v2" | "text_gdiplus_v3" | "text_ft2_source"
-        | "text_ft2_source_v2" => words(id, s),
-        "slideshow" | "slideshow_v2" => slideshow(s),
-        "ffmpeg_source" => media(s),
-        "vlc_source" => playlist(s),
-        "browser_source" | "linuxbrowser-source" => browser(s),
-        id if id.starts_with("wasapi_")
-            || id.starts_with("coreaudio_")
-            || id.starts_with("pulse_")
-            || id.starts_with("alsa_")
-            || id.starts_with("sck_audio") =>
-        {
-            lost(ImportLoss::Sound)
-        }
-        _ => lost(ImportLoss::Unknown),
+        Here::Text => words(false, s),
+        Here::FreeText => words(true, s),
+        Here::Slideshow => slideshow(s),
+        Here::Media => media(s),
+        Here::Playlist => playlist(s),
+        Here::Browser => browser(s),
+        // Filters are no sources, and nothing is brought of the others.
+        Here::ChromaKey
+        | Here::ColorCorrection
+        | Here::Mask
+        | Here::Crop
+        | Here::Sound
+        | Here::SoundEffect
+        | Here::Plugin(_)
+        | Here::Nothing => Mapped::default(),
     }
 }
 
@@ -129,8 +126,9 @@ fn target(
             && target.label.len() <= MAX_CAPTURE_LABEL_BYTES
     });
     Mapped {
-        loss: found.is_none().then_some(ImportLoss::Target),
+        loss: found.is_none().then_some(ImportReason::Target),
         kind: Some(make(found)),
+        setting: None,
     }
 }
 
@@ -234,14 +232,13 @@ fn alpha(s: &Value, key: &str) -> u8 {
 }
 
 /// A text. Its font is not kept: Open Record draws texts with its own.
-fn words(id: &str, s: &Value) -> Mapped {
+fn words(free_type: bool, s: &Value) -> Mapped {
     let from_file = flag(s, "read_from_file", false) || flag(s, "from_file", false);
     let written: String = text(s, "text")
         .chars()
         .filter(|c| !c.is_control() || *c == '\n')
         .take(MAX_TEXT_CHARS)
         .collect();
-    let free_type = id.starts_with("text_ft2");
     let [r, g, b] = rgb(
         s,
         if free_type { "color1" } else { "color" },
@@ -276,7 +273,8 @@ fn words(id: &str, s: &Value) -> Mapped {
     Mapped {
         kind: Some(kind),
         // The text of a file is not followed.
-        loss: from_file.then_some(ImportLoss::Content),
+        loss: from_file.then_some(ImportReason::Content),
+        setting: None,
     }
 }
 
@@ -306,6 +304,7 @@ fn extension_is_sound(path: &str) -> bool {
 
 fn slideshow(s: &Value) -> Mapped {
     let mut files = paths(s, "files", MAX_SLIDES);
+    let transition = text(s, "transition");
     let slides = match files.as_slice() {
         [folder] if !has_extension(folder) => Slides::Folder(folder.clone()),
         _ => {
@@ -313,12 +312,16 @@ fn slideshow(s: &Value) -> Mapped {
             Slides::Files(files)
         }
     };
+    let kept = match &slides {
+        Slides::Folder(_) => 1,
+        Slides::Files(files) => files.len(),
+    };
     let slide_ms = whole(s, "slide_time", 8000.0, MIN_SLIDE_MS, MAX_SLIDE_MS);
     let fade = whole(s, "transition_speed", 700.0, 0, MAX_FADE_MS).min(slide_ms);
-    SourceKind::Slideshow(Slideshow {
+    let show = SourceKind::Slideshow(Slideshow {
         slides,
         slide_ms,
-        transition: if fade == 0 || text(s, "transition") == "cut" {
+        transition: if fade == 0 || transition == "cut" {
             SlideTransition::Cut
         } else {
             SlideTransition::Fade { ms: fade }
@@ -329,18 +332,24 @@ fn slideshow(s: &Value) -> Mapped {
             SlideshowEnd::Stop
         },
         shuffle: flag(s, "randomize", false) || text(s, "playback_mode") == "random",
-    })
-    .into()
+    });
+    Mapped {
+        kind: Some(show),
+        loss: (kept != list(s, "files").len()).then_some(ImportReason::Content),
+        // Any other becomes a fade.
+        setting: (!matches!(transition, "" | "cut" | "fade")).then_some("transition"),
+    }
 }
 
 fn media(s: &Value) -> Mapped {
     if !flag(s, "is_local_file", true) {
         let address = network_address(text(s, "input")).ok();
         return Mapped {
-            loss: address.is_none().then_some(ImportLoss::Content),
+            loss: address.is_none().then_some(ImportReason::Content),
             kind: Some(SourceKind::Network(NetworkSource {
                 address: address.map(str::to_owned),
             })),
+            setting: None,
         };
     }
     let file = path(text(s, "local_file"));
@@ -371,9 +380,10 @@ fn playlist(s: &Value) -> Mapped {
         .filter(|file| has_extension(file) && !file.contains("://"))
         .cloned()
         .collect();
-    let loss = (kept.len() != list(s, "playlist").len()).then_some(ImportLoss::Content);
+    let loss = (kept.len() != list(s, "playlist").len()).then_some(ImportReason::Content);
     Mapped {
         loss,
+        setting: None,
         kind: Some(SourceKind::MediaPlaylist(MediaPlaylist {
             files: kept,
             looping: flag(s, "loop", true),
@@ -403,7 +413,8 @@ fn browser(s: &Value) -> Mapped {
     let css_fits = css.len() <= MAX_CSS_BYTES;
     let default = BrowserSource::default();
     Mapped {
-        loss: (usable.is_none() || !css_fits).then_some(ImportLoss::Content),
+        loss: (usable.is_none() || !css_fits).then_some(ImportReason::Content),
+        setting: None,
         kind: Some(SourceKind::Browser(BrowserSource {
             page: usable,
             size: Size::new(

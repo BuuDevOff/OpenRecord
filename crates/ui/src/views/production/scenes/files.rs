@@ -16,6 +16,7 @@ use super::scene_list::plain_error;
 use super::{Pane, ScenesRail};
 use crate::locale::{current, fill, say, say_with, text, Key, Language};
 use crate::native::file_dialog::{pick_new_path, pick_path, OpenRequest, Picked};
+use crate::views::import_report;
 
 /// Name offered for an export.
 const EXPORT_NAME: &str = "scenes.json";
@@ -129,6 +130,7 @@ impl ScenesRail {
                         rail.told = Some((Pane::Scenes, said.into()));
                         rail.notice = left_to_do(&read.notes, &missing, current())
                             .map(|said| (Pane::Scenes, said.into()));
+                        import_report::show(read.lines, cx);
                     }
                 }
                 Err(error) => {

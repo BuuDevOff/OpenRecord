@@ -13,6 +13,7 @@ use gpui::{
 
 use openrecord_application::ports::window_backdrop::CORNER_RADIUS;
 
+use super::import_report::{ImportReportEvent, ImportReportView};
 use super::kept::{follows, Kept};
 use super::library::LibraryTab;
 use super::marketplace::{MarketplaceEvent, MarketplaceView};
@@ -131,6 +132,8 @@ pub struct Shell {
     update: Entity<UpdateView>,
     /// The question it asks at the start, over every tab (ADR-0363).
     update_question: Entity<UpdateQuestion>,
+    /// The report of an import, over every tab (ADR-0457).
+    import_report: Entity<ImportReportView>,
     /// Changes made to the settings, counted.
     edits: u64,
     /// The count of changes last saved.
@@ -262,11 +265,13 @@ impl Shell {
         let shell = cx.weak_entity();
         let settings_view = cx.new(|cx| SettingsView::new(shell.clone(), cx));
         let welcome = first_steps(&settings_view, window, cx);
+        let import_report = import_report(window, cx);
         leave_focus_in_notices(
             &production,
             &recovery,
             &update,
             &update_question,
+            &import_report,
             &welcome,
             cx,
         );
@@ -281,6 +286,7 @@ impl Shell {
             marketplace: marketplace_tab(cx),
             update,
             update_question,
+            import_report,
             settings_view,
             welcome,
             rounded,
@@ -588,6 +594,8 @@ mod background_tests;
 #[cfg(test)]
 mod display_tests;
 #[cfg(test)]
+mod import_report_tests;
+#[cfg(test)]
 mod kept_tests;
 #[cfg(test)]
 mod keyboard_tests;
@@ -607,10 +615,12 @@ pub(super) mod display_settings;
 
 impl Shell {
     /// What is drawn over the tab: the toasts and the open notification
-    /// centre (ADR-0206), then the question of an update (ADR-0363).
-    fn over_the_tab(&self) -> [gpui::AnyElement; 2] {
+    /// centre (ADR-0206), then the report of an import (ADR-0457) and the
+    /// question of an update (ADR-0363).
+    fn over_the_tab(&self) -> [gpui::AnyElement; 3] {
         [
             self.notifications.clone().into_any_element(),
+            self.import_report.clone().into_any_element(),
             self.update_question.clone().into_any_element(),
         ]
     }
@@ -770,16 +780,18 @@ fn leave_focus_in_notices(
     recovery: &Entity<RecoveryView>,
     update: &Entity<UpdateView>,
     question: &Entity<UpdateQuestion>,
+    report: &Entity<ImportReportView>,
     welcome: &Entity<Welcome>,
     cx: &mut App,
 ) {
     let (recovery, update, question) = (recovery.clone(), update.clone(), question.clone());
-    let welcome = welcome.clone();
+    let (report, welcome) = (report.clone(), welcome.clone());
     production.update(cx, |production, _| {
         production.leave_focus_while(move |window, cx| {
             recovery.read(cx).holds_focus(window)
                 || update.read(cx).holds_focus(window)
                 || question.read(cx).holds_focus(window, cx)
+                || report.read(cx).holds_focus(window, cx)
                 || welcome.read(cx).holds_focus(window, cx)
         });
     });
@@ -837,6 +849,23 @@ fn first_steps(
     )
     .detach();
     welcome
+}
+
+/// The report of an import, whose button opens the page of a plugin in the
+/// Marketplace (ADR-0457): it is reviewed there before it is installed.
+fn import_report(window: &Window, cx: &mut Context<'_, Shell>) -> Entity<ImportReportView> {
+    let report = ImportReportView::install(cx);
+    cx.subscribe_in(&report, window, |shell, _, event, window, cx| {
+        let ImportReportEvent::OpenPlugin(plugin) = event;
+        shell.select_tab(Tab::Marketplace, cx);
+        shell.marketplace.update(cx, |marketplace, cx| {
+            marketplace.open(plugin.clone(), cx);
+        });
+        // What had the focus is in the tab that was left.
+        window.focus(&shell.tabs_focus, cx);
+    })
+    .detach();
+    report
 }
 
 /// The Marketplace tab, whose button opens Settings > Plugins (ADR-0290).

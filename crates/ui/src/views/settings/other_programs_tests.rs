@@ -10,7 +10,8 @@ use openrecord_application::cancellation::CancellationToken;
 use openrecord_application::in_memory::InMemorySceneLibrary;
 use openrecord_application::ports::clip_import::ClipImporter;
 use openrecord_application::ports::profile_import::{OtherProgramProfiles, ProfileSettings};
-use openrecord_application::ports::scene_import::OtherProgram;
+use openrecord_application::ports::scene_import::{OtherProgram, SceneImport};
+use openrecord_application::ports::scene_report::{ImportLine, ImportState, ImportedThing};
 use openrecord_application::ports::scenes::{SceneCollectionFiles, SceneDocument};
 use openrecord_application::services::profile_import::ProfileImport;
 use openrecord_application::services::scene::SceneCollections;
@@ -22,6 +23,7 @@ use crate::locale::{choose, Language, LanguageChoice, Locale};
 use crate::native::file_dialog::{FakeFileDialogs, Picked};
 use crate::services::{OtherProgramServices, ScenePersistence, SceneServices};
 use crate::theme::{Appearance, ThemeSettings};
+use crate::views::import_report::ImportReportView;
 
 /// More Tab presses than the page has stops.
 const MOST_STOPS: usize = 80;
@@ -134,6 +136,22 @@ impl SceneCollectionFiles for Files {
         let mut document = SceneDocument::empty();
         document.collection.rename("Evening").expect("a name");
         Ok(document)
+    }
+
+    /// Every file is one of another program, with one line.
+    fn read_import(&self, path: &Path) -> Result<SceneImport, ApplicationError> {
+        let mut read = SceneImport::from(self.read(path)?);
+        read.lines.push(ImportLine {
+            name: "Odd".to_owned(),
+            id: "some_plugin".to_owned(),
+            thing: ImportedThing::Source,
+            of: None,
+            state: ImportState::NotSupported,
+            reasons: Vec::new(),
+            settings: Vec::new(),
+            plugin: None,
+        });
+        Ok(read)
     }
 
     fn write(&self, _: &Path, _: &SceneDocument) -> Result<(), ApplicationError> {
@@ -300,6 +318,20 @@ fn a_found_collection_becomes_a_new_open_one() {
     rig.enter(COLLECTION_FOCUS, 1);
     assert!(rig.said().expect("a result").failed);
     assert_eq!(rig.collections.open_key(), open);
+}
+
+#[test]
+fn a_found_collection_brings_its_report_which_can_be_read_again() {
+    let mut rig = open(vec![collection("Evening")], &[]);
+    let report = rig.cx.update(|_, cx| ImportReportView::install(cx));
+    assert!(!rig.cx.update(|_, cx| import_report::has_last(cx)));
+    rig.enter(COLLECTION_FOCUS, 0);
+    assert!(rig.cx.update(|_, cx| import_report::has_last(cx)));
+    assert!(report.read_with(&rig.cx, |view, _| view.is_open()));
+
+    report.update(&mut rig.cx, |view, _| view.put_away());
+    rig.enter(REPORT_FOCUS, 0);
+    assert!(report.read_with(&rig.cx, |view, _| view.is_open()));
 }
 
 #[test]

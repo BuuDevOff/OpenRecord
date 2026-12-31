@@ -12,6 +12,7 @@ use std::path::PathBuf;
 
 use openrecord_domain::source::CaptureTarget;
 
+use super::scene_report::ImportLine;
 use super::scenes::SceneDocument;
 
 /// A program whose scenes can be read.
@@ -84,6 +85,9 @@ pub struct SceneImport {
     pub program: Option<OtherProgram>,
     /// What was not brought; empty for a file of ours.
     pub notes: Vec<ImportNote>,
+    /// What became of each thing of the file (ADR-0457); empty for a file
+    /// of ours.
+    pub lines: Vec<ImportLine>,
 }
 
 impl From<SceneDocument> for SceneImport {
@@ -93,6 +97,7 @@ impl From<SceneDocument> for SceneImport {
             document,
             program: None,
             notes: Vec::new(),
+            lines: Vec::new(),
         }
     }
 }

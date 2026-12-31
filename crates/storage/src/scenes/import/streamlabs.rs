@@ -12,6 +12,7 @@
 //! With two outputs, an item says which `display` it is on.
 
 use openrecord_application::ports::scene_import::OtherProgram;
+use openrecord_application::ports::scene_report::ImportReason;
 use serde_json::Value;
 
 use super::{
@@ -62,12 +63,20 @@ pub(super) fn read(file: &Value) -> Option<RawCollection> {
             .iter()
             .filter(|item| text(item, "sceneNodeType") != "folder")
             .partition(|item| text(item, "display") == VERTICAL);
+        let folders = items
+            .iter()
+            .any(|item| text(item, "sceneNodeType") == "folder");
         let name = text(scene, "name");
         raw_scenes.push(RawScene {
             key: text(scene, "id").to_owned(),
             name: name.to_owned(),
             canvas: horizontal,
             items: wide.into_iter().map(item).collect(),
+            filters: Vec::new(),
+            lost: folders
+                .then_some(ImportReason::Folders)
+                .into_iter()
+                .collect(),
         });
         if !tall.is_empty() {
             raw_scenes.push(RawScene {
@@ -75,6 +84,8 @@ pub(super) fn read(file: &Value) -> Option<RawCollection> {
                 name: format!("{name} (vertical)"),
                 canvas: vertical,
                 items: tall.into_iter().map(item).collect(),
+                filters: Vec::new(),
+                lost: Vec::new(),
             });
         }
     }
@@ -88,6 +99,9 @@ pub(super) fn read(file: &Value) -> Option<RawCollection> {
             .map(|scene| text(scene, "id").to_owned()),
         sources: sources.iter().map(source).collect(),
         scenes: raw_scenes,
+        groups: Vec::new(),
+        // Whether a file holds shortcuts or transitions is not known.
+        extras: Vec::new(),
     })
 }
 
@@ -113,10 +127,13 @@ fn source(value: &Value) -> RawSource {
             .iter()
             .map(|filter| RawFilter {
                 id: text(filter, "type").to_owned(),
+                name: text(filter, "name").to_owned(),
                 enabled: flag(filter, "enabled", true),
                 settings: filter.get("settings").cloned().unwrap_or_default(),
             })
             .collect(),
+        // How it says them is not known.
+        own_volume: false,
     }
 }
 
@@ -133,7 +150,9 @@ fn item(value: &Value) -> RawItem {
         bounds: None,
         crop: ["left", "top", "right", "bottom"].map(|edge| number(crop, edge, 0.0)),
         blend: blend(text(value, "blendingMode")),
+        blend_method: false,
         scale_filter: String::new(),
+        animated: false,
     }
 }
 
