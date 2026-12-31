@@ -10,6 +10,11 @@ Open Record next to OBS Studio, recording 1080p60 on the same computer.
 - **Video memory:** OBS used less, 174 MiB against 234 MiB.
 - **Processor:** too close to call.
 
+- **2026-12-31, ten runs each:** at rest Open Record takes less memory
+  (109 MiB against 169 MiB) and OBS less video memory (38 MiB against
+  76 MiB) and less processor (7.4 % of a core against 9.7 %). See
+  [the passes of 2026-12-31](#passes-of-2026-12-31).
+
 One computer, a few short runs, an early build. Games, streaming and
 picture quality were not compared.
 
@@ -279,6 +284,48 @@ No OBS figure exists for these. Each line links to its method and tables.
 | [Filters](benchmarks/filters.md), [Instant Delay storage](benchmarks/delay-ring-io.md) | See the page | See the page |
 
 </details>
+
+## Passes of 2026-12-31
+
+Open Record before and after ADR-0474 (a scene of one layer has no canvas),
+and OBS Studio 32.2.2, each in its turn, ten runs each. Median, lowest and
+highest. The builds, the settings and what bounds these figures are in
+[the folder of the runs](benchmarks/obs-2026-12-31/README.md).
+
+At rest, the clip playing in the one source of the scene, window in front:
+
+<!-- generated:passes-rest -->
+10 runs of Open Record before, 10 runs of Open Record after, 10 runs of OBS Studio.
+
+| Metric | Open Record before | Open Record after | OBS Studio |
+|---|---|---|---|
+| Processor, % of one core | 9.9 (9.7–10.1) | 9.7 (9.5–10.2) | 7.4 (6.9–8.0) |
+| Memory (working set), MiB | 107.9 (107.6–108.6) | 108.7 (108.1–109.3) | 168.8 (168.2–169.6) |
+| Memory (private bytes), MiB | 111.9 (111.4–113.6) | 110.7 (110.2–111.9) | 199.7 (198.2–202.1) |
+| Video memory, MiB | 77.8 (77.8–78.8) | 76.2 (76.2–76.2) | 37.6 (37.6–37.6) |
+| GPU, 3D engine, % | 1.9 (1.8–1.9) | 1.8 (1.8–1.9) | 0.8 (0.8–0.9) |
+<!-- end:passes-rest -->
+
+Recording 1080p60, NVENC H.264:
+
+<!-- generated:passes-recording -->
+10 runs of Open Record before, 10 runs of Open Record after, 10 runs of OBS Studio.
+
+| Metric | Open Record before | Open Record after | OBS Studio |
+|---|---|---|---|
+| Processor, % of one core | 13.9 (13.5–14.3) | 14.0 (13.8–14.4) | 10.4 (10.0–11.5) |
+| Memory (working set), MiB | 152.3 (151.8–153.3) | 153.2 (152.0–153.8) | 243.7 (241.3–245.6) |
+| Memory (private bytes), MiB | 271.9 (270.2–274.8) | 237.4 (233.0–239.6) | 350.1 (348.1–352.1) |
+| Video memory, MiB | 226.7 (224.7–228.5) | 191.0 (188.5–193.8) | 173.9 (173.9–173.9) |
+| GPU, 3D engine, % | 4.9 (4.3–5.5) | 4.2 (3.1–4.8) | 2.8 (2.5–3.0) |
+| GPU, encode engine, % | 18.3 (17.9–18.6) | 19.5 (19.2–19.7) | 21.9 (21.4–22.3) |
+<!-- end:passes-recording -->
+
+The change took 36 MiB of video memory and 35 MiB of private bytes off a
+recording, and 1.6 MiB of video memory off the application at rest. It
+left the processor where it was. The encode engine reads 1.2 points higher
+after it; the files are the same size and rate, and the cause was not
+found.
 
 ## Methodology and reproduction
 

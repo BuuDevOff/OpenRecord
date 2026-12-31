@@ -10,7 +10,9 @@ blocks is written by hand and stays as it is.
     python tools/bench/charts.py --check  # exit 1 when one is stale
 
 Standard library only. The same runs give the same bytes on every system.
-To publish new runs, change RUNS and SERIES below.
+To publish new runs, change RUNS and SERIES below. The passes of 2026-12-31
+(PASSES) compare two builds of Open Record and OBS Studio in tables of their
+own.
 """
 
 import argparse
@@ -183,6 +185,44 @@ def table(series, metrics):
     return "\n".join(rows)
 
 
+# The passes of 2026-12-31: Open Record before a change and after it, and OBS
+# Studio, each in its turn. Block: tag of its runs, part of a run, metrics.
+PASSES = ROOT / "docs/benchmarks/obs-2026-12-31/results.jsonl"
+PASS_APPS = {"was": "Open Record before", "or": "Open Record after", "obs": "OBS Studio"}
+PASS_BLOCKS = {
+    "passes-rest": ("video", "idle", ("cpu", "ws", "private", "vram", "gpu_3d")),
+    "passes-recording": ("1080p", "rec", ("cpu", "ws", "private", "vram", "gpu_3d", "gpu_encode")),
+}
+
+
+def passes(block):
+    """Median (lowest–highest) of each application over the runs of a block."""
+    tag, part, metrics = PASS_BLOCKS[block]
+    runs = {app: [] for app in PASS_APPS}
+    lines = PASSES.read_text(encoding="utf-8").splitlines()
+    for run in map(json.loads, filter(str.strip, lines)):
+        # A run during which the rest of the computer was busy says nothing.
+        if run["tag"] == tag and run["run"] > 0 and "busy" not in run:
+            runs[run["app"]].append(run)
+    if min(map(len, runs.values())) < 10:
+        raise Bad(f"{block}: fewer than 10 runs of an application")
+    said = ", ".join(f"{len(found)} runs of {PASS_APPS[app]}" for app, found in runs.items())
+    rows = [f"{said}.", "", "| Metric | " + " | ".join(PASS_APPS.values()) + " |", "|---|---|---|---|"]
+    for metric in metrics:
+        label, unit, digits, _ = METRICS[metric]
+        digits = max(digits, 1)
+        cells = []
+        for found in runs.values():
+            v = [run[part][metric] for run in found]
+            if any(type(x) not in (int, float) or x < 0 for x in v):
+                raise Bad(f"{block}: {metric} missing or impossible")
+            middle = rounded(statistics.median(v), digits)
+            cells.append(f"{middle} ({rounded(min(v), digits)}–{rounded(max(v), digits)})")
+        label += f", {unit}" if unit != "%" else ", %"
+        rows.append(f"| {label} | " + " | ".join(cells) + " |")
+    return "\n".join(rows)
+
+
 def counts(series):
     runs = load(series)
     return f"{len(runs['or'])} runs of Open Record, {len(runs['obs'])} of OBS Studio"
@@ -290,6 +330,7 @@ def blocks():
             "obs-earlier": f"{counts('earlier')}.\n\n" + table(("earlier",), (RECORDING[1][1:] + ("gpu_encode",) + IDLE[1:] + LATENCY,)),
             "obs-both": f"{counts('both')}.\n\n" + table(("both",), (RECORDING[1][1:] + ("gpu_encode",) + LATENCY,)),
             "obs-2160p": f"{counts('2160p')}.\n\n" + table(("2160p",), (RECORDING[1][1:] + ("gpu_encode",) + LATENCY,)),
+            **{block: passes(block) for block in PASS_BLOCKS},
         },
     }
 

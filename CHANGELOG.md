@@ -17,6 +17,15 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   package, without the virtual camera, updated by the Store, with reports and
   statistics as a choice. It is not in the Store yet.
 
+### Changed
+
+- Recording or streaming a scene that is one source at its own size or
+  larger, such as a display that fills the picture, takes less video
+  memory: 191 MiB against 227 MiB at 1080p60 in ten runs on a GeForce RTX
+  3090 Ti. The picture is converted for the encoder with no canvas in
+  between, to the same bytes (ADR-0474). The preview of such a scene does
+  the same.
+
 ## [1.0.0-beta.1.1] - 2026-12-31
 
 An addition to Beta 1, under the same name. All of it was checked by automated
