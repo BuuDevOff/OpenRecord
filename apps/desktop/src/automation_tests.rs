@@ -260,33 +260,116 @@ fn a_clip_of_the_length_asked_for_is_saved() {
     assert_eq!(*rig.clips.0.lock().unwrap(), [ClipLength::Short(1)]);
 }
 
-struct Links(Vec<DestinationStatus>);
+/// The channels of a stream, which says so when the test changes one, and
+/// how many times they were read.
+struct Channels {
+    now: Mutex<Vec<DestinationStatus>>,
+    reads: AtomicUsize,
+    tell: crossbeam_channel::Sender<DestinationStatus>,
+    told: crossbeam_channel::Receiver<DestinationStatus>,
+}
 
-impl StreamStatusPort for Links {
+fn link(status: LinkStatus) -> DestinationStatus {
+    DestinationStatus {
+        destination: openrecord_domain::ids::DestinationId::from_raw(1),
+        status,
+        counters: openrecord_application::ports::streaming::OutputCounters::default(),
+        live_for: None,
+    }
+}
+
+impl Channels {
+    fn new(now: Vec<DestinationStatus>) -> Arc<Self> {
+        let (tell, told) = crossbeam_channel::bounded(8);
+        Arc::new(Self {
+            now: Mutex::new(now),
+            reads: AtomicUsize::new(0),
+            tell,
+            told,
+        })
+    }
+
+    /// The first channel is `status` from now on, and the stream says so.
+    fn change(&self, status: LinkStatus) {
+        let one = link(status);
+        self.now.lock().unwrap()[0] = one;
+        self.tell.send(one).unwrap();
+    }
+
+    fn reads(&self) -> usize {
+        self.reads.load(Ordering::SeqCst)
+    }
+}
+
+impl StreamStatusPort for Channels {
     fn statuses(&self) -> Vec<DestinationStatus> {
-        self.0.clone()
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        self.now.lock().unwrap().clone()
     }
 
     fn subscribe(&self) -> crossbeam_channel::Receiver<DestinationStatus> {
-        crossbeam_channel::never()
+        self.told.clone()
     }
 }
 
 #[test]
 fn the_rules_see_the_stream_and_its_channels() {
-    let link = |status| DestinationStatus {
-        destination: openrecord_domain::ids::DestinationId::from_raw(1),
-        status,
-        counters: openrecord_application::ports::streaming::OutputCounters::default(),
-        live_for: None,
-    };
-    let links = Links(vec![link(LinkStatus::Connecting), link(LinkStatus::Idle)]);
+    let channels = Channels::new(vec![link(LinkStatus::Connecting), link(LinkStatus::Idle)]);
+    let mut links = Links::new(Arc::clone(&channels) as _);
+    let at = Instant::now();
     let ready = LiveStatus::Ready { problem: None };
     let live = LiveStatus::Live { destinations: 2 };
     let recorder = Control::default();
     recorder.on.store(true, Ordering::SeqCst);
-    let now = outputs_now(&recorder.status(), &ready, &links);
+    let now = outputs_now(&recorder.status(), &ready, links.follow(false, at));
     assert!(now.recording && !now.paused && !now.live);
-    let now = outputs_now(&recorder.status(), &live, &links);
+    assert_eq!(channels.reads(), 0, "not live: the channels are not read");
+    let now = outputs_now(&recorder.status(), &live, links.follow(true, at));
     assert!(now.live && !now.reconnecting && !now.failed);
+    // A channel that drops is seen at the next read of the watch.
+    let lost = openrecord_application::ports::streaming::StreamFailure::ConnectionLost;
+    channels.change(LinkStatus::Failed { reason: lost });
+    let now = outputs_now(&recorder.status(), &live, links.follow(true, at));
+    assert!(now.live && now.failed && !now.reconnecting);
+    // Off the air, nothing of the last stream is left.
+    let now = outputs_now(&recorder.status(), &ready, links.follow(false, at));
+    assert!(!now.live && !now.failed);
+}
+
+#[test]
+fn the_channels_are_read_when_the_stream_tells_and_once_a_second() {
+    let channels = Channels::new(vec![link(LinkStatus::Connecting)]);
+    let start = Instant::now();
+    let ticks = Arc::new(AtomicUsize::new(0));
+    let clock = {
+        let ticks = Arc::clone(&ticks);
+        // Each read of the watch is 100 ms after the one before.
+        Box::new(move || {
+            let tick = ticks.fetch_add(1, Ordering::SeqCst);
+            start + crate::recording::CONDITIONS_POLL * u32::try_from(tick).unwrap()
+        })
+    };
+    let slot = RulesSlot::default();
+    let mut told = outputs_told_at(slot, Arc::clone(&channels) as _, clock);
+    let recorder = Control::default().status();
+    let live = LiveStatus::Live { destinations: 1 };
+    // Ten seconds on the air in which no channel changes.
+    for _ in 0..100 {
+        told(&recorder, &live);
+    }
+    let reads = channels.reads();
+    println!("reads of the channels in 100 reads of the watch, 10 s on the air: {reads}");
+    assert_eq!(reads, 10);
+    // One that changes is read at the next read of the watch, once.
+    let lost = openrecord_application::ports::streaming::StreamFailure::ConnectionLost;
+    channels.change(LinkStatus::Failed { reason: lost });
+    told(&recorder, &live);
+    told(&recorder, &live);
+    assert_eq!(channels.reads(), 11);
+    // Off the air they are not read at all.
+    let ready = LiveStatus::Ready { problem: None };
+    for _ in 0..100 {
+        told(&recorder, &ready);
+    }
+    assert_eq!(channels.reads(), 11);
 }

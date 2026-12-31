@@ -5,6 +5,10 @@
 //!   programs of the computer. The recording and the stream are told to
 //!   them by the watch of the routing conditions ([`outputs_told`]), which
 //!   reads both statuses while one runs: nothing more is polled.
+//! - The channels of the stream are read only while it runs, and then when
+//!   the stream says that one changed, which is looked for at each read of
+//!   the watch, or after [`LINKS_AT_LEAST`] without a word: never at every
+//!   read ([`Links`]).
 //! - What they do goes through the services, never through the window: it
 //!   may be hidden, or closed to the notification area.
 //! - After a safe start no rule is followed.
@@ -12,13 +16,14 @@
 //! Logs carry counts, never a name of a rule, a program or a scene.
 
 use std::sync::{Arc, OnceLock, Weak};
+use std::time::{Duration, Instant};
 
 use openrecord_application::errors::ApplicationError;
 use openrecord_application::ports::automation::{AutomationActions, AutomationStore, StepProblem};
 use openrecord_application::ports::live::LiveStatus;
 use openrecord_application::ports::preferences::ClipLength;
 use openrecord_application::ports::recorder::{Recorder, RecorderError, RecorderStatus};
-use openrecord_application::ports::streaming::{LinkStatus, StreamStatusPort};
+use openrecord_application::ports::streaming::{DestinationStatus, LinkStatus, StreamStatusPort};
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::automation::{
     AutomationParts, AutomationService, OutputsNow, ProjectWorld,
@@ -45,12 +50,84 @@ use crate::recording::{live_runs, recording_runs, OutputsTold};
 /// The rules, for who starts before them.
 pub type RulesSlot = Arc<OnceLock<Weak<AutomationService>>>;
 
+/// The longest the channels of a stream that runs go unread, when the
+/// stream says nothing of them: the period at which a channel says how it
+/// goes on.
+pub const LINKS_AT_LEAST: Duration = Duration::from_secs(1);
+
+/// Whether a channel of the stream waits to connect again, and whether one
+/// gave up.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct LinksNow {
+    reconnecting: bool,
+    failed: bool,
+}
+
+/// The channels of the stream, as last read, and when to read them again.
+struct Links {
+    streams: Arc<dyn StreamStatusPort>,
+    /// What the stream says of its channels as they change.
+    told: crossbeam_channel::Receiver<DestinationStatus>,
+    /// When they were last read, while the stream runs.
+    read_at: Option<Instant>,
+    now: LinksNow,
+}
+
+impl Links {
+    fn new(streams: Arc<dyn StreamStatusPort>) -> Self {
+        Self {
+            told: streams.subscribe(),
+            streams,
+            read_at: None,
+            now: LinksNow::default(),
+        }
+    }
+
+    /// The channels at `at`, the stream being `live` or not: read again
+    /// only when the stream told of one since the last call, or was not
+    /// read for [`LINKS_AT_LEAST`].
+    fn follow(&mut self, live: bool, at: Instant) -> LinksNow {
+        // What was told is not kept: the statuses read hold the latest.
+        let told = self.told.try_iter().count() > 0;
+        if !live {
+            self.read_at = None;
+            self.now = LinksNow::default();
+            return self.now;
+        }
+        let due = self
+            .read_at
+            .is_none_or(|read| at.saturating_duration_since(read) >= LINKS_AT_LEAST);
+        if told || due {
+            let links = self.streams.statuses();
+            let any = |is: fn(&LinkStatus) -> bool| links.iter().any(|link| is(&link.status));
+            self.now = LinksNow {
+                reconnecting: any(|link| matches!(link, LinkStatus::Reconnecting { .. })),
+                failed: any(|link| matches!(link, LinkStatus::Failed { .. })),
+            };
+            self.read_at = Some(at);
+        }
+        self.now
+    }
+}
+
 /// Tell the rules of `rules` what the recording and the stream do, each time
-/// it changes; the channels are read from `streams` while the stream runs.
+/// it changes; the channels are read from `streams` while the stream runs,
+/// as [`Links`] says.
 pub fn outputs_told(rules: RulesSlot, streams: Arc<dyn StreamStatusPort>) -> OutputsTold {
+    outputs_told_at(rules, streams, Box::new(Instant::now))
+}
+
+/// [`outputs_told`], the time being what `clock` says.
+fn outputs_told_at(
+    rules: RulesSlot,
+    streams: Arc<dyn StreamStatusPort>,
+    mut clock: Box<dyn FnMut() -> Instant + Send>,
+) -> OutputsTold {
     let mut last = OutputsNow::default();
+    let mut links = Links::new(streams);
     Box::new(move |recorder, live| {
-        let now = outputs_now(recorder, live, streams.as_ref());
+        let links = links.follow(live_runs(live), clock());
+        let now = outputs_now(recorder, live, links);
         if now == last {
             return;
         }
@@ -61,20 +138,13 @@ pub fn outputs_told(rules: RulesSlot, streams: Arc<dyn StreamStatusPort>) -> Out
     })
 }
 
-fn outputs_now(
-    recorder: &RecorderStatus,
-    live: &LiveStatus,
-    streams: &dyn StreamStatusPort,
-) -> OutputsNow {
-    let live = live_runs(live);
-    let links = if live { streams.statuses() } else { Vec::new() };
-    let any = |is: fn(&LinkStatus) -> bool| links.iter().any(|link| is(&link.status));
+fn outputs_now(recorder: &RecorderStatus, live: &LiveStatus, links: LinksNow) -> OutputsNow {
     OutputsNow {
         recording: recording_runs(recorder),
         paused: matches!(recorder, RecorderStatus::Recording { paused: true, .. }),
-        live,
-        reconnecting: any(|link| matches!(link, LinkStatus::Reconnecting { .. })),
-        failed: any(|link| matches!(link, LinkStatus::Failed { .. })),
+        live: live_runs(live),
+        reconnecting: links.reconnecting,
+        failed: links.failed,
     }
 }
 
