@@ -2,7 +2,9 @@
 //! alone, both scenes of a fade, and a stinger; in studio mode; as the
 //! recording and as the stream; and still while they are.
 
-use openrecord_domain::scene::{LayerOutput, LayerTransitionKind, SceneLayer};
+use openrecord_domain::scene::{
+    Keyframe, LayerOutput, LayerTransitionKind, SceneLayer, Timeline, Vec2,
+};
 
 use super::mix_tests::{
     call_where, calls_of_frames, is_scene_of, open, rig_over, two_scenes, Call, Rig, Stinger,
@@ -10,7 +12,7 @@ use super::mix_tests::{
 use super::*;
 use openrecord_domain::ids::SceneId;
 use openrecord_domain::source::SourceKindTag;
-use openrecord_domain::studio::{CanvasTarget, Motion, Transition};
+use openrecord_domain::studio::{CanvasTarget, Motion, StudioCanvas, Transition};
 
 /// Two scenes, of one colour and of three, under a layer of two that cuts.
 fn layered(transition: Transition) -> (Rig, Arc<SceneService>, SceneId) {
@@ -194,10 +196,50 @@ fn a_motion_goes_under_a_layer_of_both_scenes_and_takes_one_of_a_single_scene() 
         ..scenes.snapshot().layer(logo).unwrap().clone()
     };
     scenes.edit_layer(left_out, None).unwrap();
-    call_where(&rig, |call| {
-        matches!(call, Call::Scene(scene) if same_place(scene) == Some(vec![0.5, 0.5]))
-    });
+    call_where(
+        &rig,
+        |call| matches!(call, Call::Scene(scene) if same_place(scene) == Some(vec![0.5, 0.5])),
+    );
     rig.clock.set_ms(1_010);
     call_where(&rig, |call| is_scene_of(call, 3));
+    opened.session.stop().unwrap();
+}
+
+#[test]
+fn an_animation_asked_for_in_a_layer_plays_over_a_still_scene() {
+    let (rig, scenes, logo) = layered(Transition::CUT);
+    let color = SourceKindTag::Color.default_kind();
+    let (_, item) = scenes.add_source(logo, color, None).unwrap();
+    // Far away at the start, five seconds before the end.
+    let line = Timeline {
+        on_start: false,
+        length_ms: 5_000,
+        keys: vec![Keyframe {
+            offset: Vec2::new(1_900.0, 0.0),
+            ..Keyframe::at_rest(0)
+        }],
+        ..Timeline::new()
+    };
+    scenes
+        .set_item_timeline_on(logo, StudioCanvas::Pc, item, Some(line))
+        .unwrap();
+    let mut opened = open(&rig);
+    let at_rest = call_where(&rig, |call| is_scene_of(call, 4));
+    // Not asked for, it stands still, and so does the picture.
+    let calls = calls_of_frames(&rig, &opened, 40);
+    assert!(calls.len() <= 2, "{} composed", calls.len());
+
+    // Asked for, it plays on the clock of the scenes: the picture changes.
+    scenes.play_item(logo, item, true).unwrap();
+    let calls = calls_of_frames(&rig, &opened, 30);
+    assert!(calls.len() >= 3, "{} composed", calls.len());
+    let Some(Call::Scene(moving)) = calls.last() else {
+        unreachable!()
+    };
+    let Call::Scene(at_rest) = at_rest else {
+        unreachable!()
+    };
+    let pairs = moving.layers.iter().zip(&at_rest.layers);
+    assert_eq!(pairs.filter(|(now, before)| now != before).count(), 1);
     opened.session.stop().unwrap();
 }
