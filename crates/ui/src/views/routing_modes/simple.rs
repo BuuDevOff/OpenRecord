@@ -9,7 +9,8 @@
 //! through Master by default) shows that checkbox ticked and greyed, with
 //! the bus named: unticking it would mean cutting the source from the
 //! bus, and with it from every other track the bus feeds, so Simple mode
-//! leaves it to Advanced mode.
+//! leaves it to Advanced mode. A routing with one track, as a new profile
+//! has, shows no checkbox: that track holds every sound (ADR-0471).
 //!
 //! The volume and the mute are the source's own fader and mute, the ones
 //! of its mixer strip; they are sent with the solo and the pan read from
@@ -143,9 +144,13 @@ impl SimpleList {
     /// The list of `document`.
     pub(super) fn from_document(document: &RoutingDocument) -> Self {
         let matrix = document.matrix();
+        // One track holds every sound: there is nothing to choose, and no
+        // box is drawn (ADR-0471).
+        let several = document.tracks.len() > 1;
         let tracks: Vec<TrackName> = document
             .tracks
             .iter()
+            .filter(|_| several)
             .map(|track| TrackName {
                 track: track.id,
                 name: track.name.clone().into(),

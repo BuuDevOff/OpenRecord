@@ -1238,6 +1238,24 @@ pub trait PreferencesStore: Send + Sync {
         ))
     }
 
+    /// Whether the controls of several audio tracks are shown (ADR-0471):
+    /// off until the user turns it on, and for a store that does not keep
+    /// it. Off, the interface speaks of one track while the routing holds
+    /// one; a routing that holds several shows them whatever this says, so
+    /// that nothing a user made is hidden.
+    fn multitrack(&self) -> Result<bool, ApplicationError> {
+        Ok(false)
+    }
+
+    /// Keep `on`. A store that does not keep it refuses, changing
+    /// nothing.
+    fn save_multitrack(&self, on: bool) -> Result<(), ApplicationError> {
+        let _ = on;
+        Err(ApplicationError::NotImplemented(
+            "this preferences store does not keep the multitrack switch",
+        ))
+    }
+
     /// Whether the last moments are kept ready for a clip with no recording
     /// and no stream (ADR-0364): off until the user turns it on, and for a
     /// store that does not keep it, as it captures the scene and its sound.
@@ -1998,6 +2016,8 @@ mod tests {
             Bare.save_background_hotkeys(&background),
             Err(ApplicationError::NotImplemented(_))
         ));
+        assert!(!Bare.multitrack().unwrap(), "one track until asked");
+        assert!(Bare.save_multitrack(true).is_err());
         assert!(Bare.system_notifications().unwrap(), "on by default");
         assert!(!Bare.clipping().unwrap(), "captures nothing by itself");
         assert!(Bare.save_clipping(true).is_err());

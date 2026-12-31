@@ -54,7 +54,7 @@ pub(super) fn arranged_boxes(scene: &Scene, selection: &Selection) -> Vec<(NodeR
         .iter()
         .filter_map(|item| match item {
             Item::Node(node) => scene.position(*node).map(|at| (*node, at)),
-            Item::Group(_) => None,
+            Item::Group(_) | Item::Sink(_) => None,
         })
         .collect()
 }

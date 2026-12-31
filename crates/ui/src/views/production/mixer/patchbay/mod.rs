@@ -69,6 +69,9 @@ mod meters;
 mod paint;
 mod playback;
 mod prompt;
+mod sinks;
+#[cfg(test)]
+mod sinks_tests;
 mod taps;
 #[cfg(test)]
 mod taps_tests;
@@ -94,10 +97,10 @@ use openrecord_domain::audio_routing::node_editor::camera::sanitize;
 use openrecord_domain::audio_routing::node_editor::geometry::point;
 use openrecord_domain::audio_routing::node_editor::{
     edit, snap_point, Camera, Fragment, Hit, Item, Minimap, NodeDrag, PortSide, Rect, Scene,
-    Selection, Size, DUPLICATE_OFFSET, ZOOM_STEP,
+    SceneNode, Selection, Size, DUPLICATE_OFFSET, ZOOM_STEP,
 };
 use openrecord_domain::audio_routing::{
-    default_document, GroupId, NodeRef, Point, RoutingCommand, RoutingDocument, Viewport,
+    single_track_document, GroupId, NodeRef, Point, RoutingCommand, RoutingDocument, Viewport,
 };
 
 use self::jobs::{Job, Notice, Reply, Request};
@@ -144,7 +147,7 @@ enum Gesture {
     Link {
         from: NodeRef,
         at: Point,
-        target: Option<Result<NodeRef, String>>,
+        target: Option<(sinks::End, linking::Verdict)>,
     },
     /// A selection rectangle between two canvas points.
     Rubber { start: Point, end: Point, add: bool },
@@ -156,6 +159,8 @@ enum Gesture {
 pub(crate) struct PaintStats {
     pub nodes: usize,
     pub links: usize,
+    /// Wires into the recording and the channels.
+    pub wires: usize,
     pub frames: usize,
     /// Links drawn lit by a signal.
     pub active: usize,
@@ -209,6 +214,12 @@ pub(crate) struct PatchbayView {
     lit: lit::Lit,
     /// The link that waits for its target.
     linking: Option<linking::Linking>,
+    /// Where the sound ends; none where the view was made without the
+    /// channels (ADR-0471).
+    sinks: Option<sinks::Sinks>,
+    /// The interface's language when the scene was last built: the
+    /// Recording box is named in it.
+    language: crate::locale::Language,
     tools: tools::ToolStops,
     /// The graph was never moved: show it whole once the view has a size.
     unseen: bool,
@@ -248,7 +259,7 @@ impl PatchbayView {
         menu::bind_keys(cx);
         let mut view = Self {
             routing,
-            document: default_document(),
+            document: single_track_document(),
             loaded: false,
             scene: Rc::new(Scene::default()),
             viewport: Viewport::default(),
@@ -270,6 +281,8 @@ impl PatchbayView {
             hover: None,
             lit: lit::Lit::default(),
             linking: None,
+            sinks: None,
+            language: crate::locale::language(cx),
             tools: tools::stops(cx),
             unseen: false,
             notice: None,
@@ -300,13 +313,19 @@ impl PatchbayView {
             Some(Gesture::Drag { positions, .. }) => positions,
             _ => &self.settling,
         };
-        self.scene = Rc::new(Scene::build(&self.document, overrides));
+        let boxes = match &self.sinks {
+            Some(sinks) => sinks::boxes(&sinks.channels, self.language),
+            None => Vec::new(),
+        };
+        self.scene = Rc::new(Scene::build_with_sinks(&self.document, overrides, &boxes));
         self.selection.retain(&self.scene);
         self.builds += 1;
     }
 
     /// Read the routing's draft again (after an edit elsewhere).
     pub(crate) fn reload(&mut self, cx: &mut Context<'_, Self>) {
+        self.follow_language(cx);
+        self.read_channels(cx);
         self.request(Request::Read, false, cx);
     }
 
@@ -577,6 +596,7 @@ impl PatchbayView {
         for item in self.selection.items() {
             let group = match item {
                 Item::Group(group) => Some(*group),
+                Item::Sink(_) => None,
                 Item::Node(node) => self
                     .document
                     .editor
@@ -907,7 +927,9 @@ impl PatchbayView {
                     self.gesture = Some(Gesture::Drag { drag, positions });
                 }
             }
-            Some(Hit::Link(_) | Hit::Frame(_)) => self.selection.click(&self.scene, hit, toggle),
+            Some(Hit::Link(_) | Hit::Frame(_) | Hit::Wire { .. }) => {
+                self.selection.click(&self.scene, hit, toggle);
+            }
             None if modifiers.alt => {
                 self.gesture = Some(Gesture::Pan(self.local(event.position)));
             }
@@ -1013,11 +1035,16 @@ impl PatchbayView {
                 return;
             }
             Gesture::Link { from, .. } => {
-                let over = self.node_at(at).filter(|to| *to != from);
-                let target = over.map(|to| {
-                    edit::check_connect(&self.document, from, to)
-                        .map(|()| to)
-                        .map_err(|e| e.to_string())
+                let over = self.end_at(at).filter(|to| *to != sinks::End::Node(from));
+                // Drawn again, a wire stays: it is taken away by choosing
+                // its box, or from the menu of the box.
+                let target = over.map(|to| match self.link_verdict(from, to) {
+                    linking::Verdict::Unwire => {
+                        let wired =
+                            openrecord_domain::audio_routing::node_editor::SinkError::AlreadyWired;
+                        (to, linking::Verdict::Refused(wired.to_string()))
+                    }
+                    verdict => (to, verdict),
                 });
                 Gesture::Link { from, at, target }
             }
@@ -1062,21 +1089,11 @@ impl PatchbayView {
                 from,
                 target: Some(target),
                 ..
-            }) => match target {
-                Ok(to) => self.request_edit(
-                    move |draft| {
-                        edit::connect_command(draft, from, to)
-                            .map(Some)
-                            .map_err(|e| e.to_string())
-                    },
-                    false,
-                    cx,
-                ),
-                Err(reason) => {
-                    self.notice = Some(reason);
-                    cx.notify();
-                }
-            },
+            }) => {
+                let (to, verdict) = target;
+                self.do_link(from, to, &verdict, cx);
+                cx.notify();
+            }
             // A click on the port: the target is chosen next.
             Some(Gesture::Link { from, at, .. }) if self.on_output(from, at) => {
                 self.start_linking(from, Some(at), cx);
@@ -1187,16 +1204,12 @@ impl PatchbayView {
     /// The link being made, to its target or to the pointer.
     fn linking_preview(&self) -> Option<paint::Preview> {
         let linking = self.linking.as_ref()?;
-        let node = |node| self.scene.node(self.scene.owner(node)?);
-        let from = node(linking.from)?.output_port();
+        let from = self.scene.node(self.scene.owner(linking.from)?)?;
+        let from = from.output_port();
         let (to, fate) = match linking.verdict() {
             Some((to, verdict)) => (
-                node(to)?.input_port().or(linking.at)?,
-                match verdict {
-                    linking::Verdict::Connect => paint::Fate::Joins,
-                    linking::Verdict::Disconnect(_) => paint::Fate::Cuts,
-                    linking::Verdict::Refused(_) => paint::Fate::Refused,
-                },
+                self.end_box(to)?.input_port().or(linking.at)?,
+                paint::Fate::of(verdict),
             ),
             None => (linking.at?, paint::Fate::Joins),
         };
@@ -1212,19 +1225,15 @@ impl PatchbayView {
                 .map(|node| paint::Preview::Link {
                     from: node.output_port(),
                     to: match target {
-                        Some(Ok(to)) => self
-                            .scene
-                            .owner(*to)
-                            .and_then(|item| self.scene.node(item))
-                            .and_then(openrecord_domain::audio_routing::node_editor::SceneNode::input_port)
-                            .unwrap_or(*at),
+                        Some((to, verdict)) if !matches!(verdict, linking::Verdict::Refused(_)) => {
+                            let port = self.end_box(*to).and_then(SceneNode::input_port);
+                            port.unwrap_or(*at)
+                        }
                         _ => *at,
                     },
-                    fate: if matches!(target, Some(Err(_))) {
-                        paint::Fate::Refused
-                    } else {
-                        paint::Fate::Joins
-                    },
+                    fate: target
+                        .as_ref()
+                        .map_or(paint::Fate::Joins, |(_, verdict)| paint::Fate::of(verdict)),
                 }),
             Some(Gesture::Rubber { start, end, .. }) => {
                 Some(paint::Preview::Rubber(Rect::from_corners(*start, *end)))
@@ -1239,6 +1248,7 @@ impl PatchbayView {
             levels: self.levels.shown().clone(),
             lit,
             target: self.linking.as_ref().and_then(|linking| linking.target),
+            own_mixes: self.own_mixes(),
             grid: matches!(self.gesture, Some(Gesture::Drag { .. })),
             minimap: self.minimap_panel(),
             palette: cx.global::<Appearance>().settings.palette(),

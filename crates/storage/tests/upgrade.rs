@@ -71,7 +71,7 @@ const PREFERENCES: &[Fixture] = fixtures!("preferences":
     "v21.json", "v22.json", "v23.json", "v24.json", "v25.json",
     "v26.json", "v27.json", "v28.json", "v29.json", "v30.json", "v31.json",
     "v32.json",
-    "v33.json", "v34.json", "v35.json", "v36.json", "v37.json",
+    "v33.json", "v34.json", "v35.json", "v36.json", "v37.json", "v38.json",
 );
 
 const AUDIO_ROUTING: &[Fixture] = fixtures!("audio-routing":
@@ -506,6 +506,11 @@ fn the_preferences_fields_since_version_20_read_into_the_model() {
     let v37 = open("preferences/v37.json");
     assert_eq!(v37.recording_codec().unwrap(), RecordingCodec::Usual);
     assert_eq!(v37.plugin_hotkeys().unwrap().iter().count(), 0);
+    // Before version 39 nothing said whether several tracks are shown:
+    // one is, until the user asks for more (ADR-0471).
+    let v38 = open("preferences/v38.json");
+    assert_eq!(v38.plugin_hotkeys().unwrap().iter().count(), 1);
+    assert!(!v38.multitrack().unwrap());
 
     let v34 = open("preferences/v34.json");
     let clips = v34.clip_preferences().unwrap();

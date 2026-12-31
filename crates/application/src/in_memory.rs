@@ -242,6 +242,7 @@ pub struct InMemoryPreferencesStore {
     recovery: Mutex<Option<RecoveryPreferences>>,
     /// `None` until the user changes it: on.
     system_notifications: Mutex<Option<bool>>,
+    multitrack: Mutex<bool>,
     clipping: Mutex<bool>,
     clips: Mutex<ClipPreferences>,
     output_video: Mutex<Option<OutputVideoSettings>>,
@@ -656,6 +657,15 @@ impl PreferencesStore for InMemoryPreferencesStore {
         Ok(())
     }
 
+    fn multitrack(&self) -> Result<bool, ApplicationError> {
+        Ok(*self.multitrack.lock().map_err(|_| poisoned())?)
+    }
+
+    fn save_multitrack(&self, on: bool) -> Result<(), ApplicationError> {
+        *self.multitrack.lock().map_err(|_| poisoned())? = on;
+        Ok(())
+    }
+
     fn clipping(&self) -> Result<bool, ApplicationError> {
         Ok(*self.clipping.lock().map_err(|_| poisoned())?)
     }
@@ -812,7 +822,9 @@ impl crate::ports::workspace::WorkspaceStore for InMemoryWorkspaceStore {
 }
 
 /// The audio routing state kept in memory. It starts empty: loading
-/// returns the default state until something is saved.
+/// returns the default state, six tracks, until something is saved. The
+/// store of the app starts with one track instead (ADR-0471); tests that
+/// need it give [`AudioRoutingState::first_run`] to [`Self::with`].
 #[derive(Debug, Default)]
 pub struct InMemoryAudioRoutingRepository {
     state: Mutex<Option<AudioRoutingState>>,
@@ -1661,6 +1673,16 @@ mod tests {
         assert_eq!(store.recordings_folder().unwrap(), Some(folder));
         store.save_recordings_folder(None).unwrap();
         assert_eq!(store.recordings_folder().unwrap(), None);
+    }
+
+    #[test]
+    fn the_preferences_keep_the_multitrack_switch() {
+        let store = InMemoryPreferencesStore::default();
+        assert!(!store.multitrack().unwrap(), "off by default");
+        store.save_multitrack(true).unwrap();
+        assert!(store.multitrack().unwrap());
+        store.save_multitrack(false).unwrap();
+        assert!(!store.multitrack().unwrap());
     }
 
     #[test]

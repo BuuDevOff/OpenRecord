@@ -14,13 +14,14 @@
 //!   under one lock. The state in memory changes only after the file did.
 //!   A state that would not read back the same (an invalid routing, a
 //!   number that is not finite) is refused, never written.
-//! - **Opening** creates nothing: a missing file is the default state
-//!   (six tracks, Desktop Audio into the Master bus, the Master bus into
-//!   track 1), and the file and its directory are created by the first
-//!   write.
+//! - **Opening** creates nothing: a missing file is the starting state
+//!   (ADR-0471: one track, Desktop Audio into the Master bus, the Master
+//!   bus into that track), and the file and its directory are created by
+//!   the first write. A file that exists is never changed to it: a
+//!   routing stored with several tracks keeps every one of them.
 //! - **A corrupt file**, including one whose routing does not validate,
 //!   is moved aside to `audio-routing.json.corrupt-<unix seconds>` (with
-//!   `-1`, `-2`... if that name is taken) and the default state is used;
+//!   `-1`, `-2`... if that name is taken) and the starting state is used;
 //!   the caller is told where the file went. If it cannot be moved,
 //!   opening fails, so it is never overwritten.
 //! - **A newer format** makes opening fail and leaves the file untouched:
@@ -114,7 +115,7 @@ pub struct OpenedAudioRouting {
     /// The repository.
     pub repository: JsonAudioRoutingRepository,
     /// Where a corrupt file was moved, if the file was corrupt. The
-    /// default state is then used.
+    /// starting state is then used.
     pub set_aside: Option<PathBuf>,
 }
 
@@ -160,12 +161,12 @@ impl JsonAudioRoutingRepository {
                     })
                 }
                 Err(DecodeError::Corrupt) => match set_aside(&path, unix_seconds()) {
-                    Ok(aside) => (AudioRoutingState::default(), Some(aside)),
+                    Ok(aside) => (AudioRoutingState::first_run(), Some(aside)),
                     Err(source) => return Err(AudioRoutingFileError::Corrupt { path, source }),
                 },
             },
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                (AudioRoutingState::default(), None)
+                (AudioRoutingState::first_run(), None)
             }
             Err(source) => return Err(AudioRoutingFileError::Io { path, source }),
         };
@@ -354,11 +355,14 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_file_is_the_default_state_and_nothing_is_created() {
+    fn a_missing_file_is_the_one_track_state_and_nothing_is_created() {
         let dir = TempDir::new("routing-missing");
         let path = dir.path().join("config").join(AUDIO_ROUTING_FILE);
         let repository = open(&path);
-        assert_eq!(repository.load().unwrap(), AudioRoutingState::default());
+        let state = repository.load().unwrap();
+        assert_eq!(state, AudioRoutingState::first_run());
+        assert_eq!(state.document.tracks.len(), 1);
+        assert_eq!(state.document.routes.recording.len(), 1);
         assert!(repository.path().is_absolute());
         assert!(!dir.path().join("config").exists(), "open creates nothing");
         repository.save(&edited()).unwrap();
@@ -412,7 +416,7 @@ mod tests {
             .starts_with("audio-routing.json.corrupt-"));
         assert_eq!(
             opened.repository.load().unwrap(),
-            AudioRoutingState::default()
+            AudioRoutingState::first_run()
         );
         assert!(!path.exists(), "nothing is written until a change");
         assert_eq!(fs::read(aside).unwrap(), corrupt, "kept as it was");

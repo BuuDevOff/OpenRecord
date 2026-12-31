@@ -427,7 +427,7 @@ fn outputs_run_now(cx: &App) -> bool {
 }
 
 /// Whether a recording or a stream runs, or is starting or stopping.
-pub(super) fn outputs_run(recorder: &RecorderStatus, live: &LiveStatus) -> bool {
+pub(crate) fn outputs_run(recorder: &RecorderStatus, live: &LiveStatus) -> bool {
     let recording = matches!(
         recorder,
         RecorderStatus::Starting
@@ -655,9 +655,12 @@ impl SettingsView {
                 palette,
             ))
             .child(note(text(TRACKS_CAPTION, language), palette));
+        // One track holds every sound until several are asked for.
+        let several = super::audio_tracks::several_shown(self.several_tracks_on(cx), document);
+        panel = panel.children(self.several_tracks_rows(document, palette, cx));
         for row in track_rows(document) {
             let caption = track_caption(&row, language);
-            let controls = (!locked).then(|| self.track_controls(&row, palette, cx));
+            let controls = (!locked).then(|| self.track_controls(&row, several, palette, cx));
             panel = panel.child(row_from(
                 TRACK_LABEL_MIN,
                 row.name.clone(),
@@ -669,7 +672,8 @@ impl SettingsView {
         let choices = default_choices(document);
         let current = document.routes.default_playback;
         let selected = choices.iter().position(|(id, _)| Some(*id) == current);
-        if let (false, true, Some(selected)) = (locked, choices.len() > 1, selected) {
+        let offered = several && choices.len() > 1;
+        if let (false, true, Some(selected)) = (locked, offered, selected) {
             let ids: Vec<AudioTrackId> = choices.iter().map(|(id, _)| *id).collect();
             let labels: Vec<SharedString> = choices
                 .into_iter()
@@ -706,10 +710,12 @@ impl SettingsView {
         panel
     }
 
-    /// The codec and bitrate choices and the Record switch of one track.
+    /// The codec and bitrate choices of one track and, with `several`
+    /// tracks shown, its Record switch.
     fn track_controls(
         &mut self,
         row: &TrackRow,
+        several: bool,
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
@@ -794,6 +800,22 @@ impl SettingsView {
                 );
             }
         }
+        if several {
+            controls = controls.child(self.record_switch(row, palette, cx));
+        }
+        controls.into_any_element()
+    }
+
+    /// The Record switch of one track.
+    fn record_switch(
+        &mut self,
+        row: &TrackRow,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let language = locale::language(cx);
+        let key = row.id.get();
+        let track = row.id;
         let on = row.recorded();
         let focus = self.focus.get("audio-record", key, cx);
         let switch = toggle(
@@ -801,6 +823,7 @@ impl SettingsView {
             on,
             palette,
         )
+        .debug_selector(move || format!("audio-record-{key}"))
         // `toggle` is a switch that says whether it is on.
         .aria_label(fill(
             Key::AudioRecordName,
@@ -817,7 +840,7 @@ impl SettingsView {
             // focus.
             switch.opacity(0.5).cursor_default()
         };
-        controls.child(switch).into_any_element()
+        switch.into_any_element()
     }
 
     /// The channel layout choice of one track.

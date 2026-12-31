@@ -4,8 +4,14 @@
 //! cost. The container and encoder limits of the recording tracks are
 //! checked by the application layer, not here.
 
-/// Tracks of a new document.
+/// Tracks of the six-track document
+/// ([`default_document`](super::default_document)).
 pub const DEFAULT_TRACKS: usize = 6;
+
+/// Tracks of the document a profile without a stored routing starts
+/// with ([`single_track_document`](super::single_track_document),
+/// ADR-0471).
+pub const STARTING_TRACKS: usize = 1;
 
 /// Most tracks a document may hold.
 pub const MAX_TRACKS: usize = 32;

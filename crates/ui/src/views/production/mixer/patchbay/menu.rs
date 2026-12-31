@@ -34,7 +34,7 @@ use gpui::{
     MouseDownEvent, Pixels, ScrollHandle, Window,
 };
 use openrecord_domain::audio_routing::node_editor::{
-    edit, snap_point, Hit, Item, Scene, Selection,
+    edit, snap_point, Hit, Item, Scene, Selection, Sink,
 };
 use openrecord_domain::audio_routing::{
     BusId, ConnectionId, GroupId, NodeRef, Point, ProcessorId, ProcessorKind, Rgb, RoutingCommand,
@@ -82,6 +82,8 @@ pub(super) enum MenuTarget {
     Group(GroupId),
     /// The selected links, this one among them.
     Link(ConnectionId),
+    /// The recording or a channel: its wires.
+    Sink(Sink),
     /// The background, at a canvas point on the grid.
     Background(Point),
 }
@@ -113,6 +115,8 @@ pub(super) enum Command {
     Key(ProcessorId, Option<NodeRef>),
     /// Make a device output play on the device listed there, or nowhere.
     PlayOn(BusId, Option<usize>),
+    /// Take the wire from a node into the recording or a channel away.
+    Unwire(NodeRef, Sink),
     RenameGroup(GroupId),
     Collapse(GroupId),
     Ungroup(GroupId),
@@ -318,6 +322,11 @@ pub(super) fn lines(
         MenuTarget::Node(node) => node_lines(document, scene, selection, node, playback, language),
         MenuTarget::Group(group) => group_lines(document, group, language),
         MenuTarget::Link(link) => link_lines(document, selection, link, language),
+        MenuTarget::Sink(sink) => {
+            let wires = scene.wires().iter().filter(|wire| wire.to == sink);
+            let wires: Vec<NodeRef> = wires.map(|wire| wire.from).collect();
+            super::sinks::menu_lines(document, sink, &wires, language)
+        }
         MenuTarget::Background(at) => vec![
             entry(
                 said(Key::PatchAddNode),
@@ -692,7 +701,12 @@ impl PatchbayView {
                 match item {
                     Item::Node(node) => MenuTarget::Node(node),
                     Item::Group(group) => MenuTarget::Group(group),
+                    Item::Sink(sink) => MenuTarget::Sink(sink),
                 }
+            }
+            Some(Hit::Wire { to, .. }) => {
+                self.selection.set([Item::Sink(to)], []);
+                MenuTarget::Sink(to)
             }
             Some(Hit::Link(link)) => {
                 if !self.selection.has_link(link) {
@@ -721,6 +735,7 @@ impl PatchbayView {
                 let target = match item {
                     Item::Node(node) => MenuTarget::Node(node),
                     Item::Group(group) => MenuTarget::Group(group),
+                    Item::Sink(sink) => MenuTarget::Sink(sink),
                 };
                 let corner = self.scene.node(item).map(|n| n.rect.center());
                 (target, corner.map(|p| camera.to_screen(p)))
@@ -761,6 +776,7 @@ impl PatchbayView {
             MenuTarget::Node(node) => self.document.contains(node),
             MenuTarget::Group(group) => self.document.editor.groups.iter().any(|g| g.id == group),
             MenuTarget::Link(link) => self.document.connection(link).is_some(),
+            MenuTarget::Sink(sink) => self.scene.node(Item::Sink(sink)).is_some(),
             MenuTarget::Background(_) => true,
         };
         if !alive {
@@ -818,6 +834,7 @@ impl PatchbayView {
                 cx,
             ),
             Command::PlayOn(bus, choice) => self.play_on(bus, choice, cx),
+            Command::Unwire(from, sink) => self.unwire(from, sink, cx),
             Command::RenameGroup(group) => self.open_rename_group(group, window, cx),
             Command::Collapse(group) => self.toggle_collapse(vec![group], cx),
             Command::Ungroup(group) => self.change_groups(vec![group], edit::ungroup_command, cx),
@@ -925,6 +942,7 @@ impl PatchbayView {
                 MenuTarget::Node(_) => Key::PatchNodeActions,
                 MenuTarget::Group(_) => Key::PatchGroupActions,
                 MenuTarget::Link(_) => Key::PatchLinkActions,
+                MenuTarget::Sink(_) => Key::PatchSinkActions,
                 MenuTarget::Background(_) => Key::PatchActions,
             },
             locale::language(cx),

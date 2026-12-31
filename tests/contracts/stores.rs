@@ -277,11 +277,17 @@ pub fn workspace(open: &dyn Fn() -> Arc<dyn WorkspaceStore>) {
 
 // ------------------------------------------------------------ audio routing
 
-/// `AudioRoutingRepository`: the default routing when nothing was saved;
-/// a save replaces the whole state and stays after a reopen.
-pub fn audio_routing(open: &dyn Fn() -> Arc<dyn AudioRoutingRepository>) {
+/// `AudioRoutingRepository`: the routing the store starts with,
+/// `starting`, when nothing was saved (the one-track state for the store
+/// of the app, ADR-0471; the six-track one for the store in memory, which
+/// tests build on); a save replaces the whole state and stays after a
+/// reopen.
+pub fn audio_routing(
+    open: &dyn Fn() -> Arc<dyn AudioRoutingRepository>,
+    starting: &AudioRoutingState,
+) {
     let store = open();
-    assert_eq!(store.load().unwrap(), AudioRoutingState::default());
+    assert_eq!(store.load().unwrap(), *starting);
     let mut state = AudioRoutingState::default();
     state.presets.push(RoutingPreset::capture(
         PresetId::from_raw(7),

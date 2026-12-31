@@ -21,6 +21,7 @@ use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::scenes::SceneCollectionRepository;
 use openrecord_application::ports::workspace::WorkspaceStore;
 use openrecord_application::services::packet_store::MemoryMedium;
+use openrecord_domain::audio_routing::AudioRoutingState;
 
 /// `open` for a store kept in memory: reopening gives the same store.
 fn reopening<T: ?Sized>(store: Arc<T>) -> impl Fn() -> Arc<T> {
@@ -49,7 +50,7 @@ fn the_in_memory_workspace_keeps_the_contract() {
 fn in_memory_audio_routing_keeps_the_contract() {
     let store: Arc<dyn AudioRoutingRepository> =
         Arc::new(InMemoryAudioRoutingRepository::default());
-    stores::audio_routing(&reopening(store));
+    stores::audio_routing(&reopening(store), &AudioRoutingState::default());
 }
 
 #[test]

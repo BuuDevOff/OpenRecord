@@ -16,7 +16,7 @@ use openrecord_application::stand_ins::InMemoryKeepAwake;
 use openrecord_audio::testing::fake_backend::{default_format, FakeDeviceBackend};
 use openrecord_audio::AudioEngineConfig;
 use openrecord_audio_codecs::AudioCodecRegistry;
-use openrecord_domain::audio_routing::{AudioRoutingState, InputKind};
+use openrecord_domain::audio_routing::{default_document, AudioRoutingState, InputKind};
 use openrecord_media_core::SystemMediaClock;
 use openrecord_storage::JsonAudioPresetCodec;
 use openrecord_ui::UiServices;

@@ -251,6 +251,16 @@ fn the_list_shows_microphones_desktop_audio_and_applications_and_counts_the_rest
 }
 
 #[test]
+fn a_routing_of_one_track_lists_its_sources_without_a_track_box() {
+    let document = openrecord_domain::audio_routing::single_track_document();
+    assert_eq!(document.tracks.len(), 1);
+    let list = SimpleList::from_document(&document);
+    assert_ne!(list.rows.len(), 0, "the sources are listed");
+    assert_eq!(list.tracks, []);
+    assert!(list.rows.iter().all(|row| row.reach.is_empty()));
+}
+
+#[test]
 fn the_volume_is_linear_in_decibels_and_reads_back_every_step() {
     assert_eq!(gain_of(Percent::new(0)).to_bits(), 0.0_f32.to_bits());
     assert_eq!(gain_of(Percent::new(100)).to_bits(), 1.0_f32.to_bits());

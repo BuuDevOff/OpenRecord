@@ -29,6 +29,7 @@ mod audio_network;
 mod audio_outputs;
 mod audio_plugins;
 mod audio_settings;
+mod audio_tracks;
 mod automation;
 mod backup;
 mod category;
@@ -95,6 +96,7 @@ use gpui::{
 };
 use openrecord_domain::platform::{PlatformInfo, PLATFORMS};
 
+pub(crate) use audio_settings::outputs_run;
 pub use category::SettingsCategory;
 pub(super) use delay::slider::{delay_slider, DelayScale, STOPS, THUMB};
 pub(crate) use delay::DelaySettingsSaved;
@@ -128,6 +130,7 @@ pub struct SettingsView {
     destinations: DestinationsPage,
     /// The Updates page's switch and its observer (ADR-0036).
     updates: updates::UpdatesPage,
+    several_tracks: audio_tracks::SeveralTracks,
     /// The Hotkeys page: the shortcut being recorded (ADR-0160).
     hotkeys: hotkeys::HotkeysPage,
     /// The Recording page: the recordings folder.
@@ -227,6 +230,7 @@ impl SettingsView {
             catalog: PLATFORMS,
             destinations: DestinationsPage::default(),
             updates: updates::UpdatesPage::default(),
+            several_tracks: audio_tracks::SeveralTracks::default(),
             hotkeys: hotkeys::HotkeysPage::default(),
             recording: RecordingPage::default(),
             sources: cx.new(SourceRecordingsView::new),

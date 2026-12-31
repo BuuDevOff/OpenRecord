@@ -378,6 +378,7 @@ supersede an earlier one; we never edit history.
 | [0468](0468-controls-of-plugin-settings.md) | The controls of what plugins let the user set: numbers, colors, texts, files and sounds | Proposed |
 | [0469](0469-choosing-where-open-record-is-installed.md) | Choosing where Open Record is installed | Proposed |
 | [0470](0470-every-end-of-a-run-leaves-a-trace.md) | Every end of a run leaves a trace: native crashes, runs that end without closing, hangs and safe starts are reported under the consent of ADR-0367 | Proposed |
+| [0471](0471-one-track-by-default-and-where-the-sound-ends.md) | One track by default, and the recording and the channels as boxes of the patchbay | Proposed |
 
 ## Writing a new ADR
 
