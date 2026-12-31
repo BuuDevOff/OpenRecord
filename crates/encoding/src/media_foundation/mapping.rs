@@ -233,18 +233,22 @@ pub fn plan(config: &VideoEncoderConfig) -> EncodePlan {
         LatencyMode::Balanced | LatencyMode::HighQuality => false,
     };
     // Both hints: Windows does not ask a card's encoder for the low latency
-    // mode (ADR-0436). Without it, some would add B-frames of their own.
+    // mode (ADR-0436).
+    let mut hint = |property, value| {
+        settings.push(CodecSetting {
+            property,
+            value,
+            required: false,
+        });
+    };
     if low_latency {
-        for (property, value) in [
-            (CodecProperty::LowLatency, CodecValue::Bool(true)),
-            (CodecProperty::BPictureCount, CodecValue::U32(0)),
-        ] {
-            settings.push(CodecSetting {
-                property,
-                value,
-                required: false,
-            });
-        }
+        hint(CodecProperty::LowLatency, CodecValue::Bool(true));
+    }
+    // Said in every latency mode: outside the low latency one, Microsoft's
+    // H.264 encoder adds B-frames of its own, shown before the decoding
+    // times counted without them.
+    if b_frames == 0 {
+        hint(CodecProperty::BPictureCount, CodecValue::U32(0));
     }
     EncodePlan {
         settings,
@@ -411,6 +415,12 @@ mod tests {
         assert!(!low_with_b.low_latency, "B-frames win over low latency");
         let balanced = plan(&config(CBR, LatencyMode::Balanced, 0));
         assert!(!balanced.low_latency);
+        assert_eq!(value(&balanced, CodecProperty::LowLatency), None);
+        assert_eq!(
+            value(&balanced, CodecProperty::BPictureCount),
+            Some(CodecValue::U32(0)),
+            "no B-frames of the encoder's own"
+        );
     }
 
     #[test]

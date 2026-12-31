@@ -730,6 +730,47 @@ fn h264_b_frames_reorder_and_decode_in_presentation_order() {
     println!("H.264 B-frames: worst PSNR {worst:.2} dB");
 }
 
+/// Asked for no B-frames, the encoder makes none in any latency mode. Those
+/// it adds of its own are shown before their decoding time, which the
+/// timestamp guards of the recordings and streams refuse, with every
+/// picture after them up to the next keyframe.
+#[test]
+fn h264_makes_no_b_frames_of_its_own_in_any_latency_mode() {
+    let test = "h264_makes_no_b_frames_of_its_own_in_any_latency_mode";
+    if software_present(test, VideoCodec::H264).is_none() {
+        return;
+    }
+    for latency in [
+        LatencyMode::ZeroLatency,
+        LatencyMode::LowLatency,
+        LatencyMode::Balanced,
+        LatencyMode::HighQuality,
+    ] {
+        let mut settings = config(
+            VideoCodec::H264,
+            RateControlMode::ConstantBitrate {
+                bitrate_kbps: 1_000,
+                buffer_ms: 1_000,
+            },
+        );
+        settings.latency = latency;
+        let mut encoder = open(settings).expect("open without B-frames");
+        let packets = encode(encoder.as_mut(), 2 * FPS, WIDTH, &[]);
+        assert_eq!(packets.len(), 2 * FPS as usize, "{latency:?}");
+        let early = packets
+            .iter()
+            .filter(|packet| packet.pts.ticks < packet.dts.ticks)
+            .count();
+        assert_eq!(
+            early, 0,
+            "{latency:?}: packets shown before they are decoded"
+        );
+        for (place, packet) in packets.iter().enumerate() {
+            assert_eq!(index_of(packet) as usize, place, "{latency:?}: in order");
+        }
+    }
+}
+
 /// The encode loop skips frames and captures jitter: with B-frames every
 /// packet still finds the frame it holds.
 #[test]

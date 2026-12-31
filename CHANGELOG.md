@@ -136,6 +136,9 @@ was seen on screen by a person yet: each line says so where it matters.
 
 ### Fixed
 
+- Without low latency, a stream or a recording made with the Windows software
+  encoder lost most of its pictures: the encoder added B-frames nobody had asked
+  for, whose times were refused. It is now told to make none (ADR-0237).
 - A source that takes the sound of one application no longer ends Open Record.
 - An effect taken off the list of accepted plugins is stopped, as other plugins
   are.

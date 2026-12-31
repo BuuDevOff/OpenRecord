@@ -48,6 +48,23 @@ entry. The [support matrix](testing/support-matrix.md) lists it by system, and
 
 ## Entries
 
+### 2026-12-31 — No B-frames the settings did not ask for
+
+- Task / milestone: a fault found in the performance reports.
+- Cause: with low latency off and no B-frames, Media Foundation was not told the
+  count. Microsoft's H.264 encoder then makes some, shown before the decoding
+  time counted without them. The timestamp guard (ADR-0100) refuses them and
+  every picture up to the next keyframe, which it asks for, and so on. A report
+  of an Intel Iris Xe (0.9.0-alpha.4) shows that pattern: 2,798 pictures encoded,
+  231 of them keyframes, 439 sent, none counted as dropped.
+- Implementation: a count of zero is said in every latency mode, as a hint.
+- Tests and actual results: the new test failed before the change (28 packets of
+  60 shown before they are decoded) and passes after it; 20 software encoder
+  tests and 32 unit tests of Media Foundation passed.
+- Platforms verified / not verified: Windows 11, Microsoft's software encoder.
+  Not on an Intel computer, and not in a real stream.
+- Remaining: the packets this guard refuses are in no count of the reports.
+
 ### 2026-12-30 — The Marketplace as a discovery page
 
 - Task / milestone: 12.9h and 12.9j; the boxes that waited for tests by hand.
