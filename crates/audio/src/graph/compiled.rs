@@ -686,6 +686,7 @@ impl CompiledGraph {
             TapId::Track(id) => self.find(NodeKey::Track(id)),
             TapId::Bus(id) => self.find(NodeKey::Bus(id)),
             TapId::Destination(id) => self.find(NodeKey::Destination(id)),
+            TapId::Input(key) => self.find(NodeKey::Input(key)),
             _ => None,
         }
     }
