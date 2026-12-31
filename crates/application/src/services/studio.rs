@@ -45,6 +45,7 @@ use crate::ports::recorder::SceneOnAir;
 use crate::services::canvas_previews::PreviewSwitches;
 use crate::services::scene::SceneService;
 
+mod by_rule;
 mod frozen;
 #[cfg(test)]
 mod frozen_tests;

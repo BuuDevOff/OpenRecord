@@ -62,6 +62,19 @@ impl FrozenPrograms {
         self.copies[index(canvas)].clone()
     }
 
+    /// Make `change` in the copies too. Returns whether one changed.
+    pub(super) fn change(&mut self, mut change: impl FnMut(&mut SceneCollection) -> bool) -> bool {
+        let mut changed = false;
+        for copy in self.copies.iter_mut().flatten() {
+            let mut work = SceneCollection::clone(copy);
+            if change(&mut work) {
+                *copy = Arc::new(work);
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// Follow a command that left the studio as `followed` says, with
     /// `live` the collection it was checked against. Returns whether a
     /// copy was taken or dropped.
