@@ -172,6 +172,8 @@ impl Run {
 struct State {
     saved: SavedSourceRecordings,
     runs: HashMap<SourceRecordingId, Run>,
+    /// The highest identifier one ran under, never given again.
+    ran: Option<u64>,
     /// The watch's thread runs.
     watching: bool,
     /// No start is taken any more.
@@ -222,6 +224,7 @@ impl SourceRecordings {
             state: Mutex::new(State {
                 saved,
                 runs: HashMap::new(),
+                ran: None,
                 watching: false,
                 closing: false,
             }),
@@ -303,12 +306,19 @@ impl SourceRecordings {
         self.run_of(id).is_some_and(|run| run.state().runs())
     }
 
-    /// Save what `change` makes of what is kept, then keep it.
+    /// Save what `change` makes of what is kept, then keep it. `idle` must
+    /// not run: that is read under the lock a start takes, so that none
+    /// comes between the look and the change.
     fn change<T>(
         &self,
+        idle: Option<SourceRecordingId>,
         change: impl FnOnce(&mut SavedSourceRecordings) -> Result<T, SourceRecordingError>,
     ) -> Result<T, SourceRecordingError> {
         let mut state = self.lock();
+        let runs = |id| state.runs.get(&id).is_some_and(|run| run.state().runs());
+        if idle.is_some_and(runs) {
+            return Err(SourceRecordingError::Running);
+        }
         let mut saved = state.saved.clone();
         let done = change(&mut saved)?;
         if !saved.is_valid() {
@@ -335,8 +345,8 @@ impl SourceRecordings {
     ) -> Result<SourceRecordingId, SourceRecordingError> {
         // Not one that ran under it before: its last state is not the new
         // one's.
-        let ran = self.lock().runs.keys().map(|id| id.get()).max();
-        self.change(|saved| {
+        let ran = self.lock().ran;
+        self.change(None, |saved| {
             if saved.recordings.len() >= MAX_SOURCE_RECORDINGS {
                 return Err(SourceRecordingError::TooMany);
             }
@@ -358,10 +368,7 @@ impl SourceRecordings {
     ///
     /// Why they stay as they were.
     pub fn update(&self, recording: SourceRecording) -> Result<(), SourceRecordingError> {
-        if self.is_running(recording.id) {
-            return Err(SourceRecordingError::Running);
-        }
-        self.change(|saved| {
+        self.change(Some(recording.id), |saved| {
             let at = position(saved, recording.id)?;
             let before = saved.recordings[at].folder.clone();
             if let Some(folder) = before.filter(|folder| recording.folder.as_ref() != Some(folder))
@@ -379,16 +386,19 @@ impl SourceRecordings {
     ///
     /// Why it stays.
     pub fn remove(&self, id: SourceRecordingId) -> Result<(), SourceRecordingError> {
-        if self.is_running(id) {
-            return Err(SourceRecordingError::Running);
-        }
-        self.change(|saved| {
+        self.change(Some(id), |saved| {
             let removed = saved.recordings.remove(position(saved, id)?);
             if let Some(folder) = removed.folder {
                 saved.remember(folder);
             }
             Ok(())
-        })
+        })?;
+        // Without its row nothing starts it again: what it last did goes.
+        let mut state = self.lock();
+        if !state.runs.get(&id).is_some_and(|run| run.state().runs()) {
+            state.runs.remove(&id);
+        }
+        Ok(())
     }
 
     /// Start one with its settings of now. Blocks while its source and its
@@ -422,6 +432,7 @@ impl SourceRecordings {
                 by_main,
             };
             state.runs.insert(id, run);
+            state.ran = state.ran.max(Some(id.get()));
             // Before its source opens, so that it opens at its rate.
             self.tell_rates(&state, &running(&state));
             recorder

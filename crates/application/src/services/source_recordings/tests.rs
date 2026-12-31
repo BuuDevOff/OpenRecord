@@ -31,6 +31,8 @@ struct Fake {
     refuses: bool,
     slow: Duration,
     starts: AtomicUsize,
+    /// Run once, the next time its state is read.
+    read: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Fake {
@@ -41,6 +43,7 @@ impl Fake {
             refuses,
             slow,
             starts: AtomicUsize::new(0),
+            read: Mutex::default(),
         })
     }
 
@@ -66,6 +69,10 @@ fn file() -> RecordedFile {
 
 impl Recorder for Fake {
     fn status(&self) -> RecorderStatus {
+        let read = self.read.lock().unwrap().take();
+        if let Some(read) = read {
+            read();
+        }
         let path = PathBuf::from("camera.mp4");
         match *self.phase.lock().unwrap() {
             Phase::Ready => RecorderStatus::Ready {
@@ -331,6 +338,37 @@ fn settings_are_saved_and_not_changed_while_it_records() {
     assert_eq!(rig.store.load().unwrap().recordings, [edited]);
     rig.recordings.remove(camera).expect("it is removed");
     assert_ne!(rig.add("new"), camera, "identifiers are not used again");
+}
+
+#[test]
+fn one_that_starts_while_it_is_removed_does_not_run_without_its_row() {
+    let rig = rig();
+    let camera = rig.add("camera");
+    rig.recordings.start(camera).expect("it starts");
+    rig.recordings.stop(camera).expect("it stops");
+    // As its state is read for the removal, its shortcut starts it on
+    // another thread. The removal goes on once that start has returned, or
+    // after a moment when the start has to wait for the removal.
+    let recordings = Arc::clone(&rig.recordings);
+    let (done, returned) = std::sync::mpsc::channel();
+    *rig.fake(camera).read.lock().unwrap() = Some(Box::new(move || {
+        thread::spawn(move || {
+            let _ = recordings.start(camera);
+            let _ = done.send(());
+        });
+        let _ = returned.recv_timeout(Duration::from_millis(500));
+    }));
+    let removed = rig.recordings.remove(camera);
+    wait_for("the start to return", || {
+        rig.made.lock().unwrap().len() == 2 || rig.recordings.list().is_empty()
+    });
+    thread::sleep(Duration::from_millis(50));
+    let listed = !rig.recordings.list().is_empty();
+    assert!(
+        listed || !rig.recordings.any_runs(),
+        "it records and has no row: the removal answered {removed:?}"
+    );
+    rig.recordings.stop_all();
 }
 
 #[test]
