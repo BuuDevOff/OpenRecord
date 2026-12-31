@@ -34,6 +34,16 @@ pub(super) struct FilterParts {
     pub effects: EffectsView,
 }
 
+impl FilterParts {
+    /// The effects for one picture made of layers with `effects`, those of
+    /// both scenes of a transition, whose images are loaded from now on.
+    pub(super) fn begin(&mut self, effects: &[LayerEffects]) -> EffectsNow {
+        let card = self.effects.begin(effects.iter());
+        self.masks.want(effects, &card);
+        card
+    }
+}
+
 /// The layers of `list` drawn on a canvas `scale` times the size the list
 /// was made for, over `background`, each with
 /// the blend mode, opacity and filter chain of `effects`, one per render layer of

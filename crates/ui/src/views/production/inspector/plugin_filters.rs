@@ -89,7 +89,7 @@ impl SourceInspector {
         let offers = Arc::clone(&cx.global::<UiServices>().source_filters);
         let pictures = cx.global::<UiServices>().plugin_pictures.clone();
         cx.spawn(async move |this, cx| loop {
-            let files = this.read_with(cx, |inspector, cx| inspector.effect_pictures(cx));
+            let files = this.read_with(cx, SourceInspector::effect_pictures);
             let Ok(files) = files else { return };
             let (offers, pictures) = (Arc::clone(&offers), pictures.clone());
             let read = cx.background_spawn(async move {

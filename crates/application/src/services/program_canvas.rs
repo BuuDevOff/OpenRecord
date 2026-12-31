@@ -809,9 +809,7 @@ impl Runner {
                     let (active, collection) = CollectionOnAir::live(&self.scenes);
                     (Shot::of(active), collection)
                 };
-            inputs.follow_collection(collection.opened);
-            parts.effects.follow_collection(collection.opened);
-            inputs.follow_copy(collection.copy);
+            follow(&mut inputs, &mut parts, &collection);
             let shown = (&showing, &*collection.scenes);
             let (mut laid, waiting) =
                 self.lay_out(&mut inputs, &mut parts, holding.is_some(), shown);
@@ -1019,10 +1017,9 @@ impl Runner {
         inputs.reconcile(collection, &needed);
         // One moment for every layer, those of an outgoing scene included.
         let all = Other::masked(other.as_ref(), &layer_effects);
-        let card = parts.effects.begin(all.iter());
+        let card = parts.begin(&all);
         let drawn = Other::drawn(other.as_ref(), (&list, &layer_effects));
         let (mut sources, placed) = inputs.frames_for(drawn, &card);
-        parts.masks.want(&all, &card);
         let mask_indices = parts.masks.append(&mut sources);
         let effects::EffectScene {
             scene,
@@ -1081,6 +1078,13 @@ impl Runner {
             waiting,
         )
     }
+}
+
+/// `inputs` and `parts` are of the scenes of `collection` from now on.
+fn follow(inputs: &mut Inputs, parts: &mut FilterParts, collection: &CollectionOnAir) {
+    inputs.follow_collection(collection.opened);
+    inputs.follow_copy(collection.copy);
+    parts.effects.follow_collection(collection.opened);
 }
 
 /// Whether `source` is an audio file, heard and never drawn: the canvas

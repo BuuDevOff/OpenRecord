@@ -1021,10 +1021,7 @@ impl Inner {
                     asked: &asked,
                     collection: &collection.scenes,
                 };
-                inputs.follow_collection(collection.opened);
-                parts.effects.follow_collection(collection.opened);
-                parts.effects.paced_at(pace.interval);
-                inputs.follow_copy(collection.copy);
+                follow(&mut inputs, &mut parts, &collection, pace.interval);
                 // A frame put off is asked again at the next tick.
                 if self.draw(&mut inputs, &mut parts, &frame, shot, &mut laid) {
                     drawn = Some(Drawn {
@@ -1147,8 +1144,7 @@ impl Inner {
             scale,
             &mut problem,
         );
-        let moves = self.filters.is_some() && built.iter().any(|(_, one)| any_moves(&one.chains));
-        self.moving_effects.store(moves, Ordering::Relaxed);
+        self.note_moves(&built);
         let plain = scenes_of(&built);
         // A fade or a wipe has a renderer of its own, which is not asked.
         if shot.mix.is_none() && !self.renderer.admits(at_once || *laid != plain) {
@@ -1267,8 +1263,7 @@ impl Inner {
             .flat_map(|(_, (_, effects))| effects.iter().cloned())
             .collect();
         // One moment for every layer of both scenes of a transition.
-        let card = parts.effects.begin(effects.iter());
-        parts.masks.want(&effects, &card);
+        let card = parts.begin(&effects);
         let mut prepared = Prepared::default();
         if laid.is_empty() {
             return prepared;
@@ -1341,6 +1336,13 @@ impl Inner {
         }
     }
 
+    /// Whether `built` has an effect that moves, for the next tick.
+    fn note_moves(&self, built: &[(SceneId, EffectScene)]) {
+        let moves = built.iter().any(|(_, one)| any_moves(&one.chains));
+        let drawn = self.filters.is_some();
+        self.moving_effects.store(moves && drawn, Ordering::Relaxed);
+    }
+
     /// The scenes of `built`, each [`filtered`](Self::filtered), and the
     /// sources they name: each scene's filtered copies follow the sources
     /// the scenes before it name, which keep their indices.
@@ -1389,6 +1391,20 @@ impl Inner {
             }
         }
     }
+}
+
+/// `inputs` and `parts` are of the scenes of `collection` from now on, drawn
+/// every `interval`.
+fn follow(
+    inputs: &mut Inputs,
+    parts: &mut FilterParts,
+    collection: &CollectionOnAir,
+    interval: Duration,
+) {
+    inputs.follow_collection(collection.opened);
+    inputs.follow_copy(collection.copy);
+    parts.effects.follow_collection(collection.opened);
+    parts.effects.paced_at(interval);
 }
 
 /// The scenes of `built` as laid out, before their filters.
