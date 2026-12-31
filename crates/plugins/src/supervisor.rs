@@ -35,8 +35,7 @@ use thiserror::Error;
 
 use crate::compatibility::{
     check_host_api, CompatibilityError, ANALYSIS_HOST_API, CONTROLS_HOST_API, EFFECT_HOST_API,
-    FILTER_HOST_API,
-    HOST_API_VERSION, MEDIA_HOST_API, SETTINGS_HOST_API, SOUND_HOST_API,
+    FILTER_HOST_API, HOST_API_VERSION, MEDIA_HOST_API, SETTINGS_HOST_API, SOUND_HOST_API,
 };
 use crate::component::{self, ComponentLauncher};
 use crate::gate::{CapabilityGate, GateError};

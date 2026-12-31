@@ -156,7 +156,10 @@ fn an_effect_goes_from_the_template_to_a_file_open_record_reads() {
     assert_eq!(package.entry.as_str(), "effect.json");
 
     let shader = fs::read_to_string(rig.0.join("My Glow/main.wgsl")).unwrap();
-    rig.write("My Glow/main.wgsl", &shader.replace("picture(uv)", "photo(uv)"));
+    rig.write(
+        "My Glow/main.wgsl",
+        &shader.replace("picture(uv)", "photo(uv)"),
+    );
     let line = shader.lines().position(|line| line.contains("picture(uv)"));
     let line = line.unwrap() + 1;
     let error = said(|out| check(&project, out)).unwrap_err();

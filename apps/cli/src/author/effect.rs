@@ -52,7 +52,9 @@ pub fn files(folder: &Path) -> Result<Files, Failure> {
     let why = RefCell::new(None);
     let effect = CardEffect::read_or_why(&description, |name| {
         let bytes = if leaves(name) {
-            Err(format!("{ENTRY} names `{name}`, which is not in the plugin."))
+            Err(format!(
+                "{ENTRY} names `{name}`, which is not in the plugin."
+            ))
         } else {
             read(folder, name)
         };
@@ -91,7 +93,9 @@ fn check(name: &str, source: &str) -> Result<(), Failure> {
             other => other.to_string(),
         };
         // `line 3: what`, the line being that of the file.
-        let placed = said.strip_prefix("line ").and_then(|at| at.split_once(": "));
+        let placed = said
+            .strip_prefix("line ")
+            .and_then(|at| at.split_once(": "));
         let (place, what) = match placed {
             Some((line, what)) if line.parse::<u32>().is_ok() => (format!("{name}:{line}"), what),
             _ => (name.to_owned(), said.as_str()),

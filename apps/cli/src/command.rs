@@ -481,7 +481,10 @@ mod tests {
         else {
             panic!("an effect")
         };
-        assert_eq!((effect.language, effect.kind), ("wgsl".into(), "effect".into()));
+        assert_eq!(
+            (effect.language, effect.kind),
+            ("wgsl".into(), "effect".into())
+        );
         let Ok(Command::Plugin(PluginCommand::Pack { project, key, out })) = read(
             "plugin pack --key my.seed --program windows-x86_64=a.exe --program odd=b --out c",
         ) else {

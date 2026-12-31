@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use openrecord_application::ports::plugin_host::PluginHostError;
 use openrecord_domain::plugin::effect::{
-    color_of, EffectAction, EffectControl, EffectDescription, EffectError, EffectGrow, EffectMoves, EffectPass,
-    EffectPreset, EffectSetting,
+    color_of, EffectAction, EffectControl, EffectDescription, EffectError, EffectGrow, EffectMoves,
+    EffectPass, EffectPreset, EffectSetting,
 };
 use openrecord_domain::plugin::settings::{LocalText, SettingOption};
 use openrecord_domain::plugin::PluginKind;
@@ -195,7 +195,10 @@ fn whose(
             });
             if let Some(count) = wrong {
                 let key = &effect.settings[count - 1].key;
-                return (at("key", count - 1), format!("the setting `{key}`: {error}"));
+                return (
+                    at("key", count - 1),
+                    format!("the setting `{key}`: {error}"),
+                );
             }
             "settings"
         }

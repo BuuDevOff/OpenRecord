@@ -159,7 +159,10 @@ fn a_plugin_that_says_an_earlier_host_api_is_refused_the_new_kinds() {
     let refused = |setting: &Setting, host_api, hears| {
         offered(std::slice::from_ref(setting), host_api, hears).err()
     };
-    assert_eq!(refused(&on, PluginVersion::new(0, 1, 2), true), Some(Refusal::Invalid));
+    assert_eq!(
+        refused(&on, PluginVersion::new(0, 1, 2), true),
+        Some(Refusal::Invalid)
+    );
     assert_eq!(refused(&on, earlier, false), None);
     for new in [
         number([0.0, 1.0, 0.1, 0.5]),
