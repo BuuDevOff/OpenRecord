@@ -39,6 +39,7 @@ impl Folder {
         let preferences: Arc<dyn PreferencesStore> = Arc::new(InMemoryPreferencesStore::default());
         let recovery = start(
             Some(&self.0),
+            Vec::new(),
             Arc::new(OutputsInUse::default()),
             &preferences,
         );

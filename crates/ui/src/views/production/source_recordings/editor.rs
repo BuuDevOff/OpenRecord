@@ -138,7 +138,7 @@ impl SourceRecordingsView {
     }
 
     /// Record `target`: a name and a pattern the user did not type follow it.
-    fn choose_target(&mut self, target: SourceTarget, cx: &mut Context<'_, Self>) {
+    pub(super) fn choose_target(&mut self, target: SourceTarget, cx: &mut Context<'_, Self>) {
         let language = locale::language(cx);
         let Some((collection, canvases)) = scenes(cx) else {
             return;
@@ -486,7 +486,7 @@ impl SourceRecordingsView {
             .flex()
             .flex_wrap()
             .gap(px(spacing::S))
-            .child(choose.on(palette, window, cx, Self::pick_folder));
+            .child(choose.on(palette, window, cx, |_, cx| Self::pick_folder(cx)));
         if folder.is_some() {
             let reset = Look::plain(
                 "source-recording-folder-reset",
@@ -506,7 +506,7 @@ impl SourceRecordingsView {
         )
     }
 
-    fn pick_folder(&mut self, cx: &mut Context<'_, Self>) {
+    fn pick_folder(cx: &mut Context<'_, Self>) {
         let prompt = text(Key::FolderPrompt, locale::language(cx));
         let picked = pick_path(OpenRequest::folder(prompt), cx);
         cx.spawn(async move |this, cx| {

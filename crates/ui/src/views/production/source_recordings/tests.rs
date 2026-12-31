@@ -181,7 +181,7 @@ fn one_is_added_started_stopped_and_removed_from_the_panel() {
     click(&mut cx, "source-recording-toggle-1");
     assert!(!sources.any_runs());
     click(&mut cx, "source-recording-remove-1");
-    assert!(sources.recordings().is_empty());
+    assert_eq!(sources.recordings(), []);
 }
 
 #[test]
@@ -194,7 +194,7 @@ fn a_name_that_cannot_be_kept_leaves_the_settings_open() {
         name.update(cx, |name, cx| name.set_text("  ", cx));
     });
     click(&mut cx, "source-recording-save");
-    assert!(sources.recordings().is_empty());
+    assert_eq!(sources.recordings(), []);
     view.read_with(&cx, |view, _| assert!(view.editor.is_some()));
 }
 

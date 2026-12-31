@@ -70,6 +70,9 @@ while the main recording and the stream go on.
 
 - Each picture that differs costs one composition and one encoder. How many encoders
   a graphics card opens at once is up to its driver.
+- Stopped while another shares its encoder, a recording ends at the last picture that
+  came out of it. rav1e holds a few pictures, so its file is short of them; the last
+  recording to stop gets them all.
 - A pause of the main recording does not pause the others.
 - The free space watch of each counts the growth of its own file; the stop level,
   which is fixed, is what protects a disk several of them write to.

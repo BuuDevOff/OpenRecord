@@ -138,6 +138,7 @@ fn the_app_s_own_recovery_honours_the_switch() {
     let preferences = switched(false);
     let recovery = start(
         Some(&directory),
+        Vec::new(),
         Arc::new(OutputsInUse::default()),
         &preferences,
     );

@@ -15,11 +15,11 @@ use openrecord_application::ports::source_recordings::{
 use openrecord_application::services::recordings_folder::{MediaKind, RecordingsFolderService};
 use openrecord_application::services::source_recordings::SourceRecordings;
 use openrecord_storage::{JsonSourceRecordings, SOURCE_RECORDINGS_FILE};
-use openrecord_ui::{NotificationInbox, Persistence, UiServices};
+use openrecord_ui::{Persistence, UiServices};
 use tracing::warn;
 
 use crate::recording::sources::{source_recordings, SourceParts};
-use crate::recording::{ConditionWatch, Program};
+use crate::recording::Program;
 use crate::recovery::OutputsInUse;
 use crate::{lifecycle, notices, studio_wiring};
 
@@ -27,14 +27,16 @@ use crate::{lifecycle, notices, studio_wiring};
 /// `services`, in the recordings folder of
 /// `recordings` unless they have one of their own, their files listed in
 /// `outputs` while they are written. One that ends without the user is said
-/// in `inbox`. Nothing is probed or opened here.
+/// in the notifications, and the exit of `run` stops them after the main
+/// recording. Nothing is probed or opened here.
 pub fn compose(
     services: &mut UiServices,
     program: &Program,
     recordings: &Arc<RecordingsFolderService>,
     outputs: &Arc<OutputsInUse>,
-    inbox: &Arc<NotificationInbox>,
+    run: &lifecycle::Run,
 ) -> Arc<SourceRecordings> {
+    let stops = notices::stop_notices(&notices::hand_inbox(services));
     let sources = source_recordings(
         program,
         SourceParts {
@@ -43,9 +45,10 @@ pub fn compose(
             preferences: Arc::clone(&services.preferences),
             in_use: Arc::clone(outputs),
             scene: studio_wiring::scene_on_air(services),
-            stops: notices::stop_notices(inbox),
+            stops,
         },
     );
+    run.finish_at_exit("source recordings", StoppedAtExit(Arc::clone(&sources)));
     services.source_recordings = Some(Arc::clone(&sources));
     sources
 }
@@ -79,12 +82,4 @@ impl Drop for StoppedAtExit {
     fn drop(&mut self) {
         self.0.end(crate::EXIT_WAIT);
     }
-}
-
-/// Tell `conditions` when one of `sources` starts, and stop them at the exit
-/// of `run`, after the main recording.
-pub fn follow(sources: &Arc<SourceRecordings>, conditions: &ConditionWatch, run: &lifecycle::Run) {
-    let arm = conditions.arm();
-    sources.when_started(move || arm.wake());
-    run.finish_at_exit("source recordings", StoppedAtExit(Arc::clone(sources)));
 }

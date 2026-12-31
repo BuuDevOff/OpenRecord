@@ -462,7 +462,9 @@ impl SourceRecordings {
     /// Why it did not stop.
     pub fn stop(&self, id: SourceRecordingId) -> Result<RecordedFile, SourceRecordingError> {
         let run = self.run_of(id).ok_or(RecorderError::NotRecording)?;
-        Ok(run.recorder.stop()?)
+        let stopped = run.recorder.stop();
+        self.watchers.tell();
+        Ok(stopped?)
     }
 
     /// Start one that does not run, or stop it, as its shortcut does.

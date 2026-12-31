@@ -28,7 +28,7 @@ fn a_recording_on_a_drive_that_is_not_connected_is_found_once_it_is() {
     let _ = std::fs::remove_dir_all(&drive);
     let folder = drive.join("Recordings");
     let preferences: Arc<dyn PreferencesStore> = Arc::new(InMemoryPreferencesStore::default());
-    let launch = || start(Some(&folder), Arc::default(), &preferences);
+    let launch = || start(Some(&folder), Vec::new(), Arc::default(), &preferences);
 
     // The default folder, never made: nothing was recorded, nothing is said.
     assert_eq!(

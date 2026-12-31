@@ -306,12 +306,9 @@ fn main() {
         studio_wiring::scene_on_air(&services),
         notices::stop_notices(&inbox),
     );
-    let sources =
-        source_recordings::compose(&mut services, &program, &recordings, &outputs, &inbox);
+    let sources = source_recordings::compose(&mut services, &program, &recordings, &outputs, &run);
     let recorder = sources.followed(recorder);
-    remux_jobs.when_failed(notices::remux_failed_notice(Arc::clone(&inbox)));
-    remux_jobs.when_remuxed(notices::remux_notice(Arc::clone(&inbox)));
-    hand_recorder(&mut services, &recorder, meters);
+    hand_recorder(&mut services, &recorder, meters, &remux_jobs);
     // The outputs beside a recording (TASK.md 8.7): the replay save, the
     // screenshot, the recordings library with its remux and delete, in
     // the recordings folder, each keeping the critical disk space level
@@ -361,11 +358,9 @@ fn main() {
         stream_service,
     );
     let conditions = routing_conditions(&mut services, &recorder, &live, &audio, &program, &inbox);
-    source_recordings::follow(&sources, &conditions, &run);
     let background = keep_clips(&mut services, &program, canvases.as_deref(), &shelf, &run);
     let readers = start_readers(&run, &mut services, program.outputs, canvases.as_deref());
-    let saved_scenes = (services.scenes.persistence == ScenePersistence::Saved)
-        .then(|| Arc::clone(&services.scenes.service));
+    let saved_scenes = saved_scenes(&services);
     list_camera(&services, run.mode());
     services.startup = run.window_opens();
     services.startup.background = background;
@@ -383,16 +378,27 @@ fn main() {
 }
 
 /// Give `services` the Record control, and the disk space left, in the
-/// transport bar while recording (ADR-0162), when something reads it.
+/// transport bar while recording (ADR-0162), when something reads it. The
+/// end of each automatic remux of `remux_jobs` is said to the user.
 fn hand_recorder(
     services: &mut UiServices,
     recorder: &Arc<dyn Recorder>,
     meters: Option<Arc<dyn OutputMeters>>,
+    remux_jobs: &recording::RemuxJobs,
 ) {
+    let inbox = notices::hand_inbox(services);
+    remux_jobs.when_failed(notices::remux_failed_notice(Arc::clone(&inbox)));
+    remux_jobs.when_remuxed(notices::remux_notice(inbox));
     services.recorder = Arc::clone(recorder);
     if let Some(meters) = meters {
         services.output_meters = meters;
     }
+}
+
+/// The scenes the exit saves once more: those kept in a file.
+fn saved_scenes(services: &UiServices) -> Option<Arc<SceneService>> {
+    (services.scenes.persistence == ScenePersistence::Saved)
+        .then(|| Arc::clone(&services.scenes.service))
 }
 
 /// Give `services` the outputs of `media`, their saves counted. Returned is
@@ -616,6 +622,10 @@ fn routing_conditions(
         sound,
         recording::CONDITIONS_POLL,
     );
+    if let Some(sources) = &services.source_recordings {
+        let arm = watch.arm();
+        sources.when_started(move || arm.wake());
+    }
     services.recorder = Arc::new(recording::ArmedRecorder::new(
         Arc::clone(recorder),
         watch.arm(),

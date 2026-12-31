@@ -16,9 +16,7 @@ use std::time::Duration;
 use openrecord_application::in_memory::InMemoryPreferencesStore;
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::recorder::RecordingContainer;
-use openrecord_application::ports::source_recordings::{
-    InMemorySourceRecordings, SourceRecording, SourceRecordingStore,
-};
+use openrecord_application::ports::source_recordings::{InMemorySourceRecordings, SourceRecording};
 use openrecord_application::services::recordings_folder::MediaKind;
 use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::source_recordings::{SourceRecordingState, SourceRecordings};
@@ -153,7 +151,10 @@ impl Rig {
         wait_for("the recordings", || {
             ids.iter().all(|id| match self.state(*id) {
                 SourceRecordingState::Recording { recorded, .. } => recorded >= length,
-                SourceRecordingState::Idle { problem, .. } => panic!("it ended: {problem:?}"),
+                SourceRecordingState::Idle {
+                    problem: Some(problem),
+                    ..
+                } => panic!("it ended: {problem}"),
                 _ => false,
             })
         });
@@ -272,11 +273,12 @@ fn two_files_of_one_picture_share_its_encoder_and_end_apart() {
         new.tracks = openrecord_application::ports::recorder::RecordedTracks::All;
     });
     rig.sources.start(one).expect("it starts");
-    rig.recorded(&[one], Duration::from_millis(500));
+    // rav1e holds a few pictures: the first are out by then.
+    rig.recorded(&[one], Duration::from_secs(5));
     rig.sources.start(two).expect("it joins");
-    rig.recorded(&[two], Duration::from_millis(800));
+    rig.recorded(&[two], Duration::from_secs(1));
     let one = rig.stop(one);
-    rig.recorded(&[two], Duration::from_millis(1_500));
+    rig.recorded(&[two], Duration::from_secs(2));
     let two = rig.stop(two);
     assert!(
         one.starts_with(rig.scratch.0.join("main")),

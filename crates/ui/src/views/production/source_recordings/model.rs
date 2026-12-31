@@ -4,7 +4,7 @@
 use gpui::SharedString;
 use openrecord_application::ports::recorder::{RecordedTracks, RecordingContainer};
 use openrecord_application::ports::source_recordings::{named_after, SourceRecording};
-use openrecord_domain::canvas::{CanvasSet, FrameRate, Size};
+use openrecord_domain::canvas::{CanvasSet, ConfiguredCanvas, FrameRate, Size};
 use openrecord_domain::ids::AudioTrackId;
 use openrecord_domain::scene::{ItemContent, Scene, SceneCollection, SceneItem};
 use openrecord_domain::source_recording::{EncoderPlace, SourceRate, SourceTarget};
@@ -138,7 +138,7 @@ pub(super) fn name_of(
     language: Language,
 ) -> String {
     let name = match target {
-        SourceTarget::Canvas(id) => canvases.get(id).map(|canvas| canvas.name()),
+        SourceTarget::Canvas(id) => canvases.get(id).map(ConfiguredCanvas::name),
         target => target.name_in(collection),
     };
     match name {
