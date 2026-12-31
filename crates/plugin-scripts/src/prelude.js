@@ -19,6 +19,7 @@
     if (!kept.includes(key)) delete ArrayBuffer.prototype[key];
   }
   globalThis.console = Object.freeze({ log, info: log, warn: log, error: log, debug: log });
+  const request = (name, asked) => raw.request(name, JSON.stringify(asked));
   return Object.freeze({
     pluginId: raw.pluginId,
     version: raw.version,
@@ -31,6 +32,12 @@
     readBytes: (path) => raw.readBytes(String(path)),
     recolor: (picture, { red, green, blue, alpha } = {}) =>
       raw.recolor(picture.rgba, [red, green, blue, alpha].map((table) => (table ? Array.from(table) : null))),
+    listen: (listener, { sound = "", bands = 0, wave = 0, perSecond = 30 } = {}) =>
+      request("listen", { listener, sound: String(sound), bands, wave, per_second: perSecond }),
+    stopListening: (listener) => request("stop-listening", { listener }),
+    watchInputs: ({ keyboard = false, mouse = false, gamepads = false } = {}) =>
+      request("watch-inputs", { keyboard, mouse, gamepads }),
+    offerActions: (actions) => request("offer-actions", { actions }),
     colorMatrix: (picture, matrix) => raw.colorMatrix(picture.rgba, Array.from(matrix)),
   });
 }

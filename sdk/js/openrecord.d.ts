@@ -1,6 +1,6 @@
 /**
  * What Open Record offers to a plugin that is a JavaScript file, for editors
- * and for TypeScript. Host API 0.1.3.
+ * and for TypeScript. Host API 0.1.4.
  *
  * Put this file in your project. Nothing is installed: Open Record gives the
  * module "openrecord" when it runs the script.
@@ -46,6 +46,18 @@ declare module "openrecord" {
     packet?(host: Host, packet: Packet): void | Promise<void>;
     /** The stream ended. */
     streamEnd?(host: Host): void | Promise<void>;
+    /** What was heard of a sound asked for with `host.listen`. Needs `audio-analysis`. */
+    spectrum?(host: Host, heard: Heard): void | Promise<void>;
+    /** What the computer plays, when it changed. Needs `media-session`. */
+    nowPlaying?(host: Host, now: NowPlaying): void | Promise<void>;
+    /** What the user did, of what was asked for with `host.watchInputs`. Needs `input-events`. */
+    inputs?(host: Host, inputs: Inputs): void | Promise<void>;
+    /** Nothing is told until it is called again with `false`: let go of every key shown. */
+    inputsPaused?(host: Host, paused: boolean): void | Promise<void>;
+    /** The user asked for an action offered with `host.offerActions`, by its `id`. Needs `hotkeys`. */
+    action?(host: Host, id: string): void | Promise<void>;
+    /** The scene on air, first and when it changes. Needs `read-scenes`. */
+    scenes?(host: Host, scenes: Scenes): void | Promise<void>;
     /** The last call. `notify` and `store` throw here: Open Record no longer answers. */
     stop?(host: Host): void | Promise<void>;
   }
@@ -74,6 +86,14 @@ declare module "openrecord" {
     recolor(picture: { rgba: Uint8Array }, tables: ColorTables): void;
     /** Mix the colors of a picture, much faster than a loop. 12 numbers: for each of red, green and blue, how much of red, green and blue it takes, and what is added, from 0 to 255. */
     colorMatrix(picture: { rgba: Uint8Array }, matrix: ArrayLike<number>): void;
+    /** Listen to a sound as number `listener`, 0 to 7: `spectrum` is told of it. Asking again changes it. `false` when it is refused; throws when a number is out of range. Needs `audio-analysis`. */
+    listen(listener: number, wanted?: Listen): boolean;
+    /** Stop listening. */
+    stopListening(listener: number): boolean;
+    /** Be told of these kinds of inputs, and of no other. None stops it. Needs `input-events`. */
+    watchInputs(wanted: { keyboard?: boolean; mouse?: boolean; gamepads?: boolean }): boolean;
+    /** Let the user give each action a shortcut: at most 16. Throws when an `id` or a label breaks a rule. Needs `hotkeys`. */
+    offerActions(actions: OfferedAction[]): boolean;
   }
 
   /** The tables of `recolor`: a channel without one stays. */
@@ -93,16 +113,158 @@ declare module "openrecord" {
     | "audio-effect"
     | "video-filter"
     | "stream-output"
-    | "read-viewers";
+    | "read-viewers"
+    | "audio-analysis"
+    | "media-session"
+    | "input-events"
+    | "hotkeys"
+    | "read-scenes";
 
   /** A text, in English, or one for each language, English at least. */
   export type Label = string | { en: string; [language: string]: string };
 
-  /** Something the user can set. Its value reaches `draw` as a text. */
+  /**
+   * Something the user can set. Its value reaches `draw` as a text. The kinds
+   * after `picture` need `"host_api": "0.1.4"` in `plugin.json`: a source then
+   * keeps its picture number while its settings change.
+   */
   export type Setting =
     | { type: "choice"; key: string; label: Label; options: { value: string; label: Label }[]; default: string }
     | { type: "toggle"; key: string; label: Label; default: boolean }
-    | { type: "picture"; key: string; label: Label };
+    | { type: "picture"; key: string; label: Label }
+    /** A slider. Its value is in decimal, such as `"12.5"`: `Number(...)` reads it. */
+    | { type: "number"; key: string; label: Label; min: number; max: number; step: number; default: number; onlyWhen?: OnlyWhen }
+    /** A color, `"#rrggbbaa"`. */
+    | { type: "color"; key: string; label: Label; default: string; onlyWhen?: OnlyWhen }
+    /** A text on one line, of at most `maxChars` characters, 1,024 at most. */
+    | { type: "text"; key: string; label: Label; default: string; maxChars: number; onlyWhen?: OnlyWhen }
+    /** A file whose name has one of these ends, in lower case, without the point. Its value is a path in the plugin's data folder, or empty. A script reads no file: this one is for programs. */
+    | { type: "file"; key: string; label: Label; extensions: string[]; onlyWhen?: OnlyWhen }
+    /** A sound of the mixer, for `host.listen`; empty for the whole mix. Needs `audio-analysis`. */
+    | { type: "sound"; key: string; label: Label };
+
+  /** Show a setting only while another one, before it in the list, has a value: `["key", "value"]`. */
+  export type OnlyWhen = [key: string, value: string];
+
+  /** What to be told of a sound. */
+  export interface Listen {
+    /** The value of a setting of the type `sound`; empty for the whole mix. */
+    sound?: string;
+    /** Bands for each side, 0 to 128. */
+    bands?: number;
+    /** Points of the wave, 0 to 512. */
+    wave?: number;
+    /** How many times a second at most, 1 to 60; 30 when it is left out. */
+    perSecond?: number;
+  }
+
+  /** Something the user can ask of the plugin, by a shortcut of their choice. */
+  export interface OfferedAction {
+    /** What `action` is given: `a-z`, `0-9`, `-` and `_`. */
+    id: string;
+    label: Label;
+  }
+
+  /** What was heard of a sound. Levels are 0 to 65535, for full scale. */
+  export interface Heard {
+    /** The number given to `host.listen`. */
+    listener: number;
+    /** When, on the clock of `DrawAsk`. */
+    timeUs: number;
+    /** The highest sample of the left and of the right. */
+    peak: number[];
+    /** The level of the left and of the right. */
+    rms: number[];
+    /** The bands, low to high, left then right: 0 for -90 dBFS or less, evenly in decibels. */
+    bands: number[];
+    /** The points of the wave, both sides mixed: 32768 is silence. */
+    wave: number[];
+  }
+
+  /** What the computer plays. */
+  export interface NowPlaying {
+    /** Left out when nothing plays. */
+    playing?: Playing;
+    /** The picture of the album, PNG or JPEG; empty without one, or when it is the one given last. Only there until `nowPlaying` returns. */
+    art: Uint8Array;
+  }
+
+  /** A text is empty when it is not known. */
+  export interface Playing {
+    player: string;
+    title: string;
+    artist: string;
+    album: string;
+    /** Whether it plays, rather than being paused. */
+    playing: boolean;
+    /** Where it was at `atUs`, in milliseconds. */
+    positionMs: number;
+    /** 0 when it is not known. */
+    durationMs: number;
+    /** When `positionMs` was true, on the clock of `DrawAsk`. */
+    atUs: number;
+  }
+
+  /** What the user did, in order. */
+  export interface Inputs {
+    /** When, on the clock of `DrawAsk`. */
+    timeUs: number;
+    events: Input[];
+  }
+
+  export type Input = KeyInput | ButtonInput | MoveInput | WheelInput | PadButtonInput | PadAxisInput;
+
+  /** A key, by its place on the keyboard: `KeyA`, `Digit1`, `ShiftLeft`. */
+  export interface KeyInput {
+    what: "key";
+    code: string;
+    down: boolean;
+  }
+
+  /** A button of the mouse: 1 left, 2 right, 3 middle, 4 back, 5 forward. */
+  export interface ButtonInput {
+    what: "button";
+    button: number;
+    down: boolean;
+  }
+
+  /** How far the mouse moved, to the right and down. */
+  export interface MoveInput {
+    what: "move";
+    dx: number;
+    dy: number;
+  }
+
+  /** The wheel, down, 120 for a step. */
+  export interface WheelInput {
+    what: "wheel";
+    dy: number;
+  }
+
+  /** `south`, `east`, `west`, `north`, `l1`, `r1`, `l3`, `r3`, `select`, `start`, `guide`, `up`, `down`, `left` or `right`. */
+  export interface PadButtonInput {
+    what: "pad-button";
+    /** Which gamepad, from 0. */
+    pad: number;
+    button: string;
+    down: boolean;
+  }
+
+  /** `lx`, `ly`, `rx`, `ry`, from -32767 to 32767, right and down are more; `l2` and `r2` from 0. */
+  export interface PadAxisInput {
+    what: "pad-axis";
+    /** Which gamepad, from 0. */
+    pad: number;
+    axis: string;
+    value: number;
+  }
+
+  /** The scenes of the user, by name. */
+  export interface Scenes {
+    /** The one on air, when there is one. */
+    active?: string;
+    names: string[];
+  }
 
   /** The picture to draw. */
   export interface DrawAsk {

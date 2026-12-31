@@ -538,6 +538,51 @@ fn to_json(value: &Value, depth: u8, left: &mut usize) -> mlua::Result<serde_jso
     })
 }
 
+/// The requests written as a table (ADR-0468).
+fn offer_requests(lua: &Lua, host: &Rc<dyn Host>, to: &Table) -> mlua::Result<()> {
+    /// `table` with the values left out taken from `first`.
+    fn filled(table: Option<Table>, first: serde_json::Value) -> mlua::Result<serde_json::Value> {
+        let mut asked = first;
+        let Some(table) = table.filter(|table| !table.is_empty()) else {
+            return Ok(asked);
+        };
+        let given = to_json(&Value::Table(table), MAX_DEPTH, &mut { MOST_TEXT })?;
+        let (Some(asked), serde_json::Value::Object(given)) = (asked.as_object_mut(), given) else {
+            return Err(Error::runtime("a table of names and values is needed"));
+        };
+        asked.extend(given);
+        Ok(std::mem::take(asked).into())
+    }
+    let h = Rc::clone(host);
+    let listen = move |_: &Lua, (listener, wanted): (i64, Option<Table>)| {
+        let first = json!({ "sound": "", "bands": 0, "wave": 0, "per_second": 30 });
+        let mut asked = filled(wanted, first)?;
+        asked["listener"] = listener.into();
+        h.request("listen", asked).map_err(Error::runtime)
+    };
+    to.set("listen", lua.create_function(listen)?)?;
+    let h = Rc::clone(host);
+    let stop = move |_: &Lua, listener: i64| {
+        let asked = json!({ "listener": listener });
+        h.request("stop-listening", asked).map_err(Error::runtime)
+    };
+    to.set("stop_listening", lua.create_function(stop)?)?;
+    let h = Rc::clone(host);
+    let watch = move |_: &Lua, wanted: Option<Table>| {
+        let first = json!({ "keyboard": false, "mouse": false, "gamepads": false });
+        let asked = filled(wanted, first)?;
+        h.request("watch-inputs", asked).map_err(Error::runtime)
+    };
+    to.set("watch_inputs", lua.create_function(watch)?)?;
+    let h = Rc::clone(host);
+    let actions = move |_: &Lua, actions: Table| {
+        let actions = to_json(&Value::Table(actions), MAX_DEPTH, &mut { MOST_TEXT })?;
+        let asked = json!({ "actions": actions });
+        h.request("offer-actions", asked).map_err(Error::runtime)
+    };
+    to.set("offer_actions", lua.create_function(actions)?)
+}
+
 /// Set up the engine for a script, and give the `host` it is called with.
 fn offer(lua: &Lua, host: &Rc<dyn Host>, outside: &Outside) -> mlua::Result<Table> {
     /// A function of the script that runs `$body` with the host.
@@ -576,6 +621,7 @@ fn offer(lua: &Lua, host: &Rc<dyn Host>, outside: &Outside) -> mlua::Result<Tabl
         }
     });
     to.set("store", store)?;
+    offer_requests(lua, host, &to)?;
     let load = function!(h, lua, |key: LuaString| {
         Ok(whole(&key.as_bytes()).and_then(|key| h.load(&key)))
     });

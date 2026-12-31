@@ -570,6 +570,14 @@ fn offered<'js>(ctx: &Ctx<'js>, host: &Rc<dyn Host>) -> rquickjs::Result<Object<
         h.store(&key, &value).map_err(|e| throw(&ctx, &e))
     });
     raw.set("store", store)?;
+    let request = function!(h, ctx, |name: CString<'js>, asked: CString<'js>| {
+        let (Some(name), Some(asked)) = (whole(name.as_bytes()), whole(asked.as_bytes())) else {
+            return Ok(h.too_long("a request"));
+        };
+        let asked = serde_json::from_str(&asked).map_err(|e| throw(&ctx, &e.to_string()))?;
+        h.request(&name, asked).map_err(|e| throw(&ctx, &e))
+    });
+    raw.set("request", request)?;
     let load = function!(h, ctx, |key: CString<'js>| match whole(key.as_bytes())
         .and_then(|key| h.load(&key))
     {

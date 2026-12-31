@@ -7,13 +7,14 @@ use std::rc::Rc;
 
 use openrecord_plugins::protocol::media::{StreamAudio, StreamVideo};
 use openrecord_plugins::protocol::settings::{Audience, OnAir};
-use openrecord_plugins::sdk::Packet;
+use openrecord_plugins::protocol::{Call, Input, OfferedAction, Playing};
+use openrecord_plugins::sdk::{Packet, Spectrum};
 
 use crate::clock::Clock;
 use crate::event::{Engine, Event};
 use crate::files::Files;
 use crate::host::Host;
-use crate::{js, lua};
+use crate::{asked, js, lua};
 
 const TYPES: &str = include_str!("../../../../sdk/js/openrecord.d.ts");
 const ANNOTATIONS: &str = include_str!("../../../../sdk/lua/openrecord.lua");
@@ -23,6 +24,8 @@ pub(super) struct Heard {
     pub(super) files: Rc<Files>,
     pub(super) clock: Clock,
     pub(super) logs: RefCell<Vec<String>>,
+    /// The requests made with an object.
+    pub(super) asked: RefCell<Vec<Call>>,
 }
 
 impl Host for Heard {
@@ -30,6 +33,10 @@ impl Host for Heard {
         Ok(true)
     }
     fn store(&self, _: &str, _: &str) -> Result<bool, String> {
+        Ok(true)
+    }
+    fn request(&self, name: &str, asked: serde_json::Value) -> Result<bool, String> {
+        self.asked.borrow_mut().push(asked::read(name, asked)?);
         Ok(true)
     }
     fn load(&self, _: &str) -> Option<String> {
@@ -114,7 +121,66 @@ fn events() -> Vec<Event> {
             data: vec![1],
         }),
         Event::StreamEnd,
+        Event::Spectrum(Spectrum {
+            listener: 1,
+            time_us: 2,
+            peak: vec![1, 2],
+            rms: vec![1, 2],
+            bands: vec![65_535],
+            wave: vec![32_768],
+        }),
+        Event::NowPlaying {
+            playing: Some(playing()),
+            art: vec![7],
+        },
+        Event::Inputs {
+            time_us: 2,
+            events: inputs(),
+        },
+        Event::InputsPaused(true),
+        Event::Action("start".into()),
+        Event::Scenes {
+            active: Some("Game".into()),
+            names: vec!["Game".into(), "Break".into()],
+        },
         Event::Stop,
+    ]
+}
+
+fn playing() -> Playing {
+    Playing {
+        player: "Player".into(),
+        title: "Song".into(),
+        artist: "Band".into(),
+        album: "Record".into(),
+        playing: true,
+        position_ms: 1,
+        duration_ms: 2,
+        at_us: 3,
+    }
+}
+
+/// One of each kind.
+fn inputs() -> Vec<Input> {
+    let (code, axis) = ("KeyA".to_owned(), "lx".to_owned());
+    vec![
+        Input::Key { code, down: true },
+        Input::Button {
+            button: 1,
+            down: false,
+        },
+        Input::Move { dx: -3, dy: 4 },
+        Input::Wheel { dy: 120 },
+        Input::PadButton {
+            pad: 0,
+            button: "south".into(),
+            down: true,
+        },
+        Input::PadAxis {
+            pad: 0,
+            axis,
+            value: -5,
+        },
     ]
 }
 
@@ -179,6 +245,36 @@ export default definePlugin({
     say(host, "Packet", packet);
     if (packet.ptsUs !== -5 || packet.dtsUs !== -6) throw new Error("the times");
   },
+  spectrum(host, heard) {
+    say(host, "Heard", heard);
+    if (heard.bands[0] !== 65535) throw new Error("the bands");
+  },
+  nowPlaying(host, now) {
+    say(host, "NowPlaying", now);
+    say(host, "Playing", now.playing);
+    if (now.art[0] !== 7) throw new Error("the picture");
+  },
+  inputs(host, inputs) {
+    say(host, "Inputs", inputs);
+    const names = { key: "KeyInput", button: "ButtonInput", move: "MoveInput", wheel: "WheelInput",
+      "pad-button": "PadButtonInput", "pad-axis": "PadAxisInput" };
+    for (const input of inputs.events) say(host, names[input.what], input);
+  },
+  inputsPaused(host, paused) { if (paused !== true) throw new Error("paused"); },
+  action(host, id) { if (id !== "start") throw new Error("the action"); },
+  scenes(host, scenes) {
+    say(host, "Scenes", scenes);
+    if (scenes.names[1] !== "Break") throw new Error("the names");
+    host.listen(1, { sound: "bus-3", bands: 32 });
+    host.stopListening(1);
+    host.watchInputs({ keyboard: true });
+    host.offerActions([{ id: "start", label: { en: "Start", fr: "Lancer" } }]);
+    let refused = 0;
+    for (const wrong of [() => host.listen(9), () => host.offerActions([{ id: "A", label: "A" }])]) {
+      try { wrong(); } catch { refused += 1; }
+    }
+    if (refused !== 2) throw new Error("what breaks a rule is refused");
+  },
 });
 "#;
 
@@ -218,8 +314,61 @@ return {
     say(host, "Packet", packet)
     assert(packet.pts_us == -5 and packet.dts_us == -6 and packet.data:read() == "\1")
   end,
+  spectrum = function(host, heard)
+    say(host, "Heard", heard)
+    assert(heard.bands[1] == 65535)
+  end,
+  now_playing = function(host, now)
+    say(host, "NowPlaying", now)
+    say(host, "Playing", now.playing)
+    assert(now.art:read() == "\7")
+  end,
+  inputs = function(host, inputs)
+    say(host, "Inputs", inputs)
+    local names = { key = "KeyInput", button = "ButtonInput", move = "MoveInput", wheel = "WheelInput",
+      ["pad-button"] = "PadButtonInput", ["pad-axis"] = "PadAxisInput" }
+    for _, input in ipairs(inputs.events) do say(host, names[input.what], input) end
+  end,
+  inputs_paused = function(host, paused) assert(paused == true) end,
+  action = function(host, id) assert(id == "start") end,
+  scenes = function(host, scenes)
+    say(host, "Scenes", scenes)
+    assert(scenes.names[2] == "Break")
+    host.listen(1, { sound = "bus-3", bands = 32 })
+    host.stop_listening(1)
+    host.watch_inputs({ keyboard = true })
+    host.offer_actions({ { id = "start", label = { en = "Start", fr = "Lancer" } } })
+    assert(not pcall(host.listen, 9))
+    assert(not pcall(host.offer_actions, { { id = "A", label = "A" } }))
+  end,
 }
 "#;
+
+/// The requests both scripts make.
+fn requests() -> Vec<Call> {
+    let label = [("en", "Start"), ("fr", "Lancer")];
+    vec![
+        Call::Listen {
+            listener: 1,
+            sound: "bus-3".into(),
+            bands: 32,
+            wave: 0,
+            per_second: 30,
+        },
+        Call::StopListening { listener: 1 },
+        Call::WatchInputs {
+            keyboard: true,
+            mouse: false,
+            gamepads: false,
+        },
+        Call::OfferActions {
+            actions: vec![OfferedAction {
+                id: "start".into(),
+                label: label.map(|(to, text)| (to.into(), text.into())).into(),
+            }],
+        },
+    ]
+}
 
 /// Call the script `source` for every event, and give the names it saw by
 /// type.
@@ -236,6 +385,7 @@ fn given(
         files: Rc::new(Files::of_one(&folder, "main", source.len())),
         clock: Clock::default(),
         logs: RefCell::default(),
+        asked: RefCell::default(),
     });
     let engine = load(Rc::clone(&host) as Rc<dyn Host>).unwrap();
     for event in events() {
@@ -245,6 +395,7 @@ fn given(
     }
     drop(engine);
     std::fs::remove_dir_all(&folder).unwrap();
+    assert_eq!(host.asked.take(), requests());
     let logs = host.logs.take();
     logs.iter()
         .map(|line| {
@@ -259,7 +410,7 @@ fn the_types_say_what_javascript_is_given() {
     let seen = given("js", JS, |host| {
         Ok(Box::new(js::Js::load(host, "main", 64 << 20)?))
     });
-    assert_eq!(seen.len(), 10);
+    assert_eq!(seen.len(), 21);
     for (kind, fields) in seen {
         assert_eq!(interface(&kind), fields, "{kind}");
     }
@@ -273,7 +424,7 @@ fn the_annotations_say_what_lua_is_given() {
     let seen = given("lua", LUA, |host| {
         Ok(Box::new(lua::LuaScript::load(host, "main", 64 << 20)?))
     });
-    assert_eq!(seen.len(), 12);
+    assert_eq!(seen.len(), 23);
     for (kind, fields) in seen {
         assert_eq!(class(&kind), fields, "{kind}");
     }

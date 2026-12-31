@@ -5,8 +5,8 @@ use std::fmt;
 
 use openrecord_plugins::protocol::media::{StreamAudio, StreamVideo};
 use openrecord_plugins::protocol::settings::{Audience, OnAir};
-use openrecord_plugins::protocol::MAX_TEXT_CHARS;
-use openrecord_plugins::sdk::Packet;
+use openrecord_plugins::protocol::{Input, Playing, MAX_TEXT_CHARS};
+use openrecord_plugins::sdk::{Packet, Spectrum};
 
 /// Why a script stopped, as the user reads it: `main.js:12: x is not
 /// defined`.
@@ -103,6 +103,21 @@ pub(crate) enum Event {
     },
     Packet(Packet),
     StreamEnd,
+    Spectrum(Spectrum),
+    NowPlaying {
+        playing: Option<Playing>,
+        art: Vec<u8>,
+    },
+    Inputs {
+        time_us: u64,
+        events: Vec<Input>,
+    },
+    InputsPaused(bool),
+    Action(String),
+    Scenes {
+        active: Option<String>,
+        names: Vec<String>,
+    },
     Stop,
 }
 
@@ -167,6 +182,12 @@ impl Event {
             Self::StreamStart { .. } => ("streamStart", "stream_start"),
             Self::Packet(_) => ("packet", "packet"),
             Self::StreamEnd => ("streamEnd", "stream_end"),
+            Self::Spectrum(_) => ("spectrum", "spectrum"),
+            Self::NowPlaying { .. } => ("nowPlaying", "now_playing"),
+            Self::Inputs { .. } => ("inputs", "inputs"),
+            Self::InputsPaused(_) => ("inputsPaused", "inputs_paused"),
+            Self::Action(_) => ("action", "action"),
+            Self::Scenes { .. } => ("scenes", "scenes"),
             Self::Stop => ("stop", "stop"),
         }
     }
@@ -236,7 +257,90 @@ impl Event {
                 ),
             ]),
             Self::Packet(packet) => stream_packet(packet),
+            Self::Spectrum(heard) => spectrum(heard),
+            Self::NowPlaying { playing, art } => {
+                let mut fields = vec![("art", Given::Bytes(art))];
+                fields.extend(playing.map(|playing| ("playing", what_plays(playing))));
+                Given::Fields(fields)
+            }
+            Self::Inputs { time_us, events } => Given::Fields(vec![
+                ("time_us", whole(time_us)),
+                (
+                    "events",
+                    Given::List(events.into_iter().filter_map(input).collect()),
+                ),
+            ]),
+            Self::InputsPaused(paused) => Given::Yes(paused),
+            Self::Action(action) => Given::Text(action),
+            Self::Scenes { active, names } => {
+                let names = names.into_iter().map(Given::Text).collect();
+                let mut fields = vec![("names", Given::List(names))];
+                fields.extend(active.map(|active| ("active", Given::Text(active))));
+                Given::Fields(fields)
+            }
         })
+    }
+}
+
+fn spectrum(heard: Spectrum) -> Given {
+    let levels = |levels: Vec<u16>| Given::List(levels.into_iter().map(whole).collect());
+    Given::Fields(vec![
+        ("listener", whole(heard.listener)),
+        ("time_us", whole(heard.time_us)),
+        ("peak", levels(heard.peak)),
+        ("rms", levels(heard.rms)),
+        ("bands", levels(heard.bands)),
+        ("wave", levels(heard.wave)),
+    ])
+}
+
+fn what_plays(playing: Playing) -> Given {
+    Given::Fields(vec![
+        ("player", Given::Text(playing.player)),
+        ("title", Given::Text(playing.title)),
+        ("artist", Given::Text(playing.artist)),
+        ("album", Given::Text(playing.album)),
+        ("playing", Given::Yes(playing.playing)),
+        ("position_ms", whole(playing.position_ms)),
+        ("duration_ms", whole(playing.duration_ms)),
+        ("at_us", whole(playing.at_us)),
+    ])
+}
+
+/// `None` for a kind this version does not know.
+fn input(input: Input) -> Option<Given> {
+    let of = |what: &str, mut fields: Vec<(&'static str, Given)>| {
+        fields.push(("what", Given::Text(what.to_owned())));
+        Some(Given::Fields(fields))
+    };
+    match input {
+        Input::Key { code, down } => of(
+            "key",
+            vec![("code", Given::Text(code)), ("down", Given::Yes(down))],
+        ),
+        Input::Button { button, down } => of(
+            "button",
+            vec![("button", whole(button)), ("down", Given::Yes(down))],
+        ),
+        Input::Move { dx, dy } => of("move", vec![("dx", whole(dx)), ("dy", whole(dy))]),
+        Input::Wheel { dy } => of("wheel", vec![("dy", whole(dy))]),
+        Input::PadButton { pad, button, down } => of(
+            "pad-button",
+            vec![
+                ("pad", whole(pad)),
+                ("button", Given::Text(button)),
+                ("down", Given::Yes(down)),
+            ],
+        ),
+        Input::PadAxis { pad, axis, value } => of(
+            "pad-axis",
+            vec![
+                ("pad", whole(pad)),
+                ("axis", Given::Text(axis)),
+                ("value", whole(value)),
+            ],
+        ),
+        _ => None,
     }
 }
 

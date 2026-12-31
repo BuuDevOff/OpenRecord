@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use openrecord_plugins::protocol::{Call, Outcome, Refusal, MAX_TEXT_CHARS};
 use openrecord_plugins::sdk::{PluginSession, SdkError};
 
+use crate::asked;
 use crate::clock::Clock;
 use crate::files::Files;
 
@@ -43,6 +44,8 @@ pub(crate) trait Host {
     fn notify(&self, text: &str) -> Result<bool, String>;
     /// Keep `value` under `key`. Whether it is.
     fn store(&self, key: &str, value: &str) -> Result<bool, String>;
+    /// Make the request `name`, written as `asked`. Whether it is done.
+    fn request(&self, name: &str, asked: serde_json::Value) -> Result<bool, String>;
     /// What is kept under `key`.
     fn load(&self, key: &str) -> Option<String>;
     /// Write a log line.
@@ -171,6 +174,11 @@ impl<R: Read, W: Write> Host for Link<R, W> {
     fn store(&self, key: &str, value: &str) -> Result<bool, String> {
         let (key, value) = (key.to_owned(), value.to_owned());
         self.ask("store", Call::Store { key, value })
+    }
+
+    fn request(&self, name: &str, asked: serde_json::Value) -> Result<bool, String> {
+        let call = asked::read(name, asked).map_err(|why| format!("{name}: {why}"))?;
+        self.ask(name, call)
     }
 
     fn load(&self, key: &str) -> Option<String> {
