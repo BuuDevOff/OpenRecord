@@ -179,8 +179,8 @@ fn a_motion_goes_under_a_layer_of_both_scenes_and_takes_one_of_a_single_scene() 
         .unwrap();
     // The first frame of the motion is stamped 10 ms.
     calls_of_frames(&rig, &opened, 5);
-    rig.clock.set_ms(510);
-    // Half way the sources move, one scene in all, and the layer does not.
+    rig.clock.set_ms(260);
+    // A quarter of the way the sources move, one scene in all, and the layer does not.
     let same_place = |scene: &Scene| {
         let drawn = last_two(scene);
         let rects = drawn.iter().zip(&logos).all(|(a, b)| a.rect == b.rect);
@@ -190,7 +190,7 @@ fn a_motion_goes_under_a_layer_of_both_scenes_and_takes_one_of_a_single_scene() 
         matches!(call, Call::Scene(scene)
             if scene.layers.len() > 3 && same_place(scene) == Some(vec![1.0, 1.0]))
     });
-    // Left out of the incoming scene, it is half gone.
+    // Left out of the incoming scene, it goes: a quarter is gone.
     let left_out = SceneLayer {
         excluded: vec![rig.second],
         ..scenes.snapshot().layer(logo).unwrap().clone()
@@ -198,7 +198,7 @@ fn a_motion_goes_under_a_layer_of_both_scenes_and_takes_one_of_a_single_scene() 
     scenes.edit_layer(left_out, None).unwrap();
     call_where(
         &rig,
-        |call| matches!(call, Call::Scene(scene) if same_place(scene) == Some(vec![0.5, 0.5])),
+        |call| matches!(call, Call::Scene(scene) if same_place(scene) == Some(vec![0.75, 0.75])),
     );
     rig.clock.set_ms(1_010);
     call_where(&rig, |call| is_scene_of(call, 3));

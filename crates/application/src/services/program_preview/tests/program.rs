@@ -434,3 +434,35 @@ fn a_motion_is_drawn_on_every_tick_and_once_at_its_end() {
     assert_eq!(s.f.renderer.count(), drawn, "nothing moves any more");
     s.preview.stop();
 }
+
+#[test]
+fn a_layer_is_in_both_pictures_of_a_fade_or_in_the_one_it_goes_with() {
+    use openrecord_domain::scene::SceneLayer;
+    let mixer = Arc::new(Mixer::default());
+    let s = mixing(Transition::fade(1_000).unwrap(), &mixer);
+    let logo = s.f.scenes.add_layer_scene("Logo").unwrap();
+    let color = SourceKindTag::Color.default_kind();
+    s.f.scenes.add_source(logo, color, None).unwrap();
+    s.preview.start(192, 108);
+    drawn_from(&s, s.f.scene, 2);
+
+    s.clock.set_ms(10);
+    s.service.pick_scene(CanvasTarget::Both, s.second).unwrap();
+    let pictures = |from: usize, to: usize| {
+        wait_for("the mixed frame", || {
+            mixer
+                .last()
+                .is_some_and(|last| (last.0, last.1) == (from, to))
+        });
+    };
+    // Over both scenes (ADR-0464): it stands still while they change.
+    pictures(2, 4);
+    // Left out of the incoming scene, it goes with the outgoing one.
+    let left_out = SceneLayer {
+        excluded: vec![s.second],
+        ..s.f.scenes.snapshot().layer(logo).unwrap().clone()
+    };
+    s.f.scenes.edit_layer(left_out, None).unwrap();
+    pictures(2, 3);
+    s.preview.stop();
+}
