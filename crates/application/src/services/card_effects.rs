@@ -18,10 +18,14 @@
 //! The program of an effect stays the same one while its files do: what
 //! draws keeps its shaders by it.
 //!
+//! An effect may hide its source while it cannot be drawn, whatever the
+//! reason: a blur over an address must not show it. The item is then in no
+//! view.
+//!
 //! An effect too slow for a view on one item is turned off there, in every
 //! view, until the user changes its values or asks to try again.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -38,12 +42,14 @@ use openrecord_domain::plugin::PluginId;
 use openrecord_domain::scene::PluginFilter;
 use tracing::warn;
 
+pub(crate) use self::hiding::filtered;
 use self::presses::Presses;
 pub(crate) use self::view::{any_moves, EffectsNow, EffectsView};
 use crate::ports::card_effects::{CardEffectPlugins, EffectSource, FileStamp, InstalledEffect};
 use crate::ports::compositor::{EffectCompiler, EffectProgram};
 use crate::services::plugin_actions::{NewAction, Offering, PluginActions};
 
+mod hiding;
 mod presses;
 #[cfg(test)]
 mod tests;
@@ -70,6 +76,8 @@ pub enum EffectStanding {
     FileUnreadable,
     /// It took the graphics card too long on this item, and was turned off.
     TooSlow,
+    /// A view failed to draw it, or could not read its picture.
+    NotDrawn,
     /// This system draws no effect of a plugin.
     NotHere,
 }
@@ -83,6 +91,8 @@ pub struct OfferedEffect {
     pub name: String,
     /// What the user sets on it, while the plugin is turned on.
     pub description: Option<Arc<EffectDescription>>,
+    /// How it describes itself, turned on or not.
+    pub known: Option<Arc<EffectDescription>>,
 }
 
 /// One effect of one item of a scene.
@@ -121,6 +131,8 @@ struct Loaded {
 #[derive(Debug, Clone)]
 struct Entry {
     name: String,
+    /// How it describes itself, turned on or not.
+    described: Option<Arc<EffectDescription>>,
     on: Option<Loaded>,
 }
 
@@ -157,6 +169,8 @@ struct State {
     users: BTreeMap<Files, UserProgram>,
     /// Those too slow, with the values they had.
     stopped: HashMap<ItemEffect, SettingValues>,
+    /// Those each view failed to draw.
+    undrawn: HashMap<u64, HashSet<ItemEffect>>,
 }
 
 impl State {
@@ -178,6 +192,16 @@ impl State {
             Needs::Nothing
         } else {
             Needs::Files((filter.plugin.clone(), files))
+        })
+    }
+
+    /// Whether the source of `filter` is hidden while it cannot run: as its
+    /// plugin says, or last said when it is not known any more.
+    fn hides(&self, filter: &PluginFilter) -> bool {
+        let entry = self.table.get(&filter.plugin);
+        let described = entry.and_then(|entry| entry.described.as_ref());
+        described.map_or(filter.hides, |described| {
+            described.hides_in(&filter.settings)
         })
     }
 
@@ -343,6 +367,7 @@ impl CardEffects {
                 plugin: plugin.clone(),
                 name: entry.name.clone(),
                 description: entry.on.as_ref().map(|on| Arc::clone(&on.description)),
+                known: entry.described.clone(),
             })
             .collect();
         offered.sort_by(|a, b| (&a.name, &a.plugin).cmp(&(&b.name, &b.plugin)));
@@ -370,27 +395,51 @@ impl CardEffects {
             return Some(EffectStanding::TooSlow);
         }
         let filter = PluginFilter {
-            plugin: of.plugin.clone(),
             settings: settings.clone(),
+            ..PluginFilter::new(of.plugin.clone())
+        };
+        let ready = || {
+            if state.undrawn.values().any(|undrawn| undrawn.contains(of)) {
+                EffectStanding::NotDrawn
+            } else {
+                EffectStanding::Ready
+            }
         };
         let files = match state.needs(&filter)? {
-            Needs::Nothing => return Some(EffectStanding::Ready),
+            Needs::Nothing => return Some(ready()),
             Needs::AFile => return Some(EffectStanding::NoFile),
             Needs::Files(files) => files,
         };
         let made = state.users.get(&files).map(|user| &user.made);
         Some(match made {
             None => EffectStanding::Preparing,
-            Some(Ok(_)) => EffectStanding::Ready,
+            Some(Ok(_)) => ready(),
             Some(Err(why)) => why.clone(),
         })
     }
 
-    /// Draw the effect `of` again, which was too slow.
+    /// Whether no view draws the source of `filter` while it cannot run.
+    #[must_use]
+    pub fn hides(&self, filter: &PluginFilter) -> bool {
+        self.shared.state().hides(filter)
+    }
+
+    /// Draw the effect `of` again, whatever stopped it: too slow, a shader
+    /// that did not run, or a plugin that was not there.
     pub fn try_again(&self, of: &ItemEffect) {
-        let of = of.clone();
-        self.shared
-            .change(move |state| state.stopped.remove(&of).is_some());
+        self.shared.change(|state| {
+            state.stopped.remove(of);
+            let failed = |user: &UserProgram| user.made.is_err();
+            state
+                .users
+                .retain(|(plugin, _), user| *plugin != of.plugin || !failed(user));
+            let on = state.table.get_mut(&of.plugin).and_then(|e| e.on.as_mut());
+            if let Some(on) = on.filter(|on| matches!(on.code, Some(Err(_)))) {
+                on.code = None;
+            }
+            true
+        });
+        self.shared.ask();
     }
 }
 
@@ -507,11 +556,22 @@ impl Shared {
             let mut before = std::mem::take(&mut state.table);
             let count = before.len();
             let mut changed = false;
-            for InstalledEffect { plugin, name, on } in installed {
+            for one in installed {
+                let InstalledEffect {
+                    plugin,
+                    name,
+                    described,
+                    on,
+                } = one;
                 let known = before.remove(&plugin);
                 let same_name = known.as_ref().is_some_and(|known| known.name == name);
                 let was_on = known.as_ref().is_some_and(|known| known.on.is_some());
                 changed |= !same_name || was_on != on.is_some();
+                let described = described.map(Arc::new);
+                match known.as_ref().map(|known| &known.described) {
+                    Some(before) if *before == described => {}
+                    _ => changed = true,
+                }
                 let mut kept = known.and_then(|known| known.on);
                 let on = on.map(|source| match kept.take() {
                     Some(kept) if *kept.source == source => kept,
@@ -523,7 +583,12 @@ impl Shared {
                 if on.is_none() {
                     state.stopped.retain(|of, _| of.plugin != plugin);
                 }
-                state.table.insert(plugin, Entry { name, on });
+                let entry = Entry {
+                    name,
+                    described,
+                    on,
+                };
+                state.table.insert(plugin, entry);
             }
             changed || state.table.len() != count
         });

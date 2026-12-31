@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use openrecord_application::ports::plugin_host::PluginHostError;
 use openrecord_domain::plugin::effect::{
-    color_of, EffectAction, EffectControl, EffectDescription, EffectError, EffectGrow, EffectMoves,
-    EffectPass, EffectPreset, EffectSetting,
+    color_of, EffectAction, EffectControl, EffectDescription, EffectError, EffectGrow, EffectHides,
+    EffectMoves, EffectPass, EffectPreset, EffectSetting,
 };
 use openrecord_domain::plugin::settings::{LocalText, SettingOption};
 use openrecord_domain::plugin::PluginKind;
@@ -39,6 +39,8 @@ struct Description {
     remembers: Option<Remembers>,
     #[serde(default)]
     actions: Vec<Action>,
+    #[serde(default)]
+    hides: Option<Moves>,
 }
 
 #[derive(Deserialize)]
@@ -209,6 +211,7 @@ fn whose(
         EffectError::BadPresets => "presets",
         EffectError::BadGrow => "grow",
         EffectError::BadMoves => "moves",
+        EffectError::BadHides => "hides",
         EffectError::BadMemory => "remembers",
         EffectError::BadActions => "actions",
     };
@@ -308,6 +311,11 @@ impl CardEffect {
             passes,
             settings: settings.collect::<Result<_, _>>()?,
             presets: presets.collect::<Result<_, _>>()?,
+            hides: match written.hides {
+                None | Some(Moves::Said(false)) => EffectHides::Never,
+                Some(Moves::Said(true)) => EffectHides::Always,
+                Some(Moves::By(by)) => EffectHides::Setting(by.setting),
+            },
             moves: match written.moves {
                 None | Some(Moves::Said(false)) => EffectMoves::Never,
                 Some(Moves::Said(true)) => EffectMoves::Always,
@@ -500,6 +508,7 @@ mod tests {
         ],
         "grow": {"setting": "room"},
         "moves": {"setting": "own"},
+        "hides": {"setting": "own"},
         "remembers": true,
         "actions": [{"id": "hold", "label": {"en": "Hold"}}]
     }"#;
@@ -512,6 +521,7 @@ mod tests {
         assert_eq!(description.remembers, Some(1));
         assert_eq!(description.grow, EffectGrow::Setting("room".into()));
         assert_eq!(description.moves, EffectMoves::Setting("own".into()));
+        assert_eq!(description.hides, EffectHides::Setting("own".into()));
         assert_eq!(description.actions[0].id, "hold");
         assert_eq!(effect.texts(|_| None), Err("code".to_owned()));
         let texts = effect.texts(|key| Some(Arc::from(key))).unwrap();

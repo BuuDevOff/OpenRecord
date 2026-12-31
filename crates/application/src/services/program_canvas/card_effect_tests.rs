@@ -31,6 +31,8 @@ const CANVAS: CanvasFormat = crate::services::program_output::fakes::CANVAS;
 struct Drawn {
     pictures: AtomicUsize,
     effects: Mutex<Vec<Vec<f32>>>,
+    /// The layers of the last picture.
+    layers: AtomicUsize,
     /// The size of the source of each layer it filtered last.
     sizes: Mutex<Vec<(u32, u32)>>,
 }
@@ -56,10 +58,11 @@ impl SceneComposer for View {
 
     fn compose(
         &mut self,
-        _: &Scene,
+        scene: &Scene,
         _: &[VideoFrame],
         pts: Timestamp,
     ) -> Result<VideoFrame, CompositorError> {
+        self.0.layers.store(scene.layers.len(), Ordering::SeqCst);
         self.0.pictures.fetch_add(1, Ordering::SeqCst);
         let size = (CANVAS.width * CANVAS.height * 3 / 2) as usize;
         Ok(VideoFrame::Cpu {
@@ -77,11 +80,12 @@ impl SceneComposer for View {
 impl PreviewRenderer for View {
     fn render(
         &self,
-        _: &Scene,
+        scene: &Scene,
         _: &[VideoFrame],
         width: u32,
         height: u32,
     ) -> Result<Vec<u8>, CompositorError> {
+        self.0.layers.store(scene.layers.len(), Ordering::SeqCst);
         self.0.pictures.fetch_add(1, Ordering::SeqCst);
         Ok(vec![0; (width * height * 4) as usize])
     }
@@ -121,8 +125,8 @@ fn blur() -> PluginId {
 
 fn strength(value: &str) -> SourceFilter {
     SourceFilter::Plugin(PluginFilter {
-        plugin: blur(),
         settings: [("strength".to_owned(), value.to_owned())].into(),
+        ..PluginFilter::new(blur())
     })
 }
 
@@ -160,6 +164,7 @@ impl CardEffectPlugins for Plugins {
         let one = |on: &Option<EffectMoves>| InstalledEffect {
             plugin: blur(),
             name: "Blur".into(),
+            described: on.as_ref().map(|moves| effect(moves).description),
             on: on.as_ref().map(effect),
         };
         installed.iter().map(one).collect()
@@ -382,4 +387,35 @@ fn an_effect_on_a_color_works_at_the_size_of_its_source() {
         assert_eq!(sizes, [(size.width, size.height); 2]);
     }
     wait_for("both views to rest", || rig.meanwhile() == [0, 0]);
+}
+
+#[test]
+fn a_hidden_item_is_in_no_view_while_its_effect_cannot_run_and_shows_switched_off() {
+    let rig = Rig::new(EffectMoves::Never);
+    rig.effects.refresh();
+    rig.both_draw(&[vec![10.0], vec![90.0]]);
+    let SourceFilter::Plugin(own) = strength("10") else {
+        panic!("a filter of a plugin");
+    };
+    let hides = SourceFilter::Plugin(PluginFilter { hides: true, ..own });
+    rig.scenes
+        .set_item_filter(rig.scene, rig.items[0], 0, hides, None)
+        .unwrap();
+    let layers = |count: usize| {
+        for (name, view) in [("program", &rig.program), ("preview", &rig.preview)] {
+            wait_for(&format!("{count} layers on the {name}"), || {
+                view.layers.load(Ordering::SeqCst) == count
+            });
+        }
+    };
+    layers(2);
+    // Its plugin is gone while on air: only the other item shows.
+    rig.plugins.0.lock().unwrap().clear();
+    rig.effects.refresh();
+    layers(1);
+    // Switched off by hand, it is not asked for any more.
+    rig.scenes
+        .set_item_filter_enabled(rig.scene, rig.items[0], 0, false)
+        .unwrap();
+    layers(2);
 }

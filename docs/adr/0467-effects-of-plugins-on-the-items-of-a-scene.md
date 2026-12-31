@@ -59,7 +59,29 @@ the plugin's identifier only.
     long at most. Without an effect it is drawn from a frame of 2 x 2, where the
     room, a blur or a shape would mean nothing.
 
+11. **An effect can say that it `hides` its source**, always or by a toggle of
+    the user's. While it cannot be drawn, for any reason, the item is in no view
+    and no output: its shaders are not ready or do not run, it was too slow, the
+    drawing failed, the picture it was given cannot be read, its plugin is off or
+    gone, or the system runs no effect. A blur over an address must fail closed.
+    Another effect fails open, as before: the source is shown without it.
+    - A plugin that is installed is asked, turned on or not. The answer is also
+      kept in the filter of the item, `hides` in the scene file, for a plugin
+      that is gone and for the first pictures after a start, before the plugins
+      are read. It is written when the filter is added and at each change of its
+      settings in the inspector.
+    - When the filters of a scene fail, the layers that hide are left out and the
+      others are filtered again. The processor, which runs no shader, refuses
+      such a layer instead of drawing it as it is.
+    - Switching the filter off shows the source: the user asked for it.
+
 ## Consequences
+
+- A filter added by a build before `hides`, or whose plugin began to hide in an
+  update, has an old answer until its settings change. It matters only when the
+  plugin is gone, or in the first pictures after a start.
+- The filters that programs make (ADR-0451) still show the source without them
+  when they are late or stopped: nothing in their protocol says otherwise.
 
 - An effect in the preview of a scene without a capture uses the graphics card,
   where the processor filtered such a scene before.

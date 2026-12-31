@@ -46,6 +46,7 @@ const MANIFEST: &str = r#"{
 }"#;
 
 const EFFECT: &str = r#"{
+    "hides": HIDES,
     "passes": [{"shader": "light.wgsl"}],
     "settings": [{"key": "light", "label": {"en": "Light", "fr": "Lumière"},
         "control": {"type": "number", "min": 0, "max": 100, "step": 1, "default": 100}}]
@@ -65,10 +66,11 @@ fn light() -> PluginId {
 }
 
 /// The package of the effect in one file, signed.
-fn package(root: &Path) -> std::path::PathBuf {
+fn package(root: &Path, hides: bool) -> std::path::PathBuf {
     let description = root.join("plugin.json");
     std::fs::write(&description, MANIFEST).unwrap();
-    let files = [("effect.json", EFFECT), ("light.wgsl", SHADER)]
+    let effect = EFFECT.replace("HIDES", &hides.to_string());
+    let files = [("effect.json", effect.as_str()), ("light.wgsl", SHADER)]
         .map(|(path, text)| (path.to_owned(), text.as_bytes().to_vec()));
     let draft = Draft::of_effect(&description, "effect.json", files.into()).unwrap();
     let folder = root.join("package");
@@ -78,10 +80,11 @@ fn package(root: &Path) -> std::path::PathBuf {
     file
 }
 
-fn lit(value: &str) -> SourceFilter {
+fn lit(value: &str, hides: bool) -> SourceFilter {
     SourceFilter::Plugin(PluginFilter {
-        plugin: light(),
         settings: [("light".to_owned(), value.to_owned())].into(),
+        hides,
+        ..PluginFilter::new(light())
     })
 }
 
@@ -126,7 +129,7 @@ fn trusted(config: &Path) {
 
 /// White on the left, lit by half; the same source on the right, lit by a
 /// quarter. The scene and the item on the right.
-fn two_items(scenes: &SceneService) -> (SceneId, SceneItemId) {
+fn two_items(scenes: &SceneService, hides: bool) -> (SceneId, SceneItemId) {
     let scene = scenes.add_scene(Some("Main")).unwrap();
     scenes.set_active(scene).unwrap();
     let white = SourceKind::Color {
@@ -134,10 +137,12 @@ fn two_items(scenes: &SceneService) -> (SceneId, SceneItemId) {
         size: Size::new(960, 1080),
     };
     let (_, left) = scenes.add_source(scene, white, None).unwrap();
-    scenes.add_item_filter(scene, left, lit("50")).unwrap();
+    scenes
+        .add_item_filter(scene, left, lit("50", hides))
+        .unwrap();
     let right = scenes.duplicate_item(scene, left).unwrap();
     scenes
-        .set_item_filter(scene, right, 0, lit("25"), None)
+        .set_item_filter(scene, right, 0, lit("25", hides), None)
         .unwrap();
     let placed = |x| Transform {
         position: Vec2::new(x, 0.0),
@@ -151,8 +156,21 @@ fn two_items(scenes: &SceneService) -> (SceneId, SceneItemId) {
 
 #[test]
 fn an_effect_goes_from_its_package_to_the_pixels_of_every_view() {
+    from_the_package_to_the_pixels(false);
+}
+
+#[test]
+fn a_source_its_effect_hides_is_black_in_every_view_without_it() {
+    from_the_package_to_the_pixels(true);
+}
+
+/// What shows of the white source while the effect is not there: nothing
+/// when it `hides`.
+fn from_the_package_to_the_pixels(hides: bool) {
     let _alone = alone();
-    let root = std::env::temp_dir().join(format!("openrecord-effect-{}", std::process::id()));
+    let bare = if hides { [0, 0] } else { [255, 255] };
+    let name = format!("openrecord-effect-{hides}-{}", std::process::id());
+    let root = std::env::temp_dir().join(name);
     let _ = std::fs::remove_dir_all(&root);
     let config = root.join("config");
     std::fs::create_dir_all(&config).unwrap();
@@ -162,7 +180,7 @@ fn an_effect_goes_from_its_package_to_the_pixels_of_every_view() {
     show_and_hear(&running, &services);
     let host = running.runtime().unwrap();
 
-    let (scene, right) = two_items(&scenes);
+    let (scene, right) = two_items(&scenes, hides);
     let warp = AdapterPreference::Warp;
     let device = D3d11Device::shared(warp).expect("WARP ships with Windows");
     let composing = Arc::clone(&device);
@@ -221,22 +239,22 @@ fn an_effect_goes_from_its_package_to_the_pixels_of_every_view() {
             Some([pixel(width / 4), pixel(width * 3 / 4)])
         });
     };
-    both("not installed", [255, 255]);
-    let review = host.review(&package(&root)).unwrap();
+    both("not installed", bare);
+    let review = host.review(&package(&root, hides)).unwrap();
     host.install(review, &[Capability::GpuFilter]).unwrap();
-    both("installed and off", [255, 255]);
+    both("installed and off", bare);
     host.set_enabled(&light(), true).unwrap();
     both("on", [128, 64]);
     scenes
-        .set_item_filter(scene, right, 0, lit("75"), None)
+        .set_item_filter(scene, right, 0, lit("75", hides), None)
         .unwrap();
     both("one item changed", [128, 191]);
     host.set_enabled(&light(), false).unwrap();
-    both("off on air", [255, 255]);
+    both("off on air", bare);
     host.set_enabled(&light(), true).unwrap();
     both("on again", [128, 191]);
     host.uninstall(&light(), true).unwrap();
-    both("removed on air", [255, 255]);
+    both("removed on air", bare);
 
     preview.stop();
     program.session.stop().unwrap();

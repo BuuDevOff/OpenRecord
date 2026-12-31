@@ -14,7 +14,7 @@ use openrecord_application::ports::plugin_filters::FilterStanding;
 use openrecord_application::ports::plugin_sounds::{PluginSoundSource, PluginSoundState};
 use openrecord_domain::ids::SourceId;
 use openrecord_domain::plugin::PluginId;
-use openrecord_domain::scene::{ItemContent, PluginFilter, SourceFilter};
+use openrecord_domain::scene::ItemContent;
 
 use super::draw::{caption, keep_press, text_button};
 use super::plugin_effects::{offered, problems_of};
@@ -152,10 +152,8 @@ impl SourceInspector {
             } else {
                 let element =
                     element.on_click(cx.listener(move |inspector, _: &ClickEvent, _, cx| {
-                        inspector.add(
-                            SourceFilter::Plugin(PluginFilter::new(plugin.plugin.clone())),
-                            cx,
-                        );
+                        let filter = Self::new_plugin_filter(plugin.plugin.clone(), cx);
+                        inspector.add(filter, cx);
                     }));
                 let stop = Stop::AddPlugin(number);
                 self.reach(keep_press(element), stop, order, palette, window, cx)

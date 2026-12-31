@@ -35,6 +35,8 @@ pub(crate) enum Skipped {
     Unsupported,
     /// The layer is cut by more edges than the compositor takes.
     Clipped,
+    /// An effect that hides its source cannot run (ADR-0467).
+    Hidden,
 }
 
 impl Skipped {
@@ -44,6 +46,7 @@ impl Skipped {
             Self::NoFrame => "Waiting for the first frame.",
             Self::Unsupported => "This item is flattened to nothing.",
             Self::Clipped => "Too many nested scenes cut this item.",
+            Self::Hidden => "The source is hidden: its effect cannot run.",
         }
     }
 }

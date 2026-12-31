@@ -1,7 +1,7 @@
 //! The effects as one view of the scenes draws them: whose past each reads,
 //! which files it needs, and what it costs (ADR-0467).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -34,6 +34,8 @@ pub(crate) struct EffectsView {
     look_at: Instant,
     /// The time from one picture to the next.
     interval: Duration,
+    /// Its effects that were not drawn, as last said.
+    undrawn: HashSet<ItemEffect>,
 }
 
 /// What the effects of a view cost, by the owner of each.
@@ -46,11 +48,14 @@ struct Cost {
     times: Arc<EffectCost>,
     /// The last picture it was in.
     moment: u64,
+    /// It was left out of it, as its picture is not there.
+    without_picture: bool,
 }
 
 impl Drop for EffectsView {
     fn drop(&mut self) {
         self.shared.want(self.id, &BTreeSet::new());
+        self.not_drawn(HashSet::new());
     }
 }
 
@@ -65,6 +70,7 @@ impl EffectsView {
             kept: Arc::default(),
             look_at: Instant::now() + LOOKED_EVERY,
             interval: Duration::from_millis(16),
+            undrawn: HashSet::new(),
         }
     }
 
@@ -111,6 +117,32 @@ impl EffectsView {
             moment: self.moment,
             kept: Arc::clone(&self.kept),
         }
+    }
+
+    /// The filters of the last picture were run, or `failed`. Its effects are
+    /// then said not to be drawn.
+    pub(crate) fn ran(&mut self, failed: bool) {
+        let undrawn = lock(&self.kept)
+            .values()
+            .filter(|cost| cost.moment == self.moment && (failed || cost.without_picture))
+            .map(|cost| cost.of.clone())
+            .collect();
+        self.not_drawn(undrawn);
+    }
+
+    fn not_drawn(&mut self, undrawn: HashSet<ItemEffect>) {
+        if undrawn == self.undrawn {
+            return;
+        }
+        self.undrawn.clone_from(&undrawn);
+        self.shared.change(|state| {
+            if undrawn.is_empty() {
+                state.undrawn.remove(&self.id);
+            } else {
+                state.undrawn.insert(self.id, undrawn);
+            }
+            true
+        });
     }
 
     /// Turn the slowest effect of the last picture off when it leaves the
@@ -183,13 +215,14 @@ impl EffectsNow {
     /// The filters to draw for the layer of the item at the end of `path`,
     /// which has `effects`. `picture_at` finds a picture among the sources
     /// by its file. A mask without its picture is left out, and so is an
-    /// effect that is not ready or was turned off.
+    /// effect that is not ready or was turned off. `None` when such an effect
+    /// hides its source: the layer is not drawn.
     pub(crate) fn chain(
         &self,
         path: &[SceneItemId],
         effects: &LayerEffects,
         picture_at: &dyn Fn(&str) -> Option<usize>,
-    ) -> Vec<LayerFilter> {
+    ) -> Option<Vec<LayerFilter>> {
         let mut chain = Vec::with_capacity(effects.filters.len());
         for (at, filter) in effects.filters.iter().enumerate() {
             chain.extend(match filter {
@@ -198,7 +231,12 @@ impl EffectsNow {
                     let same = |other: &&SourceFilter| {
                         matches!(other, SourceFilter::Plugin(other) if other.plugin == made.plugin)
                     };
-                    self.effect(path, made, before.filter(same).count(), picture_at)
+                    let place = before.filter(same).count();
+                    let effect = self.effect(path, made, place, picture_at);
+                    if effect.is_none() && self.state.hides(made) {
+                        return None;
+                    }
+                    effect
                 }
                 SourceFilter::ImageMask(mask) => {
                     LayerFilter::from_scene(filter, mask.file.as_deref().and_then(picture_at))
@@ -206,7 +244,7 @@ impl EffectsNow {
                 _ => LayerFilter::from_scene(filter, None),
             });
         }
-        chain
+        Some(chain)
     }
 
     /// What `filter`, number `place` of its plugin on the item, draws now.
@@ -233,11 +271,14 @@ impl EffectsNow {
         if run.moves {
             run.time = self.at.saturating_duration_since(on.since).as_secs_f32();
         }
-        run.picture = self.picture_of(filter).and_then(|path| picture_at(path));
+        let picture = self.picture_of(filter);
+        run.picture = picture.and_then(|path| picture_at(path));
+        // It hides by its picture perhaps: without it, nothing would be.
+        let without_picture = run.hides && picture.is_some() && run.picture.is_none();
         run.actions = on.presses.at(self.at);
         run.memory = memory(program, owner, self.moment);
-        run.cost = self.cost(owner, of, filter);
-        Some(LayerFilter::Effect(Box::new(run)))
+        run.cost = self.cost(owner, of, filter, without_picture);
+        (!without_picture).then(|| LayerFilter::Effect(Box::new(run)))
     }
 
     /// Names one effect of one item in this view.
@@ -247,14 +288,22 @@ impl EffectsNow {
         hasher.finish()
     }
 
-    fn cost(&self, owner: u64, of: ItemEffect, filter: &PluginFilter) -> Arc<EffectCost> {
+    fn cost(
+        &self,
+        owner: u64,
+        of: ItemEffect,
+        filter: &PluginFilter,
+        without_picture: bool,
+    ) -> Arc<EffectCost> {
         let mut kept = lock(&self.kept);
         let entry = kept.entry(owner).or_insert_with(|| Cost {
             of,
             settings: SettingValues::new(),
             times: Arc::default(),
             moment: 0,
+            without_picture,
         });
+        entry.without_picture = without_picture;
         if entry.settings != filter.settings {
             // Other values take another time.
             entry.settings.clone_from(&filter.settings);

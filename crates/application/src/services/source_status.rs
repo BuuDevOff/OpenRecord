@@ -367,7 +367,7 @@ impl Shown<'_> {
 /// `reason`. `pictured`: the source delivered a picture the layout was
 /// made with, so the reason is the layout's, not the capture's.
 fn not_drawn_status(kind: &SourceKind, reason: &str, pictured: bool) -> SourceStatus {
-    let layout = [Skipped::Unsupported, Skipped::Clipped]
+    let layout = [Skipped::Unsupported, Skipped::Clipped, Skipped::Hidden]
         .iter()
         .any(|skipped| skipped.reason() == reason);
     if reason == Skipped::NoFrame.reason() {

@@ -73,7 +73,7 @@ use crate::ports::resources::RenderMetrics;
 use crate::ports::text::TextRasterizer;
 use crate::services::alerts::AlertService;
 use crate::services::browser_pages::BrowserPages;
-use crate::services::card_effects::{any_moves, CardEffects};
+use crate::services::card_effects::{any_moves, filtered, CardEffects};
 use crate::services::chat::ChatService;
 use crate::services::filtered_sources::FilteredSources;
 use crate::services::scene::sounds::{SoundBoard, SoundRank};
@@ -723,6 +723,9 @@ fn next_tick(now: Instant, interval: Duration) -> Instant {
     now + Duration::from_nanos(u64::try_from(left).unwrap_or(u64::MAX))
 }
 
+/// What the preview says when its filters fail.
+const NOT_FILTERED: &str = "The filters could not be drawn.";
+
 /// What the last drawn frame was drawn from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Drawn {
@@ -1148,7 +1151,7 @@ impl Inner {
             return false;
         }
         kept.laid = plain;
-        let (mut scenes, mut frames) = self.all_filtered(built, frames, &mut problem);
+        let (mut scenes, mut frames) = self.all_filtered(built, frames, parts, &mut problem);
         // The scene shown, and before it the outgoing one of a mix; a
         // shown scene that could not be laid out is drawn empty.
         let mut outgoing = None;
@@ -1354,6 +1357,7 @@ impl Inner {
         &self,
         built: Vec<(SceneId, EffectScene)>,
         mut sources: Vec<VideoFrame>,
+        parts: &mut FilterParts,
         problem: &mut Option<String>,
     ) -> (Vec<(SceneId, Scene)>, Vec<VideoFrame>) {
         if let Some(filters) = &self.filters {
@@ -1370,6 +1374,7 @@ impl Inner {
             (scene, sources) = self.filtered(built, sources, problem);
             scenes.push((id, scene));
         }
+        parts.effects.ran(problem.as_deref() == Some(NOT_FILTERED));
         (scenes, sources)
     }
 
@@ -1383,17 +1388,13 @@ impl Inner {
         sources: Vec<VideoFrame>,
         problem: &mut Option<String>,
     ) -> (Scene, Vec<VideoFrame>) {
-        let Some(filterer) = self.filters.as_ref().filter(|_| !built.chains.is_empty()) else {
-            return (built.scene, sources);
-        };
-        match filterer.filter_scene(&built.scene, &built.chains, &sources) {
-            Ok(drawn) => drawn,
-            Err(error) => {
-                warn!(%error, "the preview's filters could not be drawn");
-                *problem = Some("The filters could not be drawn.".to_owned());
-                (built.scene, sources)
-            }
+        let filterer = self.filters.as_deref();
+        let (scene, sources, error) = filtered(filterer, built.scene, built.chains, sources);
+        if let Some(error) = error {
+            warn!(%error, "the preview's filters could not be drawn");
+            *problem = Some(NOT_FILTERED.to_owned());
         }
+        (scene, sources)
     }
 }
 

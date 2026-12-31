@@ -24,6 +24,9 @@ pub struct InstalledEffect {
     pub plugin: PluginId,
     /// Its name.
     pub name: String,
+    /// How it describes itself, turned on or not; `None` when its files
+    /// cannot be read.
+    pub described: Option<EffectDescription>,
     /// The effect, while the plugin is turned on.
     pub on: Option<EffectSource>,
 }

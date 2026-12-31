@@ -2,7 +2,7 @@ use std::sync::atomic::AtomicUsize;
 use std::time::Duration;
 
 use openrecord_domain::plugin::effect::{
-    EffectAction, EffectControl, EffectMoves, EffectPass, EffectSetting,
+    EffectAction, EffectControl, EffectHides, EffectMoves, EffectPass, EffectSetting,
 };
 use openrecord_domain::plugin::settings::LocalText;
 use openrecord_domain::scene::{LayerEffects, SourceFilter};
@@ -61,6 +61,7 @@ fn installed(on: Option<EffectSource>) -> InstalledEffect {
     InstalledEffect {
         plugin: blur(),
         name: "Blur".into(),
+        described: on.as_ref().map(|on| on.description.clone()),
         on,
     }
 }
@@ -175,8 +176,8 @@ fn with(key: &str, value: &str) -> LayerEffects {
     let settings = [(key.to_owned(), value.to_owned())].into();
     LayerEffects {
         filters: vec![SourceFilter::Plugin(PluginFilter {
-            plugin: blur(),
             settings,
+            ..PluginFilter::new(blur())
         })],
         ..LayerEffects::default()
     }
@@ -194,7 +195,7 @@ fn run_in(view: &mut EffectsView, item: u64, key: &str, value: &str) -> Option<E
     let effects = with(key, value);
     let now = view.begin(std::iter::once(&effects));
     let path = [SceneItemId::from_raw(item)];
-    first(now.chain(&path, &effects, &|_| None))
+    now.chain(&path, &effects, &|_| None).and_then(first)
 }
 
 #[test]
@@ -282,9 +283,9 @@ fn each_item_has_its_values_and_time_passes_only_for_what_moves() {
     let effects = with("strength", "10");
     let now = lock(&rig.view).begin(std::iter::once(&effects));
     let path = [SceneItemId::from_raw(7)];
-    let one = first(now.chain(&path, &effects, &|_| None));
+    let one = now.chain(&path, &effects, &|_| None).and_then(first);
     std::thread::sleep(Duration::from_millis(3));
-    assert_eq!(first(now.chain(&path, &effects, &|_| None)), one);
+    assert_eq!(now.chain(&path, &effects, &|_| None).and_then(first), one);
 }
 
 /// `source` that reads its own past.
@@ -432,13 +433,14 @@ fn a_file_is_asked_for_only_by_a_pass_that_is_not_left_out() {
     let draw = |values: &SettingValues| {
         let layer = LayerEffects {
             filters: vec![SourceFilter::Plugin(PluginFilter {
-                plugin: blur(),
                 settings: values.clone(),
+                ..PluginFilter::new(blur())
             })],
             ..LayerEffects::default()
         };
         let now = lock(&rig.view).begin(std::iter::once(&layer));
-        first(now.chain(&[SceneItemId::from_raw(7)], &layer, &|_| None))
+        now.chain(&[SceneItemId::from_raw(7)], &layer, &|_| None)
+            .and_then(first)
     };
     let run = draw(&values("false", "")).expect("drawn");
     assert_eq!(run.left_out, 1);
@@ -515,4 +517,143 @@ fn without_a_compiler_nothing_is_drawn_and_the_interface_can_say_so() {
     let standing = effects.standing(&item(7), &SettingValues::new());
     assert_eq!(standing, Some(EffectStanding::NotHere));
     assert!(run_in(&mut effects.view(), 7, "strength", "1").is_none());
+}
+
+/// The effect of `source`, which hides its source.
+fn hiding(shader: &str) -> EffectSource {
+    let mut source = source(shader, false);
+    source.description.hides = EffectHides::Always;
+    source
+}
+
+/// Whether a view draws the layer of item 7 with `filter`.
+fn shown(rig: &Rig, filter: &PluginFilter) -> bool {
+    let layer = LayerEffects {
+        filters: vec![SourceFilter::Plugin(filter.clone())],
+        ..LayerEffects::default()
+    };
+    let now = lock(&rig.view).begin(std::iter::once(&layer));
+    let path = [SceneItemId::from_raw(7)];
+    now.chain(&path, &layer, &|_| None).is_some()
+}
+
+#[test]
+fn a_source_that_is_hidden_shows_only_with_its_effect() {
+    let rig = Rig::new();
+    let filter = PluginFilter::new(blur());
+    // Not compiled yet, then ready.
+    rig.have(Some(hiding("slow")));
+    rig.wait_for(Some(&EffectStanding::Preparing));
+    assert!(!shown(&rig, &filter));
+    rig.go_on.send(()).unwrap();
+    rig.wait_for(Some(&EffectStanding::Ready));
+    assert!(shown(&rig, &filter));
+    // Too slow, then tried again.
+    rig.effects.shared.stop(item(7), SettingValues::new());
+    rig.wait_for(Some(&EffectStanding::TooSlow));
+    assert!(!shown(&rig, &filter));
+    rig.effects.try_again(&item(7));
+    assert!(shown(&rig, &filter));
+    // A shader that does not run.
+    rig.have(Some(hiding("bad")));
+    rig.wait_for(Some(&EffectStanding::Failed("line 1: nothing".into())));
+    assert!(!shown(&rig, &filter));
+    let compiled = rig.compiler.compiled.load(Ordering::SeqCst);
+    rig.effects.try_again(&item(7));
+    let deadline = Instant::now() + PATIENCE;
+    while rig.compiler.compiled.load(Ordering::SeqCst) == compiled {
+        assert!(Instant::now() < deadline, "never compiled again");
+        std::thread::yield_now();
+    }
+    // Off: its package still says that it hides.
+    let mut off = installed(None);
+    off.described = Some(hiding("bad").description);
+    *lock(&rig.plugins.installed) = vec![off];
+    rig.effects.refresh();
+    rig.wait_for(Some(&EffectStanding::Off));
+    assert!(!shown(&rig, &filter));
+    // Gone: the filter of the item remembers it, or nothing does.
+    lock(&rig.plugins.installed).clear();
+    rig.effects.refresh();
+    rig.wait_for(None);
+    let remembers = PluginFilter {
+        hides: true,
+        ..filter.clone()
+    };
+    assert!(!shown(&rig, &remembers));
+    assert!(shown(&rig, &filter));
+}
+
+#[test]
+fn a_toggle_of_the_user_says_whether_the_source_is_hidden() {
+    let rig = Rig::new();
+    let mut by = source("bad", false);
+    by.description.settings[0] = EffectSetting {
+        key: "hide".into(),
+        label: text("Hide"),
+        control: EffectControl::Toggle { default: true },
+        only_when: None,
+    };
+    by.description.hides = EffectHides::Setting("hide".into());
+    rig.have(Some(by));
+    rig.wait_for(Some(&EffectStanding::Failed("line 1: nothing".into())));
+    let with = |hide: &str| PluginFilter {
+        settings: [("hide".to_owned(), hide.to_owned())].into(),
+        // What it says now wins over what it said.
+        hides: hide == "false",
+        ..PluginFilter::new(blur())
+    };
+    assert!(!shown(&rig, &with("true")));
+    assert!(shown(&rig, &with("false")));
+}
+
+#[test]
+fn a_hidden_source_waits_for_the_picture_of_its_effect() {
+    let rig = Rig::new();
+    let mut masked = hiding("mask");
+    masked.description.settings[0] = EffectSetting {
+        key: "mask".into(),
+        label: text("Mask"),
+        control: EffectControl::Picture,
+        only_when: None,
+    };
+    rig.have(Some(masked));
+    rig.wait_for(Some(&EffectStanding::Ready));
+    let layer = with("mask", "a.png");
+    let settings: SettingValues = [("mask".to_owned(), "a.png".to_owned())].into();
+    let path = [SceneItemId::from_raw(7)];
+    let mut view = rig.effects.view();
+    let now = view.begin(std::iter::once(&layer));
+    assert!(now.chain(&path, &layer, &|_| None).is_none());
+    view.ran(false);
+    let standing = || rig.effects.standing(&item(7), &settings).unwrap();
+    assert_eq!(standing(), EffectStanding::NotDrawn);
+    let now = view.begin(std::iter::once(&layer));
+    let drawn = now.chain(&path, &layer, &|_| Some(3)).and_then(first);
+    assert_eq!(drawn.unwrap().picture, Some(3));
+    view.ran(false);
+    assert_eq!(standing(), EffectStanding::Ready);
+    // The filters failed, until the view is gone.
+    view.ran(true);
+    assert_eq!(standing(), EffectStanding::NotDrawn);
+    drop(view);
+    assert_eq!(standing(), EffectStanding::Ready);
+}
+
+#[test]
+fn a_system_without_effects_shows_no_hidden_source() {
+    let plugins = Arc::new(Plugins::default());
+    lock(&plugins.installed).push(installed(Some(hiding("good"))));
+    let effects = CardEffects::new(plugins, None);
+    effects.refresh();
+    let deadline = Instant::now() + PATIENCE;
+    while effects.offered().is_empty() {
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    let layer = with("strength", "1");
+    let mut view = effects.view();
+    let now = view.begin(std::iter::once(&layer));
+    let path = [SceneItemId::from_raw(7)];
+    assert!(now.chain(&path, &layer, &|_| None).is_none());
 }
