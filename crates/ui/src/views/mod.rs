@@ -4,6 +4,7 @@
 pub(crate) mod a11y_audit;
 #[cfg(test)]
 mod accessibility_tests;
+mod automation;
 #[cfg(test)]
 mod french_tests;
 mod import_report;

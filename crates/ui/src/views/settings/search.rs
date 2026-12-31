@@ -165,6 +165,10 @@ pub(super) const ENTRIES: &[Entry] = &[
     page(C::VirtualCamera),
     page(C::Hotkeys),
     page(C::Plugins),
+    Entry {
+        words: Some(Key::SearchWordsAutomation),
+        ..page(C::Automation)
+    },
     page(C::Advanced),
     page(C::Privacy),
     page(C::Updates),
@@ -643,7 +647,8 @@ mod tests {
         }
         // Every page is in the index.
         for category in SettingsCategory::ALL {
-            assert!(ENTRIES.contains(&page(category)), "{category:?}");
+            let is_page = |entry: &&Entry| entry.category == category && entry.kind() == Kind::Page;
+            assert!(ENTRIES.iter().any(|entry| is_page(&entry)), "{category:?}");
         }
     }
 
