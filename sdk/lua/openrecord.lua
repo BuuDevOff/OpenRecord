@@ -80,6 +80,21 @@
 ---@field extensions? string[] For a file: the ends of name taken, in lower case. A script reads no file: this kind is for programs.
 ---@field only_when? {[1]: string, [2]: string} Show it only while the setting of this key, before it in the list, has this value: `{ "key", "value" }`. Not for a choice, a toggle, a picture nor a sound.
 
+---Bytes of a picture, from place 1: 4 a pixel, red, green, blue and straight
+---alpha, row after row from the top. A value set is rounded and held to 0 to 255.
+---@class openrecord.Pixels
+---@field [integer] number
+---@field fill fun(self: openrecord.Pixels, bytes: string, from?: integer, to?: integer) Repeat `bytes` from one place to another, both counted.
+---@field read fun(self: openrecord.Pixels, from?: integer, to?: integer): string The bytes from one place to another, both counted.
+---@field write fun(self: openrecord.Pixels, at: integer, bytes: string) Put `bytes` from the place `at` on.
+---@operator len: integer
+
+---Samples of sound, from place 1, the channels interleaved: from -1 to 1 at full scale.
+---@class openrecord.Samples
+---@field [integer] number
+---@field gain fun(self: openrecord.Samples, factor: number) Multiply every sample.
+---@operator len: integer
+
 ---Something the user can ask for. No shortcut is given by default.
 ---@class openrecord.Action
 ---@field id string
