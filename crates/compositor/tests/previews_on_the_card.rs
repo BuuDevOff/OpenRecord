@@ -195,6 +195,35 @@ fn a_filtered_capture_is_filtered_on_the_card_and_drawn() {
 }
 
 #[test]
+fn the_card_is_given_back_once_no_scene_needs_it() {
+    let device = D3d11Device::shared(WARP).unwrap();
+    let grey = LayerFilter::ColorCorrection(ColorCorrection {
+        saturation: 0.0,
+        ..ColorCorrection::default()
+    });
+    let chains = [vec![grey], Vec::new()];
+    let kept_for = std::time::Duration::from_secs(2);
+    let filters = SharedDeviceFilterer::keeping(WARP, kept_for);
+    let draw = |sources: &[VideoFrame]| {
+        filters
+            .filter_scene(&scene(&[0, 1]), &chains, sources)
+            .unwrap();
+    };
+    let cpu = [on_the_cpu(40), on_the_cpu(90)];
+    draw(&cpu);
+    assert!(!filters.holds_the_card(), "nothing needed it");
+    draw(&[on_the_card(&device, 40), on_the_cpu(90)]);
+    assert!(filters.holds_the_card());
+    // The capture is gone and a filter is still drawn: kept a moment for
+    // a capture that opens again, then given back.
+    draw(&cpu);
+    assert!(filters.holds_the_card());
+    std::thread::sleep(kept_for);
+    draw(&cpu);
+    assert!(!filters.holds_the_card());
+}
+
+#[test]
 fn without_the_card_a_capture_is_read_back_and_a_lost_one_left_out() {
     let device = D3d11Device::shared(WARP).unwrap();
     // As after a loss: a texture of a device that is not the shared one.
