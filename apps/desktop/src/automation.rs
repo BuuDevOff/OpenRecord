@@ -23,7 +23,7 @@ use openrecord_application::ports::automation::{AutomationActions, AutomationSto
 use openrecord_application::ports::live::LiveStatus;
 use openrecord_application::ports::preferences::ClipLength;
 use openrecord_application::ports::recorder::{Recorder, RecorderError, RecorderStatus};
-use openrecord_application::ports::streaming::{DestinationStatus, LinkStatus, StreamStatusPort};
+use openrecord_application::ports::streaming::{LinkStatus, StreamStatusPort};
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::automation::{
     AutomationParts, AutomationService, OutputsNow, ProjectWorld,
@@ -66,8 +66,9 @@ struct LinksNow {
 /// The channels of the stream, as last read, and when to read them again.
 struct Links {
     streams: Arc<dyn StreamStatusPort>,
-    /// What the stream says of its channels as they change.
-    told: crossbeam_channel::Receiver<DestinationStatus>,
+    /// Whether the stream said that a channel changed since it was last
+    /// asked. It never waits.
+    told: Box<dyn FnMut() -> bool + Send>,
     /// When they were last read, while the stream runs.
     read_at: Option<Instant>,
     now: LinksNow,
@@ -75,8 +76,10 @@ struct Links {
 
 impl Links {
     fn new(streams: Arc<dyn StreamStatusPort>) -> Self {
+        let changes = streams.subscribe();
         Self {
-            told: streams.subscribe(),
+            // What was told is not kept: the statuses read hold the latest.
+            told: Box::new(move || changes.try_iter().count() > 0),
             streams,
             read_at: None,
             now: LinksNow::default(),
@@ -87,8 +90,7 @@ impl Links {
     /// only when the stream told of one since the last call, or was not
     /// read for [`LINKS_AT_LEAST`].
     fn follow(&mut self, live: bool, at: Instant) -> LinksNow {
-        // What was told is not kept: the statuses read hold the latest.
-        let told = self.told.try_iter().count() > 0;
+        let told = (self.told)();
         if !live {
             self.read_at = None;
             self.now = LinksNow::default();

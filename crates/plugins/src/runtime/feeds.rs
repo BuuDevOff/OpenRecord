@@ -78,7 +78,7 @@ fn place(one: &Arc<PluginMedia>) -> usize {
 }
 
 /// Whether `told` is `state` told to the plugins at `places`.
-fn is_told<T: PartialEq>(told: &Told<T>, state: &T, places: &[usize]) -> bool {
+fn is_told<T: PartialEq>(told: Option<&(T, Vec<usize>)>, state: &T, places: &[usize]) -> bool {
     matches!(told, Some((known, at)) if known == state && at == places)
 }
 
@@ -132,7 +132,7 @@ impl Feeds {
         }
         // Read first: a change since is seen at the next poll.
         let revision = source.revision();
-        if is_told(&self.scenes, &revision, &self.places) {
+        if is_told(self.scenes.as_ref(), &revision, &self.places) {
             return;
         }
         let now = Arc::new(source.now());
@@ -157,7 +157,7 @@ impl Feeds {
             let heard = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
             // Nothing is said until the system told once.
             let said = heard.times > 0 || self.unavailable;
-            let news = said && !is_told(&self.played, &heard.times, &self.places);
+            let news = said && !is_told(self.played.as_ref(), &heard.times, &self.places);
             news.then(|| (heard.times, heard.playing.clone()))
         };
         if let Some((times, playing)) = news {

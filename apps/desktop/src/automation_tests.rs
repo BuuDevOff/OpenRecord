@@ -367,9 +367,9 @@ fn the_channels_are_read_when_the_stream_tells_and_once_a_second() {
     told(&recorder, &live);
     assert_eq!(channels.reads(), 11);
     // Off the air they are not read at all.
-    let ready = LiveStatus::Ready { problem: None };
+    let off_air = LiveStatus::Ready { problem: None };
     for _ in 0..100 {
-        told(&recorder, &ready);
+        told(&recorder, &off_air);
     }
     assert_eq!(channels.reads(), 11);
 }
