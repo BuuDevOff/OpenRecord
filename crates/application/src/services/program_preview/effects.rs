@@ -78,6 +78,13 @@ pub(super) fn effect_scene_with(
             truncated: false,
         };
         let effects = effects.get(index).unwrap_or(&plain);
+        let Some(chain) = card.chain(&layer.path, effects, mask_of) else {
+            // Its effect hides it and cannot run (ADR-0467).
+            if !layer.background {
+                skipped.push((layer.source, Skipped::Hidden));
+            }
+            continue;
+        };
         let frame_of = |source| frame_of(source, effects);
         let (drawn, mut why) = preview_scene(&single, scale, background, &frame_of);
         // The item's own layer, which comes next, says why it is not drawn.
@@ -87,7 +94,7 @@ pub(super) fn effect_scene_with(
         for mut port_layer in drawn.layers {
             port_layer.blend = effects.blend.into();
             port_layer.opacity = effects.opacity();
-            let mut chain = card.chain(&layer.path, effects, mask_of);
+            let mut chain = chain.clone();
             if layer.background {
                 chain.push(LayerFilter::Backdrop {
                     crop: port_layer.crop.take(),

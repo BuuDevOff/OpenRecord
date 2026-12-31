@@ -117,7 +117,7 @@ use crate::ports::resources::{NoRenderMetrics, RenderMetrics};
 use crate::ports::text::TextRasterizer;
 use crate::services::alerts::AlertService;
 use crate::services::browser_pages::BrowserPages;
-use crate::services::card_effects::CardEffects;
+use crate::services::card_effects::{filtered, CardEffects};
 use crate::services::chat::ChatService;
 use crate::services::filtered_sources::FilteredSources;
 use crate::services::game_picture::{GamePicture, GAME_FRAME};
@@ -813,7 +813,7 @@ impl Runner {
                     let (active, collection) = CollectionOnAir::live(&self.scenes);
                     (Shot::of(active), collection)
                 };
-            follow(&mut inputs, &mut parts, &collection);
+            follow(&mut inputs, &mut parts, &collection, filter_failed);
             let shown = (&showing, &collection);
             let (mut laid, waiting) =
                 self.lay_out(&mut inputs, &mut parts, holding.is_some(), shown);
@@ -906,7 +906,8 @@ impl Runner {
     }
 
     /// `laid` with its layers' sources passed through their filters, or
-    /// unfiltered without a filterer or when it fails; `failed` keeps the
+    /// unfiltered without a filterer or when it fails, but for those an
+    /// effect hides, left out then; `failed` keeps the
     /// failure logged once until it filters again. A filterer with nothing to
     /// filter for a while is told to rest.
     fn filtered(&mut self, laid: Laid, failed: &mut bool) -> (Scene, Vec<VideoFrame>) {
@@ -916,31 +917,22 @@ impl Runner {
             sources,
             ..
         } = laid;
-        let Some(filterer) = &self.filterer else {
-            return (scene, sources);
-        };
         if chains.is_empty() {
             let kept_for = self.filterer_kept_for;
             if self.filtered_at.is_some_and(|at| at.elapsed() >= kept_for) {
-                filterer.rest();
+                self.filterer.iter().for_each(|filterer| filterer.rest());
                 self.filtered_at = None;
             }
             return (scene, sources);
         }
         self.filtered_at = Some(Instant::now());
-        match filterer.filter_scene(&scene, &chains, &sources) {
-            Ok(drawn) => {
-                *failed = false;
-                drawn
-            }
-            Err(error) => {
-                if !*failed {
-                    warn!(%error, "the program canvas draws its layers unfiltered");
-                }
-                *failed = true;
-                (scene, sources)
-            }
+        let filterer = self.filterer.as_deref();
+        let (scene, sources, error) = filtered(filterer, scene, chains, sources);
+        if let Some(error) = error.as_ref().filter(|_| !*failed) {
+            warn!(%error, "the program canvas draws its layers unfiltered");
         }
+        *failed = error.is_some();
+        (scene, sources)
     }
 
     /// `scene` with `overlay`, a stinger frame, as one more layer over the
@@ -1111,8 +1103,15 @@ impl Runner {
     }
 }
 
-/// `inputs` and `parts` are of the scenes of `collection` from now on.
-fn follow(inputs: &mut Inputs, parts: &mut FilterParts, collection: &CollectionOnAir) {
+/// `inputs` and `parts` are of the scenes of `collection` from now on. The
+/// filters of the last picture `failed` or not.
+fn follow(
+    inputs: &mut Inputs,
+    parts: &mut FilterParts,
+    collection: &CollectionOnAir,
+    failed: bool,
+) {
+    parts.effects.ran(failed);
     inputs.follow_on_air(collection);
     parts.effects.follow_collection(collection.opened);
 }

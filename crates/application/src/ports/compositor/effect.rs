@@ -86,6 +86,9 @@ pub struct EffectRun {
     /// Whose past it reads. Without it, an effect that remembers finds a
     /// transparent picture.
     pub memory: Option<EffectMemory>,
+    /// Whether its source must not be drawn without it: a compositor that
+    /// cannot run it fails.
+    pub hides: bool,
     /// Told how long it takes. Keep one for each effect of each item.
     pub cost: Arc<EffectCost>,
 }
@@ -105,6 +108,7 @@ impl EffectRun {
             picture: None,
             actions: [NOT_PRESSED; MAX_ACTIONS],
             memory: None,
+            hides: false,
             cost: Arc::default(),
         }
     }
@@ -121,6 +125,7 @@ impl EffectRun {
             moves: described.moves_in(values),
             grow: described.grow_in(values),
             left_out: described.left_out(values),
+            hides: described.hides_in(values),
             ..Self::new(program, described.params(values))
         }
     }

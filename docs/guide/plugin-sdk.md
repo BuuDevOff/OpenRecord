@@ -397,6 +397,14 @@ nothing. The package holds `effect.json` and the shaders it names, no other file
 | `moves` | `true` when it changes with `time()`, or `{"setting": "key"}` while that number is not 0 or that toggle is on. Without it, the picture of a still source is drawn once |
 | `remembers` | `true` to read with `before` what the last pass gave the time before, or the place of another pass, from 0 |
 | `actions` | 8 at most, each an `id` and a `label`: the user gives it a shortcut |
+| `hides` | `true` for an effect that covers what must not be seen, a blur or a mask, or `{"setting": "key"}` while that toggle is on. Whenever the effect cannot be drawn, its source is then not drawn either. Without it, the source is shown as it is |
+
+An effect that `hides` leaves its source out of every view, the recording and the
+stream included, while it is compiled, when it fails, takes too long, or its
+plugin is off or gone. The inspector says why, with a button to try again. The
+user shows the source by switching the filter off. If your effect hides with the
+picture of a `picture` setting, the source is hidden too while that picture
+cannot be read.
 
 A setting has a `key`, a `label` and a `control`. With `"only_when": ["key",
 "value"]` it is shown only while a setting before it has that value.

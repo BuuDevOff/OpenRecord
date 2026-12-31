@@ -8,6 +8,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     // Why a source, an item or a widget is not drawn.
     (Key::RefusedItemFlattened, "Cet élément est aplati au point de disparaître."),
     (Key::RefusedItemCut, "Trop de scènes imbriquées coupent cet élément."),
+    (Key::RefusedItemHidden, "La source est masquée\u{a0}: son effet ne peut pas s’exécuter."),
     (Key::RefusedAlertsNotDrawn, "Le widget d’alertes n’a pas pu être dessiné."),
     (Key::RefusedAlertsRange, "Un réglage du widget d’alertes dépasse les limites."),
     (Key::RefusedAlertsNoFont, "Aucune police n’est installée pour dessiner le widget d’alertes."),

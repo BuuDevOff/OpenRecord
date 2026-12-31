@@ -15,4 +15,13 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::EffectPreset, "Preset"),
     (Key::EffectOwnValues, "Your own"),
     (Key::EffectReset, "Reset settings"),
+    (Key::EffectNotDrawn, "A view could not draw the effect, so it shows the source without it."),
+    (Key::EffectWhyMissing, "Its plugin is not installed."),
+    (Key::EffectWhyOff, "Its plugin is off. Turn it on in Settings > Plugins."),
+    (Key::EffectWhyPreparing, "It is being prepared."),
+    (Key::EffectWhyNoFile, "No shader file is chosen."),
+    (Key::EffectWhyFile, "The shader file is not there, is not text or is over 64 KB."),
+    (Key::EffectWhySlow, "It took the graphics card too long and was turned off."),
+    (Key::EffectWhyNotHere, "Effects of plugins are not available on this system."),
+    (Key::EffectWhyNotDrawn, "It could not be drawn, or its picture could not be read."),
 ];

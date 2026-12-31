@@ -136,6 +136,9 @@ pub struct PluginFilter {
     pub plugin: PluginId,
     /// What the user set, by key. One that is not set has its first value.
     pub settings: SettingValues,
+    /// Whether its source is hidden while it cannot run, as its plugin last
+    /// said for these settings: what is known once the plugin is gone.
+    pub hides: bool,
 }
 
 impl PluginFilter {
@@ -145,6 +148,7 @@ impl PluginFilter {
         Self {
             plugin,
             settings: SettingValues::new(),
+            hides: false,
         }
     }
 

@@ -15,4 +15,13 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::EffectPreset, "Préréglage"),
     (Key::EffectOwnValues, "Personnalisé"),
     (Key::EffectReset, "Réinitialiser les réglages"),
+    (Key::EffectNotDrawn, "Une vue n’a pas pu dessiner l’effet\u{a0}: elle affiche la source sans lui."),
+    (Key::EffectWhyMissing, "Son extension n’est pas installée."),
+    (Key::EffectWhyOff, "Son extension est désactivée. Activez-la dans Paramètres > Extensions."),
+    (Key::EffectWhyPreparing, "Il se prépare."),
+    (Key::EffectWhyNoFile, "Aucun fichier de shader n’est choisi."),
+    (Key::EffectWhyFile, "Le fichier de shader est introuvable, n’est pas du texte ou dépasse 64 Ko."),
+    (Key::EffectWhySlow, "Il occupait la carte graphique trop longtemps et a été désactivé."),
+    (Key::EffectWhyNotHere, "Les effets des extensions ne sont pas disponibles sur ce système."),
+    (Key::EffectWhyNotDrawn, "Il n’a pas pu être dessiné, ou son image n’a pas pu être lue."),
 ];

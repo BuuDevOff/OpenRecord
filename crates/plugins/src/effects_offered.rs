@@ -25,6 +25,10 @@ impl CardEffectPlugins for PluginRuntime {
             .map(|plugin| plugin.manifest)
             .filter(|manifest| manifest.kind == PluginKind::Effect)
             .map(|manifest| InstalledEffect {
+                described: self
+                    .host()
+                    .read_effect(&manifest.id)
+                    .map(|effect| effect.description.clone()),
                 on: on.get(&manifest.id).map(|effect| EffectSource {
                     description: effect.description.clone(),
                     shaders: effect.shaders.clone(),

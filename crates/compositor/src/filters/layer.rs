@@ -101,7 +101,11 @@ fn apply_work(
             spare,
         ),
         LayerFilter::Backdrop { crop } => backdrop(crop, work.frame()),
-        // The processor runs no shader (ADR-0455).
+        // The processor runs no shader (ADR-0455). A source that must not be
+        // seen without its effect is not (ADR-0467).
+        LayerFilter::Effect(ref run) if run.hides => Err(CompositorError::Unsupported(
+            "the processor runs no effect of a plugin".into(),
+        )),
         LayerFilter::Effect(_) => Ok(work.frame().clone()),
     }
 }
@@ -600,5 +604,23 @@ mod tests {
             ),
             Some(LayerFilter::ChromaKey(key()))
         );
+    }
+
+    #[test]
+    fn the_processor_refuses_an_effect_that_hides_its_source() {
+        use openrecord_application::ports::compositor::{EffectProgram, EffectRun};
+        let program = std::sync::Arc::new(EffectProgram {
+            passes: Vec::new(),
+            remembers: None,
+            code: Vec::new(),
+        });
+        let chain = |hides| {
+            let run = EffectRun::new(program.clone(), [[0.0; 4]; 16]);
+            vec![LayerFilter::Effect(Box::new(EffectRun { hides, ..run }))]
+        };
+        let sources = [camera()];
+        let shown = apply_chain(&chain(false), &camera(), &sources, None).unwrap();
+        assert_eq!(content(&shown), content(&camera()));
+        assert!(apply_chain(&chain(true), &camera(), &sources, None).is_err());
     }
 }

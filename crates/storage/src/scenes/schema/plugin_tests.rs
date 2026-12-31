@@ -81,6 +81,7 @@ fn plugin_filters_round_trip_and_are_spelled_as_documented() {
             SourceFilter::Plugin(PluginFilter {
                 plugin: PluginId::parse("org.example.blur").unwrap(),
                 settings: [("strength".to_owned(), "20".to_owned())].into(),
+                hides: true,
             }),
         ],
         disabled_filters: DisabledFilters::NONE.with(1, true),
@@ -109,9 +110,10 @@ fn plugin_filters_round_trip_and_are_spelled_as_documented() {
     assert_eq!(
         *filters,
         json!([
-            { "type": "plugin", "enabled": true, "plugin": "org.example.gray", "settings": {} },
+            { "type": "plugin", "enabled": true, "plugin": "org.example.gray", "settings": {},
+              "hides": false },
             { "type": "plugin", "enabled": false, "plugin": "org.example.blur",
-              "settings": { "strength": "20" } }
+              "settings": { "strength": "20" }, "hides": true }
         ])
     );
     // What is not an identifier is not a file of ours.
