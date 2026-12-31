@@ -39,8 +39,9 @@ while the main recording and the stream go on.
    shows in the file. A source is drawn whole, in the middle; a group keeps its place
    on the canvas.
    The layers over all scenes (ADR-0464) are those of recordings, as for the main
-   recording of a canvas. They show over a canvas and over a scene; a source or a
-   group is recorded alone, with none.
+   recording of a canvas. As the code stands they show over a canvas and over a
+   scene, and a source or a group is recorded with none; whether a scene recorded
+   on its own should carry them was not decided.
 3. **Captures are shared.** The canvas runs on the program's device and opens its
    displays and windows through the port of the other canvases: one capture for all
    those that ask for the same rate.

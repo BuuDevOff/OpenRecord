@@ -174,8 +174,8 @@ struct State {
     runs: HashMap<SourceRecordingId, Run>,
     /// The highest identifier one ran under, never given again.
     ran: Option<u64>,
-    /// Those the main recording started again while they finished a file:
-    /// the watch starts them once it is finished.
+    /// Those that finished a file when the main recording they follow
+    /// started: the watch starts them once it is finished.
     awaited: Vec<SourceRecordingId>,
     /// The watch's thread runs.
     watching: bool,
@@ -596,8 +596,9 @@ impl SourceRecordings {
     }
 
     /// Those awaited whose file is finished, to start now, while the main
-    /// recording still records. One whose main recording ended, or that
-    /// follows it no more, is awaited no longer.
+    /// recording still records. One whose main recording ended, that
+    /// follows it no more, or that was started meanwhile is awaited no
+    /// longer.
     fn awaited_now(state: &mut State, main_ended: bool) -> Vec<SourceRecordingId> {
         let mut now = Vec::new();
         for id in std::mem::take(&mut state.awaited) {
@@ -605,10 +606,10 @@ impl SourceRecordings {
             if main_ended || state.closing || !kept.is_some_and(|kept| kept.with_main) {
                 continue;
             }
-            if state.runs.get(&id).is_some_and(|run| run.state().runs()) {
-                state.awaited.push(id);
-            } else {
-                now.push(id);
+            match state.runs.get(&id).map(Run::state) {
+                Some(SourceRecordingState::Stopping) => state.awaited.push(id),
+                Some(state) if state.runs() => {}
+                _ => now.push(id),
             }
         }
         now

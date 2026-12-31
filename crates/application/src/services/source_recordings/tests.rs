@@ -413,6 +413,47 @@ fn one_that_was_to_start_again_does_not_once_the_main_recording_ended() {
 }
 
 #[test]
+fn one_stopped_by_hand_that_still_finishes_its_file_starts_with_the_main_recording() {
+    let rig = rig();
+    let follows = rig.add_with("slow camera", |new| new.with_main = true);
+    rig.recordings.start(follows).expect("it starts by itself");
+    let stopping = Arc::clone(&rig.recordings);
+    let stopped = thread::spawn(move || stopping.stop(follows));
+    wait_for("the end of its file to begin", || {
+        rig.state(follows) == SourceRecordingState::Stopping
+    });
+    let main = Fake::new(false, Duration::ZERO);
+    let control = rig.recordings.followed(Arc::clone(&main) as _);
+    control.start().expect("it starts");
+    wait_for("its second file", || {
+        rig.made.lock().unwrap().len() == 2 && rig.records(follows)
+    });
+    stopped
+        .join()
+        .unwrap()
+        .expect("the first file was finished");
+    control.stop().expect("it stops");
+    wait_for("the end", || !rig.recordings.any_runs());
+}
+
+#[test]
+fn one_that_records_when_the_main_recording_starts_is_not_started_again_later() {
+    let rig = rig();
+    let follows = rig.add_with("camera", |new| new.with_main = true);
+    let main = Fake::new(false, Duration::ZERO);
+    let control = rig.recordings.followed(Arc::clone(&main) as _);
+    control.start().expect("it starts");
+    wait_for("the one that follows", || rig.records(follows));
+    // The main recording starts again before anything saw it end.
+    control.start().expect("it starts again");
+    rig.recordings.stop(follows).expect("stopped by hand");
+    thread::sleep(WATCH_EVERY * 3);
+    assert!(!rig.records(follows), "what the user stopped stays stopped");
+    assert_eq!(rig.made.lock().unwrap().len(), 1);
+    control.stop().expect("it stops");
+}
+
+#[test]
 fn there_are_never_more_than_the_limit() {
     let rig = rig();
     for n in 0..MAX_SOURCE_RECORDINGS {
