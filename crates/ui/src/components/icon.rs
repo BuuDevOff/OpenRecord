@@ -121,12 +121,14 @@ pub enum IconName {
     Filter,
     /// Keep a panel open: a drawing pin.
     Pin,
+    /// Rules: one way that becomes two.
+    Branch,
 }
 
 #[cfg(test)]
 impl IconName {
     /// Every icon.
-    pub const ALL: [Self; 55] = [
+    pub const ALL: [Self; 56] = [
         Self::Eye,
         Self::EyeOff,
         Self::Lock,
@@ -182,6 +184,7 @@ impl IconName {
         Self::Smile,
         Self::Filter,
         Self::Pin,
+        Self::Branch,
     ];
 
     /// File name of the drawing, without the folder.
@@ -242,6 +245,7 @@ impl IconName {
             Self::Smile => "smile.svg",
             Self::Filter => "filter.svg",
             Self::Pin => "pin.svg",
+            Self::Branch => "branch.svg",
         }
     }
 }

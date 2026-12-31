@@ -137,6 +137,7 @@ const ICONS: &[IconAsset] = &[
     icon!(IconName::Smile, "smile.svg"),
     icon!(IconName::Filter, "filter.svg"),
     icon!(IconName::Pin, "pin.svg"),
+    icon!(IconName::Branch, "branch.svg"),
 ];
 
 /// Asset path of the icon `name`, which the `svg()` element loads.

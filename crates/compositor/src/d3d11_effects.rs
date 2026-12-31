@@ -31,8 +31,9 @@ const TIMED_AT_ONCE: usize = 4;
 /// The effects drawn on one device.
 #[derive(Default)]
 pub(crate) struct Effects {
-    /// The shaders of each program, as long as someone holds it.
-    programs: Vec<(Weak<EffectProgram>, Vec<Effect>)>,
+    /// The shaders of each program, as long as someone holds it. None for one
+    /// that no pass drawn runs.
+    programs: Vec<(Weak<EffectProgram>, Vec<Option<Effect>>)>,
     pasts: Vec<Past>,
     /// Made for the first drawing timed.
     clock: Option<Clock>,
@@ -100,7 +101,12 @@ impl Effects {
         let shaders = program
             .code
             .iter()
-            .map(|code| engine.effect(code).map_err(gpu_error))
+            .map(|code| {
+                let given = !code.is_empty();
+                given
+                    .then(|| engine.effect(code).map_err(gpu_error))
+                    .transpose()
+            })
             .collect::<Result<_, _>>()?;
         self.programs.push((held, shaders));
         Ok(self.programs.len() - 1)
@@ -277,6 +283,7 @@ impl D3d11SourceFilters {
         };
         for (index, pass) in steps(run) {
             let shader = effects.programs[shaders].1.get(pass.shader);
+            let shader = shader.and_then(Option::as_ref);
             let shader = shader.ok_or_else(|| {
                 CompositorError::Unsupported("an effect names a shader it does not have".into())
             })?;

@@ -68,7 +68,7 @@ pub(super) fn category_header(
 }
 
 /// A section of a page: glass with room around its rows.
-pub(super) fn settings_panel(palette: &Palette) -> Div {
+pub(in crate::views) fn settings_panel(palette: &Palette) -> Div {
     glass_panel(palette)
         .px(px(spacing::L))
         .py(px(spacing::M + 2.0))
@@ -77,7 +77,7 @@ pub(super) fn settings_panel(palette: &Palette) -> Div {
 
 /// The title of a section, with what it stands at on its right. Settings
 /// search marks the section it found.
-pub(super) fn section_title(
+pub(in crate::views) fn section_title(
     title: impl Into<SharedString>,
     meta: Option<SharedString>,
     palette: &Palette,
@@ -95,7 +95,7 @@ const LABEL_MIN: f32 = 180.0;
 /// control on the right, under them when the page is too narrow. A
 /// hairline parts it from what is above. Settings search marks the title
 /// it found.
-pub(super) fn row(
+pub(in crate::views) fn row(
     title: impl Into<SharedString>,
     about: impl Into<SharedString>,
     control: Option<AnyElement>,
@@ -209,14 +209,14 @@ pub(super) fn header_with_action(header: Div, action: impl IntoElement) -> Div {
 
 /// A caption in faint text, inside a panel: faint text keeps 4.5:1 on
 /// panels only.
-pub(super) fn note(text: impl Into<SharedString>, palette: &Palette) -> Div {
+pub(in crate::views) fn note(text: impl Into<SharedString>, palette: &Palette) -> Div {
     caption(text, palette.text_faint)
 }
 
 /// A caption straight on the page, outside any panel: on the bare
 /// window, so in muted text, which keeps 4.5:1 there where faint text
 /// does not (`tokens/contrast.rs`).
-pub(super) fn page_note(text: impl Into<SharedString>, palette: &Palette) -> Div {
+pub(in crate::views) fn page_note(text: impl Into<SharedString>, palette: &Palette) -> Div {
     caption(text, palette.text_muted)
 }
 
@@ -230,7 +230,7 @@ fn caption(text: impl Into<SharedString>, color: gpui::Hsla) -> Div {
 }
 
 /// A message saying something failed, announced to screen readers.
-pub(super) fn error_note(
+pub(in crate::views) fn error_note(
     id: impl Into<SharedString>,
     text: impl Into<SharedString>,
     palette: &Palette,

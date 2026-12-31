@@ -30,7 +30,8 @@ those sources, at their full size.
 2. **It reaches nothing else.** The host puts its own text before and after it:
    the picture, the picture before the first pass, the size, the time and 16
    vectors of parameters. A binding, an entry point or an `override` of its own
-   is refused.
+   is refused. So is `discard`: a texture that serves again is not cleared, and the
+   pixel would show what another effect left there.
 3. **It ends.** Open Record counts the turns of every loop and the calls of every
    function in the shader's tree before it is translated. Past 1,024 for one
    pixel in one pass, loops end and functions give zero.
