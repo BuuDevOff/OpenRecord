@@ -23,11 +23,16 @@ mod keymap;
 mod parts;
 #[cfg(test)]
 mod parts_tests;
+mod plugins;
+#[cfg(test)]
+mod plugins_tests;
 #[cfg(test)]
 mod preset_tests;
 #[cfg(test)]
 mod shown_tests;
 
+#[cfg(test)]
+pub(crate) use self::background::chord as chord_of;
 pub use self::background::{
     attach as attach_background_shortcuts, offered as works_in_background, BackgroundShortcuts,
     Standing,
@@ -41,6 +46,10 @@ pub use self::keymap::{
 pub(crate) use self::parts::{
     follow as follow_part_shortcuts, is_pressed as is_part_shortcut, named as part_keys,
     named_of as part_keys_of, NamedKeys, Part, DUPLICATE, INSPECT, RENAME,
+};
+pub use self::plugins::{
+    ask as ask_plugin, offered as offered_by_plugins, saved as plugin_shortcuts,
+    set as set_plugin_shortcuts, AskPlugin,
 };
 pub(crate) use crate::locale::shortcut_label;
 

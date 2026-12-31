@@ -27,7 +27,7 @@ fn examples() -> Vec<&'static str> {
 /// The first value of each setting `script` offers, checked as they are
 /// before they are offered.
 fn first_values(script: &Js) -> BTreeMap<String, String> {
-    let Some(written) = script.settings().unwrap() else {
+    let Some(written) = script.list("settings").unwrap() else {
         return BTreeMap::new();
     };
     let settings = crate::settings::read(written).unwrap();

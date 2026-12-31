@@ -10,6 +10,9 @@
 //! work in the background, or another program holds them, the page says
 //! so in words.
 //!
+//! The shortcuts the user gives the actions of plugins are registered as
+//! soon as they have keys (ADR-0462).
+//!
 //! One registration holds every shortcut switched on (the port takes one
 //! at a time). A change of a switch or of the keys drops it and registers
 //! the new set on the background executor, under a lock that makes
@@ -21,7 +24,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use gpui::{Action, App, AppContext, Context, Entity, EventEmitter, Global};
+use gpui::{Action, App, AppContext, Context, Entity, EventEmitter, Global, SharedString};
 use openrecord_application::ports::global_hotkeys::{
     Chord, ChordKey, GlobalHotkeys, HotkeyBinding, HotkeyError, HotkeyId, HotkeyRegistration,
     HotkeyState, Modifiers, PressWake,
@@ -32,6 +35,7 @@ use openrecord_application::ports::preferences::{BackgroundHotkeys, PreferencesS
 use super::custom::parse;
 use super::keymap::{on_change, table};
 use super::parts::Part;
+use super::plugins;
 use super::shortcut_label;
 use crate::locale::{say_with, Key, Sentence};
 use crate::services::UiServices;
@@ -102,7 +106,7 @@ fn delay_shortcut(id: &str) -> Option<DelayShortcut> {
 /// calls it as it is made.
 pub fn attach(cx: &mut Context<'_, ProductionView>) {
     let shortcuts = BackgroundShortcuts::get(cx);
-    cx.subscribe(&shortcuts, |view, _, press, cx| run(view, press.0, cx))
+    cx.subscribe(&shortcuts, |view, _, press, cx| run(view, &press.0, cx))
         .detach();
 }
 
@@ -140,6 +144,9 @@ fn run(view: &mut ProductionView, id: &str, cx: &mut Context<'_, ProductionView>
             .update(cx, |control, cx| control.background_shortcut(shortcut, cx));
     } else if let Some(place) = scene_shortcuts::place(id) {
         scene_shortcuts::show(&view.scenes, place, cx);
+    } else {
+        // One that is gone, or that its plugin could not take, does nothing.
+        let _ = plugins::ask(id, cx);
     }
 }
 
@@ -261,8 +268,8 @@ impl Standing {
 
 /// A shortcut pressed while it works in the background: the identifier
 /// of its action.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BackgroundPress(pub &'static str);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundPress(pub SharedString);
 
 /// The shortcuts switched on, their standing and the live registration.
 pub struct BackgroundShortcuts {
@@ -271,10 +278,10 @@ pub struct BackgroundShortcuts {
     /// The actions switched on.
     on: BTreeSet<&'static str>,
     /// Where each one switched on stands.
-    standing: HashMap<&'static str, Standing>,
+    standing: HashMap<SharedString, Standing>,
     /// What was asked of the system last: the action of each identifier,
     /// with its chord.
-    asked: Vec<(&'static str, Chord)>,
+    asked: Vec<(SharedString, Chord)>,
     /// The registration, shared with the background executor, which
     /// replaces it one change at a time.
     held: Arc<Mutex<Held>>,
@@ -326,6 +333,7 @@ impl BackgroundShortcuts {
         if let Some(shared) = cx.try_global::<Shared>() {
             return shared.0.clone();
         }
+        plugins::follow(cx);
         let (hotkeys, preferences) = cx.try_global::<UiServices>().map_or_else(
             || {
                 let services = UiServices::in_memory();
@@ -488,14 +496,18 @@ impl BackgroundShortcuts {
         let keys = table(cx);
         let mut standing = HashMap::new();
         let mut asked = Vec::new();
-        for id in &self.on {
-            let Some(keys) = keys.keys(id) else {
-                continue;
-            };
+        let own = self.on.iter().filter_map(|id| {
+            let keys = keys.keys(id)?;
+            Some((SharedString::new_static(id), keys))
+        });
+        // Those of the plugins work everywhere without a switch (ADR-0462).
+        let theirs = keys.plugins().iter();
+        let theirs = theirs.map(|one| (one.id.clone(), one.keys.as_str()));
+        for (id, keys) in own.chain(theirs) {
             match chord(keys) {
-                Ok(chord) => asked.push((*id, chord)),
+                Ok(chord) => asked.push((id, chord)),
                 Err(unfit) => {
-                    standing.insert(*id, Standing::Unfit(unfit));
+                    standing.insert(id, Standing::Unfit(unfit));
                 }
             }
         }
@@ -508,7 +520,7 @@ impl BackgroundShortcuts {
             return;
         }
         for (id, _) in &asked {
-            standing.insert(*id, Standing::Waiting);
+            standing.insert(id.clone(), Standing::Waiting);
         }
         self.standing = standing;
         self.asked = asked;
@@ -528,7 +540,7 @@ impl BackgroundShortcuts {
             .filter_map(|(index, (id, chord))| {
                 Some(HotkeyBinding {
                     id: HotkeyId(u16::try_from(index).ok()?),
-                    description: (*id).to_owned(),
+                    description: id.to_string(),
                     chord: *chord,
                 })
             })
@@ -557,7 +569,7 @@ impl BackgroundShortcuts {
             Outcome::Registered(states, wake) => (states, wake),
             Outcome::Failed(error) => {
                 for (id, _) in &self.asked {
-                    self.standing.insert(id, Standing::Failed(error));
+                    self.standing.insert(id.clone(), Standing::Failed(error));
                 }
                 // Nothing holds the chords: ask again at the next change.
                 self.asked.clear();
@@ -574,7 +586,7 @@ impl BackgroundShortcuts {
                 HotkeyState::Taken => Standing::Taken,
                 HotkeyState::Refused => Standing::Refused,
             };
-            self.standing.insert(id, standing);
+            self.standing.insert(id.clone(), standing);
         }
         let any_active = states
             .iter()
@@ -616,10 +628,14 @@ impl BackgroundShortcuts {
         else {
             return Read::Busy;
         };
-        let pressed: Vec<&'static str> = registration
+        let pressed: Vec<SharedString> = registration
             .pressed
             .try_iter()
-            .filter_map(|hotkey| self.asked.get(usize::from(hotkey.0)).map(|(id, _)| *id))
+            .filter_map(|hotkey| {
+                self.asked
+                    .get(usize::from(hotkey.0))
+                    .map(|(id, _)| id.clone())
+            })
             .collect();
         drop(held);
         for id in pressed {

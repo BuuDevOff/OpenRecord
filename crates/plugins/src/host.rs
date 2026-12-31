@@ -458,6 +458,13 @@ impl PackageHost {
         Arc::clone(media)
     }
 
+    /// The media of every plugin asked for so far.
+    pub(crate) fn all_media(&self) -> Vec<Arc<PluginMedia>> {
+        let media = self.media.lock();
+        let media = media.unwrap_or_else(std::sync::PoisonError::into_inner);
+        media.values().cloned().collect()
+    }
+
     fn viewers(&self) -> std::sync::MutexGuard<'_, Vec<Audience>> {
         let viewers = self.viewers.lock();
         viewers.unwrap_or_else(std::sync::PoisonError::into_inner)

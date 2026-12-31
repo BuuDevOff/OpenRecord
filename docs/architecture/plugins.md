@@ -90,7 +90,8 @@ budget in range.
   a newer manifest as such rather than ignoring what it cannot check.
   Format 2 adds the capability `stream-output`, format 3 a component that
   holds `audio-source` (ADR-0342), format 4 `read-viewers` (ADR-0450),
-  format 5 the kind `script` (ADR-0454), and nothing else;
+  format 5 the kind `script` (ADR-0454), format 6 `gpu-filter` with the kind `effect` (ADR-0455),
+  `media-session` (ADR-0460) and `hotkeys` (ADR-0462);
 - `host_api`, read as a compatible range (`0.1.0` means from 0.1.0 up to
   0.2.0 excluded; `1.2.0` up to 2.0.0 excluded). This build offers host
   API **0.1.3** (`HOST_API_VERSION`). Protocol 1 is part of host API 0.1.
@@ -120,13 +121,15 @@ asked for and nothing more, even when a grant is larger
 | `stream-output` (manifest format 2) | elevated | process, script | `stream_output` | Receive your live stream, picture and sound, and send it elsewhere |
 | `read-viewers` (manifest format 4) | low | process, script | `read_viewers` | See how many people watch your streams |
 | `audio-analysis` (manifest format 6) | elevated | process, script | `audio_analysis` | Know the level and the frequencies of your sounds, so when somebody speaks. It is given no recording of the sound. |
+| `media-session` (manifest format 6) | elevated | process, script | `media_session` | See what this computer plays: the title, the artist, the album and its picture |
+| `hotkeys` (manifest format 6) | low | process, script | `hotkeys` | Offer actions you can give shortcuts to |
 
 Seven of the fourteen have something to carry in host API 0.1.3:
 `notify`, `storage`, `video-source`, `audio-source`, `audio-effect`,
 `stream-output` and `read-viewers`. The other seven (`read-scenes`, `switch-scenes`,
 `read-output-state`, `control-outputs`, `read-chat`, `send-chat` and
 `video-filter`) can be asked for, shown to the user and granted, but
-protocol 1 has no message for them yet, and a component is not linked to
+protocol 1 had no message for them in host API 0.1.3, and a component is not linked to
 an interface for them: a plugin that holds one can do nothing with it. A
 message for one is a new host API version (section 4).
 
@@ -252,6 +255,14 @@ with `sound-block`), or its component's `make-sound` is called, 20 ms at a
 time and four blocks ahead, while the audio routing has an input for it.
 A block that is late is replaced by silence and counted; the mixing
 thread never waits for a plugin.
+
+**What plays, the scenes and actions** *(built, ADR-0460, ADR-0462)*. Since
+host API 0.1.4 a process or a script that holds `media-session` is told what
+the computer plays (`now-playing`), one that holds `read-scenes` the scenes
+(`scenes`), and one that holds `hotkeys` offers actions (`offer-actions`) that
+the user gives shortcuts to and presses (`action`). The thread that polls the
+plugins tells the first two (`runtime/feeds.rs`), so nothing is watched while no
+such plugin runs.
 
 **A script** *(built, ADR-0454)*. `crates/plugin-scripts` stands between
 protocol 1 and the script, in the process `or script-host <entry> --package

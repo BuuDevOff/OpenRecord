@@ -6532,6 +6532,32 @@ keys! {
     OutputEncoderSaved = "settings.output.encoder.saved",
     /// A save that failed, `{reason}`.
     OutputEncoderNotSaved = "settings.output.encoder.not_saved",
+    /// Permission `media-session`.
+    PluginsConsentMediaSession = "plugins.consent.media_session",
+    /// Permission `hotkeys`.
+    PluginsConsentHotkeys = "plugins.consent.hotkeys",
+    /// The plugin `{name}` cannot be told what plays on this system.
+    NoticePlayingNotTold = "plugins.notice.playing_not_told",
+    /// What that changes.
+    NoticePlayingNotToldBody = "plugins.notice.playing_not_told_body",
+    /// The Hotkeys page's panel of the actions of plugins.
+    HotkeysPlugins = "settings.hotkeys.plugins",
+    /// What it lists.
+    HotkeysPluginsHint = "settings.hotkeys.plugins_hint",
+    /// One of them: `{action}` of the plugin `{name}`.
+    HotkeysPluginAction = "settings.hotkeys.plugin_action",
+    /// The button that takes its shortcut away.
+    HotkeysPluginRemove = "settings.hotkeys.plugin_remove",
+    /// Its accessible name.
+    HotkeysPluginRemoveName = "settings.hotkeys.plugin_remove_name",
+    /// Its keys were given to something else since.
+    HotkeysPluginIdle = "settings.hotkeys.plugin_idle",
+    /// Keys refused: `{action}` of the plugin `{name}` has them.
+    HotkeysTakenByPlugin = "settings.hotkeys.taken_by_plugin",
+    /// The section of a plugin's actions in the menu of its source.
+    RailPluginActions = "rail.plugin_actions",
+    /// An action that did not reach the plugin.
+    RailPluginActionLost = "rail.plugin_action_lost",
 }
 
 impl Key {

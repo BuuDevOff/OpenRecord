@@ -1,6 +1,7 @@
-//! The `settings` of a script, as the protocol says them.
+//! The `settings` and the `actions` of a script, as the protocol says them.
 
 use openrecord_plugins::protocol::settings::{read_settings, Setting};
+use openrecord_plugins::protocol::{Call, OfferedAction};
 use serde_json::{json, Value};
 
 use crate::event::Fault;
@@ -34,6 +35,21 @@ fn as_in_protocol(setting: &mut Value) {
         if let Some(value) = fields.remove(here) {
             fields.insert(there.to_owned(), value);
         }
+    }
+}
+
+/// The actions a script wrote, their labels likewise.
+pub(crate) fn read_actions(mut written: Value) -> Result<Vec<OfferedAction>, Fault> {
+    let actions = written.as_array_mut();
+    actions.into_iter().flatten().for_each(in_english);
+    let actions: Vec<OfferedAction> = serde_json::from_value(written)
+        .map_err(|error| Fault::new(&format!("actions: {error}")))?;
+    let call = Call::OfferActions { actions };
+    match call {
+        Call::OfferActions { ref actions } if call.is_well_formed() => Ok(actions.clone()),
+        _ => Err(Fault::new(
+            "actions: an id, a label or the number of actions breaks a rule",
+        )),
     }
 }
 

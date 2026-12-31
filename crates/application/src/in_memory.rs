@@ -33,8 +33,8 @@ use crate::ports::preferences::{
     is_valid_reserve_mib, AdaptivePolicyPreferences, AppearancePreferences, AudioRoutingMode,
     BackgroundHotkeys, ClipPreferences, DelayEffectsPreferences, DelayLivePreferences,
     DelayPlanPreferences, DelayPolicyPreferences, DelayPreferences, DiskSpaceLimits,
-    DisplaySettings, FileSplitting, HotkeyOverrides, PreferencesStore, RecoveryPreferences,
-    ReplayPreferences, WindowPlacement,
+    DisplaySettings, FileSplitting, HotkeyOverrides, PluginHotkeys, PreferencesStore,
+    RecoveryPreferences, ReplayPreferences, WindowPlacement,
 };
 use crate::ports::program::{CaptureTargets, PreviewFrame, PreviewStatus, ProgramPreview};
 use crate::ports::recorder::{
@@ -226,6 +226,7 @@ pub struct InMemoryPreferencesStore {
     display: Mutex<Option<DisplaySettings>>,
     hotkeys: Mutex<HotkeyOverrides>,
     background_hotkeys: Mutex<BackgroundHotkeys>,
+    plugin_hotkeys: Mutex<PluginHotkeys>,
     window: Mutex<Option<WindowPlacement>>,
     adaptive: Mutex<Option<AdaptivePolicyPreferences>>,
     delay: Mutex<Option<DelayPreferences>>,
@@ -675,6 +676,16 @@ impl PreferencesStore for InMemoryPreferencesStore {
             ));
         }
         *self.clips.lock().map_err(|_| poisoned())? = clips.clone();
+        Ok(())
+    }
+
+    fn plugin_hotkeys(&self) -> Result<PluginHotkeys, ApplicationError> {
+        let kept = self.plugin_hotkeys.lock().map_err(|_| poisoned())?;
+        Ok(kept.clone())
+    }
+
+    fn save_plugin_hotkeys(&self, hotkeys: &PluginHotkeys) -> Result<(), ApplicationError> {
+        *self.plugin_hotkeys.lock().map_err(|_| poisoned())? = hotkeys.clone();
         Ok(())
     }
 

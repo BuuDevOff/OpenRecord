@@ -294,6 +294,8 @@ pub(crate) fn permissions(manifest: &PluginManifest) -> Vec<String> {
                 Capability::AudioAnalysis => {
                     "know the level and the frequencies of your sounds, so when somebody speaks; it is given no recording of the sound"
                 }
+                Capability::MediaSession => "see what this computer plays",
+                Capability::Hotkeys => "offer actions you can give shortcuts to",
             }
             .to_owned()
         })

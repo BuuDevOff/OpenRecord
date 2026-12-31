@@ -37,6 +37,12 @@ appears beside a changed row and gives it its default keys back, and
 | Ctrl+Shift+G | Return to live from Instant Delay |
 | None until you give some | **Show scene 1 of the list** to **Show scene 9 of the list**: show the scene at that place in the scene list, or prepare it in studio mode |
 
+A plugin can offer actions, such as starting a countdown. While it runs,
+**Plugin actions** at the end of the page lists them. None has a shortcut until
+you press **Change** and give it one; it then works in every program. The menu
+of the plugin's source has a button for each. A plugin that is off keeps the
+shortcuts you gave, and leaves their keys to other programs.
+
 Ctrl+Shift+N opens and closes the notifications anywhere in the window. It
 cannot be changed, and it is refused to every other shortcut.
 

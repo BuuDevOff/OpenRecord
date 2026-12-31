@@ -43,6 +43,9 @@ pub enum PluginEventKind {
     NotStarted(PluginHostError),
     /// It asked to show this notification (the `notify` permission).
     Said(String),
+    /// It may know what the computer plays, and this system does not tell it
+    /// (ADR-0460).
+    PlayingNotTold,
 }
 
 /// One event of one plugin.

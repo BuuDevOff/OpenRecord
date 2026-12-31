@@ -207,6 +207,7 @@ import { definePlugin } from "openrecord";
 const say = (host, type, object) => host.log(`${type} ${Object.keys(object).join()}`);
 export default definePlugin({
   settings: [],
+  actions: [],
   start(host) { say(host, "Host", host); },
   draw(host, ask) { say(host, "DrawAsk", ask); },
   audio(host, block) { say(host, "AudioBlock", block); },
@@ -365,6 +366,7 @@ fn the_types_say_what_javascript_is_given() {
     }
     let mut functions = names(events().iter().map(|event| event.names().0));
     functions.insert("settings".into());
+    functions.insert("actions".into());
     assert_eq!(interface("Plugin"), functions);
 }
 
@@ -379,5 +381,6 @@ fn the_annotations_say_what_lua_is_given() {
     }
     let mut functions = names(events().iter().map(|event| event.names().1));
     functions.insert("settings".into());
+    functions.insert("actions".into());
     assert_eq!(class("Plugin"), functions);
 }

@@ -211,6 +211,9 @@ files to what the engines give. Names are written `likeThis` in JavaScript and
 | `filter` | with a picture of a source, changed in place | `video-filter` |
 | `viewers` | when the number of viewers changed | `read-viewers` |
 | `spectrum` | with what was heard of a sound asked for with `host.listen` | `audio-analysis` |
+| `nowPlaying`, `now_playing` in Lua | when what the computer plays changed | `media-session` |
+| `scenes` | at the start and when the scenes or the one on air changed | `read-scenes` |
+| `action` | when the user asks for one of the plugin's `actions` | `hotkeys` |
 | `streamStart`, `packet`, `streamEnd` | with the encoded stream | `stream-output` |
 | `pictureEnd`, `audioEnd`, `filterEnd` | when a picture, a place of the mixer or a source is gone | |
 
@@ -516,6 +519,9 @@ outside the frame's length.
 | host to plugin | `picture-settings` | `picture`, `settings` (values by key) | none; host API 0.1.3, never answered |
 | host to plugin | `end-picture` | `picture` | none; host API 0.1.3, never answered |
 | host to plugin | `viewers` | `platforms`: a list of `platform`, `state` (`live`, `offline` or `unknown`), `viewers` (when live) | none; host API 0.1.3 and `read-viewers`, never answered |
+| host to plugin | `now-playing` | `playing` (`player`, `title`, `artist`, `album`, `playing`, `position_ms`, `duration_ms`, `at_us`; left out when nothing plays), `art_bytes` | the picture of the album, PNG or JPEG, at most 4 MiB; host API 0.1.4 and `media-session`, never answered |
+| host to plugin | `scenes` | `active` (when there is one), `names` | none; host API 0.1.4 and `read-scenes`, never answered |
+| host to plugin | `action` | `action`, the `id` of one offered | none; host API 0.1.4 and `hotkeys`, never answered |
 | host to plugin | `process-audio` | `seq`, `sample_rate`, `channels`, `instance` (host API 0.1.3), `bytes` | 32-bit little-endian floats, channels interleaved; at most 8,192 samples of 8 channels |
 | plugin to host | `audio-block` | `seq`, `bytes` | as many as came |
 | host to plugin | `end-audio` | `instance` | none; host API 0.1.3, never answered |
@@ -577,6 +583,28 @@ silent. A muted sound is silent, and so is one that is gone. A plugin that is
 behind misses messages and never gets old ones: draw the last you were told. The
 same listener asked again gives the new numbers from the reply on. Ask for no
 more than you draw.
+
+**What the computer plays.** A plugin that holds `media-session` says
+`"version": 6` and `"host_api": "0.1.4"`. It is told once that is known, then
+when the piece, its state or its picture changes, or when somebody jumps in it,
+not as time goes by: count on from `position_ms`. `at_us` is on the clock of
+`draw-frame`, and 0 before the first one; the message comes again with it. The
+picture is sent once for a piece: with another title, artist, album or player, 0
+bytes say that there is none, or none yet. Windows and Linux tell it. macOS has
+no public interface for it: the plugin is told that nothing plays, and the user
+that this system does not say. Open Record writes none of it to a log.
+
+**The scenes.** A plugin that holds `read-scenes` and says
+`"host_api": "0.1.4"` is told the names of the scenes and the one on air on the
+PC canvas, at the start and when they change. Names past 48 KiB are left out.
+
+**Actions.** A plugin that holds `hotkeys` says `"version": 6` and
+`"host_api": "0.1.4"`, and asks for `offer-actions` with at most 16 `actions`,
+each an `id` (the rule of a setting's key) and a `label` by language. The user
+gives each a shortcut in Settings > Hotkeys, none at first, which works in every
+program, and finds a button for each in the menu of the plugin's source. The
+actions are offered until the process ends, or until it offers others, once a
+second at most.
 
 **An audio effect.** Say `"host_api": "0.1.3"`: the mixer offers no plugin
 that says less. The user puts the plugin on a source, a bus or a track, in

@@ -18,6 +18,9 @@ const TAKES: Roles = Roles {
     places: false,
     sounds: false,
     sets_again: false,
+    plays: false,
+    acts: false,
+    reads_scenes: false,
 };
 
 /// Longer than any test needs, but for one that waits it out.

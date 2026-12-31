@@ -269,24 +269,24 @@ impl Engine for Js {
         })
     }
 
-    fn settings(&self) -> Result<Option<serde_json::Value>, Fault> {
+    fn list(&self, name: &'static str) -> Result<Option<serde_json::Value>, Fault> {
         self.context.with(|ctx| {
             let read = || {
                 let plugin = self.plugin.clone().restore(&ctx)?;
-                let settings: Value<'_> = plugin.get("settings")?;
-                let Some(text) = ctx.json_stringify(settings)? else {
+                let list: Value<'_> = plugin.get(name)?;
+                let Some(text) = ctx.json_stringify(list)? else {
                     return Ok(None);
                 };
                 let text = text.to_cstring()?;
                 let read = whole(text.as_bytes()).map(std::borrow::Cow::into_owned);
                 read.map(Some)
-                    .ok_or_else(|| throw(&ctx, "settings: they hold more than 64 KiB"))
+                    .ok_or_else(|| throw(&ctx, &format!("{name}: they hold more than 64 KiB")))
             };
             let read = || read().catch(&ctx).map_err(|error| fault(&error));
             let text: Option<String> = self.host.clock().time(read)?;
             text.map(|text| serde_json::from_str(&text))
                 .transpose()
-                .map_err(|error| Fault::new(&format!("settings: {error}")))
+                .map_err(|error| Fault::new(&format!("{name}: {error}")))
         })
     }
 

@@ -145,6 +145,9 @@ pub(super) enum Command {
     /// options: of a toggle, off then on; of a picture, choose one then none
     /// (ADR-0450).
     PluginSetting(SourceId, (usize, usize)),
+    /// Ask the plugin of a source for one of its actions, by its number
+    /// (ADR-0462).
+    AskPlugin(SourceId, usize),
     SetColor(SourceId, u32),
     /// Change a setting of a text source (ADR-0139).
     Text(SourceId, TextEdit),

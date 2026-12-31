@@ -36,6 +36,7 @@ use thiserror::Error;
 use crate::compatibility::{
     check_host_api, CompatibilityError, ANALYSIS_HOST_API, CONTROLS_HOST_API, EFFECT_HOST_API,
     FILTER_HOST_API, HOST_API_VERSION, MEDIA_HOST_API, SETTINGS_HOST_API, SOUND_HOST_API,
+    TELLING_HOST_API,
 };
 use crate::component::{self, ComponentLauncher};
 use crate::gate::{CapabilityGate, GateError};
@@ -221,6 +222,7 @@ impl Supervisor {
     /// has media.
     fn roles(&self) -> Roles {
         let known = self.knows_media();
+        let is_told = self.manifest.host_api.min() >= TELLING_HOST_API;
         Roles {
             draws: known && self.gate.permits(Capability::VideoSource),
             sets: self.manifest.host_api.min() >= SETTINGS_HOST_API,
@@ -236,6 +238,9 @@ impl Supervisor {
             sounds: self.manifest.host_api.min() >= SOUND_HOST_API
                 && self.gate.permits(Capability::AudioSource),
             sets_again: self.manifest.host_api.min() >= CONTROLS_HOST_API,
+            plays: is_told && self.gate.permits(Capability::MediaSession),
+            acts: is_told && self.gate.permits(Capability::Hotkeys),
+            reads_scenes: is_told && self.gate.permits(Capability::ReadScenes),
         }
     }
 
@@ -594,6 +599,17 @@ impl Supervisor {
                 let outbound = session.process.outbound();
                 let analysis = self.analysis.as_ref();
                 return session.listeners.answer(call, analysis, outbound);
+            }
+            Call::OfferActions { .. } => {
+                if !self.gate.permits(Capability::Hotkeys) {
+                    return Outcome::Refused(Refusal::NotGranted);
+                }
+                if !self.roles().acts {
+                    return Outcome::Refused(Refusal::Invalid);
+                }
+                if meter.admit_actions(now).is_err() {
+                    return Outcome::Refused(Refusal::OverQuota);
+                }
             }
             // The kit has a call this host does not answer yet.
             _ => return Outcome::Refused(Refusal::Invalid),

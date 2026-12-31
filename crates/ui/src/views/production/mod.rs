@@ -69,6 +69,7 @@ mod transport_tests;
 mod upload_warning_tests;
 mod workspace;
 
+use self::hotkeys::{ask_plugin, AskPlugin};
 pub(crate) use self::scenes::alert_phrases;
 pub(in crate::views) use self::scenes::collections::add_from_file;
 
@@ -1155,6 +1156,10 @@ impl ProductionView {
             }))
             .on_action(once(cx, |view, _: &StudioCanvas, cx| {
                 view.studio.update(cx, StudioBar::cycle_target);
+            }))
+            .on_action(once(cx, |_, ask: &AskPlugin, cx| {
+                // Nothing to say where it is not offered any more.
+                let _ = ask_plugin(&ask.id, cx);
             }))
             .map(|root| delay_control::on_actions(root, &self.delay))
             .map(|root| scene_shortcuts::on_actions(root, &self.scenes))

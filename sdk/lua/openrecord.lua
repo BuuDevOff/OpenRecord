@@ -12,6 +12,7 @@
 ---called one at a time. One call lasts at most 1 second.
 ---@class openrecord.Plugin
 ---@field settings? openrecord.Setting[] What the user can set on each source that shows the plugin. Needs `video-source`.
+---@field actions? openrecord.Action[] What the user can ask for, by a shortcut of theirs or a button. Needs `hotkeys` and host API 0.1.4.
 ---@field start? fun(host: openrecord.Host) Called once, first.
 ---@field tick? fun(host: openrecord.Host) Called about once a second.
 ---@field draw? fun(host: openrecord.Host, ask: openrecord.DrawAsk): (string|openrecord.Picture|nil) Draw a picture. A string is a text of at most 1,024 characters, drawn by Open Record, the same in every source; nil is no change. While a text is shown, called about once a second. Needs `video-source`.
@@ -23,12 +24,12 @@
 ---@field filter_end? fun(host: openrecord.Host, instance: integer) This source is not filtered any more: forget what you kept of it.
 ---@field viewers? fun(host: openrecord.Host, platforms: openrecord.Audience[]) How many people watch, when it changed. Needs `read-viewers`.
 ---@field spectrum? fun(host: openrecord.Host, heard: openrecord.Spectrum) What was heard of a sound asked for with `host.listen`. Not called while it is silent, but once as it falls silent. Needs `audio-analysis`.
+---@field now_playing? fun(host: openrecord.Host, now: openrecord.NowPlaying) What the computer plays, when it changed. Needs `media-session` and host API 0.1.4.
+---@field action? fun(host: openrecord.Host, id: string) The user asked for one of `actions`, by its `id`. Needs `hotkeys`.
+---@field scenes? fun(host: openrecord.Host, scenes: openrecord.Scenes) The scenes, first and when they changed. Needs `read-scenes` and host API 0.1.4.
 ---@field stream_start? fun(host: openrecord.Host, stream: openrecord.Stream) A stream starts. Needs `stream-output`.
 ---@field packet? fun(host: openrecord.Host, packet: openrecord.Packet) One encoded packet of the stream.
 ---@field stream_end? fun(host: openrecord.Host) The stream ended.
----@field now_playing? fun(host: openrecord.Host, now: openrecord.NowPlaying) What the computer plays, when it changed. Needs `media-session`.
----@field action? fun(host: openrecord.Host, id: string) The user asked for an action offered with `host.offer_actions`. Needs `hotkeys`.
----@field scenes? fun(host: openrecord.Host, scenes: openrecord.Scenes) The scene on air, first and when it changes. Needs `read-scenes`.
 ---@field stop? fun(host: openrecord.Host) The last call. `notify` and `store` raise an error here: Open Record no longer answers.
 
 ---What a script may ask of Open Record. Called with a dot: `host.notify("Hi")`.
@@ -48,7 +49,7 @@
 ---@field samples fun(count: integer): openrecord.Samples New samples, all 0: count those of every channel.
 ---@field recolor fun(picture: {rgba: openrecord.Pixels}, tables: openrecord.ColorTables) Replace each value of a picture by the one its channel's table gives, much faster than a loop.
 ---@field color_matrix fun(picture: {rgba: openrecord.Pixels}, matrix: number[]) Mix the colors of a picture, much faster than a loop. 12 numbers: for each of red, green and blue, how much of red, green and blue it takes, and what is added, from 0 to 255.
----@field offer_actions fun(actions: openrecord.OfferedAction[]): boolean Let the user give each action a shortcut: at most 16. False when it is refused; the log says why. Needs `hotkeys`.
+---@field offer_actions fun(actions: openrecord.Action[]): boolean Offer these actions in place of those offered before, 16 at most. False when it is refused; the log says why. Needs `hotkeys`.
 
 ---Each table has 256 numbers, the first for the value 0. A channel without one stays.
 ---@class openrecord.ColorTables
@@ -79,46 +80,31 @@
 ---@field extensions? string[] For a file: the ends of name taken, in lower case. A script reads no file: this kind is for programs.
 ---@field only_when? {[1]: string, [2]: string} Show it only while the setting of this key, before it in the list, has this value: `{ "key", "value" }`. Not for a choice, a toggle, a picture nor a sound.
 
----Something the user can ask of the plugin, by a shortcut of their choice.
----@class openrecord.OfferedAction
----@field id string What `action` is given: `a-z`, `0-9`, `-` and `_`.
+---Something the user can ask for. No shortcut is given by default.
+---@class openrecord.Action
+---@field id string
 ---@field label openrecord.Label
 
 ---What the computer plays.
 ---@class openrecord.NowPlaying
----@field playing? openrecord.Playing Nil when nothing plays.
----@field art openrecord.Pixels The bytes of the picture of the album, PNG or JPEG: `art:read()` gives them as a string. Empty without one, or when it is the one given last.
+---@field playing? openrecord.Playing nil when nothing plays.
+---@field art? openrecord.Pixels The bytes of the picture of the album, PNG or JPEG, once for each piece: nil when it is the one given last, or when there is none.
 
----A text is empty when it is not known.
+---A piece of music, a video. A text that is not known is empty.
 ---@class openrecord.Playing
 ---@field player string
 ---@field title string
 ---@field artist string
 ---@field album string
----@field playing boolean Whether it plays, rather than being paused.
----@field position_ms integer Where it was at `at_us`, in milliseconds.
+---@field playing boolean False while it is paused.
+---@field position_ms integer Where it was at `at_us`: count on from there while it plays.
 ---@field duration_ms integer 0 when it is not known.
----@field at_us integer When `position_ms` was true, on the clock of `DrawAsk`.
+---@field at_us integer On the clock of `DrawAsk.time_us`; 0 before the first `draw`.
 
----The scenes of the user, by name.
+---The scenes, by name.
 ---@class openrecord.Scenes
----@field active? string The one on air, when there is one.
----@field names string[]
-
----Bytes of a picture, from place 1: 4 a pixel, red, green, blue and straight
----alpha, row after row from the top. A value set is rounded and held to 0 to 255.
----@class openrecord.Pixels
----@field [integer] number
----@field fill fun(self: openrecord.Pixels, bytes: string, from?: integer, to?: integer) Repeat `bytes` from one place to another, both counted.
----@field read fun(self: openrecord.Pixels, from?: integer, to?: integer): string The bytes from one place to another, both counted.
----@field write fun(self: openrecord.Pixels, at: integer, bytes: string) Put `bytes` from the place `at` on.
----@operator len: integer
-
----Samples of sound, from place 1, the channels interleaved: from -1 to 1 at full scale.
----@class openrecord.Samples
----@field [integer] number
----@field gain fun(self: openrecord.Samples, factor: number) Multiply every sample.
----@operator len: integer
+---@field active? string The one on air, if there is one.
+---@field names string[] All of them, in order.
 
 ---The picture to draw.
 ---@class openrecord.DrawAsk
