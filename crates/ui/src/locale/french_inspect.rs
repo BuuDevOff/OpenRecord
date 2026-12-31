@@ -10,6 +10,12 @@ pub(super) const SAME_AS_ENGLISH: &[Key] = &[Key::InspectAlpha, Key::InspectMage
 pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::InspectCloseName, "Fermer l’inspecteur"),
     (Key::InspectClose, "Fermer"),
+    (
+        Key::InspectInstances,
+        "Cette source est utilisée à {count}\u{a0}endroits. Les réglages d’ici ne concernent \
+         que celui-ci.",
+    ),
+    (Key::InspectItemOpacity, "Opacité de l’élément"),
     (Key::InspectBlend, "Mode de fusion"),
     (Key::InspectBlendName, "Mode de fusion {mode}"),
     (Key::InspectFilterOn, "{filter} {number} activé"),
@@ -44,7 +50,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::InspectNoFilter, "Aucun filtre pour l’instant."),
     (
         Key::InspectNoSource,
-        "Seul un élément qui affiche une source accepte un mode de fusion ou des filtres.",
+        "Seul un élément qui affiche une source accepte une opacité, un mode de fusion ou des filtres.",
     ),
     (
         Key::InspectNotApplied,

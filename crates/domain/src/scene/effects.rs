@@ -56,9 +56,9 @@ pub struct ColorCorrection {
     pub gamma: f32,
     /// Hue rotation in degrees, −180 to 180.
     pub hue_shift_degrees: f32,
-    /// How much of the item shows, 0 (nothing) to 1. Not a matter of
-    /// colour: the whole layer is drawn at this opacity
-    /// ([`LayerEffects::opacity`]).
+    /// How much of the item shows through this filter, 0 (nothing) to 1.
+    /// Not a matter of colour: the whole layer is drawn at this opacity
+    /// times that of the item ([`LayerEffects::opacity`]).
     pub opacity: f32,
 }
 
@@ -249,8 +249,8 @@ const fn low_bits(count: usize) -> u16 {
 /// path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EffectProblem {
-    /// A group or a nested scene has a blend mode other than Normal or a
-    /// filter.
+    /// A group or a nested scene has a blend mode other than Normal, a
+    /// filter or an opacity under 1.
     NotASource,
     /// More than [`MAX_FILTERS`](super::limits::MAX_FILTERS) filters.
     TooManyFilters,
@@ -288,7 +288,8 @@ impl fmt::Display for EffectProblem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::NotASource => {
-                "only an item showing a source has a blend mode, filters or a scale filter"
+                "only an item showing a source has a blend mode, filters, a scale filter or an \
+                 opacity"
             }
             Self::TooManyFilters => "an item has more than 16 filters",
             Self::NotFinite => "a filter value is not a finite number",
@@ -309,21 +310,35 @@ impl fmt::Display for EffectProblem {
     }
 }
 
-/// The blend mode and filters of one layer of a render list.
-#[derive(Debug, Clone, PartialEq, Default)]
+/// The blend mode, filters and opacity of one layer of a render list.
+#[derive(Debug, Clone, PartialEq)]
 pub struct LayerEffects {
     /// How the layer is mixed with the layers under it.
     pub blend: BlendMode,
     /// Filters applied to the layer's source, in order, before it is
     /// drawn; empty for none. Filters switched off are left out.
     pub filters: Vec<SourceFilter>,
+    /// The opacity of the item, 0 to 1, without that of its filters.
+    pub item_opacity: f32,
+}
+
+impl Default for LayerEffects {
+    /// Normal, no filter, opaque.
+    fn default() -> Self {
+        Self {
+            blend: BlendMode::Normal,
+            filters: Vec::new(),
+            item_opacity: 1.0,
+        }
+    }
 }
 
 impl LayerEffects {
-    /// Whether the layer is drawn as plain source over: Normal, no filter.
+    /// Whether the layer is drawn as plain source over: Normal, no filter,
+    /// opaque.
     #[must_use]
     pub fn is_plain(&self) -> bool {
-        self.blend == BlendMode::Normal && self.filters.is_empty()
+        self.blend == BlendMode::Normal && self.filters.is_empty() && self.item_opacity >= 1.0
     }
 
     /// The plugins that filter the layer's source, in order.
@@ -334,8 +349,8 @@ impl LayerEffects {
         })
     }
 
-    /// The opacity the layer is drawn at, 0 to 1: that of every colour
-    /// correction of its chain, one times the other.
+    /// The opacity the layer is drawn at, 0 to 1: that of its item times
+    /// that of every colour correction of its chain.
     #[must_use]
     pub fn opacity(&self) -> f32 {
         self.filters
@@ -346,7 +361,7 @@ impl LayerEffects {
                 | SourceFilter::ImageMask(_)
                 | SourceFilter::Plugin(_) => 1.0,
             })
-            .product()
+            .fold(self.item_opacity, |all, one| all * one)
     }
 }
 

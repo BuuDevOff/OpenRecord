@@ -666,17 +666,24 @@ pub(crate) fn filters(chain: &[SourceFilter]) -> Result<(), SceneError> {
         .map_err(SceneError::InvalidEffect)
 }
 
-/// Check the blend mode, filters and scale filter of `item`: any valid
-/// chain on an item showing a source; Normal, no filter and Automatic on a
-/// group or a nested scene; no switch past the chain on any item.
+/// Check the opacity of an item.
+pub(crate) fn opacity(value: f32) -> Result<(), SceneError> {
+    effect_range(value, 0.0..=1.0, EffectProblem::Opacity).map_err(SceneError::InvalidEffect)
+}
+
+/// Check the blend mode, filters, scale filter and opacity of `item`: any
+/// valid chain on an item showing a source; Normal, no filter, Automatic and
+/// opaque on a group or a nested scene; no switch past the chain on any item.
 pub(crate) fn effects(item: &SceneItem) -> Result<(), SceneError> {
     if !item.disabled_filters.fits(item.filters.len()) {
         return Err(SceneError::InvalidEffect(EffectProblem::SwitchPastChain));
     }
+    opacity(item.opacity)?;
     match item.content {
         ItemContent::Source(_) => filters(&item.filters),
         ItemContent::Scene(_) | ItemContent::Group(_) => {
             if item.blend == BlendMode::Normal
+                && item.opacity >= 1.0
                 && item.filters.is_empty()
                 && item.scale_filter == ScaleFilter::Automatic
                 && !item.blurred_background

@@ -21,6 +21,7 @@ mod effects;
 mod files;
 mod history;
 mod import;
+mod instances;
 mod items;
 mod notify;
 pub mod playlists;

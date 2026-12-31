@@ -4,7 +4,9 @@
 //! on the Mobile canvas, a list of its own for that one (ADR-0419). An
 //! identifier is in one of the two lists only, so [`Scene::item`],
 //! [`Scene::locate`] and [`Scene::walk`] cover both; [`Scene::items_on`]
-//! gives what one canvas shows.
+//! gives what one canvas shows. Several items may show one source, each its
+//! own way: they are its instances, and the source is opened once
+//! (ADR-0458).
 
 use crate::ids::{SceneId, SceneItemId, SourceId};
 use crate::studio::StudioCanvas;
@@ -59,11 +61,18 @@ pub struct SceneItem {
     /// own picture, continued past its edges and blurred; never for groups
     /// and nested scenes (ADR-0446).
     pub blurred_background: bool,
+    /// How much of it shows, 0 (nothing) to 1, whatever its filters; 1 for
+    /// groups and nested scenes (ADR-0458).
+    pub opacity: f32,
+    /// The item of the other canvas's list it was made for, if any. That one
+    /// may be gone since ([`Scene::paired`], ADR-0458).
+    pub stands_for: Option<SceneItemId>,
 }
 
 impl SceneItem {
-    /// A visible, unlocked, unnamed item with the identity transform,
-    /// blended Normal, unfiltered and scaled by the automatic filter.
+    /// A visible, opaque, unlocked, unnamed item with the identity
+    /// transform, blended Normal, unfiltered and scaled by the automatic
+    /// filter.
     #[must_use]
     pub fn new(id: SceneItemId, content: ItemContent) -> Self {
         Self {
@@ -78,6 +87,8 @@ impl SceneItem {
             disabled_filters: DisabledFilters::NONE,
             scale_filter: ScaleFilter::Automatic,
             blurred_background: false,
+            opacity: 1.0,
+            stands_for: None,
         }
     }
 
@@ -160,42 +171,6 @@ impl Scene {
     #[must_use]
     pub const fn has_own_mobile_items(&self) -> bool {
         self.mobile_items.is_some()
-    }
-
-    /// The items of `canvas` that show what `item`, of either list, shows:
-    /// the same source or scene, or for a group what its members show. A
-    /// group all of whose members are among them stands for them.
-    #[must_use]
-    pub fn counterparts(&self, canvas: StudioCanvas, item: &SceneItem) -> Vec<SceneItemId> {
-        let shows = |other: &SceneItem| {
-            !other.is_group()
-                && walk(std::slice::from_ref(item)).any(|shown| shown.content == other.content)
-        };
-        let mut found = Vec::new();
-        for other in self.items_on(canvas) {
-            let members = other.members();
-            let whole = !members.is_empty() && members.iter().all(shows);
-            if other.id == item.id || whole || shows(other) {
-                found.push(other.id);
-            } else {
-                found.extend(members.iter().filter(|m| shows(m)).map(|m| m.id));
-            }
-        }
-        found
-    }
-
-    /// Whether `canvas` shows all that `item`, of either list, shows
-    /// ([`Scene::counterparts`]), whatever the place and the order. An empty
-    /// group is shown on its own canvas only.
-    #[must_use]
-    pub fn is_shown_on(&self, canvas: StudioCanvas, item: &SceneItem) -> bool {
-        let there = self.items_on(canvas);
-        let mut shown = walk(std::slice::from_ref(item))
-            .filter(|shown| !shown.is_group())
-            .peekable();
-        find(there, item.id).is_some()
-            || (shown.peek().is_some()
-                && shown.all(|shown| walk(there).any(|other| other.content == shown.content)))
     }
 
     /// The canvas whose list holds the item `id`. While the Mobile canvas

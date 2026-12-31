@@ -173,6 +173,15 @@ pub enum Edit {
         /// Whether it has one.
         blurred: bool,
     },
+    /// Set how much of an item shows (ADR-0458).
+    SetItemOpacity {
+        /// The scene holding the item.
+        scene: SceneId,
+        /// The item.
+        item: SceneItemId,
+        /// The new opacity, 0 to 1.
+        opacity: f32,
+    },
     /// Several edits applied in order, all or none.
     Batch(Vec<Edit>),
 }
@@ -314,6 +323,18 @@ impl Edit {
                     scene,
                     item,
                     blurred,
+                }
+            }
+            Self::SetItemOpacity {
+                scene,
+                item,
+                opacity,
+            } => {
+                let opacity = collection.set_item_opacity(scene, item, opacity)?;
+                Self::SetItemOpacity {
+                    scene,
+                    item,
+                    opacity,
                 }
             }
             Self::Batch(edits) => {

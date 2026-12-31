@@ -18,6 +18,7 @@ pub(super) fn edit_words(edit: EditLabel) -> &'static str {
         EditLabel::RenameScene => Key::RailEditRenameScene,
         EditLabel::MoveScene => Key::RailEditMoveScene,
         EditLabel::AddSource => Key::RailEditAddSource,
+        EditLabel::PlaceSource => Key::RailEditPlaceSource,
         EditLabel::AddNestedScene => Key::RailEditAddNestedScene,
         EditLabel::RemoveItems => Key::RailEditRemoveItems,
         EditLabel::RenameItem => Key::RailEditRenameItem,
@@ -43,6 +44,7 @@ pub(super) fn edit_words(edit: EditLabel) -> &'static str {
         EditLabel::DisableFilter => Key::RailEditDisableFilter,
         EditLabel::ScaleItem => Key::RailEditScaleItem,
         EditLabel::BackgroundItem => Key::RailEditBackgroundItem,
+        EditLabel::OpacityItem => Key::RailEditOpacityItem,
         EditLabel::PasteItems => Key::RailEditPasteItems,
         EditLabel::PasteFilters => Key::RailEditPasteFilters,
         EditLabel::PutOnCanvas => Key::RailEditPutOnCanvas,
@@ -116,6 +118,16 @@ mod tests {
     }
 
     #[test]
+    fn a_scene_that_would_contain_itself_is_refused_in_clear_words() {
+        let said = |language| refusal_words(&SceneError::Cycle, language);
+        assert_eq!(said(Language::English), "A scene cannot contain itself.");
+        assert_eq!(
+            said(Language::French),
+            "Une scène ne peut pas se contenir elle-même."
+        );
+    }
+
+    #[test]
     fn the_english_words_of_an_edit_are_the_service_s_own() {
         for edit in [
             EditLabel::AddScene,
@@ -123,6 +135,8 @@ mod tests {
             EditLabel::Group,
             EditLabel::BlendItem,
             EditLabel::DisableFilter,
+            EditLabel::PlaceSource,
+            EditLabel::OpacityItem,
         ] {
             assert_eq!(edit_words(edit), edit.text().to_lowercase());
         }

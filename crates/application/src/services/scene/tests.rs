@@ -22,6 +22,7 @@ mod canvases;
 mod copying;
 mod effects;
 mod files;
+mod instances;
 mod random;
 mod region;
 mod scale_filter;

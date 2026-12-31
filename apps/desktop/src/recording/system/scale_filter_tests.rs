@@ -1,5 +1,5 @@
-//! The scale filter of an item reaches the program the app records and
-//! streams (TASK.md 5.4, ADR-0293): the scene service the item menu and
+//! The scale filter of an item, and its opacity, reach the program the app
+//! records and streams (TASK.md 5.4, ADR-0293, ADR-0458): the scene service the item menu and
 //! the transform editor change, then the app's own canvas on the WARP
 //! software rasterizer, while it runs. No hardware GPU, capture or
 //! encoder.
@@ -15,6 +15,7 @@ use openrecord_application::services::scene::SceneService;
 use openrecord_capture::ImageFileLoader;
 use openrecord_domain::scene::{Alignment, Bounds, BoundsFit, ScaleFilter, Transform, Vec2};
 use openrecord_domain::source::SourceKind;
+use openrecord_domain::studio::StudioCanvas;
 use openrecord_gpu::d3d11::{read_texture, AdapterPreference, D3d11Device, PooledTexture};
 use openrecord_media_core::{
     ColorSpace, FrameRate, MediaClock, PixelFormat, SystemMediaClock, VideoFrame,
@@ -148,5 +149,20 @@ fn a_filter_chosen_while_the_program_runs_is_drawn() {
     until("the bicubic curve", &|row| ramp(row, 60..=64));
     scenes.undo().unwrap();
     until("the undone choice", &hard);
+
+    // Half through, over black: white is halfway up, black stays.
+    let pc = StudioCanvas::Pc;
+    scenes
+        .set_item_opacity_on(scene, pc, item, 0.5, None)
+        .unwrap();
+    until("the item half through", &|row| {
+        row[0] == BLACK && row[319].abs_diff(WHITE.midpoint(BLACK)) <= 2
+    });
+    // Another instance of the source has an opacity of its own.
+    let second = scenes.duplicate_item(scene, item).unwrap();
+    scenes
+        .set_item_opacity_on(scene, pc, second, 1.0, None)
+        .unwrap();
+    until("the second instance over it", &hard);
     opened.session.stop().unwrap();
 }

@@ -42,7 +42,7 @@ use crate::ports::scenes::SceneDocument;
 
 const SEEDS: u64 = 500;
 const MAX_STEPS: usize = 48;
-const ACTIONS: usize = 40;
+const ACTIONS: usize = 42;
 
 /// xorshift64* (Vigna, "An experimental exploration of Marsaglia's
 /// xorshift generators, scrambled", 2016).
@@ -214,6 +214,16 @@ fn target(rng: &mut Rng) -> CanvasTarget {
     } else {
         canvas(rng).into()
     }
+}
+
+/// An opacity, out of its range one time in twenty.
+fn percent(rng: &mut Rng) -> f32 {
+    if rng.chance(5) {
+        return 1.5;
+    }
+    #[allow(clippy::cast_precision_loss)] // 100 at most
+    let hundredths = rng.below(101) as f32;
+    hundredths / 100.0
 }
 
 /// A scene, a canvas and a random item it shows; one time in ten, an item
@@ -764,6 +774,29 @@ fn act(
             let (to, on) = (any_scene(rng, c), self::canvas(rng));
             service.paste_items_on(from, &items, to, on).is_ok()
         }
+        40 => {
+            let (scene, source) = (any_scene(rng, c), any_source(rng, c));
+            if rng.chance(50) {
+                service.place_source(scene, source).is_ok()
+            } else {
+                service.place_source_to(scene, target(rng), source).is_ok()
+            }
+        }
+        41 => {
+            // A slider drag: each value names what the one before returned.
+            let (scene, canvas, mut item) = shown_item(rng, c);
+            let gesture = service.begin_gesture();
+            let mut any = false;
+            for _ in 0..2 + rng.below(4) {
+                let value = percent(rng);
+                any |= counting_merges(service, stats, || {
+                    item =
+                        service.set_item_opacity_on(scene, canvas, item, value, Some(gesture))?;
+                    Ok(())
+                });
+            }
+            any
+        }
         _ => {
             // Alt+Up or Alt+Down held: several moves of one scene.
             let scene = any_scene(rng, c);
@@ -1006,7 +1039,7 @@ fn edit_one_canvas(service: &SceneService, rng: &mut Rng, canvas: StudioCanvas) 
     let c = &*snapshot;
     let scene = any_scene(rng, c);
     let kinds = if canvas == StudioCanvas::Mobile {
-        11
+        12
     } else {
         4
     };
@@ -1014,6 +1047,9 @@ fn edit_one_canvas(service: &SceneService, rng: &mut Rng, canvas: StudioCanvas) 
     let items = some_shown(rng, c, scene, canvas, action == 9);
     let item = rng.pick(&items).unwrap_or(SceneItemId::from_raw(BOGUS));
     match action {
+        0 if rng.chance(50) => service
+            .place_source_to(scene, canvas.into(), any_source(rng, c))
+            .is_ok(),
         0 => {
             let kind = kind(rng, None);
             service
@@ -1050,6 +1086,9 @@ fn edit_one_canvas(service: &SceneService, rng: &mut Rng, canvas: StudioCanvas) 
             service.paste_items_on(from, &copied, scene, canvas).is_ok()
         }
         9 => service.group_items_on(scene, canvas, &items).is_ok(),
+        10 => service
+            .set_item_opacity_on(scene, canvas, item, percent(rng), None)
+            .is_ok(),
         _ => service.ungroup_on(scene, canvas, item).is_ok(),
     }
 }

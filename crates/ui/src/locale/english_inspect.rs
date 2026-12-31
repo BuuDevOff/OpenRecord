@@ -6,6 +6,11 @@ use super::Key;
 pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::InspectCloseName, "Close the inspector"),
     (Key::InspectClose, "Close"),
+    (
+        Key::InspectInstances,
+        "This source is used in {count} places. What you set here is for this one only.",
+    ),
+    (Key::InspectItemOpacity, "Opacity of the item"),
     (Key::InspectBlend, "Blend mode"),
     (Key::InspectBlendName, "Blend mode {mode}"),
     (Key::InspectFilterOn, "{filter} {number} on"),
@@ -34,7 +39,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::InspectNoFilter, "No filter yet."),
     (
         Key::InspectNoSource,
-        "Only an item showing a source takes a blend mode or filters.",
+        "Only an item showing a source takes an opacity, a blend mode or filters.",
     ),
     (
         Key::InspectNotApplied,
