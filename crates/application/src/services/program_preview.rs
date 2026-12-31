@@ -52,7 +52,7 @@ use openrecord_domain::studio::StudioCanvas;
 use openrecord_media_core::{FrameRate, MediaClock, VideoFrame};
 use tracing::warn;
 
-use self::effects::{effect_scene_with, EffectScene};
+use self::effects::{effect_scene_with, EffectScene, FilterParts};
 use self::masks::Masks;
 use self::only::Only;
 use self::program::{Mix, ProgramSource, Shot};
@@ -74,7 +74,7 @@ use crate::ports::resources::RenderMetrics;
 use crate::ports::text::TextRasterizer;
 use crate::services::alerts::AlertService;
 use crate::services::browser_pages::BrowserPages;
-use crate::services::card_effects::{any_moves, CardEffects, EffectsView};
+use crate::services::card_effects::{any_moves, CardEffects};
 use crate::services::chat::ChatService;
 use crate::services::filtered_sources::FilteredSources;
 use crate::services::scene::sounds::{SoundBoard, SoundRank};
@@ -949,14 +949,15 @@ impl Inner {
         let mut idle = 0_u32;
         let mut context = Context::from_waker(&waker);
         // Masks are loaded only for a preview that filters.
-        let mut masks = Masks::new(
-            Arc::clone(&self.images),
-            waker.clone(),
-            self.filters.is_some(),
-        );
-        let mut effects = self.card_effects.view();
-        let mut changes = scene_changes(&self.scenes);
-        let mut effect_changes = self.card_effects.changes();
+        let mut parts = FilterParts {
+            masks: Masks::new(
+                Arc::clone(&self.images),
+                waker.clone(),
+                self.filters.is_some(),
+            ),
+            effects: self.card_effects.view(),
+        };
+        let mut changes = self.changes();
         let mut studio_changes = self
             .program
             .as_ref()
@@ -971,12 +972,11 @@ impl Inner {
         loop {
             // Take the changes so far; the next one wakes this thread.
             while let Poll::Ready(Some(())) = changes.poll_next_unpin(&mut context) {}
-            while let Poll::Ready(Some(())) = effect_changes.poll_next_unpin(&mut context) {}
             if let Some(studio_changes) = &mut studio_changes {
                 while let Poll::Ready(Some(())) = studio_changes.poll_next_unpin(&mut context) {}
             }
             inputs.poll();
-            masks.poll();
+            parts.masks.poll();
             let asked: HashSet<SourceId> = reconnects
                 .as_mut()
                 .map_or_default(|cursor| cursor.take().into_iter().collect());
@@ -997,19 +997,13 @@ impl Inner {
             }
             mixing = shot.mix.is_some();
             let (size, pictures) = self.next_size();
-            let wanted = Drawn {
-                revision,
-                size,
-                generation: inputs.generation(),
-                masks: masks.generation(),
-                scene: shot.scene,
-                moving: shot.moving,
-                studio,
-                effects: self.card_effects.generation(),
-            };
+            let wanted = self.wanted(&inputs, &parts, &shot, size, (revision, studio));
             idle = idle.saturating_add(1);
-            let moving = shot.moving || self.moving_effects.load(Ordering::Relaxed);
-            if moving || !asked.is_empty() || drawn != Some(wanted) {
+            if shot.moving
+                || self.moving_effects.load(Ordering::Relaxed)
+                || !asked.is_empty()
+                || drawn != Some(wanted)
+            {
                 idle = 0;
                 // Anything but new pictures of the sources, which alone
                 // may wait for a renderer under load.
@@ -1027,21 +1021,12 @@ impl Inner {
                     asked: &asked,
                     collection: &collection.scenes,
                 };
-                inputs.follow_on_air(&collection);
-                effects.follow_collection(collection.opened);
-                effects.paced_at(pace.interval);
+                follow(&mut inputs, &mut parts, &collection, pace.interval);
                 // A frame put off is asked again at the next tick.
-                if self.draw(
-                    &mut inputs,
-                    &mut masks,
-                    &mut effects,
-                    &frame,
-                    shot,
-                    &mut laid,
-                ) {
+                if self.draw(&mut inputs, &mut parts, &frame, shot, &mut laid) {
                     drawn = Some(Drawn {
                         generation: inputs.generation(),
-                        masks: masks.generation(),
+                        masks: parts.masks.generation(),
                         ..wanted
                     });
                 }
@@ -1062,6 +1047,37 @@ impl Inner {
         }
         if let Some(transitions) = &self.transitions {
             transitions.rest();
+        }
+    }
+
+    /// The changes of the scenes and of the effects of plugins.
+    fn changes(&self) -> Pin<Box<dyn Stream<Item = ()>>> {
+        let effects = self.card_effects.changes();
+        Box::pin(futures::stream::select(
+            scene_changes(&self.scenes),
+            effects,
+        ))
+    }
+
+    /// What a frame of `shot` at `size` is drawn from now, with the
+    /// revisions of the scenes and of the studio read before.
+    fn wanted(
+        &self,
+        inputs: &Inputs,
+        parts: &FilterParts,
+        shot: &Shot,
+        size: Size,
+        (revision, studio): (u64, u64),
+    ) -> Drawn {
+        Drawn {
+            revision,
+            size,
+            generation: inputs.generation(),
+            masks: parts.masks.generation(),
+            scene: shot.scene,
+            moving: shot.moving,
+            studio,
+            effects: self.card_effects.generation(),
         }
     }
 
@@ -1089,8 +1105,7 @@ impl Inner {
     fn draw(
         &self,
         inputs: &mut Inputs,
-        masks: &mut Masks,
-        effects: &mut EffectsView,
+        parts: &mut FilterParts,
         frame: &Frame<'_>,
         shot: Shot,
         laid: &mut Vec<(SceneId, Scene)>,
@@ -1124,14 +1139,12 @@ impl Inner {
             not_drawn,
         } = self.prepare(
             inputs,
-            masks,
-            effects,
+            parts,
             (collection, &ids, asked),
             scale,
             &mut problem,
         );
-        let moves = self.filters.is_some() && built.iter().any(|(_, one)| any_moves(&one.chains));
-        self.moving_effects.store(moves, Ordering::Relaxed);
+        self.note_moves(&built);
         let plain = scenes_of(&built);
         // A fade or a wipe has a renderer of its own, which is not asked.
         if shot.mix.is_none() && !self.renderer.admits(at_once || *laid != plain) {
@@ -1214,8 +1227,7 @@ impl Inner {
     fn prepare(
         &self,
         inputs: &mut Inputs,
-        masks: &mut Masks,
-        card_effects: &mut EffectsView,
+        parts: &mut FilterParts,
         (collection, ids, asked): (&SceneCollection, &[SceneId], &HashSet<SourceId>),
         scale: f64,
         problem: &mut Option<String>,
@@ -1251,8 +1263,7 @@ impl Inner {
             .flat_map(|(_, (_, effects))| effects.iter().cloned())
             .collect();
         // One moment for every layer of both scenes of a transition.
-        let card = card_effects.begin(effects.iter());
-        masks.want(&effects, &card);
+        let card = parts.begin(&effects);
         let mut prepared = Prepared::default();
         if laid.is_empty() {
             return prepared;
@@ -1262,7 +1273,7 @@ impl Inner {
             sources.zip(effects)
         });
         let (mut sources, placed) = inputs.frames_for(layers, &card);
-        let mask_indices = masks.append(&mut sources);
+        let mask_indices = parts.masks.append(&mut sources);
         let mut skipped = Vec::new();
         for (id, (list, effects)) in &laid {
             prepared.sizes.extend(
@@ -1325,6 +1336,13 @@ impl Inner {
         }
     }
 
+    /// Whether `built` has an effect that moves, for the next tick.
+    fn note_moves(&self, built: &[(SceneId, EffectScene)]) {
+        let moves = built.iter().any(|(_, one)| any_moves(&one.chains));
+        let drawn = self.filters.is_some();
+        self.moving_effects.store(moves && drawn, Ordering::Relaxed);
+    }
+
     /// The scenes of `built`, each [`filtered`](Self::filtered), and the
     /// sources they name: each scene's filtered copies follow the sources
     /// the scenes before it name, which keep their indices.
@@ -1373,6 +1391,19 @@ impl Inner {
             }
         }
     }
+}
+
+/// `inputs` and `parts` are of the scenes of `collection` from now on, drawn
+/// every `interval`.
+fn follow(
+    inputs: &mut Inputs,
+    parts: &mut FilterParts,
+    collection: &CollectionOnAir,
+    interval: Duration,
+) {
+    inputs.follow_on_air(collection);
+    parts.effects.follow_collection(collection.opened);
+    parts.effects.paced_at(interval);
 }
 
 /// The scenes of `built` as laid out, before their filters.
