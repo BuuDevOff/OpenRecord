@@ -220,7 +220,10 @@ fn the_menus_of_the_scenes_rail_speak_french() {
             &mut cx,
             &format!("The menu of source {number}"),
         ));
-        assert!(says(&mut cx, "Dupliquer"), "the menu of source {number}");
+        assert!(
+            says(&mut cx, "Dupliquer comme instance"),
+            "the menu of source {number}"
+        );
         press(&mut cx, "escape");
         press(&mut cx, "down");
     }

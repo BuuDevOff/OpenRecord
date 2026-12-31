@@ -1116,9 +1116,8 @@ impl ScenesRail {
             Command::Export => self.export(cx),
             Command::Undo => self.undo(cx),
             Command::Redo => self.redo(cx),
-            Command::AddSource(target, tag) => {
-                self.add_and_ask(target, tag, window, cx);
-            }
+            Command::AddSource(target, tag) => self.add_and_ask(target, tag, window, cx),
+            Command::PlaceSource(target, source) => self.place_source(target, source, cx),
             Command::NestScene(target, scene) => self.nest_scene(target, scene, cx),
             Command::PutHere(canvas, item) => self.put_here(canvas, item, cx),
             Command::PutOnOther(item) => self.put_on_other(item, cx),

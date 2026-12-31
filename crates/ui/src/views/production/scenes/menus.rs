@@ -22,7 +22,7 @@ use openrecord_domain::studio::{CanvasTarget, StudioCanvas};
 use super::browser_settings::PageField;
 use super::keys;
 use super::media_settings::{AudioFileEdit, PlaylistEdit};
-use super::model::{self, can_group, group_to_ungroup, item_step, nest_choices};
+use super::model::{self, can_group, group_to_ungroup, item_step, nest_choices, placed_sources};
 use super::scale_filter::scale_filter_entry;
 use super::slideshow_settings::SlideshowEdit;
 use super::source_settings::{settings_lines, CaptureLists, TextEdit};
@@ -101,6 +101,8 @@ pub(super) enum Command {
     Undo,
     Redo,
     AddSource(CanvasTarget, SourceKindTag),
+    /// Place a source of the collection once more (ADR-0458).
+    PlaceSource(CanvasTarget, SourceId),
     NestScene(CanvasTarget, SceneId),
     /// Show on this canvas too an item of the other one.
     PutHere(StudioCanvas, SceneItemId),
@@ -385,7 +387,11 @@ pub(super) fn item_menu(
             Command::RenameItem(item),
         ),
         entry(
-            say(Key::RailDuplicate),
+            // The copy of a source is the same source, opened once.
+            say(match found.content {
+                ItemContent::Source(_) => Key::RailDuplicateInstance,
+                ItemContent::Scene(_) | ItemContent::Group(_) => Key::RailDuplicate,
+            }),
             keys::DUPLICATE_KEYS,
             Command::DuplicateItem(item),
         ),
@@ -545,7 +551,8 @@ fn transform_section(item: ItemOn, found: &SceneItem) -> Vec<MenuLine> {
 }
 
 /// What can be added to `target` in `host`: the kinds of source, then the
-/// other scenes, then a note on what a source does today.
+/// other scenes, then the sources the collection has already, to place once
+/// more (ADR-0458), then a note on what a source does today.
 pub(super) fn add_source_menu(
     collection: &SceneCollection,
     host: SceneId,
@@ -571,13 +578,21 @@ pub(super) fn add_source_menu(
             )
         }));
     }
+    let sources = placed_sources(collection);
+    if !sources.is_empty() {
+        lines.push(MenuLine::Section(say(Key::RailInCollection)));
+        lines.extend(sources.into_iter().map(|placed| {
+            let place = Command::PlaceSource(target, placed.source);
+            entry(placed.label, &[], place)
+        }));
+    }
     lines.push(MenuLine::Separator);
     lines.push(MenuLine::Caption(say(Key::RailShowInPreview).into()));
     lines
 }
 
-/// The sources and scenes of `scene` that only the other canvas shows, to
-/// put on `canvas` too, front-most first and each once.
+/// The items of `scene` that only the other canvas shows, to put on `canvas`
+/// too, front-most first: each instance of a source is one.
 fn already_there(
     collection: &SceneCollection,
     scene: &Scene,
@@ -585,10 +600,7 @@ fn already_there(
 ) -> Vec<MenuLine> {
     let mut found: Vec<&SceneItem> = Vec::new();
     for item in walk(scene.items_on(canvas.other())) {
-        if !item.is_group()
-            && !scene.is_shown_on(canvas, item)
-            && !found.iter().any(|other| other.content == item.content)
-        {
+        if !item.is_group() && !scene.is_shown_on(canvas, item) {
             found.push(item);
         }
     }
@@ -1235,7 +1247,7 @@ mod tests {
         );
         let expected: [(&str, &[&str]); 10] = [
             ("Rename", keys::RENAME_KEYS),
-            ("Duplicate", keys::DUPLICATE_KEYS),
+            ("Duplicate as an instance", keys::DUPLICATE_KEYS),
             ("Hide", keys::VISIBILITY_KEYS),
             ("Lock", keys::LOCK_KEYS),
             ("Edit transform…", super::super::super::transform::EDIT_KEYS),
@@ -1292,6 +1304,34 @@ mod tests {
         assert_eq!(entries[0], ("Display".to_owned(), true));
         assert_eq!(entries.last().unwrap(), &("Main".to_owned(), false));
         assert!(matches!(lines.last(), Some(MenuLine::Caption(_))));
+    }
+
+    #[test]
+    fn the_add_menu_offers_the_sources_there_already_and_says_how_used() {
+        let service = SceneService::in_memory();
+        let main = service.add_scene(Some("Main")).unwrap();
+        let other = service.add_scene(Some("Other")).unwrap();
+        let add = |name| {
+            let color = SourceKindTag::Color.default_kind();
+            service.add_source(main, color, Some(name)).unwrap().0
+        };
+        let (camera, _) = (add("Camera"), add("Backdrop"));
+        service.place_source(other, camera).unwrap();
+        let target = CanvasTarget::Both;
+        let lines = add_source_menu(&service.snapshot(), other, target);
+        let title = MenuLine::Section("Already in this collection");
+        let at = lines.iter().position(|line| *line == title).unwrap();
+        assert_eq!(
+            entries(&lines[at..]),
+            [
+                ("Camera (used in 2 places)".to_owned(), true),
+                ("Backdrop".to_owned(), true)
+            ]
+        );
+        let MenuLine::Entry(entry) = &lines[at + 1] else {
+            panic!("an entry");
+        };
+        assert_eq!(entry.command, Command::PlaceSource(target, camera));
     }
 
     #[test]

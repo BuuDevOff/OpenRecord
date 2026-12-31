@@ -665,6 +665,19 @@ impl ScenesRail {
     }
 }
 
+/// `line`, about `row`, with the number of places its source is used in when
+/// it is in several.
+pub(super) fn with_instances(line: String, row: &SourceRow) -> String {
+    if row.instances < 2 {
+        return line;
+    }
+    let count = row.instances.to_string();
+    say_with(
+        Key::RailWithInstances,
+        &[("line", &line), ("count", &count)],
+    )
+}
+
 /// A 1 px line under a group's chevron, down the rows of its members,
 /// joined across the gaps between rows.
 fn indent_guide(palette: &Palette) -> Div {
@@ -678,7 +691,8 @@ fn indent_guide(palette: &Palette) -> Div {
 }
 
 /// The name over the caption of a row: the canvases that show it when each
-/// has a list (`places`), else its kind and what it is set to.
+/// has a list (`places`), else its kind and what it is set to; then in how
+/// many places its source is used, past one.
 fn row_text(row: &SourceRow, places: Option<&'static str>, palette: &Palette) -> Div {
     let caption_color = if row.selected {
         palette.text_muted
@@ -710,6 +724,9 @@ fn row_text(row: &SourceRow, places: Option<&'static str>, palette: &Palette) ->
                 .text_size(px(font_size::CAPTION))
                 .line_height(px(16.0))
                 .text_color(caption_color)
-                .child(places.map_or_else(|| row.caption.clone(), str::to_owned)),
+                .child(with_instances(
+                    places.map_or_else(|| row.caption.clone(), str::to_owned),
+                    row,
+                )),
         )
 }

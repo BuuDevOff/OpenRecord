@@ -4,7 +4,7 @@
 //! the PC items shows on both.
 
 use gpui::{ClickEvent, Context};
-use openrecord_domain::ids::{SceneId, SceneItemId};
+use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::scene::find;
 use openrecord_domain::source::SourceKindTag;
 use openrecord_domain::studio::{CanvasTarget, StudioCanvas};
@@ -137,6 +137,32 @@ impl ScenesRail {
         let item = ItemOn::new(canvas, self.apply(result, cx)??);
         self.selection.select_only(item);
         Some(item)
+    }
+
+    /// Place `source`, which the collection has already, once more in
+    /// `target`, and select the new item. It is set up already, so nothing
+    /// is asked.
+    pub(super) fn place_source(
+        &mut self,
+        target: CanvasTarget,
+        source: SourceId,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some((host, canvas)) = self.host_of(target) else {
+            return;
+        };
+        self.pane = Pane::Sources;
+        let result = if self.has_two_lists() {
+            self.service()
+                .place_source_to(host, target, source)
+                .map(|placed| placed.pc.or(placed.mobile))
+        } else {
+            self.service().place_source(host, source).map(Some)
+        };
+        if let Some(item) = self.apply(result, cx).flatten() {
+            self.selection.select_only(ItemOn::new(canvas, item));
+        }
+        self.pending_focus = Some(self.pane_focus());
     }
 
     pub(super) fn nest_scene(
