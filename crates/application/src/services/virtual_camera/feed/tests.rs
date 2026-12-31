@@ -298,7 +298,10 @@ fn program_frames_reach_the_camera_at_the_size_and_rate_it_asked_for() {
     wait_until("the canvas", || rig.canvases.count() == 1);
     assert_eq!(rig.canvases.format(0), HD);
     assert_eq!(rig.canvases.rate(0), FrameRate::FPS_60);
-    assert_eq!(rig.fed.feed().status(), FeedStatus::Feeding { format: HD });
+    // Said once the canvas is open, just after it is counted here.
+    wait_until("the feed", || {
+        rig.fed.feed().status() == FeedStatus::Feeding { format: HD }
+    });
     for pts in 1..=5 {
         rig.canvases.send(0, pts);
     }
