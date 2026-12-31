@@ -13,13 +13,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    div, img, point, prelude::*, size, App, Bounds, Context, Div, FocusHandle, FontWeight, Image,
-    ImageFormat, KeyDownEvent, Render, Role, ScrollHandle, SharedString, Stateful, TitlebarOptions,
-    Window, WindowBounds, WindowOptions,
+    div, img, point, prelude::*, size, App, Bounds, Context, Div, Entity, FocusHandle, FontWeight,
+    Image, ImageFormat, KeyDownEvent, Render, Role, ScrollHandle, SharedString, Stateful,
+    TitlebarOptions, Window, WindowBounds, WindowOptions,
 };
 use gpui_platform::application;
 use openrecord_application::ports::program_setup::{
-    Found, ProgramSetup, SetupChoices, SetupDone, SetupProblem,
+    FolderLook, Found, ProgramSetup, SetupChoices, SetupDone, SetupProblem,
 };
 use openrecord_application::ports::system_contrast::SystemContrast;
 use openrecord_application::ports::system_languages::SystemLanguages;
@@ -34,16 +34,18 @@ use crate::assets::Assets;
 use crate::backdrop;
 use crate::components::{
     button, glass_panel, icon, mini_studio, motion, progress, steps, studio_tour, tab_stop, toggle,
-    ButtonKind, IconName, SWITCH_RADIUS,
+    ButtonKind, IconName, TextInput, SWITCH_RADIUS,
 };
 use crate::locale::{self, fill, text, Key, Locale};
 use crate::native::opened_size;
-use crate::theme::{Contrast, Palette, ThemeSettings, Transparency};
+use crate::theme::{Appearance, Contrast, Palette, ThemeSettings, Transparency};
 use crate::tokens::{font_size, icon_size, line_height, px, radius, spacing};
+
+mod place;
 
 /// The size of the installer's window, in logical pixels.
 const INSTALL_WIDTH: f32 = 860.0;
-const HEIGHT: f32 = 580.0;
+const HEIGHT: f32 = 660.0;
 /// Width of the half with the studio in small, and of that drawing.
 const HERO: f32 = 396.0;
 const STUDIO: f32 = 340.0;
@@ -198,6 +200,7 @@ fn reason(problem: SetupProblem) -> Key {
         SetupProblem::NoSpace => Key::SetupNoSpace,
         SetupProblem::Declined => Key::SetupDeclined,
         SetupProblem::Failed => Key::SetupFailed,
+        SetupProblem::Place(problem) => place::reason(problem),
     }
 }
 
@@ -227,6 +230,12 @@ struct SetupView {
     /// Where the terms are read.
     scroll: ScrollHandle,
     focus: FocusHandle,
+    /// The folder to install in, as it is written (ADR-0469).
+    place: Entity<TextInput>,
+    /// What the installer says of that folder.
+    look: FolderLook,
+    /// Whether the system's folder window could not open.
+    no_folder_window: bool,
 }
 
 impl SetupView {
@@ -250,7 +259,12 @@ impl SetupView {
             camera: found.camera.is_some(),
             // Who removed the shortcut does not get it back.
             desktop: found.installed.is_none() || found.desktop,
+            folder: found.folder.clone(),
         };
+        // The field draws itself with the theme of the app.
+        cx.set_global(Appearance { settings });
+        let look = setup.look(&found.folder);
+        let place = Self::place_field(&look.folder, window, cx);
         let mut view = Self {
             setup,
             task,
@@ -267,6 +281,9 @@ impl SetupView {
             rounded: false,
             logo: Arc::new(Image::from_bytes(ImageFormat::Png, LOGO_PNG.to_vec())),
             focus,
+            place,
+            look,
+            no_folder_window: false,
         };
         if task == SetupTask::Update {
             view.start(window, cx);
@@ -278,11 +295,19 @@ impl SetupView {
         if self.stage == Stage::Working {
             return;
         }
+        if self.task == SetupTask::Install {
+            self.look_again(cx);
+            if self.is_refused() {
+                return;
+            }
+            self.choices.folder.clone_from(&self.look.folder);
+        }
         self.stage = Stage::Working;
         // The button that had it is gone.
         window.focus(&self.focus, cx);
         cx.notify();
-        let (setup, task, choices) = (Arc::clone(&self.setup), self.task, self.choices);
+        let (setup, task) = (Arc::clone(&self.setup), self.task);
+        let choices = self.choices.clone();
         let work = cx.background_executor().spawn(async move {
             match task {
                 SetupTask::Install => setup.install(choices),
@@ -310,6 +335,13 @@ impl SetupView {
             (Stage::Working, _) => {}
             (Stage::Terms, _) => {
                 self.stage = Stage::Asking;
+                window.focus(&self.focus, cx);
+                cx.notify();
+            }
+            // Back to the choice, with what the step said of the folder.
+            (Stage::Ended(Err(SetupProblem::Place(problem))), SetupTask::Install) => {
+                self.stage = Stage::Asking;
+                self.refuse_place(problem, cx);
                 window.focus(&self.focus, cx);
                 cx.notify();
             }
@@ -650,6 +682,10 @@ impl SetupView {
                 Some(Key::SetupActionCancel),
                 (Key::SetupActionInstall, ButtonKind::Primary),
             ),
+            Stage::Ended(Err(SetupProblem::Place(_))) if !uninstalls => (
+                Some(Key::SetupActionClose),
+                (Key::SetupActionChoose, ButtonKind::Primary),
+            ),
             Stage::Ended(Err(_)) => (
                 Some(Key::SetupActionClose),
                 (Key::SetupActionRetry, ButtonKind::Primary),
@@ -676,9 +712,14 @@ impl SetupView {
             .on_click(|_, window, _| window.remove_window());
             tab_stop(leave, "setup-leave", radius::MD, palette, window, cx)
         });
-        let act = button("setup-act", text(act.0, language), act.1, false, palette)
+        // A folder that is refused is not installed in.
+        let stopped =
+            self.stage == Stage::Asking && self.task == SetupTask::Install && self.is_refused();
+        let act = button("setup-act", text(act.0, language), act.1, stopped, palette)
             .debug_selector(|| "setup-act".to_owned())
-            .on_click(cx.listener(|view, _, window, cx| view.act(window, cx)));
+            .when(!stopped, |act| {
+                act.on_click(cx.listener(|view, _, window, cx| view.act(window, cx)))
+            });
         let more = (self.stage == Stage::Terms).then(|| {
             let more = button(
                 "setup-terms-more",
@@ -767,6 +808,9 @@ impl Render for SetupView {
         }
         if self.stage == Stage::Terms {
             content = content.child(self.terms(&palette, cx));
+        }
+        if asks_to_install && self.task == SetupTask::Install {
+            content = content.child(self.place_panel(&palette, window, cx));
         }
         if asks_to_install {
             content = content.child(self.options(&palette, window, cx)).child(
