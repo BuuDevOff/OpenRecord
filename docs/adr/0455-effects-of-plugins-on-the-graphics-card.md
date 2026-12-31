@@ -135,5 +135,7 @@ scenes without an effect later, none is held.
   effect and the inspector says so.
 - On Vulkan and Metal the driver compiles a shader when it is first drawn, on the
   thread that draws: that frame is late.
+- The same tests pass on Vulkan with a software adapter (llvmpipe, Mesa 22.3.6, in
+  a container). No graphics card was tried on Linux, and nothing was run on macOS.
 - The calls of the functions a shader is offered count as turns too: `picture(uv)`
   takes 6 of the 1,024, `pixel(at)` 2, `param(i)` 1.
