@@ -314,6 +314,7 @@ def calm():
     while True:
         names={p.info['name'].lower() for p in psutil.process_iter(['name']) if p.info['name']}
         why=sorted(n for n in names if re.match(r'(fivem|gta5|valorant|cs2|rustc|link|cl)(\.exe)?$',n) or n.startswith('fivem'))
+        if not why and others(): why=['another Open Record or OBS Studio']
         if not why:
             psutil.cpu_percent(); playing(); time.sleep(3); c=round(psutil.cpu_percent()-playing(),1)
             if c<=ARGS.calm: return
