@@ -132,7 +132,12 @@ A folder an account made is refused even with these two files in it, as it
 belongs to that account.
 
 After the files are written, the step reads the permissions of each. One
-that an account could change undoes the installation.
+that an account could change, or that does not belong to the system or
+the administrators, undoes the installation. So that the second never
+depends on the account that was given the rights, the step first has what
+it makes belong to the administrators: without this, from the built-in
+Administrator account or where Windows asks no permission, a file would
+belong to the account.
 
 ### Why the folder cannot be swapped
 
@@ -158,7 +163,9 @@ The value is not proof. Each time, the folder it names is checked again as
 above, as one that holds an installation. When the check fails (the disk
 is gone, the folder was replaced), the folder is not used: the program is
 installed in `Program Files`, as before this decision, and an uninstall
-removes from there.
+removes from there. The folder that was listed is then taken off the PATH,
+so that no command is looked for in a folder that is no longer trusted;
+its files are left as they are.
 
 `Program Files\Open Record` itself is checked as before this decision,
 plus the refusal of links: Windows keeps that folder for administrators,
@@ -184,7 +191,9 @@ list names, then that folder if it is empty. Folders above it stay.
 The switches of the published versions work as before. `/DIR="..."` is
 added, as Inno Setup has it, and goes through the same checks. Unlike Inno
 Setup, the program's own folder is added when the last name is not `Open
-Record`, as in the window. Without `/DIR=` nothing moves.
+Record`, as in the window. Without `/DIR=` nothing moves. Windows reads
+`\"` as a quote inside a word, so the top of a disk is written without
+quotes, `/DIR=D:\`, or `"D:\"` must be the last word.
 
 The step answers a refused folder with a code of its own, 70 to 77, one
 per reason.
@@ -206,6 +215,14 @@ there.
   folder kept for administrators. This is the price of running nothing
   from a folder an account controls. It can be relaxed only by having the
   step take such folders over, which this decision does not do.
+- When `D:\Apps` is missing, the step makes it too, with the same
+  permissions: afterwards only an administrator can add to it.
+- Windows says of some USB disks that they are fixed. Such a disk passes
+  the check of the disk; the checks of the folders are the same.
+- An installer older than this decision, run over an installation in a
+  chosen folder, installs in `Program Files` and lists itself there. The
+  files in the chosen folder and its place on the PATH stay until they are
+  removed by hand. They can still be changed by administrators only.
 - A disk in FAT or exFAT cannot be chosen.
 - Without a window, a folder the step refuses is refused after Windows
   asked for permission, as only the step can read it fully.
@@ -227,5 +244,13 @@ holds something else, a folder of an account refused by the real rule,
 both languages (`crates/ui/src/views/setup/place_tests.rs`).
 
 Not run by a development session: the step with administrator rights on a
-real computer. `tools/release/windows/check-installer.ps1`, part 4, does
-it on the release runner, and `docs/owner-checks.md` has the same by hand.
+real computer. So these have never run: a folder made with the
+administrators as owner and read back, a process that gives what it makes
+to the administrators (the test gives it to its own account), and the
+check of files written by an elevated process. The case of the built-in
+Administrator account and of a computer without the permission prompt is
+in the owner's checks. The tests on real folders
+trust the account that runs them, and do not judge the permissions of the
+folders above the temporary one. `tools/release/windows/check-installer.ps1`,
+part 4, runs the step on the release runner; it was written and parsed,
+not run. `docs/owner-checks.md` has the same by hand.

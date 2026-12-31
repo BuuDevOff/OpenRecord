@@ -26,7 +26,8 @@ not a network or removable drive, not a link, not Windows' folder or the
 folders of the accounts (`C:\Users`), and not under a folder your account
 made and can rename. The top of a disk, such as `D:\`, works; so does a
 folder an administrator keeps for programs. The folder it makes gets the
-permissions of `Program Files`.
+permissions of `Program Files`, and so does a folder above it that it had
+to make: afterwards only an administrator can add files there.
 
 An update keeps the folder. To move Open Record, run the installer again
 and choose another folder: the new installation is finished first, then

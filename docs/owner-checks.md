@@ -377,7 +377,13 @@ may be installed and removed (`D:` stands for a second disk in NTFS; use
 - [ ] Run the setup again and choose `C:\Program Files`. The program is in
   `C:\Program Files\Open Record`, `D:\Open Record` is gone, the shortcut
   and `or` open the new one.
-- [ ] `setup.exe /VERYSILENT /DIR="D:\"` moves it back without a window.
+- [ ] `setup.exe /VERYSILENT /DIR=D:\` moves it back without a window
+  (no quotes around a folder that ends with `\`).
+- [ ] Once from the built-in Administrator account, or on a computer
+  where Windows does not ask for permission: install in `D:\Open Record`.
+  The installer gives what it writes to the administrators and reads it
+  back. If it ends with "This disk does not keep who may change a file",
+  say so: the files belonged to the account.
 - [ ] Uninstall from Windows' settings: `D:\Open Record` is gone, and the
   entry of the list too. Remove `D:\or-link` and `D:\or-real`.
 
