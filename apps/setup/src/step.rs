@@ -438,7 +438,8 @@ pub fn uninstall(host: &mut dyn Host, default: &Path) -> Outcome {
         (Some(dir), None) => dir.clone(),
         (_, refused) => {
             if let Err(problem) = host.hold(default, Need::Installed) {
-                return Outcome::Place(problem);
+                // Of the folder the list names first: it is the one to mend.
+                return Outcome::Place(refused.unwrap_or(problem));
             }
             if let Some(problem) = refused.filter(|_| !default.join(UNINSTALLER).is_file()) {
                 host.release(default);

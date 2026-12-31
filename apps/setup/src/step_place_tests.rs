@@ -215,6 +215,14 @@ fn a_removal_that_would_remove_no_file_says_why_and_can_be_started_again() {
     assert_eq!(pc.shortcuts.len(), 2);
     assert_eq!(pc.held, [] as [PathBuf; 0]);
 
+    // The same answer when Program Files is refused as well.
+    pc.refused.push((default.0.clone(), PlaceProblem::Link));
+    assert_eq!(
+        uninstall(&mut pc, &default.0),
+        Outcome::Place(PlaceProblem::Open)
+    );
+    assert!(pc.listed.is_some() && pc.held.is_empty());
+
     // Once only administrators can change it again, it is removed.
     pc.refused.clear();
     assert_eq!(uninstall(&mut pc, &default.0), Outcome::Done);
