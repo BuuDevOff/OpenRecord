@@ -108,7 +108,9 @@ jobs:
       # (ADR-0035). No tool to install, and the same on every system.
       - name: Release plan
         if: ${{ !cancelled() && runner.os == 'Linux' }}
-        run: python3 -m unittest discover -s tools/release
+        run: |
+          python3 -m unittest discover -s tools/release
+          python3 -m unittest discover -s tools/release/windows/store
 
       # Every crate is in one test group, and every group in this file.
       - name: Test groups

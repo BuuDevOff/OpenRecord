@@ -354,7 +354,7 @@ fn main() {
     services.virtual_camera = Arc::clone(&camera);
     services.updates = update_services();
     run.end_at_exit("own files", upkeep::compose(&mut services, &first));
-    services.camera_setup = openrecord_virtual_camera::platform_camera_setup();
+    services.camera_setup = camera_setup();
     // The Go Live control (ADR-0072): the enabled destinations of the
     // destination service, over the program pipeline.
     let live = go_live(
@@ -461,6 +461,27 @@ fn start_process(recent: &openrecord_telemetry::RecentLog) {
     notices::take_app_id();
 }
 
+/// The virtual camera of this copy; the one of the Microsoft Store has none,
+/// as its component needs an administrator (ADR-0472).
+fn virtual_camera() -> Arc<dyn openrecord_application::ports::virtual_camera::VirtualCameraPort> {
+    if openrecord_platform::package::is_packaged() {
+        return openrecord_virtual_camera::unsupported_virtual_camera(
+            openrecord_virtual_camera::STORE_REASON,
+        );
+    }
+    openrecord_virtual_camera::platform_virtual_camera()
+}
+
+/// What this copy can install for that camera.
+fn camera_setup() -> Arc<dyn openrecord_application::ports::virtual_camera::VirtualCameraSetup> {
+    if openrecord_platform::package::is_packaged() {
+        return openrecord_virtual_camera::unavailable_camera_setup(
+            openrecord_virtual_camera::STORE_REASON,
+        );
+    }
+    openrecord_virtual_camera::platform_camera_setup()
+}
+
 /// The virtual camera, composing the program of the scenes of
 /// `services` while an application watches it (ADR-0180), with `images`
 /// and stamped on `clock`; Reconnect reopens its sources too (ADR-0197).
@@ -471,7 +492,7 @@ fn fed_camera(
     clock: &Arc<dyn MediaClock>,
 ) -> Arc<dyn openrecord_application::ports::virtual_camera::VirtualCameraPort> {
     recording::fed_camera(
-        openrecord_virtual_camera::platform_virtual_camera(),
+        virtual_camera(),
         Arc::clone(&services.scenes.service),
         images,
         Arc::clone(clock),
@@ -985,7 +1006,8 @@ fn measure_performance(
 /// The update check and installer (ADR-0036). A development build and
 /// the `0.0.0` placeholder version never look for updates. On Windows x64
 /// the update is downloaded into the temporary folder and installed; where
-/// it cannot be, the release page opens.
+/// it cannot be, the release page opens. The Microsoft Store updates its own
+/// copy, which looks for nothing (ADR-0472).
 fn update_services() -> UpdateServices {
     let version = env!("CARGO_PKG_VERSION");
     let current = match version.parse::<Version>() {
@@ -995,7 +1017,9 @@ fn update_services() -> UpdateServices {
             return UpdateServices::none(version);
         }
     };
-    if !checks_for_updates(&current, cfg!(debug_assertions)) {
+    if openrecord_platform::package::is_packaged()
+        || !checks_for_updates(&current, cfg!(debug_assertions))
+    {
         return UpdateServices::none(version);
     }
     let (platform, installer) = update_installer();

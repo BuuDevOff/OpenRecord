@@ -57,6 +57,22 @@ that version's setup: it takes the place of the installed one. This holds
 from `0.1.0-alpha.3` on; an earlier setup installs a second copy in the
 person's own folder. An older version may not read what a newer one saved.
 
+## The package of the Microsoft Store
+
+Made by hand for now ([ADR-0472](../adr/0472-a-copy-for-the-microsoft-store.md)),
+from the folder `stage.sh` fills, or one that holds `openrecord.exe`, `or.exe`
+and the documents:
+
+```
+python tools/release/windows/store/pack.py stage out --identity <name> --publisher <CN=...> --publisher-name <name>
+```
+
+The three names are under **Product identity** in Partner Center. Without them
+the package is only for a try: on a computer in developer mode,
+`Add-AppxPackage -Register out\package\AppxManifest.xml` installs it and
+`Get-AppxPackage *OpenRecord.Try* | Remove-AppxPackage` removes it. Upload the
+`.msix` unsigned: the Store signs it.
+
 ## Signing the Windows files
 
 Nothing is code-signed. SignPath Foundation did not accept the project

@@ -11,6 +11,12 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ## [Unreleased]
 
+### Added
+
+- What a copy for the Microsoft Store needs (ADR-0472): the same program in a
+  package, without the virtual camera, updated by the Store, with reports and
+  statistics as a choice. It is not in the Store yet.
+
 ## [1.0.0-beta.1.1] - 2026-12-31
 
 An addition to Beta 1, under the same name. All of it was checked by automated

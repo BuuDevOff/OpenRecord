@@ -22,7 +22,6 @@
 
 use std::sync::Arc;
 
-#[cfg(not(windows))]
 use openrecord_application::in_memory::UnavailableCameraSetup;
 use openrecord_application::ports::virtual_camera::{VirtualCameraPort, VirtualCameraSetup};
 
@@ -46,6 +45,11 @@ pub const MACOS_REASON: &str = "Open Record has no virtual camera on macOS: macO
 
 /// Why other systems have no virtual camera.
 pub const OTHER_OS_REASON: &str = "This operating system has no supported virtual camera.";
+
+/// Why the copy of the Microsoft Store has no virtual camera (ADR-0472).
+pub const STORE_REASON: &str = "The Microsoft Store version has no virtual camera: Windows takes \
+                                one only from an installer. The version from \
+                                openrecord.studio has it.";
 
 /// Why the app installs nothing on Linux.
 pub const LINUX_SETUP_REASON: &str = "On Linux the camera is a v4l2loopback device, which is \
@@ -116,6 +120,13 @@ pub fn platform_virtual_camera() -> Arc<dyn VirtualCameraPort> {
     }
 }
 
+/// What a copy without the camera component can install: nothing, for
+/// `reason`.
+#[must_use]
+pub fn unavailable_camera_setup(reason: &str) -> Arc<dyn VirtualCameraSetup> {
+    Arc::new(UnavailableCameraSetup::new(reason))
+}
+
 /// A camera that always reports `Unsupported` with `reason` (macOS and
 /// other systems). Compiled everywhere so that every platform checks it.
 #[must_use]
@@ -131,7 +142,7 @@ mod tests {
 
     #[test]
     fn macos_and_other_systems_report_unsupported_and_refuse_to_start() {
-        for reason in [MACOS_REASON, OTHER_OS_REASON] {
+        for reason in [MACOS_REASON, STORE_REASON, OTHER_OS_REASON] {
             let camera = unsupported_virtual_camera(reason);
             assert_eq!(
                 camera.status(),

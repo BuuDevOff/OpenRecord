@@ -162,6 +162,13 @@ fn needs_telemetry(version: &str, debug: bool) -> bool {
             .is_ok_and(|version| version.is_prerelease())
 }
 
+/// [`needs_telemetry`] of the running copy. The one of the Microsoft Store
+/// never needs it: there the statistics are the user's choice (ADR-0472).
+fn this_copy_needs_telemetry() -> bool {
+    !openrecord_platform::package::is_packaged()
+        && needs_telemetry(env!("CARGO_PKG_VERSION"), cfg!(debug_assertions))
+}
+
 /// This run's start: its mode, its entry in the start history and the
 /// telemetry consent kept for it.
 pub struct Run {
@@ -249,7 +256,7 @@ impl Run {
     /// Says whether this version may be used now (ADR-0380): nothing is
     /// captured for clips while it stays closed.
     pub fn open(&self) -> impl Fn() -> bool + Send + Sync + 'static {
-        let needed = needs_telemetry(env!("CARGO_PKG_VERSION"), cfg!(debug_assertions));
+        let needed = this_copy_needs_telemetry();
         let consents: [Arc<dyn TelemetryConsentStore>; 3] = [
             Arc::clone(&self.consent),
             Arc::new(self.statistics.consent_to(Told::Performance)),
@@ -289,7 +296,7 @@ impl Run {
             statistics_level: self.statistics.level(),
             statistics_choices: Arc::new(self.statistics.clone()),
             ask_telemetry,
-            needs_telemetry: needs_telemetry(env!("CARGO_PKG_VERSION"), cfg!(debug_assertions)),
+            needs_telemetry: this_copy_needs_telemetry(),
             welcome: self.welcome.clone(),
             second_starts: None,
             background: None,

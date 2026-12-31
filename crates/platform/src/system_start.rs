@@ -8,11 +8,14 @@
 //! [`StartupValues`], so the tests write nothing to a real registry.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use openrecord_application::ports::system_start::{
     SystemStart, SystemStartError, SystemStarts, BACKGROUND_ARG,
 };
 
+#[cfg(windows)]
+mod task;
 #[cfg(windows)]
 mod win32;
 
@@ -67,6 +70,18 @@ impl SystemStartup {
     }
 }
 
+/// How the running copy at `program` starts with the user's session: by the
+/// task of its package in the copy of the Microsoft Store (ADR-0472), by the
+/// user's registry otherwise. `None` where nothing starts it.
+#[must_use]
+pub fn of_this_copy(program: &Path) -> Option<Arc<dyn SystemStarts>> {
+    #[cfg(windows)]
+    if crate::package::is_packaged() {
+        return Some(Arc::new(task::PackageTask));
+    }
+    SystemStartup::of(program).map(|starts| Arc::new(starts) as Arc<dyn SystemStarts>)
+}
+
 /// Whether `approval` says the user turned the program off: its first byte
 /// is odd then.
 fn refused(approval: Option<&[u8]>) -> bool {
@@ -98,7 +113,7 @@ impl SystemStarts for SystemStartup {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
+    use std::sync::Mutex;
 
     use super::*;
 

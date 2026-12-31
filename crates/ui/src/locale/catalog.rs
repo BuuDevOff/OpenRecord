@@ -1653,6 +1653,7 @@ keys! {
     ServiceV4l2loopbackHasNoDevice = "service.v4l2loopback_has_no_device",
     ServiceThisAccountMayNotWriteTo = "service.this_account_may_not_write_to",
     ServiceMacosTakesASignedCamera = "service.macos_takes_a_signed_camera",
+    ServiceTheStoreCopyHasNoCamera = "service.the_store_copy_has_no_camera",
     ServiceTheVirtualCameraNeedsWindows11 = "service.the_virtual_camera_needs_windows11",
     ServiceTheCameraIsNotInstalledYet = "service.the_camera_is_not_installed_yet",
     ServiceTheCameraComponentIsMissingInstall = "service.the_camera_component_is_missing_install",

@@ -2226,6 +2226,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          with a paid Apple developer account, which Open Record does not have.",
     ),
     (
+        Key::ServiceTheStoreCopyHasNoCamera,
+        "The Microsoft Store version has no virtual camera: Windows takes one only from an \
+         installer. The version from openrecord.studio has it.",
+    ),
+    (
         Key::ServiceTheVirtualCameraNeedsWindows11,
         "The virtual camera needs Windows 11, build 22000 or later.",
     ),

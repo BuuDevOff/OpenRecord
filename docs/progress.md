@@ -48,6 +48,23 @@ entry. The [support matrix](testing/support-matrix.md) lists it by system, and
 
 ## Entries
 
+### 2026-12-31 — A copy for the Microsoft Store (ADR-0472)
+
+- Task / milestone: a way to be signed for free, after SignPath's refusal.
+- Implementation: the program knows when it runs from a package. There it has no
+  virtual camera, looks for no update, leaves the reports and statistics to the
+  user, and starts with Windows by the package's task. `pack.py` makes the
+  package.
+- Tests and actual results: `makeappx` accepts the package (32.8 MB). Registered
+  on a computer in developer mode, `or --version` answers through its alias, and
+  a program without a window, run inside the package, was told its identity,
+  opened the toasts and switched the startup task on and off. What it wrote in
+  AppData went to the package's own folder.
+- Platforms verified / not verified: Windows 11. The app's window was not opened
+  from the package: capture, encoders, sound, shortcuts, sign-in and plugins are
+  not tried there. Not on Windows 10. Microsoft's certification kit was not run.
+- Remaining: the identity of Partner Center, a listing, and the Store's review.
+
 ### 2026-12-31 — No B-frames the settings did not ask for
 
 - Task / milestone: a fault found in the performance reports.

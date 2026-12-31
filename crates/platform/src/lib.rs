@@ -36,7 +36,8 @@
 //! (`toast/macos.rs`), of the clip notice
 //! (`clip_notice/win32.rs`, `clip_notice/macos.rs`), of the notification
 //! area (`notification_area/win32.rs`), of the start with the system
-//! (`system_start/win32.rs`), of the global hotkeys
+//! (`system_start/win32.rs`), of the package of the Store
+//! (`package/win32.rs`, ADR-0472), of the global hotkeys
 //! (`hotkeys/win32.rs`, `hotkeys/macos.rs` with its `carbon.rs` and
 //! `keys.rs`), of the keep-awake power request
 //! (`keep_awake/win32.rs`, `keep_awake/macos.rs`), of the instance guard
@@ -76,6 +77,7 @@ pub mod languages;
 pub mod media_sessions;
 pub mod motion;
 pub mod notification_area;
+pub mod package;
 pub mod permissions;
 #[cfg(windows)]
 pub mod plugin_launcher;

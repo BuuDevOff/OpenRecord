@@ -45,8 +45,11 @@ tracing.workspace = true
 # clip (ADR-0364). The list of processes, for the rules that wait for a
 # program (ADR-0466). What other programs play, and the picture of its album
 # (ADR-0460). Raw Input, XInput, the desktop shown and UI Automation's
-# focus events, for the plugins that show the keys (ADR-0461).
+# focus events, for the plugins that show the keys (ADR-0461). The identity,
+# the activation and the startup task of the Store's package (ADR-0472).
 windows = { version = "0.101", features = [
+    "ApplicationModel",
+    "ApplicationModel_Activation",
     "Data_Xml_Dom",
     "Foundation",
     "Graphics",
@@ -70,6 +73,7 @@ windows = { version = "0.101", features = [
     "Win32_Media_Audio",
     "Win32_Security",
     "Win32_Storage_FileSystem",
+    "Win32_Storage_Packaging_Appx",
     "Win32_System_Com",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_IO",

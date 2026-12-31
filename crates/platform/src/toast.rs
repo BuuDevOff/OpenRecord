@@ -200,7 +200,9 @@ impl SystemToasts {
     pub fn open() -> Result<Self, ToastsUnavailable> {
         #[cfg(windows)]
         {
-            Self::start(|| winrt::WinRtToasts::open(APP_USER_MODEL_ID, TOAST_GROUP))
+            // A package has an id of its own, which Windows knows (ADR-0472).
+            let app_id = crate::package::app_id().unwrap_or(APP_USER_MODEL_ID);
+            Self::start(move || winrt::WinRtToasts::open(app_id, TOAST_GROUP))
         }
         #[cfg(target_os = "linux")]
         {
@@ -314,7 +316,8 @@ pub(crate) fn allowed() -> Result<(), ToastsUnavailable> {
 pub fn adopt_app_user_model_id() -> bool {
     #[cfg(windows)]
     {
-        win32::set_process_app_id(APP_USER_MODEL_ID)
+        // A package already has the id Windows gave it (ADR-0472).
+        crate::package::is_packaged() || win32::set_process_app_id(APP_USER_MODEL_ID)
     }
     #[cfg(not(windows))]
     {

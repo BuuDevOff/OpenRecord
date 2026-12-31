@@ -2162,6 +2162,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          application signée avec un compte développeur Apple payant, qu’Open Record n’a pas.",
     ),
     (
+        Key::ServiceTheStoreCopyHasNoCamera,
+        "La version du Microsoft Store n’a pas de caméra virtuelle\u{a0}: Windows n’en accepte \
+         que d’un installateur. La version d’openrecord.studio l’a.",
+    ),
+    (
         Key::ServiceTheVirtualCameraNeedsWindows11,
         "La caméra virtuelle demande Windows 11, version 22000 ou plus récente.",
     ),

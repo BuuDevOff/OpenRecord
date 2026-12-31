@@ -11,18 +11,18 @@ use openrecord_ui::BackgroundServices;
 pub fn services(on_air: impl Fn() -> bool + Send + Sync + 'static) -> Option<BackgroundServices> {
     use std::sync::Arc;
 
-    use openrecord_application::ports::system_start::{SystemStarts, BACKGROUND_ARG};
-    use openrecord_platform::{SystemNotificationArea, SystemStartup};
+    use openrecord_application::ports::system_start::BACKGROUND_ARG;
+    use openrecord_platform::{package, system_start, SystemNotificationArea};
 
     let starts = std::env::current_exe()
         .ok()
-        .and_then(|program| SystemStartup::of(&program))
-        .map(|starts| Arc::new(starts) as Arc<dyn SystemStarts>);
+        .and_then(|program| system_start::of_this_copy(&program));
     Some(BackgroundServices {
         area: Arc::new(SystemNotificationArea::new()),
         on_air: Arc::new(on_air),
         starts,
-        started_by_system: std::env::args_os().any(|arg| arg == BACKGROUND_ARG),
+        started_by_system: std::env::args_os().any(|arg| arg == BACKGROUND_ARG)
+            || package::started_by_task(),
     })
 }
 
