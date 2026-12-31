@@ -294,13 +294,48 @@ fn a_source_nobody_shows_is_let_go_and_its_plugin_told() {
     let sources = FilteredSources::keeping(kept_for, fake.clone(), None);
     let (view, key) = (sources.view(false), key(&["org.example.one"]));
     until(&view, &key, &picture(10), Some(11));
+    // On a busy computer the rounds above may have been further apart
+    // than a slot is kept: it was let go and made again, under the next
+    // number. Every number given is let go, once and in order.
     let deadline = Instant::now() + PATIENT;
-    while lock(&fake.ended).is_empty() {
+    let given = loop {
+        let given = sources.shared.places.load(Ordering::Relaxed);
+        let gone = lock(&sources.shared.slots).is_empty();
+        if gone && lock(&fake.ended).len() == given as usize {
+            break given;
+        }
         assert!(Instant::now() < deadline, "never let go");
         std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(*lock(&fake.ended), [0]);
-    assert_eq!(lock(&sources.shared.slots).len(), 0);
+    };
+    assert!(given >= 1);
+    assert_eq!(*lock(&fake.ended), (0..given).collect::<Vec<u32>>());
     // Shown again, it is filtered again, under another number.
     until(&view, &key, &picture(20), Some(21));
+}
+
+#[test]
+fn a_plugin_that_stops_lets_its_thread_end_while_the_source_is_shown() {
+    let fake = running();
+    let sources = FilteredSources::keeping(Duration::from_millis(50), fake.clone(), None);
+    let (view, key) = (sources.view(false), key(&["org.example.one"]));
+    until(&view, &key, &picture(10), Some(11));
+    assert!(view.runs(&key));
+    *lock(&fake.run) = None;
+    assert!(!view.runs(&key));
+    // The view goes on asking at each round, as it does for a source
+    // still shown.
+    let deadline = Instant::now() + PATIENT;
+    while !lock(&sources.shared.slots).is_empty() {
+        assert!(view.show(&key, &picture(10)).is_none());
+        assert!(
+            Instant::now() < deadline,
+            "the slot of a stopped plugin stays"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(view.show(&key, &picture(10)).is_none());
+    assert!(
+        lock(&sources.shared.slots).is_empty(),
+        "none is made for it"
+    );
 }
