@@ -25,6 +25,7 @@ use gpui::{
     div, prelude::*, Anchor, AnyElement, ClickEvent, Context, Div, FocusHandle, Role, SharedString,
     Task,
 };
+use openrecord_application::ports::scene_report::ImportLine;
 use openrecord_application::ports::scenes::{
     CollectionKey, CollectionSummary, SceneCollectionFiles,
 };
@@ -42,6 +43,7 @@ use crate::locale::{current, fill, text, Key, Language};
 use crate::native::file_dialog::{pick_path, OpenRequest, Picked};
 use crate::theme::Palette;
 use crate::tokens::{px, radius, spacing};
+use crate::views::import_report;
 
 /// Side of the chevron on the collection button.
 const CHEVRON: f32 = 12.0;
@@ -122,16 +124,23 @@ fn failed(key: Key, error: &CollectionError, language: Language) -> String {
     )
 }
 
+/// A file that was added.
+pub(in crate::views) struct Added {
+    /// What it leaves the user to do, if anything, in a sentence.
+    pub(in crate::views) left: Option<String>,
+    /// What became of each thing of another program's file.
+    pub(in crate::views) lines: Vec<ImportLine>,
+}
+
 /// Add the collection file at `path`, ours or another program's, to
-/// `library` as a new collection and open it. Returns what it leaves the
-/// user to do, if anything; a refusal is a sentence too. Blocks on the
-/// disk.
+/// `library` as a new collection and open it. A refusal is a sentence.
+/// Blocks on the disk.
 pub(in crate::views) fn add_from_file(
     library: &SceneCollections,
     files: &dyn SceneCollectionFiles,
     path: &Path,
     language: Language,
-) -> Result<Option<String>, String> {
+) -> Result<Added, String> {
     let read = files.read_import(path).map_err(|error| {
         fill(
             Key::CollectionImportFailed,
@@ -146,7 +155,10 @@ pub(in crate::views) fn add_from_file(
     library
         .switch(&key)
         .map_err(|error| failed(Key::CollectionImportedNotOpened, &error, language))?;
-    Ok(left_to_do(&read.notes, &missing, language))
+    Ok(Added {
+        left: left_to_do(&read.notes, &missing, language),
+        lines: read.lines,
+    })
 }
 
 /// The collection menu's lines.
@@ -609,8 +621,9 @@ impl ScenesRail {
             this.update(cx, |rail, cx| {
                 rail.run_collection(
                     move |library| add_from_file(library, files.as_ref(), &path, language),
-                    |rail, left, _| {
-                        rail.notice = left.map(|said| (Pane::Scenes, said.into()));
+                    |rail, added, cx| {
+                        rail.notice = added.left.map(|said| (Pane::Scenes, said.into()));
+                        import_report::show(added.lines, cx);
                     },
                     cx,
                 );

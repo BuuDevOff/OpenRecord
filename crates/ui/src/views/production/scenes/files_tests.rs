@@ -7,6 +7,7 @@ use super::building_tests::Rig;
 use super::files::missing_files;
 use super::menus::MenuKind;
 use crate::locale::{choose, Language, LanguageChoice};
+use crate::views::import_report::{self, ImportReportView};
 
 #[test]
 fn an_export_says_so_and_an_import_names_the_sources_whose_files_are_elsewhere() {
@@ -52,6 +53,25 @@ fn an_export_says_so_and_an_import_names_the_sources_whose_files_are_elsewhere()
     assert!(rig
         .notice()
         .is_some_and(|said| said.starts_with("Could not import scenes:")));
+}
+
+#[test]
+fn scenes_of_another_program_bring_their_report() {
+    let mut rig = Rig::open();
+    rig.cx.update(|_, cx| ImportReportView::install(cx));
+    rig.service.add_scene(Some("Game")).unwrap();
+    rig.frames(2);
+    for (path, told) in [("C:/shows/mine.json", false), ("C:/obs/mine.json", true)] {
+        rig.run(MenuKind::SceneMore, "Export scenes…");
+        rig.cx.simulate_new_path_selection(|_| Some(path.into()));
+        rig.frames(3);
+        rig.run(MenuKind::SceneMore, "Import scenes…");
+        rig.cx
+            .simulate_path_prompt_response(|_| Some(vec![path.into()]));
+        rig.frames(3);
+        let has = rig.cx.update(|_, cx| import_report::has_last(cx));
+        assert_eq!(has, told, "{path}");
+    }
 }
 
 #[test]

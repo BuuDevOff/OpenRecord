@@ -288,8 +288,16 @@ impl MarketplaceView {
     }
 
     /// Show the page of `plugin`.
-    pub(super) fn open(&mut self, plugin: PluginId, cx: &mut Context<'_, Self>) {
+    pub(in crate::views) fn open(&mut self, plugin: PluginId, cx: &mut Context<'_, Self>) {
         self.turn_to(None, Some(plugin), cx);
+    }
+
+    /// Whether the page of `plugin` is open.
+    #[cfg(test)]
+    pub(in crate::views) fn shows(&self, plugin: &PluginId) -> bool {
+        self.browse
+            .as_ref()
+            .is_some_and(|browse| browse.opened.as_ref() == Some(plugin))
     }
 
     /// Leave the page of a plugin for the one it was opened from.

@@ -30,10 +30,12 @@ use crate::native::file_dialog::{pick_path, OpenRequest, Picked};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{px, radius, spacing};
+use crate::views::import_report;
 use crate::views::production::add_from_file;
 
 /// Focus names of the section's controls; those of a list are numbered.
 const COLLECTION_FOCUS: &str = "other-collection";
+const REPORT_FOCUS: &str = "other-report";
 const PROFILE_FOCUS: &str = "other-profile";
 const LOOK_FOCUS: &str = "other-look";
 const PICK_FOCUS: &str = "other-pick";
@@ -367,9 +369,10 @@ impl SettingsView {
                 .await;
             this.update(cx, |view, cx| {
                 let said = match added {
-                    Ok(left) => {
+                    Ok(added) => {
+                        import_report::show(added.lines, cx);
                         let mut text = say(Key::OtherCollectionAdded).to_owned();
-                        if let Some(left) = left {
+                        if let Some(left) = added.left {
                             text.push(' ');
                             text.push_str(&left);
                         }
@@ -617,6 +620,18 @@ impl SettingsView {
             let found = found.clone();
             let free = self.other_programs.busy.is_none() && self.other_programs.question.is_none();
             panel = panel.children(self.found_rows(&found, free, palette, cx));
+            if import_report::has_last(cx) {
+                let again = self.other_button(
+                    (REPORT_FOCUS, 0),
+                    say(Key::ImportReportAgain),
+                    ButtonKind::Quiet,
+                    free,
+                    palette,
+                    cx,
+                    |_, cx| import_report::show_last(cx),
+                );
+                panel = panel.child(div().flex().child(again));
+            }
             if services.other_programs.clips.is_some() {
                 panel = panel.child(self.medal_row(found.clips, free, palette, cx));
             }

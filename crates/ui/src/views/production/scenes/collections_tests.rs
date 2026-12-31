@@ -15,6 +15,8 @@ use gpui::{
 };
 use openrecord_application::errors::ApplicationError;
 use openrecord_application::in_memory::InMemorySceneLibrary;
+use openrecord_application::ports::scene_import::SceneImport;
+use openrecord_application::ports::scene_report::{ImportLine, ImportState, ImportedThing};
 use openrecord_application::ports::scenes::{
     CollectionKey, CollectionSummary, SceneCollectionFiles, SceneCollectionLibrary, SceneDocument,
 };
@@ -28,6 +30,7 @@ use super::model::{source_rows, RowKind};
 use super::{demo, Removal, RenameTarget, ScenesRail};
 use crate::services::{ScenePersistence, SceneServices, UiServices};
 use crate::theme::{Appearance, ThemeSettings};
+use crate::views::import_report::{self, ImportReportView};
 use crate::views::production::selection::ItemOn;
 use crate::views::production::ProductionView;
 
@@ -118,6 +121,24 @@ impl SceneCollectionFiles for Files {
             .get(path)
             .cloned()
             .ok_or_else(|| ApplicationError::Adapter("the file is not a scene collection".into()))
+    }
+
+    /// A file under `obs` is one of another program, with one line.
+    fn read_import(&self, path: &Path) -> Result<SceneImport, ApplicationError> {
+        let mut read = SceneImport::from(self.read(path)?);
+        if path.starts_with("obs") {
+            read.lines.push(ImportLine {
+                name: "Odd".to_owned(),
+                id: "some_plugin".to_owned(),
+                thing: ImportedThing::Source,
+                of: None,
+                state: ImportState::NotSupported,
+                reasons: Vec::new(),
+                settings: Vec::new(),
+                plugin: None,
+            });
+        }
+        Ok(read)
     }
 
     fn write(&self, path: &Path, document: &SceneDocument) -> Result<(), ApplicationError> {
@@ -774,6 +795,22 @@ fn import_adds_a_file_as_a_new_collection_and_export_writes_the_open_one() {
         "Just edited"
     );
     assert!(written.collection.scene(OVERLAY).is_some());
+}
+
+#[test]
+fn a_collection_of_another_program_brings_its_report() {
+    let mut rig = open();
+    rig.cx.update(|_, cx| ImportReportView::install(cx));
+    rig.files.put("friend.json", sample("Friend"));
+    rig.files.put("obs/friend.json", sample("Friend"));
+    for (path, told) in [("friend.json", false), ("obs/friend.json", true)] {
+        choose(&mut rig, "Import collection…");
+        rig.cx
+            .simulate_path_prompt_response(|_| Some(vec![path.into()]));
+        frames(&mut rig.cx, 3);
+        let has = rig.cx.update(|_, cx| import_report::has_last(cx));
+        assert_eq!(has, told, "{path}");
+    }
 }
 
 #[test]
