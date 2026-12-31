@@ -70,7 +70,7 @@ impl SystemProgram {
     /// which a running pipeline follows. `None` for a program made for one
     /// stream or one canvas beside, and when it could not open.
     pub(super) fn picture_now(&self, prepared: &Arc<Prepared>) -> Option<String> {
-        if self.encode.is_some() || self.canvas_id.is_some() {
+        if self.encode.is_some() || self.canvas_id.is_some() || self.pictured.is_some() {
             return None;
         }
         let (source, shape) = if self.scene_in_use(prepared).is_some() {

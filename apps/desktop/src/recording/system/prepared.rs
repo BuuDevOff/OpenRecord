@@ -445,7 +445,7 @@ impl PreparedSlot {
 impl Prepared {
     /// Keep the devices for an output about to start; whether that of the
     /// path is there.
-    fn hold(&self) -> bool {
+    pub(super) fn hold(&self) -> bool {
         self.scene_device.hold();
         self.device.as_ref().is_none_or(|device| {
             device.hold();

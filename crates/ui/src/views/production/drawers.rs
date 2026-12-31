@@ -2,7 +2,7 @@
 //! recordings library.
 
 use gpui::{
-    div, prelude::*, Context, Div, ElementId, FontWeight, Role, SharedString, Stateful,
+    div, prelude::*, App, Context, Div, ElementId, FontWeight, Role, SharedString, Stateful,
     StyleRefinement, Toggled, Window,
 };
 
@@ -135,11 +135,30 @@ pub(super) fn library(
                     cx,
                 )),
         )
+        .children(sources(view, cx))
         .child(screen_reader::cached(
             view.library.clone(),
             StyleRefinement::default().w_full().flex_1().min_h(px(0.0)),
             read,
         ))
+}
+
+/// Tallest the recordings of sources are drawn before they scroll: the
+/// library keeps the rest of the dock.
+const SOURCES_HEIGHT: f32 = 420.0;
+
+/// The recordings of sources, above the library in its dock and in its
+/// window; nothing where this build records none.
+pub(super) fn sources(view: &ProductionView, cx: &App) -> Option<Stateful<Div>> {
+    view.sources.read(cx).is_offered().then(|| {
+        div()
+            .id("source-recordings-scroll")
+            .flex_none()
+            .max_h(px(SOURCES_HEIGHT))
+            .overflow_y_scroll()
+            .pb(px(spacing::S))
+            .child(view.sources.clone())
+    })
 }
 
 /// Render the performance panel.

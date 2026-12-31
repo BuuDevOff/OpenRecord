@@ -35,6 +35,9 @@ pub enum SoundRank {
     ProgramView,
     /// The virtual camera's picture.
     Camera,
+    /// A source, a group or a scene recorded alone (ADR-0465): the sound of
+    /// the main recording and of the stream comes first.
+    Alone,
     /// The canvas recorded or streamed.
     Program,
 }

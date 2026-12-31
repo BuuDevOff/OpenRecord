@@ -156,6 +156,7 @@ mod settings_backup;
 mod sign_in_apps;
 mod sound;
 mod sound_notices;
+mod source_recordings;
 mod stats;
 mod stream_titles;
 mod studio_wiring;
@@ -305,6 +306,9 @@ fn main() {
         studio_wiring::scene_on_air(&services),
         notices::stop_notices(&inbox),
     );
+    let sources =
+        source_recordings::compose(&mut services, &program, &recordings, &outputs, &inbox);
+    let recorder = sources.followed(recorder);
     remux_jobs.when_failed(notices::remux_failed_notice(Arc::clone(&inbox)));
     remux_jobs.when_remuxed(notices::remux_notice(Arc::clone(&inbox)));
     hand_recorder(&mut services, &recorder, meters);
@@ -332,6 +336,7 @@ fn main() {
     // Not at startup when Settings > Recovery turned that off (ADR-0249).
     services.recovery = recovery::start(
         recordings.current().as_deref(),
+        sources.folders(),
         outputs,
         &services.preferences,
     );
@@ -356,6 +361,7 @@ fn main() {
         stream_service,
     );
     let conditions = routing_conditions(&mut services, &recorder, &live, &audio, &program, &inbox);
+    source_recordings::follow(&sources, &conditions, &run);
     let background = keep_clips(&mut services, &program, canvases.as_deref(), &shelf, &run);
     let readers = start_readers(&run, &mut services, program.outputs, canvases.as_deref());
     let saved_scenes = (services.scenes.persistence == ScenePersistence::Saved)
@@ -600,7 +606,7 @@ fn routing_conditions(
     );
     let audio = Arc::clone(audio);
     let watch = recording::follow_conditions(
-        Arc::clone(recorder),
+        services.every_recorder(recorder),
         Arc::clone(live) as _,
         Box::new(move || {
             // Never waits: an engine still starting is told once it runs.
@@ -1725,7 +1731,11 @@ fn keep_clips(
     shelf: &clip_shelf::ClipShelf,
     run: &lifecycle::Run,
 ) -> Option<openrecord_ui::BackgroundServices> {
-    let background = background::services(media::on_air(program, canvases));
+    let on_air = media::on_air(program, canvases);
+    let sources = services.source_recordings.clone();
+    let background = background::services(move || {
+        on_air() || sources.as_ref().is_some_and(|sources| sources.any_runs())
+    });
     if run.mode().is_safe() {
         return background;
     }

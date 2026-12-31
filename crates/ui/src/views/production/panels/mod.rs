@@ -509,11 +509,13 @@ impl ProductionView {
             PanelKind::Performance => {
                 glass_panel(palette).child(drawers::performance_body(self, palette, cx))
             }
-            PanelKind::Recordings => glass_panel(palette).child(screen_reader::cached(
-                self.library.clone(),
-                StyleRefinement::default().w_full().flex_1().min_h(px(0.0)),
-                read,
-            )),
+            PanelKind::Recordings => glass_panel(palette)
+                .children(drawers::sources(self, cx))
+                .child(screen_reader::cached(
+                    self.library.clone(),
+                    StyleRefinement::default().w_full().flex_1().min_h(px(0.0)),
+                    read,
+                )),
         };
         self.light = light;
         content.flex_1().min_h(px(0.0)).into_any_element()

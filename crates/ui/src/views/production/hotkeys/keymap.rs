@@ -35,9 +35,12 @@ use openrecord_application::ports::preferences::{HotkeyOverrides, UserDelayPrese
 
 use super::custom::ShortcutTable;
 use super::parts;
+use super::sources;
 use crate::locale::{language, Language};
 use crate::services::UiServices;
-use crate::views::production::actions::{self, ApplyDelayPreset, Shortcut, KEY_CONTEXT};
+use crate::views::production::actions::{
+    self, ApplyDelayPreset, Shortcut, ToggleSourceRecording, KEY_CONTEXT,
+};
 use crate::views::production::scenes::keys::{aria_shortcut, shortcut_label_in};
 
 /// What the keymap holds for the tab's shortcuts.
@@ -53,6 +56,8 @@ struct Bound {
     presets: Vec<UserDelayPreset>,
     /// The preset shortcuts in the keymap now: keys and seconds.
     live_presets: Vec<(String, u32)>,
+    /// Those of the recordings of sources: keys and identifier.
+    live_sources: Vec<(String, u64)>,
 }
 
 /// The keys of a shortcut as the controls name them.
@@ -137,7 +142,9 @@ pub fn table(cx: &App) -> ShortcutTable {
         .try_global::<UiServices>()
         .and_then(|services| services.preferences.hotkey_overrides().ok())
         .unwrap_or_default();
-    ShortcutTable::new(&saved).with_presets(&presets(cx))
+    ShortcutTable::new(&saved)
+        .with_presets(&presets(cx))
+        .with_sources(&sources::kept(cx))
 }
 
 /// What `read` finds in the shortcuts with the user's changes, without a
@@ -176,7 +183,9 @@ pub fn bind(cx: &mut App) {
 /// Bind the tab's shortcuts as `overrides` says, once they are saved.
 pub fn set(cx: &mut App, overrides: &HotkeyOverrides) {
     let presets = presets(cx);
-    let table = ShortcutTable::new(overrides).with_presets(&presets);
+    let table = ShortcutTable::new(overrides)
+        .with_presets(&presets)
+        .with_sources(&sources::kept(cx));
     rebind(cx, table, presets);
 }
 
@@ -186,6 +195,28 @@ pub fn set(cx: &mut App, overrides: &HotkeyOverrides) {
 pub fn set_presets(cx: &mut App, presets: &[UserDelayPreset]) {
     let table = table(cx).with_presets(presets);
     rebind(cx, table, presets.to_vec());
+}
+
+/// Bind the shortcuts of the recordings of sources as they are kept now.
+pub fn set_sources(cx: &mut App) {
+    let table = table(cx).with_sources(&sources::kept(cx));
+    let presets = presets(cx);
+    rebind(cx, table, presets);
+}
+
+/// The bindings that bring those of the recordings of sources from `live` to
+/// `wanted`.
+fn source_bindings(cx: &App, live: &[(String, u64)], wanted: &[(String, u64)]) -> Vec<KeyBinding> {
+    let gone = live.iter().filter(|kept| !wanted.contains(kept));
+    let retire = || Box::new(Unbind(ToggleSourceRecording::name_for_type().into()));
+    let new = wanted.iter().filter(|new| !live.contains(new));
+    gone.filter_map(|(keys, _)| load(cx, keys, retire()))
+        .chain(
+            new.filter_map(|(keys, id)| {
+                load(cx, keys, Box::new(ToggleSourceRecording { id: *id }))
+            }),
+        )
+        .collect()
 }
 
 /// Bring the keymap from what it holds to `table`.
@@ -219,7 +250,15 @@ fn apply(
     presets: Vec<UserDelayPreset>,
     live_presets: &[(String, u32)],
 ) {
-    let mut bindings = Vec::new();
+    let live_sources = cx
+        .try_global::<Bound>()
+        .map_or_else(Vec::new, |bound| bound.live_sources.clone());
+    let sources: Vec<(String, u64)> = table
+        .sources
+        .iter()
+        .map(|source| (source.keys.clone(), source.id.get()))
+        .collect();
+    let mut bindings = source_bindings(cx, &live_sources, &sources);
     let wanted: Vec<(String, u32)> = table
         .presets()
         .iter()
@@ -283,5 +322,6 @@ fn apply(
         shown,
         presets,
         live_presets: wanted,
+        live_sources: sources,
     });
 }

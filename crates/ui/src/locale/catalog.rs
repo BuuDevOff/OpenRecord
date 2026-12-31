@@ -6493,6 +6493,146 @@ keys! {
     OutputEncoderSaved = "settings.output.encoder.saved",
     /// A save that failed, `{reason}`.
     OutputEncoderNotSaved = "settings.output.encoder.not_saved",
+    // The recordings of sources (ADR-0465).
+    /// The title of the block.
+    SourceRecTitle = "production.source_recordings.title",
+    /// Under the title.
+    SourceRecHelp = "production.source_recordings.help",
+    /// In place of an empty list.
+    SourceRecNone = "production.source_recordings.none",
+    /// No source, no scene and no canvas can be chosen.
+    SourceRecNothingToRecord = "production.source_recordings.nothing_to_record",
+    /// Opens the settings of a new one.
+    SourceRecAdd = "production.source_recordings.add",
+    /// Starts every one.
+    SourceRecStartAll = "production.source_recordings.start_all",
+    /// Stops every one.
+    SourceRecStopAll = "production.source_recordings.stop_all",
+    /// Starts one.
+    SourceRecStart = "production.source_recordings.start",
+    /// The name of its button.
+    SourceRecStartName = "production.source_recordings.start_name",
+    /// Stops one.
+    SourceRecStop = "production.source_recordings.stop",
+    /// The name of its button.
+    SourceRecStopName = "production.source_recordings.stop_name",
+    /// Opens the settings of one.
+    SourceRecEdit = "production.source_recordings.edit",
+    /// The name of its button.
+    SourceRecEditName = "production.source_recordings.edit_name",
+    /// Removes one; its files stay.
+    SourceRecRemove = "production.source_recordings.remove",
+    /// The name of its button.
+    SourceRecRemoveName = "production.source_recordings.remove_name",
+    /// It does nothing and recorded nothing yet.
+    SourceRecReady = "production.source_recordings.ready",
+    /// It opens.
+    SourceRecStarting = "production.source_recordings.starting",
+    /// For how long it records, and how large its file is.
+    SourceRecRunning = "production.source_recordings.running",
+    /// It closes its file.
+    SourceRecStopping = "production.source_recordings.stopping",
+    /// What it recorded last.
+    SourceRecLast = "production.source_recordings.last",
+    /// A field of the settings.
+    SourceRecName = "production.source_recordings.name",
+    /// A name that cannot be kept.
+    SourceRecNameWrong = "production.source_recordings.name_wrong",
+    /// A field of the settings.
+    SourceRecTarget = "production.source_recordings.target",
+    /// The choice shown for a target that is gone.
+    SourceRecTargetGone = "production.source_recordings.target_gone",
+    /// A canvas to record.
+    SourceRecTargetCanvas = "production.source_recordings.target_canvas",
+    /// A scene to record.
+    SourceRecTargetScene = "production.source_recordings.target_scene",
+    /// A group to record.
+    SourceRecTargetGroup = "production.source_recordings.target_group",
+    /// A group without a name.
+    SourceRecTargetGroupUnnamed = "production.source_recordings.target_group_unnamed",
+    /// A source to record as it is.
+    SourceRecTargetSource = "production.source_recordings.target_source",
+    /// A source to record with its filters.
+    SourceRecTargetFiltered = "production.source_recordings.target_filtered",
+    /// Under the choice.
+    SourceRecTargetHelp = "production.source_recordings.target_help",
+    /// A field of the settings.
+    SourceRecSize = "production.source_recordings.size",
+    /// A field of the settings.
+    SourceRecFrameRate = "production.source_recordings.frame_rate",
+    /// A field of the settings.
+    SourceRecCodec = "production.source_recordings.codec",
+    /// A field of the settings.
+    SourceRecEncoder = "production.source_recordings.encoder",
+    /// The encoder of the program.
+    SourceRecEncoderAutomatic = "production.source_recordings.encoder_automatic",
+    /// An encoder on the processor.
+    SourceRecEncoderProcessor = "production.source_recordings.encoder_processor",
+    /// Under the choice.
+    SourceRecEncoderHelp = "production.source_recordings.encoder_help",
+    /// A field of the settings.
+    SourceRecBitrate = "production.source_recordings.bitrate",
+    /// As many bits as the picture needs.
+    SourceRecBitrateQuality = "production.source_recordings.bitrate_quality",
+    /// An average.
+    SourceRecBitrateMbps = "production.source_recordings.bitrate_mbps",
+    /// A field of the settings.
+    SourceRecContainer = "production.source_recordings.container",
+    /// A field of the settings.
+    SourceRecSound = "production.source_recordings.sound",
+    /// Every recorded track.
+    SourceRecSoundAll = "production.source_recordings.sound_all",
+    /// No sound.
+    SourceRecSoundNone = "production.source_recordings.sound_none",
+    /// The tracks chosen under it.
+    SourceRecSoundSome = "production.source_recordings.sound_some",
+    /// A field of the settings.
+    SourceRecFolder = "production.source_recordings.folder",
+    /// No folder of its own.
+    SourceRecFolderMain = "production.source_recordings.folder_main",
+    /// Gives up its own folder.
+    SourceRecFolderReset = "production.source_recordings.folder_reset",
+    /// A field of the settings.
+    SourceRecFileName = "production.source_recordings.file_name",
+    /// Under the pattern.
+    SourceRecFileNameHelp = "production.source_recordings.file_name_help",
+    /// A field of the settings.
+    SourceRecShortcut = "production.source_recordings.shortcut",
+    /// No shortcut.
+    SourceRecShortcutNone = "production.source_recordings.shortcut_none",
+    /// Waits for the keys.
+    SourceRecShortcutSet = "production.source_recordings.shortcut_set",
+    /// While it waits.
+    SourceRecShortcutPress = "production.source_recordings.shortcut_press",
+    /// Takes the keys away.
+    SourceRecShortcutClear = "production.source_recordings.shortcut_clear",
+    /// Keys the recording `{name}` has.
+    SourceRecKeysHeld = "production.source_recordings.keys_held",
+    /// Under the shortcut.
+    SourceRecShortcutHelp = "production.source_recordings.shortcut_help",
+    /// A switch of the settings.
+    SourceRecWithMain = "production.source_recordings.with_main",
+    /// Closes the settings without a change.
+    SourceRecCancel = "production.source_recordings.cancel",
+    /// Said while it runs.
+    SourceRecLocked = "production.source_recordings.locked",
+    // What the services say of the recordings of sources.
+    ServiceThisRecordingWasRemoved = "service.this_recording_was_removed",
+    ServiceStopThisRecordingFirst = "service.stop_this_recording_first",
+    ServiceThereAreAlreadyRecordingsOfSources = "service.there_are_already_recordings_of_sources",
+    ServiceTheseSettingsDoNotGoTogether = "service.these_settings_do_not_go_together",
+    ServiceRecordingsOfSourcesNotSaved = "service.recordings_of_sources_not_saved",
+    ServiceOpenRecordIsClosing = "service.open_record_is_closing",
+    ServiceCannotComposeASource = "service.cannot_compose_a_source",
+    ServiceWhatItRecordsIsGone = "service.what_it_records_is_gone",
+    ServiceItsCanvasIsOff = "service.its_canvas_is_off",
+    ServiceNoSceneOnItsCanvas = "service.no_scene_on_its_canvas",
+    ServiceCardOpenedNoEncoder = "service.card_opened_no_encoder",
+    ServiceProcessorOpenedNoEncoder = "service.processor_opened_no_encoder",
+    ServiceNoEncoderForItsCodec = "service.no_encoder_for_its_codec",
+    ServiceAv1OnTheProcessorIsSmaller = "service.av1_on_the_processor_is_smaller",
+    ServiceOpenItsSceneCollection = "service.open_its_scene_collection",
+    ServiceItsDiskStoppedTakingData = "service.its_disk_stopped_taking_data",
 }
 
 impl Key {

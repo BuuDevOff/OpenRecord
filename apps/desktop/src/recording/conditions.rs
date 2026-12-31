@@ -112,7 +112,8 @@ enum Wake {
 pub struct Arm(Sender<Wake>);
 
 impl Arm {
-    fn wake(&self) {
+    /// Read the statuses now: something started.
+    pub fn wake(&self) {
         // A watch already stopped has nothing left to tell.
         let _ = self.0.send(Wake::Arm);
     }

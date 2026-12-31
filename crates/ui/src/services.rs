@@ -78,6 +78,7 @@ use openrecord_application::services::oauth::accounts::AccountLinks;
 use openrecord_application::services::plugin_catalog::PluginCatalog;
 use openrecord_application::services::profile_import::ProfileImport;
 use openrecord_application::services::scene::{SceneCollections, SceneService};
+use openrecord_application::services::source_recordings::SourceRecordings;
 use openrecord_application::services::source_status::SourceReconnects;
 use openrecord_application::services::studio::stingers::StudioStingers;
 use openrecord_application::services::studio::StudioService;
@@ -242,6 +243,16 @@ impl StudioServices {
 }
 
 impl UiServices {
+    /// `main`, the main recording, as whoever waits for every recording to
+    /// end sees it: it runs while one of a source does.
+    #[must_use]
+    pub fn every_recorder(&self, main: &Arc<dyn Recorder>) -> Arc<dyn Recorder> {
+        match &self.source_recordings {
+            Some(sources) => sources.counted_in(Arc::clone(main)),
+            None => Arc::clone(main),
+        }
+    }
+
     /// These services with `studio` shared by the studio row, the
     /// Program view drawing `program` and the stingers (ADR-0194).
     /// `studio` must be over [`SceneServices::service`] as it is now.
@@ -435,6 +446,9 @@ pub struct UiServices {
     /// The Record control (ADR-0027). Its start and stop block, so the
     /// views call them on the background executor.
     pub recorder: Arc<dyn Recorder>,
+    /// The recordings of sources beside it (ADR-0465); `None` where this
+    /// build records none.
+    pub source_recordings: Option<Arc<SourceRecordings>>,
     /// The Go Live control (ADR-0072). Its start and stop block, so the
     /// views call them on the background executor.
     pub live: Arc<dyn GoLive>,
@@ -651,6 +665,7 @@ impl UiServices {
             recorder: Arc::new(UnavailableRecorder::new(
                 "Recording is not available in this build.",
             )),
+            source_recordings: None,
             live: Arc::new(UnavailableLive::new(
                 "Streaming is not available in this build.",
             )),

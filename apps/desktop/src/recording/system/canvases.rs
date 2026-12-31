@@ -125,7 +125,8 @@ impl SystemProgram {
     /// `preferences` keep (ADR-0276).
     #[must_use]
     pub fn sharing_captures(mut self, preferences: Arc<dyn PreferencesStore>) -> Self {
-        self.shared_capture = Some(Arc::new(CanvasCapture::new(fastest_enabled(preferences))));
+        let fastest = self.rates.with(fastest_enabled(preferences));
+        self.shared_capture = Some(Arc::new(CanvasCapture::new(fastest)));
         self
     }
 
@@ -191,6 +192,9 @@ impl SystemProgram {
     /// [`NO_SCENE_BESIDE`] for a canvas beside the program with no scene
     /// on air on it.
     pub(super) fn refuses_display(&self, prepared: &Prepared) -> Result<(), String> {
+        if let Some(refused) = self.refuses_empty(prepared) {
+            return refused;
+        }
         let Some(id) = self.canvas_id else {
             return Ok(());
         };

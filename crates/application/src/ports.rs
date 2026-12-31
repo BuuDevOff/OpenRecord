@@ -70,6 +70,7 @@ pub mod scenes;
 pub mod screenshot;
 pub mod second_start;
 pub mod settings_archive;
+pub mod source_recordings;
 pub mod source_status;
 pub mod start_history;
 pub mod startup_recovery;

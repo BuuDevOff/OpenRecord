@@ -26,6 +26,7 @@ use openrecord_domain::stream::delay::StreamDelay;
 
 use super::parts::{self, Part};
 use super::production;
+use super::sources::SourceShortcut;
 use crate::locale::{Key, Sentence};
 use crate::native::notifications;
 use crate::views::production::actions;
@@ -217,6 +218,8 @@ pub enum Refusal {
     Notifications,
     /// The user's delay preset named here has these keys.
     TakenByPreset(String),
+    /// The recording of a source named so has these keys.
+    TakenBySource(String),
 }
 
 impl Refusal {
@@ -236,11 +239,12 @@ impl Refusal {
             Self::Mixer => Key::HotkeysHeldByMixer,
             Self::Notifications => Key::HotkeyOpensNotifications,
             Self::TakenByPreset(_) => Key::HotkeysTakenByPreset,
+            Self::TakenBySource(_) => Key::SourceRecKeysHeld,
         };
         let said = Sentence::new(key).with_shortcut("keys", keys);
         match self {
             Self::Taken(action) => said.with_said("action", *action),
-            Self::TakenByPreset(name) => said.with("name", name),
+            Self::TakenByPreset(name) | Self::TakenBySource(name) => said.with("name", name),
             _ => said,
         }
     }
@@ -358,7 +362,7 @@ fn heard_by_the_mixer(keys: &str) -> bool {
 /// Whether `keystroke`, kept as `keys`, meets the rules of a new shortcut
 /// of `part` heard `near_fields` or not, and is not the notifications'
 /// keys. Those of the whole tab are heard in the mixer too.
-fn meets_the_rules(
+pub(super) fn meets_the_rules(
     keystroke: &Keystroke,
     keys: &str,
     part: Part,
@@ -457,6 +461,8 @@ pub struct ShortcutTable {
     overrides: HotkeyOverrides,
     /// The delay presets' shortcuts that work.
     presets: Vec<PresetShortcut>,
+    /// Those of the recordings of sources that work (ADR-0465).
+    pub(super) sources: Vec<SourceShortcut>,
 }
 
 impl ShortcutTable {
@@ -471,6 +477,7 @@ impl ShortcutTable {
             tab,
             overrides: HotkeyOverrides::new(),
             presets: Vec::new(),
+            sources: Vec::new(),
         }
     }
 
@@ -564,20 +571,28 @@ impl ShortcutTable {
     pub fn check_preset(&self, index: usize, keys: &str) -> Result<String, Refusal> {
         let keystroke = parse(keys).ok_or(Refusal::Unreadable)?;
         let keys = canonical(&keystroke);
-        if let Some(row) = self
-            .rows
-            .iter()
-            .find(|row| self.all_keys(row.id).contains(&keys.as_str()))
-        {
-            return Err(Refusal::Taken(row.action));
+        if let Some(action) = self.held_by(&keys) {
+            return Err(Refusal::Taken(action));
         }
         self.free_of_presets(&keys, Some(index))?;
         meets_the_rules(&keystroke, &keys, Part::Tab, true)?;
         Ok(keys)
     }
 
-    /// Whether no delay preset but the one at `except` has `keys`.
-    fn free_of_presets(&self, keys: &str, except: Option<usize>) -> Result<(), Refusal> {
+    /// The action of the tab, the rail or the preview that has `keys`.
+    pub(super) fn held_by(&self, keys: &str) -> Option<Key> {
+        self.rows
+            .iter()
+            .find(|row| self.all_keys(row.id).contains(&keys))
+            .map(|row| row.action)
+    }
+
+    /// Whether no delay preset but the one at `except` has `keys`, nor a
+    /// recording of a source.
+    pub(super) fn free_of_presets(&self, keys: &str, except: Option<usize>) -> Result<(), Refusal> {
+        if let Some(source) = self.sources.iter().find(|source| source.keys == keys) {
+            return Err(Refusal::TakenBySource(source.name.clone()));
+        }
         self.presets
             .iter()
             .find(|preset| Some(preset.index) != except && preset.keys == keys)

@@ -53,6 +53,7 @@ mod scene_shortcuts;
 mod scene_shortcuts_tests;
 mod scenes;
 mod selection;
+pub(in crate::views) mod source_recordings;
 mod stage;
 mod stats;
 mod stream_health;
@@ -86,11 +87,12 @@ use openrecord_application::ports::resources::{OutputSnapshot, ResourceSnapshot}
 use openrecord_application::ports::virtual_camera::{SetupAvailability, VirtualCameraStatus};
 use openrecord_application::services::destinations::DestinationError;
 use openrecord_domain::ids::DestinationId;
+use openrecord_domain::source_recording::SourceRecordingId;
 
 use self::actions::{
     CloseDrawer, SaveClip, SaveClip1, SaveClip2, SaveClip3, StudioCanvas, StudioSwap,
     StudioTransition, ToggleChat, ToggleLibrary, ToggleMixer, TogglePerformance, TogglePreviewOnly,
-    ToggleRecord, ToggleStudioMode, KEY_CONTEXT,
+    ToggleRecord, ToggleSourceRecording, ToggleStudioMode, KEY_CONTEXT,
 };
 use self::camera_setup::CameraSetup;
 use self::capture::CaptureState;
@@ -110,6 +112,7 @@ use self::readout::ResourceReadout;
 use self::record::RecordState;
 use self::sampling::{SamplerGate, Tick, SAMPLE_PERIOD};
 use self::scenes::{GoesOnInRail, ScenePicked, ScenesRail};
+use self::source_recordings::SourceRecordingsView;
 use self::stage::PreviewStage;
 use self::stats::StatsPanel;
 use self::studio::StudioBar;
@@ -298,6 +301,8 @@ pub struct ProductionView {
     delay: Entity<QuickDelay>,
     /// The recordings library, in the right rail's dock when open.
     library: Entity<LibraryView>,
+    /// The recordings of sources, above the library (ADR-0465).
+    sources: Entity<SourceRecordingsView>,
     /// The chat panel, in the right rail's dock or pinned above it
     /// (ADR-0232).
     chat: Entity<ChatPanel>,
@@ -490,6 +495,7 @@ impl ProductionView {
             capture: CaptureState::default(),
             delay,
             library,
+            sources: cx.new(SourceRecordingsView::new),
             chat,
             stats,
             hint: None,
@@ -1155,6 +1161,10 @@ impl ProductionView {
             }))
             .on_action(once(cx, |view, _: &StudioCanvas, cx| {
                 view.studio.update(cx, StudioBar::cycle_target);
+            }))
+            .on_action(once(cx, |_, action: &ToggleSourceRecording, cx| {
+                let id = SourceRecordingId::from_raw(action.id);
+                hotkeys::toggle_source_recording(id, cx);
             }))
             .map(|root| delay_control::on_actions(root, &self.delay))
             .map(|root| scene_shortcuts::on_actions(root, &self.scenes))

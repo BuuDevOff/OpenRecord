@@ -88,7 +88,7 @@ impl NamesNotice {
 
 /// The key of `error`'s sentence. In English it reads as the domain's
 /// own text.
-pub(super) fn template_error_key(error: TemplateError) -> Key {
+pub(in crate::views) fn template_error_key(error: TemplateError) -> Key {
     match error {
         TemplateError::Empty => Key::TemplateEmpty,
         TemplateError::TooLong => Key::TemplateTooLong,

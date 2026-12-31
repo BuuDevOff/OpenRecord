@@ -340,8 +340,12 @@ impl UpdateView {
         };
         let services = cx.try_global::<UiServices>();
         let installer = services.and_then(|services| services.updates.installer.clone());
-        let outputs =
-            services.map(|services| (Arc::clone(&services.recorder), Arc::clone(&services.live)));
+        let outputs = services.map(|services| {
+            (
+                services.every_recorder(&services.recorder),
+                Arc::clone(&services.live),
+            )
+        });
         let language = locale::language(cx);
         self.state = UpdateState::Checking;
         self.hidden = false;
@@ -401,7 +405,7 @@ impl UpdateView {
             cx.open_url(&update.page);
             return;
         };
-        let recorder = Arc::clone(&services.recorder);
+        let recorder = services.every_recorder(&services.recorder);
         let live = Arc::clone(&services.live);
         let language = locale::language(cx);
         self.state = UpdateState::Installing(update.clone());

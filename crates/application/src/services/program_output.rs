@@ -449,6 +449,9 @@ impl EncodeSession for OnRequest {
 #[derive(Default)]
 struct Branches {
     recording: Option<RecordBranch>,
+    /// Recordings of a source that share this encoder (ADR-0465): one that
+    /// stalls or fails is cut off alone.
+    beside: Vec<RecordBranch>,
     /// The recorded tracks' audio that plays after the newest video
     /// packet: an output that joins at a keyframe the encoder already
     /// holds starts with it (ADR-0340).
@@ -480,7 +483,7 @@ impl Branches {
     /// it.
     fn hold_ahead(&mut self, track: usize, packet: &EncodedPacket) {
         let lost = self.ahead.hold(track, packet.clone()).len();
-        if let Some(recording) = &self.recording {
+        for recording in self.recording.iter().chain(&self.beside) {
             recording.audio_lost(track, lost);
         }
     }
@@ -490,11 +493,18 @@ impl Branches {
     fn pass_ahead(&mut self, at: Timestamp) {
         for track in 0..self.ahead.tracks() {
             while self.ahead.take_if(track, |pts| !before(at, pts)).is_some() {
-                if let Some(recording) = &self.recording {
+                for recording in self.recording.iter().chain(&self.beside) {
                     recording.audio_passed(track);
                 }
             }
         }
+    }
+
+    /// Whether an output beside one recording waits when that one's muxer
+    /// does: a stream, or another recording.
+    fn others_wait(&self) -> bool {
+        let recordings = usize::from(self.recording.is_some()) + self.beside.len();
+        self.stream.is_some() || recordings > 1
     }
 
     /// Take the stream off the fan-out and publish its guard's report.
@@ -644,6 +654,9 @@ fn cut_recording(branches: &Mutex<Branches>, counters: &Arc<BranchCounters>) {
     {
         branches.recording = None;
     }
+    branches
+        .beside
+        .retain(|branch| !Arc::ptr_eq(&branch.counters, counters));
 }
 
 /// Offer every packet to the stream, then send it to the recording: the
@@ -726,6 +739,10 @@ fn run_fanout(
         // Sent without the lock, so detaching never waits on the muxer.
         for delivery in deliveries.drain(..) {
             let (counters, is_audio) = (Arc::clone(&delivery.counters), delivery.is_audio);
+            if counters.is_cut() {
+                // What was left for a recording cut off just now.
+                continue;
+            }
             match send_to_recording(delivery, cancel) {
                 Sent::Taken if is_audio => {
                     counters.audio_sent.fetch_add(1, Ordering::Relaxed);
@@ -747,18 +764,20 @@ fn run_fanout(
                     warn!("the recording's muxer stalled; cut off so the stream goes on");
                     cut_recording(branches, &counters);
                 }
-                Sent::Cancelled => report.cancelled = true,
+                Sent::Cancelled => {
+                    report.cancelled = true;
+                    break;
+                }
             }
-            // The rest is for the same recording.
-            break;
         }
         if report.cancelled {
             break;
         }
     }
     let mut branches = lock(branches);
-    // Closing the recording's queues lets its muxer finish.
+    // Closing the recordings' queues lets their muxers finish.
     branches.recording = None;
+    branches.beside.clear();
     branches.end_stream();
     branches.replay = None;
     branches.store = None;
@@ -800,11 +819,14 @@ fn fan_video(
             keyframe.store(true, Ordering::Release);
         }
     }
-    let others_live = branches.stream.is_some();
+    let others_live = branches.others_wait();
     let Branches {
-        recording, ahead, ..
+        recording,
+        beside,
+        ahead,
+        ..
     } = &mut *branches;
-    if let Some(branch) = recording.as_mut().filter(|_| !clips_only) {
+    for branch in recording.iter_mut().chain(beside).filter(|_| !clips_only) {
         branch.offer_video(packet, ahead, others_live, deliveries);
     }
     branches.pass_ahead(packet.dts);
@@ -845,13 +867,17 @@ fn fan_audio(
     if let Some(replay) = &branches.replay {
         replay.push(track + 1, packet);
     }
-    let others_live = branches.stream.is_some();
+    let others_live = branches.others_wait();
     if let Some(branch) = branches.recording.as_mut() {
         branch.offer_audio(track, packet, others_live, deliveries);
         if branch.has_ended() {
             branches.recording = None;
         }
     }
+    branches.beside.retain_mut(|branch| {
+        branch.offer_audio(track, packet, others_live, deliveries);
+        !branch.has_ended()
+    });
     branches.hold_ahead(track, packet);
 }
 
@@ -1477,12 +1503,15 @@ impl ProgramPipeline {
 
     /// Attach a recording branch; it starts at the next keyframe, which
     /// is asked for at once. `false` when the fan-out has ended.
-    fn attach_recording(&self, branch: RecordBranch) -> bool {
+    fn attach_recording(&self, branch: RecordBranch, place: Place) -> bool {
         let mut branches = lock(&self.branches);
         if branches.closed {
             return false;
         }
-        branches.recording = Some(branch);
+        match place {
+            Place::Main => branches.recording = Some(branch),
+            Place::Beside => branches.beside.push(branch),
+        }
         self.keyframe.store(true, Ordering::Release);
         true
     }
@@ -1628,6 +1657,7 @@ impl ProgramPipeline {
             // The branches stay attached after a panic: close them here.
             let mut branches = lock(&self.branches);
             branches.recording = None;
+            branches.beside.clear();
             branches.end_stream();
             branches.replay = None;
             branches.closed = true;
@@ -1978,6 +2008,9 @@ struct AttachedRecording {
     /// its own and a stream start replaced it before the recording
     /// stopped.
     ended: Option<PipelineReport>,
+    /// The pipeline ended on its own under it, and its report went to
+    /// another recording that shared it.
+    ended_under: bool,
     /// See [`ProgramRecordingReport::audio_cut_short`].
     audio_cut_short: usize,
     /// The files of a split recording; `None` when not split.
@@ -2007,6 +2040,7 @@ impl AttachedRecording {
         let healthy = matches!(mux.exit, MuxLoopExit::Finished(_))
             && !self.counters.lost_muxer.load(Ordering::Acquire)
             && !self.counters.stalled.load(Ordering::Acquire)
+            && !self.ended_under
             && pipeline.as_ref().is_none_or(PipelineReport::healthy);
         let now = self.clock.now();
         self.session.apply(RecordingCommand::Stop, now)?;
@@ -2041,6 +2075,8 @@ struct Outputs {
     /// The rate the pipeline's encoder uses now, and its target bitrate.
     rate: Option<(ProgramRate, Option<u32>)>,
     recording: Option<AttachedRecording>,
+    /// The recordings that share the encoder beside it (ADR-0465).
+    beside: Vec<(BesideId, AttachedRecording)>,
     stream: Option<StreamSession>,
     /// What the running stream's health is read from.
     stream_watch: Option<StreamWatch>,
@@ -2391,6 +2427,9 @@ impl ProgramOutputs {
                 if let Some(recording) = outputs.recording.as_mut() {
                     recording.ended.get_or_insert(report);
                 }
+                for (_, recording) in &mut outputs.beside {
+                    recording.ended_under = true;
+                }
             }
         }
         if outputs.pipeline.is_none() {
@@ -2421,7 +2460,11 @@ impl ProgramOutputs {
 
     /// Stop the pipeline when no output is left on it.
     fn stop_idle_pipeline(&self, outputs: &mut Outputs) -> Option<PipelineReport> {
-        if outputs.recording.is_some() || outputs.stream.is_some() || outputs.clipping {
+        if outputs.recording.is_some()
+            || !outputs.beside.is_empty()
+            || outputs.stream.is_some()
+            || outputs.clipping
+        {
             return None;
         }
         outputs.rate = None;
@@ -2506,7 +2549,12 @@ impl ProgramOutputs {
         }
         Self::restore_before_recording(&mut outputs)?;
         self.join_clips(&mut outputs);
-        let attached = self.attach_recording(&mut outputs, target, split, tracks);
+        let attached = self
+            .attach_recording(&mut outputs, target, split, tracks, Place::Main)
+            .map(|(recording, clock)| {
+                outputs.recording = Some(recording);
+                clock
+            });
         if attached.is_err() {
             if let Some(report) = self.stop_idle_pipeline(&mut outputs) {
                 info!(
@@ -2525,7 +2573,8 @@ impl ProgramOutputs {
         target: RecordingTarget,
         split: Option<RecordingSplit>,
         chosen: &RecordedTracks,
-    ) -> Result<RecordingClock, OutputError> {
+        place: Place,
+    ) -> Result<(AttachedRecording, RecordingClock), OutputError> {
         let RecordingTarget {
             container,
             sync_policy,
@@ -2622,7 +2671,7 @@ impl ProgramOutputs {
             self.recording_stall,
         );
         let capture_dropped_at_start = pipeline.capture_metrics().frames_dropped;
-        if !pipeline.attach_recording(branch) {
+        if !pipeline.attach_recording(branch, place) {
             // The queue's sender is gone with the branch: the muxer ends.
             canceller.cancel();
             let _ = mux.join();
@@ -2638,7 +2687,7 @@ impl ProgramOutputs {
         let pause = Arc::clone(&pipeline.pause);
         let earlier_pauses = pause.spans().len();
         info!(id = id.get(), "recording attached to the program pipeline");
-        outputs.recording = Some(AttachedRecording {
+        let attached = AttachedRecording {
             session,
             clock: Arc::clone(&clock),
             mux,
@@ -2650,10 +2699,11 @@ impl ProgramOutputs {
             pause: Arc::clone(&pause),
             earlier_pauses,
             ended: None,
+            ended_under: false,
             audio_cut_short: 0,
             split: split_log,
-        });
-        Ok(RecordingClock {
+        };
+        let clock = RecordingClock {
             clock,
             started,
             pause,
@@ -2661,7 +2711,8 @@ impl ProgramOutputs {
             counters: outputs_counters,
             branches: outputs_branches,
             timestamps,
-        })
+        };
+        Ok((attached, clock))
     }
 
     /// Stop the recording. With no stream running and no clips kept the
@@ -2948,6 +2999,12 @@ impl ProgramOutputs {
         Ok(report)
     }
 }
+
+mod beside;
+pub use beside::BesideId;
+use beside::Place;
+#[cfg(test)]
+mod beside_tests;
 
 mod clipping;
 pub use clipping::CLIPS_NEED_H264;

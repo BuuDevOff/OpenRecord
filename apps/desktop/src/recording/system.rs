@@ -43,6 +43,7 @@ use openrecord_application::services::program_output::{
 };
 use openrecord_application::services::recording::RecordingError;
 use openrecord_application::services::scene::SceneService;
+use openrecord_application::services::source_recordings::CaptureRates;
 use openrecord_application::services::source_status::SourceReconnects;
 use openrecord_compositor::CpuConverter;
 use openrecord_domain::canvas::{CanvasColor, CanvasSet, CanvasSettings, ConfiguredCanvas};
@@ -80,6 +81,7 @@ mod gpu_sources_tests;
 mod output_settings;
 #[cfg(test)]
 mod output_settings_tests;
+pub mod pictured;
 mod prepared;
 mod processing;
 #[cfg(test)]
@@ -749,8 +751,14 @@ pub struct SystemProgram {
     /// What the encoder of a stream with an encode of its own differs by
     /// (ADR-0321); `None` for a canvas's shared program.
     encode: Option<StreamEncode>,
+    /// What it shows and how it is encoded, for a recording of a source
+    /// (ADR-0465); `None` for every other program.
+    pictured: Option<pictured::Pictured>,
     /// Whether this computer has a VP9 encoder for recordings (ADR-0343).
     vp9: vp9_recording::Listing,
+    /// The rates the recordings of sources ask their captures to have
+    /// (ADR-0465).
+    rates: CaptureRates,
     /// What the pipeline last started was opened with (ADR-0364).
     opened: unchanged::Opened,
     /// When the clips show the full-screen game (ADR-0364).
@@ -791,7 +799,9 @@ impl SystemProgram {
             canvas_id: None,
             shared_capture: None,
             encode: None,
+            pictured: None,
             vp9: vp9_recording::Listing::default(),
+            rates: CaptureRates::default(),
             opened: unchanged::Opened::default(),
             game: Arc::default(),
         }
@@ -820,6 +830,9 @@ impl SystemProgram {
 
     /// The shape the active scene is composed at when it starts now.
     fn scene_shape(&self, path: VideoPath) -> SceneShape {
+        if let Some(shape) = self.pictured_shape(path) {
+            return shape;
+        }
         let shape = match self.canvas_id {
             Some(id) => SceneShape::of_canvas(path, self.canvases.as_deref(), id),
             None => SceneShape::read(path, self.canvases.as_deref()),
@@ -841,6 +854,9 @@ impl SystemProgram {
     /// The Program composed when the program starts now: that of the
     /// studio canvas the canvas composed has the mode of (ADR-0273).
     fn followed(&self) -> Option<FollowedProgram> {
+        if let Some(fixed) = self.fixed_picture() {
+            return Some(fixed);
+        }
         if let Some(id) = self.canvas_id {
             return self.followed_beside(id);
         }
@@ -948,6 +964,9 @@ impl SystemProgram {
         let (used, (parts, plan)) = encoder_fallback::once_more(
             prepared,
             |refused| {
+                if self.pictured.is_some() {
+                    return None;
+                }
                 self.prepared.replace(
                     refused,
                     |first| self.asked(first),
@@ -1002,15 +1021,20 @@ impl SystemProgram {
                 self.slowed(SceneShape::of_path(prepared.path)),
             )
         };
-        let plan = self
-            .own_encode(
+        let plan = shape.apply(program_plan(prepared.path, rate, parts.source.clone()));
+        let plan = match self.pictured_encode(prepared, &plan) {
+            Some(plan) => plan,
+            None => self.own_encode(
                 prepared.path,
-                shape.apply(program_plan(prepared.path, rate, parts.source.clone())),
+                plan,
                 |plan| self.settled(prepared, plan, rate),
                 rate,
-            )
-            .map_err(NotReady::Said)?;
-        if prepared.falls_back() && plan.encoder.codec == VideoCodec::H264 {
+            ),
+        }
+        .map_err(NotReady::Said)?;
+        if self.pictured.is_some()
+            || prepared.falls_back() && plan.encoder.codec == VideoCodec::H264
+        {
             parts.encoding =
                 encoder_fallback::opened(parts.encoding, &plan.encoder_backend, &plan.encoder)
                     .map_err(NotReady::Encoder)?;
@@ -1061,6 +1085,9 @@ impl SystemProgram {
     /// (ADR-0345). One that did not open is tried again when it is asked
     /// something else (ADR-0350).
     fn for_start(&self) -> Arc<Prepared> {
+        if let Some(prepared) = self.pictured_start() {
+            return prepared;
+        }
         self.follow_card();
         self.prepared.for_ask(
             || self.probe(),
@@ -1093,8 +1120,12 @@ impl ProgramLauncher for SystemProgram {
         self.set_no_sound(None);
         self.opened.forget();
         let picture = self.picture_now(&prepared);
-        let audio = match self.sound.as_ref().map(|sound| {
-            if let Some(encode) = &self.encode {
+        let silent = self.pictured.as_ref().is_some_and(|source| !source.sound);
+        let wanted = self.sound.as_ref().filter(|_| !silent);
+        let audio = match wanted.map(|sound| {
+            if self.pictured.is_some() {
+                sound.source_audio(AUDIO_WAIT)
+            } else if let Some(encode) = &self.encode {
                 sound.stream_audio(AUDIO_WAIT, encode.audio)
             } else if shared {
                 sound.shared_audio(AUDIO_WAIT)
