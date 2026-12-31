@@ -17,7 +17,7 @@ use crate::buffers;
 use crate::clock::TOO_LONG;
 use crate::event::{Answer, Answering, Engine, Event, Fault, Given, InPlace};
 use crate::files::Files;
-use crate::host::{start_of, whole, Host, LONG_PATH, MOST_TEXT};
+use crate::host::{listen_call, start_of, stop_listening_call, whole, Host, LONG_PATH, MOST_TEXT};
 
 const PRELUDE: &str = include_str!("prelude.lua");
 
@@ -538,6 +538,17 @@ fn to_json(value: &Value, depth: u8, left: &mut usize) -> mlua::Result<serde_jso
     })
 }
 
+/// The requests written as a table (ADR-0468).
+fn offer_requests(lua: &Lua, host: &Rc<dyn Host>, to: &Table) -> mlua::Result<()> {
+    let h = Rc::clone(host);
+    let actions = move |_: &Lua, actions: Table| {
+        let actions = to_json(&Value::Table(actions), MAX_DEPTH, &mut { MOST_TEXT })?;
+        let asked = json!({ "actions": actions });
+        h.request("offer-actions", asked).map_err(Error::runtime)
+    };
+    to.set("offer_actions", lua.create_function(actions)?)
+}
+
 /// Set up the engine for a script, and give the `host` it is called with.
 fn offer(lua: &Lua, host: &Rc<dyn Host>, outside: &Outside) -> mlua::Result<Table> {
     /// A function of the script that runs `$body` with the host.
@@ -576,6 +587,7 @@ fn offer(lua: &Lua, host: &Rc<dyn Host>, outside: &Outside) -> mlua::Result<Tabl
         }
     });
     to.set("store", store)?;
+    offer_requests(lua, host, &to)?;
     let load = function!(h, lua, |key: LuaString| {
         Ok(whole(&key.as_bytes()).and_then(|key| h.load(&key)))
     });
@@ -598,7 +610,39 @@ fn offer(lua: &Lua, host: &Rc<dyn Host>, outside: &Outside) -> mlua::Result<Tabl
     });
     to.set("read_bytes", read_bytes)?;
     offer_buffers(lua, &to, outside)?;
+    offer_listening(lua, &to, host)?;
     Ok(to)
+}
+
+/// The part of `host` for the sounds of the mixer.
+fn offer_listening(lua: &Lua, to: &Table, host: &Rc<dyn Host>) -> mlua::Result<()> {
+    let h = Rc::clone(host);
+    let listen = lua.create_function(move |_, (listener, wanted): (f64, Option<Table>)| {
+        let of = |key: &str, otherwise: f64| match &wanted {
+            Some(wanted) => Ok(wanted.get::<Option<f64>>(key)?.unwrap_or(otherwise)),
+            None => mlua::Result::Ok(otherwise),
+        };
+        let numbers = [of("bands", 0.0)?, of("wave", 0.0)?, of("per_second", 30.0)?];
+        let sound = wanted
+            .as_ref()
+            .map(|wanted| wanted.get::<Option<LuaString>>("sound"));
+        let sound = sound.transpose()?.flatten();
+        let call = match &sound {
+            Some(sound) => {
+                let sound = sound.as_bytes();
+                listen_call(listener, whole(&sound).as_deref(), numbers)
+            }
+            None => listen_call(listener, Some(""), numbers),
+        };
+        h.listen(call).map_err(Error::runtime)
+    })?;
+    to.set("listen", listen)?;
+    let h = Rc::clone(host);
+    let stop = lua.create_function(move |_, listener: f64| {
+        h.listen(stop_listening_call(listener))
+            .map_err(Error::runtime)
+    })?;
+    to.set("stop_listening", stop)
 }
 
 /// The part of `host` for pictures and sound.

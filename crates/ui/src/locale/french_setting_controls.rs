@@ -6,7 +6,7 @@ use super::Key;
 pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::SettingValueOf, "Valeur de {label}"),
     (Key::SettingPartOf, "{label}\u{a0}: {part}"),
-    (Key::SettingColorSliders, "curseurs de la couleur"),
+    (Key::SettingColorSliders, "Curseurs de la couleur"),
     (Key::SettingHue, "Teinte"),
     (Key::SettingFileNone, "Aucun fichier choisi"),
     (Key::SettingFileChoose, "Choisir…"),

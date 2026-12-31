@@ -12,7 +12,7 @@ use openrecord_media_core::{Timestamp, VideoFrame};
 
 use super::drawer::Drawer;
 use crate::ports::plugin_pictures::{
-    PluginPicture, PluginPictures, PluginSourceProblem, PluginView,
+    PluginPicture, PluginPictures, PluginPlace, PluginSourceProblem, PluginView,
 };
 use crate::ports::text::{TextLayout, TextRasterizer};
 
@@ -57,6 +57,7 @@ impl PluginFeed {
             view: PluginView {
                 plugin: PluginId::parse(&target.key).ok()?,
                 settings: settings.clone(),
+                place: None,
             },
             seen: None,
             drawer: Drawer::new("openrecord-plugin-text", TEXT_FAILED.reason()),
@@ -64,6 +65,11 @@ impl PluginFeed {
             drawing_wanted: false,
             problem: None,
         })
+    }
+
+    /// It is shown at `place`.
+    pub(super) const fn place(&mut self, place: PluginPlace) {
+        self.view.place = Some(place);
     }
 
     /// Why nothing is shown, if the plugin is why.

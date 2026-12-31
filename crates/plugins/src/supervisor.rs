@@ -29,22 +29,24 @@ use std::time::{Duration, Instant};
 
 use openrecord_application::ports::audio::{NoRealtimeThreads, RealtimeThreads};
 use openrecord_application::ports::plugin_process::{LimitHit, PluginLauncher, ProcessLimits};
+use openrecord_application::ports::sound_analysis::{NoSoundAnalysis, SoundAnalysis};
 use openrecord_domain::plugin::{Capability, PluginId, PluginKind, PluginManifest};
 use thiserror::Error;
 
 use crate::compatibility::{
-    check_host_api, CompatibilityError, EFFECT_HOST_API, FILTER_HOST_API, HOST_API_VERSION,
-    MEDIA_HOST_API, SETTINGS_HOST_API, SOUND_HOST_API,
+    check_host_api, CompatibilityError, ANALYSIS_HOST_API, CONTROLS_HOST_API, EFFECT_HOST_API,
+    FILTER_HOST_API, HOST_API_VERSION, MEDIA_HOST_API, SETTINGS_HOST_API, SOUND_HOST_API,
 };
 use crate::component::{self, ComponentLauncher};
 use crate::gate::{CapabilityGate, GateError};
 use crate::lifecycle::{Fault, Lifecycle, PluginState, RestartPolicy, TransitionError};
+use crate::listeners::Listeners;
 use crate::manifest::wire::capability_key;
 use crate::media::{PluginMedia, Roles};
 use crate::process::{
     Inbound, Launch, PluginProcess, SendError, UnconfinedLauncher, PROCESSOR_PERCENT,
 };
-use crate::protocol::settings::read_settings;
+use crate::protocol::settings::offered;
 use crate::protocol::{
     is_text, Call, HostMessage, Outcome, PluginMessage, Refusal, PROTOCOL_VERSION,
 };
@@ -121,6 +123,7 @@ pub struct Supervisor {
     activity: Activity,
     media: Arc<PluginMedia>,
     realtime: Arc<dyn RealtimeThreads>,
+    analysis: Arc<dyn SoundAnalysis>,
     /// Why the last process said it could not go on.
     reason: Option<String>,
 }
@@ -134,6 +137,7 @@ struct Session {
     next_ping: Instant,
     awaiting: Option<(u64, Instant)>,
     seq: u64,
+    listeners: Listeners,
 }
 
 impl Supervisor {
@@ -172,6 +176,7 @@ impl Supervisor {
             activity: Activity::default(),
             media: Arc::default(),
             realtime: Arc::new(NoRealtimeThreads),
+            analysis: Arc::new(NoSoundAnalysis),
             reason: None,
         })
     }
@@ -189,6 +194,14 @@ impl Supervisor {
     #[must_use]
     pub fn with_realtime(mut self, realtime: Arc<dyn RealtimeThreads>) -> Self {
         self.realtime = realtime;
+        self
+    }
+
+    /// Let the plugin listen to the sounds of the mixer through `analysis`
+    /// (ADR-0459).
+    #[must_use]
+    pub fn with_analysis(mut self, analysis: Arc<dyn SoundAnalysis>) -> Self {
+        self.analysis = analysis;
         self
     }
 
@@ -222,6 +235,7 @@ impl Supervisor {
             receives: known && self.gate.permits(Capability::StreamOutput),
             sounds: self.manifest.host_api.min() >= SOUND_HOST_API
                 && self.gate.permits(Capability::AudioSource),
+            sets_again: self.manifest.host_api.min() >= CONTROLS_HOST_API,
         }
     }
 
@@ -308,7 +322,8 @@ impl Supervisor {
     /// given half a second to say goodbye, then killed.
     pub fn disable(&mut self) -> Result<(), TransitionError> {
         self.lifecycle.disable()?;
-        if let Some(session) = self.session.take() {
+        if let Some(mut session) = self.session.take() {
+            session.listeners = Listeners::default();
             if session.process.send(HostMessage::Shutdown {}).is_ok() {
                 let deadline = Instant::now() + GOODBYE_WAIT;
                 loop {
@@ -387,6 +402,7 @@ impl Supervisor {
             next_ping: now,
             awaiting: None,
             seq: 0,
+            listeners: Listeners::default(),
         };
         if let Err(error) = session.process.send(hello) {
             return self.fault(Some(session), send_fault(error));
@@ -470,7 +486,7 @@ impl Supervisor {
                     _ => return self.fault(Some(session), Fault::Protocol),
                 },
                 PluginMessage::Request { id, call } => {
-                    let outcome = self.answer(&mut session.meter, now, &call, handler);
+                    let outcome = self.answer(&mut session, now, &call, handler);
                     match outcome {
                         Outcome::Done => self.activity.done += 1,
                         _ => self.activity.refused += 1,
@@ -516,7 +532,7 @@ impl Supervisor {
 
     fn answer(
         &self,
-        meter: &mut QuotaMeter,
+        session: &mut Session,
         now: Instant,
         call: &Call,
         handler: &mut dyn CallHandler,
@@ -524,6 +540,7 @@ impl Supervisor {
         if !call.is_well_formed() {
             return Outcome::Refused(Refusal::Invalid);
         }
+        let meter = &mut session.meter;
         match call {
             Call::Notify { .. } => {
                 if !self.gate.permits(Capability::Notify) {
@@ -556,15 +573,27 @@ impl Supervisor {
                 if !self.gate.permits(Capability::VideoSource) {
                     return Outcome::Refused(Refusal::NotGranted);
                 }
-                // Well formed, as checked above.
-                let Some(settings) = read_settings(settings).filter(|_| self.roles().sets) else {
-                    return Outcome::Refused(Refusal::Invalid);
+                let hears = self.gate.permits(Capability::AudioAnalysis);
+                let settings = match offered(settings, self.manifest.host_api.min(), hears) {
+                    Ok(settings) => settings,
+                    Err(refusal) => return Outcome::Refused(refusal),
                 };
                 if meter.admit_offer(now).is_err() {
                     return Outcome::Refused(Refusal::OverQuota);
                 }
                 self.media.offer(settings);
                 return Outcome::Done;
+            }
+            Call::Listen { .. } | Call::StopListening { .. } => {
+                if !self.gate.permits(Capability::AudioAnalysis) {
+                    return Outcome::Refused(Refusal::NotGranted);
+                }
+                if self.manifest.host_api.min() < ANALYSIS_HOST_API {
+                    return Outcome::Refused(Refusal::Invalid);
+                }
+                let outbound = session.process.outbound();
+                let analysis = self.analysis.as_ref();
+                return session.listeners.answer(call, analysis, outbound);
             }
             // The kit has a call this host does not answer yet.
             _ => return Outcome::Refused(Refusal::Invalid),

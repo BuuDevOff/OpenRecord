@@ -79,6 +79,8 @@ func (m *hostMessage) payload() (int, bool) {
 		return m.bytes, ok && whole == m.bytes
 	case kindPacket:
 		return m.bytes, m.bytes >= 1 && m.bytes <= maxPacketBytes
+	case kindNowPlaying:
+		return m.live.artBytes, m.live.artBytes <= maxArtBytes
 	default:
 		return 0, true
 	}

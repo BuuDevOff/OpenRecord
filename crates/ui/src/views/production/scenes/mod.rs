@@ -54,7 +54,7 @@ mod model;
 mod network_settings;
 #[cfg(test)]
 mod network_settings_tests;
-mod plugin_settings;
+pub(super) mod plugin_settings;
 mod projector_menu;
 mod scale_filter;
 mod scene_list;
@@ -1186,6 +1186,9 @@ impl ScenesRail {
             Command::ShowSafeAreas(show) => self.safe_areas = show,
             Command::Reconnect(source) => self.reconnect_source(source, cx),
             Command::Project(display) => self.project(display, cx),
+            Command::InspectItem => {
+                window.dispatch_action(Box::new(super::inspector::InspectItem), cx);
+            }
             Command::EditTransform => {
                 window.dispatch_action(Box::new(super::transform::EditTransform), cx);
             }

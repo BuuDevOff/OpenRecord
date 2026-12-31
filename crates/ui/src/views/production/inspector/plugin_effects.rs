@@ -553,6 +553,11 @@ impl SourceInspector {
             let focuses = controls.update(cx, SettingControls::focus_order);
             for (number, focus) in focuses.into_iter().enumerate() {
                 let stop = Stop::EffectSetting(slot, number);
+                if focus.is_focused(window) && self.focused != Some(stop) {
+                    if let Some(at) = controls.read(cx).bounds_of(&focus, cx) {
+                        self.bring_into_view(at);
+                    }
+                }
                 self.stops.insert(stop, focus);
                 order.push(stop);
             }

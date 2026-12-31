@@ -262,6 +262,13 @@ fn said(new: &NewPlugin, names: &Names, files: &[(&str, &str)], out: &mut dyn Wr
             say(out, &format!("  go get {GO_KIT}@main"));
             say(out, "  go build");
         }
+        "wgsl" => {
+            say(
+                out,
+                "Change main.wgsl and effect.json, and look for mistakes with:",
+            );
+            say(out, &format!("  or plugin check {folder}"));
+        }
         _ => {}
     }
     say(

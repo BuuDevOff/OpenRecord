@@ -70,6 +70,10 @@ pub enum Capability {
     /// Change the picture of a source on the graphics card, without being
     /// given it (effects only, host API 0.1.4, ADR-0455).
     GpuFilter,
+    /// Know the level and the frequencies of a sound of the mixer, never
+    /// given the sound itself (media plugins and scripts, host API 0.1.4,
+    /// ADR-0459). Elevated: it tells when somebody speaks.
+    AudioAnalysis,
 }
 
 impl Capability {
@@ -91,7 +95,8 @@ impl Capability {
             | Self::AudioSource
             | Self::AudioEffect
             | Self::VideoFilter
-            | Self::StreamOutput => CapabilityRisk::Elevated,
+            | Self::StreamOutput
+            | Self::AudioAnalysis => CapabilityRisk::Elevated,
         }
     }
 
@@ -111,6 +116,7 @@ impl Capability {
                 | Self::VideoFilter
                 | Self::StreamOutput
                 | Self::ReadViewers
+                | Self::AudioAnalysis
         );
         !media_only || kind != PluginKind::Component
     }
@@ -142,7 +148,7 @@ impl Capability {
 mod tests {
     use super::*;
 
-    const ALL: [Capability; 13] = [
+    const ALL: [Capability; 14] = [
         Capability::ReadScenes,
         Capability::SwitchScenes,
         Capability::ReadOutputState,
@@ -156,6 +162,7 @@ mod tests {
         Capability::AudioEffect,
         Capability::VideoFilter,
         Capability::StreamOutput,
+        Capability::AudioAnalysis,
     ];
 
     #[test]
@@ -208,6 +215,7 @@ mod tests {
                 Capability::AudioEffect,
                 Capability::VideoFilter,
                 Capability::StreamOutput,
+                Capability::AudioAnalysis,
             ]
         );
     }

@@ -5,8 +5,8 @@ use std::fmt;
 
 use openrecord_plugins::protocol::media::{StreamAudio, StreamVideo};
 use openrecord_plugins::protocol::settings::{Audience, OnAir};
-use openrecord_plugins::protocol::MAX_TEXT_CHARS;
-use openrecord_plugins::sdk::Packet;
+use openrecord_plugins::protocol::{Playing, MAX_TEXT_CHARS};
+use openrecord_plugins::sdk::{Packet, Spectrum};
 
 /// Why a script stopped, as the user reads it: `main.js:12: x is not
 /// defined`.
@@ -103,6 +103,16 @@ pub(crate) enum Event {
     },
     Packet(Packet),
     StreamEnd,
+    Spectrum(Spectrum),
+    NowPlaying {
+        playing: Option<Playing>,
+        art: Vec<u8>,
+    },
+    Action(String),
+    Scenes {
+        active: Option<String>,
+        names: Vec<String>,
+    },
     Stop,
 }
 
@@ -167,6 +177,10 @@ impl Event {
             Self::StreamStart { .. } => ("streamStart", "stream_start"),
             Self::Packet(_) => ("packet", "packet"),
             Self::StreamEnd => ("streamEnd", "stream_end"),
+            Self::Spectrum(_) => ("spectrum", "spectrum"),
+            Self::NowPlaying { .. } => ("nowPlaying", "now_playing"),
+            Self::Action(_) => ("action", "action"),
+            Self::Scenes { .. } => ("scenes", "scenes"),
             Self::Stop => ("stop", "stop"),
         }
     }
@@ -236,8 +250,34 @@ impl Event {
                 ),
             ]),
             Self::Packet(packet) => stream_packet(packet),
+            Self::Spectrum(heard) => spectrum(heard),
+            Self::NowPlaying { playing, art } => {
+                let mut fields = vec![("art", Given::Bytes(art))];
+                fields.extend(playing.map(|playing| ("playing", what_plays(playing))));
+                Given::Fields(fields)
+            }
+            Self::Action(action) => Given::Text(action),
+            Self::Scenes { active, names } => {
+                let names = names.into_iter().map(Given::Text).collect();
+                let mut fields = vec![("names", Given::List(names))];
+                fields.extend(active.map(|active| ("active", Given::Text(active))));
+                Given::Fields(fields)
+            }
         })
     }
+}
+
+fn what_plays(playing: Playing) -> Given {
+    Given::Fields(vec![
+        ("player", Given::Text(playing.player)),
+        ("title", Given::Text(playing.title)),
+        ("artist", Given::Text(playing.artist)),
+        ("album", Given::Text(playing.album)),
+        ("playing", Given::Yes(playing.playing)),
+        ("position_ms", whole(playing.position_ms)),
+        ("duration_ms", whole(playing.duration_ms)),
+        ("at_us", whole(playing.at_us)),
+    ])
 }
 
 fn audience(of: Audience) -> Given {
@@ -252,6 +292,18 @@ fn audience(of: Audience) -> Given {
     ];
     fields.extend(of.viewers.map(|count| ("viewers", whole(count))));
     Given::Fields(fields)
+}
+
+fn spectrum(heard: Spectrum) -> Given {
+    let list = |values: Vec<u16>| Given::List(values.into_iter().map(whole).collect());
+    Given::Fields(vec![
+        ("listener", whole(heard.listener)),
+        ("time_us", whole(heard.time_us)),
+        ("peak", list(heard.peak)),
+        ("rms", list(heard.rms)),
+        ("bands", list(heard.bands)),
+        ("wave", list(heard.wave)),
+    ])
 }
 
 fn video_track(video: StreamVideo) -> Given {

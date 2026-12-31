@@ -17,6 +17,7 @@ const TAKES: Roles = Roles {
     receives: true,
     places: false,
     sounds: false,
+    sets_again: false,
 };
 
 /// Longer than any test needs, but for one that waits it out.

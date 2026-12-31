@@ -1,9 +1,13 @@
 //! The pictures a plugin draws, one for each set of settings its sources
 //! have (ADR-0450).
+//!
+//! A plugin built for host API 0.1.4 keeps the picture of a source while the
+//! user changes its settings, and is told them again (ADR-0468).
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+use openrecord_application::ports::plugin_pictures::PluginPlace;
 use openrecord_media_core::VideoFrame;
 
 use super::{MediaError, Shown, Wire};
@@ -20,6 +24,14 @@ const MAX_PICTURES: usize = 64;
 /// 3840 x 2160. Whoever shows one holds it on its own.
 const MAX_DRAWN_BYTES: usize = 256 * 1024 * 1024;
 
+/// The settings of a picture are told again at most this often: 30 times a
+/// second.
+const TELL_EVERY: Duration = Duration::from_nanos(1_000_000_000 / 30);
+
+/// How long the view that led the settings of a source leads them while it
+/// asks for nothing.
+const LEADS: Duration = Duration::from_millis(250);
+
 #[derive(Debug, Default)]
 struct Picture {
     settings: BTreeMap<String, String>,
@@ -31,6 +43,24 @@ struct Picture {
     wanted: Option<Instant>,
     /// The process that runs was told its settings.
     told: bool,
+    /// When a process was last told some.
+    told_at: Option<Instant>,
+}
+
+/// A source, as every view that follows the same copy of its settings shows
+/// it: its number is that of the collection, its own, and the copy's.
+type Followed = (u64, u64, u32);
+
+/// The picture of such a source.
+#[derive(Debug, Clone, Copy)]
+struct Shows {
+    picture: u32,
+    /// The view whose settings are taken. The others read the same ones a
+    /// moment before or after: theirs never bring an older value back.
+    leader: u64,
+    /// When the leader last asked, and when any did.
+    led: Instant,
+    asked: Instant,
 }
 
 impl Picture {
@@ -46,6 +76,8 @@ impl Picture {
 #[derive(Debug, Default)]
 pub(super) struct Pictures {
     all: BTreeMap<u32, Picture>,
+    /// The pictures of the sources that keep theirs.
+    sources: BTreeMap<Followed, Shows>,
     last: u32,
     /// Never the same twice, so whoever holds one sees any change.
     revision: u64,
@@ -88,6 +120,65 @@ impl Pictures {
         self.last
     }
 
+    /// The picture of the source at `place` with `settings`: the one it had,
+    /// whose settings change, unless another source shows it too.
+    pub(super) fn of(
+        &mut self,
+        place: PluginPlace,
+        settings: &BTreeMap<String, String>,
+        now: Instant,
+    ) -> u32 {
+        let source = (place.collection, place.source.get(), place.copy);
+        let found = self.sources.get(&source).copied();
+        let Some(mut shows) = found.filter(|shows| self.all.contains_key(&shows.picture)) else {
+            let picture = self.with(settings, now);
+            let shows = Shows {
+                picture,
+                leader: place.view,
+                led: now,
+                asked: now,
+            };
+            self.sources.insert(source, shows);
+            return picture;
+        };
+        shows.asked = now;
+        let leads = shows.leader == place.view || now.saturating_duration_since(shows.led) > LEADS;
+        if leads {
+            (shows.leader, shows.led) = (place.view, now);
+            let same = |picture: &Picture| picture.settings == *settings;
+            if !self.all.get(&shows.picture).is_some_and(same) {
+                shows.picture = self.change(source, shows.picture, settings, now);
+            }
+        }
+        self.sources.insert(source, shows);
+        shows.picture
+    }
+
+    /// Give `settings` to `picture`, the one `source` shows, or to one of its
+    /// own when others show it, which starts as what is shown.
+    fn change(
+        &mut self,
+        source: Followed,
+        picture: u32,
+        settings: &BTreeMap<String, String>,
+        now: Instant,
+    ) -> u32 {
+        let mut others = self.sources.iter().filter(|(of, _)| **of != source);
+        if others.any(|(_, shows)| shows.picture == picture) {
+            let drawn = self.all.get(&picture).and_then(|one| one.drawn.clone());
+            let new = self.with(settings, now);
+            if let Some(new) = self.all.get_mut(&new).filter(|new| new.drawn.is_none()) {
+                new.drawn = drawn;
+            }
+            return new;
+        }
+        if let Some(entry) = self.all.get_mut(&picture) {
+            entry.settings.clone_from(settings);
+            entry.told = false;
+        }
+        picture
+    }
+
     /// `picture` is asked for at `now`; whether there is such a one. It may
     /// have been let go since its number was given: the next one asks anew.
     pub(super) fn wanted(&mut self, picture: u32, now: Instant) -> bool {
@@ -106,25 +197,36 @@ impl Pictures {
     }
 
     /// Tell the process of `wire` the settings of `picture`, unless it was
-    /// or takes none.
-    pub(super) fn tell(&mut self, picture: u32, wire: &Wire) -> Result<(), MediaError> {
+    /// or takes none. Settings that change faster than [`TELL_EVERY`] wait
+    /// for the next time it is asked for.
+    pub(super) fn tell(
+        &mut self,
+        picture: u32,
+        wire: &Wire,
+        now: Instant,
+    ) -> Result<(), MediaError> {
         let entry = self.all.get_mut(&picture).filter(|_| picture != 0);
         let Some(entry) = entry.filter(|entry| wire.roles.sets && !entry.told) else {
             return Ok(());
         };
+        let early = |at| now.saturating_duration_since(at) < TELL_EVERY;
+        if entry.told_at.is_some_and(early) {
+            return Ok(());
+        }
         let settings = entry.settings.clone();
         let message = HostMessage::PictureSettings { picture, settings };
         super::send(&wire.outbound, message.into())?;
         entry.told = true;
+        entry.told_at = Some(now);
         Ok(())
     }
 
     /// Tell the process of `wire` the settings of every picture.
-    pub(super) fn tell_all(&mut self, wire: &Wire) {
+    pub(super) fn tell_all(&mut self, wire: &Wire, now: Instant) {
         let all: Vec<u32> = self.all.keys().copied().collect();
         for picture in all {
             // What does not fit is told before it is first asked for.
-            let _ = self.tell(picture, wire);
+            let _ = self.tell(picture, wire, now);
         }
     }
 
@@ -141,6 +243,10 @@ impl Pictures {
                 let message = HostMessage::EndPicture { picture: *number };
                 super::send(&wire.outbound, message.into()).is_err()
             })
+        });
+        let all = &self.all;
+        self.sources.retain(|_, shows| {
+            all.contains_key(&shows.picture) && now.saturating_duration_since(shows.asked) <= KEPT
         });
     }
 
@@ -213,6 +319,7 @@ impl Pictures {
             picture.drawn = None;
             picture.drawing = None;
             picture.told = false;
+            picture.told_at = None;
         }
         self.changed();
     }
@@ -224,6 +331,10 @@ impl Pictures {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "picture_settings_tests.rs"]
+mod settings_tests;
 
 #[cfg(test)]
 mod tests {

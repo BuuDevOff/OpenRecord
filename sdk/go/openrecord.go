@@ -113,6 +113,26 @@ type Plugin struct {
 	Packet func(host *Host, packet *Packet) error
 	// StreamEnd says that the stream ended.
 	StreamEnd func(host *Host) error
+	// Spectrum is what was heard of a sound asked for with [Host.Listen]. One
+	// that waits gives way to the next of the same sound. Needs
+	// audio-analysis.
+	Spectrum func(host *Host, heard *Heard) error
+	// NowPlaying is what the computer plays, when it changes; nil when nothing
+	// plays. art is the picture of the album, PNG or JPEG; empty without one,
+	// or when it is the one given last. Needs media-session.
+	NowPlaying func(host *Host, playing *Playing, art []byte) error
+	// Inputs is what the user did, in order, of the kinds asked for with
+	// [Host.WatchInputs]. at is on the clock of [Ask.Time]. Needs input-events.
+	Inputs func(host *Host, at time.Duration, inputs []Input) error
+	// InputsPaused says that no input is told until it is called again with
+	// false: every key shown is let go of.
+	InputsPaused func(host *Host, paused bool)
+	// Action is the action the user asked for, by its [Action.ID]. Needs
+	// hotkeys.
+	Action func(host *Host, id string) error
+	// Scenes is the scene on air, empty when there is none, and the names of
+	// all of them: first, then when it changes. Needs read-scenes.
+	Scenes func(host *Host, active string, names []string) error
 	// Stop is called last, when Open Record stops the plugin or closes. It
 	// has about a tenth of a second, and can ask Open Record nothing more.
 	// It is not called after a panic, nor while another handler still works.

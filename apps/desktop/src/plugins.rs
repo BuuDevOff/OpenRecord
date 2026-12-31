@@ -218,7 +218,8 @@ fn command_beside_the_app() -> Option<std::path::PathBuf> {
 fn host_config(data_dir: std::path::PathBuf, trust: TrustStore) -> HostConfig {
     let config = HostConfig::new(data_dir, trust)
         .with_realtime(openrecord_audio_devices::default_realtime())
-        .with_script_host(command_beside_the_app());
+        .with_script_host(command_beside_the_app())
+        .with_analysis(crate::plugin_analysis::shared());
     #[cfg(windows)]
     let config = config.with_launcher(Arc::new(openrecord_platform::SystemPluginLauncher));
     config

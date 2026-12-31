@@ -5035,6 +5035,7 @@ version = "1.0.0-beta.1"
 dependencies = [
  "openrecord-application",
  "openrecord-domain",
+ "openrecord-gpu",
  "openrecord-media-core",
  "openrecord-platform",
  "openrecord-plugin-scripts",

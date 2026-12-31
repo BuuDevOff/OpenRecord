@@ -32,6 +32,9 @@ mod plugin_effects_tests;
 mod plugin_filters;
 #[cfg(test)]
 mod plugin_filters_tests;
+mod source_settings;
+#[cfg(test)]
+mod source_settings_tests;
 mod status;
 #[cfg(test)]
 mod status_tests;
@@ -78,6 +81,8 @@ pub(super) const INSPECT_KEYS: &[&str] = &["alt-enter"];
 actions!(
     source_inspector,
     [
+        /// Open the source inspector on the selected item.
+        InspectItem,
         /// Close the source inspector.
         CloseInspector,
         /// Undo the last scene edit.
@@ -195,15 +200,20 @@ enum Stop {
     EffectAction(usize, usize),
     /// Put the settings of an effect back.
     EffectReset(usize),
+    /// One part of the settings of a plugin source, by its place.
+    Setting(usize),
 }
 
 impl Stop {
     /// The filter the stop belongs to, if any.
     const fn slot(self) -> Option<usize> {
         match self {
-            Self::Close | Self::Blend(_) | Self::Add(_) | Self::AddPlugin(_) | Self::Reconnect => {
-                None
-            }
+            Self::Close
+            | Self::Blend(_)
+            | Self::Add(_)
+            | Self::AddPlugin(_)
+            | Self::Reconnect
+            | Self::Setting(_) => None,
             Self::Switch(slot)
             | Self::Up(slot)
             | Self::Down(slot)
@@ -281,6 +291,8 @@ pub struct SourceInspector {
     /// The effects of the item (ADR-0467).
     effects: plugin_effects::EffectCards,
     _effects: Task<()>,
+    /// What the plugin of the source lets the user set.
+    settings: source_settings::SourceSettings,
     _watch: Task<()>,
     /// Reads the status again about once a second.
     _status: Task<()>,
@@ -344,6 +356,7 @@ impl SourceInspector {
             reading: Task::ready(()),
             effects: plugin_effects::EffectCards::default(),
             _effects: Self::watch_effects(cx),
+            settings: source_settings::SourceSettings::new(cx),
             _watch: watch,
             _status: crate::views::production::scenes::source_status::poll(
                 cx,
@@ -374,6 +387,7 @@ impl SourceInspector {
         self.notice = None;
         self.sync(cx);
         self.reading = self.watch_plugins(cx);
+        self.watch_settings(cx);
         self.refresh_status(cx);
         let Some(shown) = &self.shown else {
             return;
@@ -399,6 +413,7 @@ impl SourceInspector {
             self.notice = None;
             self.status = None;
             drop(std::mem::replace(&mut self.reading, Task::ready(())));
+            self.leave_settings(cx);
             cx.emit(InspectorEvent::Closed);
             cx.notify();
         }
@@ -432,6 +447,7 @@ impl SourceInspector {
             self.shown = Some(shown);
             cx.notify();
         }
+        self.show_settings(cx);
     }
 
     /// `item`, or what stands for it when it is inspected on the Mobile
@@ -467,6 +483,10 @@ impl SourceInspector {
     /// Scroll the panel so that the card holding `stop` shows, or to the
     /// top for a stop outside the cards.
     fn reveal(&self, stop: Stop) {
+        if matches!(stop, Stop::Setting(_) | Stop::EffectSetting(..)) {
+            // Its section does it, which knows where it is.
+            return;
+        }
         self.scroll
             .scroll_to_item(stop.slot().map_or(0, |slot| self.first_card + slot));
     }

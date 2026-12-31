@@ -185,10 +185,12 @@ fn a_text_is_taken_as_it_is_typed_and_a_long_one_is_not() {
     let typed = [set("title", "h", true), set("title", "hé", true)];
     assert_eq!(rig.heard(), typed);
     rig.cx.simulate_input("llo");
-    assert_eq!(rig.heard(), [], "more than three characters");
+    let last = [set("title", "hél", true)];
+    assert_eq!(rig.heard(), last, "three characters at most");
+    assert_eq!(rig.written("title"), "héllo", "shown as wrong, not cut");
     press(&mut rig.cx, "enter");
     assert_eq!(rig.heard(), [SettingEvent::Released]);
-    assert_eq!(rig.written("title"), "hé");
+    assert_eq!(rig.written("title"), "hél");
     // What changes elsewhere, by an undo, is shown.
     rig.give(vec![text("old")]);
     assert_eq!(rig.written("title"), "old");

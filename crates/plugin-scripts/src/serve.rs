@@ -209,6 +209,19 @@ impl<R: Read, W: Write> Server<'_, R, W> {
             }
             sdk::Event::Packet(packet) => self.tell(Event::Packet(packet)),
             sdk::Event::StreamEnd => self.tell(Event::StreamEnd),
+            sdk::Event::Spectrum(heard) => self.tell(Event::Spectrum(heard)),
+            sdk::Event::NowPlaying { playing, art } => {
+                self.tell(Event::NowPlaying { playing, art })?;
+                self.draw_text_again()
+            }
+            sdk::Event::Action(action) => {
+                self.tell(Event::Action(action))?;
+                self.draw_text_again()
+            }
+            sdk::Event::Scenes { active, names } => {
+                self.tell(Event::Scenes { active, names })?;
+                self.draw_text_again()
+            }
             // `Shutdown` and `Closed`, taken by the loop, and what a script
             // has no function for.
             _ => Ok(()),

@@ -1860,6 +1860,8 @@ keys! {
     /// Permission `read-viewers`.
     PluginsConsentReadViewers = "plugins.consent.read_viewers",
     PluginsConsentGpuFilter = "plugins.consent.gpu_filter",
+    /// Permission `audio-analysis`.
+    PluginsConsentAudioAnalysis = "plugins.consent.audio_analysis",
     /// The warning of the permission prompt of a plugin that runs as a program.
     PluginsConsentRunsAsProgram = "plugins.consent.runs_as_program",
     /// The line of the permission prompt of a plugin that runs in the

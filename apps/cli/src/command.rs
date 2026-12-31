@@ -119,10 +119,11 @@ Start a plugin from a template. Works offline.
 Usage: or plugin new <folder> --language <language> [options]
 
 Options:
-  --language <language>  js, ts, lua, go or rust
+  --language <language>  js, ts, lua, go or rust. Leave it out for an effect
   --kind <kind>          widget (a text, the default), source (a picture,
-                         not in go), audio-effect, video-filter, or
-                         destination (rust only)
+                         not in go), audio-effect, video-filter,
+                         destination (rust only), or effect: shaders that
+                         Open Record runs on the graphics card, in WGSL
   --id <identifier>      Such as org.example.my-plugin
   --name <title>         The title your users see
   --publisher <name>     Who makes it
@@ -131,8 +132,9 @@ What you leave out is made from the folder's name. All of it is in
 plugin.json: change it there later. A folder that has files in it is left
 as it is.
 
-Example:
-  or plugin new my-widget --language ts --name \"My widget\"";
+Examples:
+  or plugin new my-widget --language ts --name \"My widget\"
+  or plugin new my-effect --kind effect";
 
 const KEY_HELP: &str = "\
 Make the secret key you sign your plugins with.
@@ -162,7 +164,10 @@ Options:
                     each: --program windows-x86_64=<file>
 
 A script needs no build: TypeScript is turned into JavaScript here. Its types
-are not checked: use your editor or tsc.";
+are not checked: use your editor or tsc.
+
+An effect is made of effect.json and the shaders it names. They are read and
+checked as Open Record does, and a mistake is said with its file and line.";
 
 fn is_help(word: &str) -> bool {
     matches!(word, "-h" | "--help" | "help")
@@ -307,6 +312,10 @@ impl Words {
     }
 }
 
+/// The kind that is no program, and what it is written in.
+const EFFECT: &str = "effect";
+const SHADERS: &str = "wgsl";
+
 fn new(words: Vec<OsString>) -> Result<PluginCommand, String> {
     let known = &["--language", "--kind", "--id", "--name", "--publisher"];
     let mut words = Words::read(words, known)?;
@@ -314,12 +323,20 @@ fn new(words: Vec<OsString>) -> Result<PluginCommand, String> {
         .word
         .take()
         .ok_or("which folder? Name the one to make.")?;
+    let kind = words.text("--kind")?.unwrap_or_else(|| "widget".to_owned());
+    let language = match (words.text("--language")?, kind.as_str()) {
+        (None, EFFECT) => SHADERS.to_owned(),
+        (Some(language), EFFECT) if language != SHADERS => {
+            return Err("an effect is written in WGSL: leave --language out.".to_owned())
+        }
+        (language, _) => {
+            language.ok_or("which language? Give --language js, ts, lua, go or rust.")?
+        }
+    };
     Ok(PluginCommand::New(NewPlugin {
         folder: folder.into(),
-        language: words
-            .text("--language")?
-            .ok_or("which language? Give --language js, ts, lua, go or rust.")?,
-        kind: words.text("--kind")?.unwrap_or_else(|| "widget".to_owned()),
+        language,
+        kind,
         id: words.text("--id")?,
         name: words.text("--name")?,
         publisher: words.text("--publisher")?,
@@ -426,6 +443,10 @@ mod tests {
             ("plugin new mine --langage js", "unknown option `--langage`"),
             ("plugin new a b --language js", "in quotes"),
             ("plugin new a --kind x --kind y --language js", "twice"),
+            (
+                "plugin new a --kind effect --language js",
+                "leave --language out",
+            ),
             ("plugin pack mine", "which key?"),
             ("plugin check --key x", "unknown option `--key`"),
         ] {
@@ -455,6 +476,14 @@ mod tests {
                 name: None,
                 publisher: None,
             })))
+        );
+        let Ok(Command::Plugin(PluginCommand::New(effect))) = read("plugin new a --kind effect")
+        else {
+            panic!("an effect")
+        };
+        assert_eq!(
+            (effect.language, effect.kind),
+            ("wgsl".into(), "effect".into())
         );
         let Ok(Command::Plugin(PluginCommand::Pack { project, key, out })) = read(
             "plugin pack --key my.seed --program windows-x86_64=a.exe --program odd=b --out c",

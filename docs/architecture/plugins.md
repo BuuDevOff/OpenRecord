@@ -119,6 +119,7 @@ asked for and nothing more, even when a grant is larger
 | `video-filter` | elevated | process, script | `video_filter` | Process the video of a source |
 | `stream-output` (manifest format 2) | elevated | process, script | `stream_output` | Receive your live stream, picture and sound, and send it elsewhere |
 | `read-viewers` (manifest format 4) | low | process, script | `read_viewers` | See how many people watch your streams |
+| `audio-analysis` (manifest format 6) | elevated | process, script | `audio_analysis` | Know the level and the frequencies of your sounds, so when somebody speaks. It is given no recording of the sound. |
 
 Seven of the fourteen have something to carry in host API 0.1.3:
 `notify`, `storage`, `video-source`, `audio-source`, `audio-effect`,
@@ -233,6 +234,11 @@ pictures faster behind the same interface.
 plugin offers settings, each source of a scene keeps its values, and the plugin
 draws one picture for each set of values. One that holds `read-viewers` is told
 how many people watch on each platform.
+
+**Listening to a sound** *(built, ADR-0459)*. Since host API 0.1.4 a plugin that
+holds `audio-analysis` asks to `listen` to the mix, a source, a bus or a track,
+and is told its levels, bands and wave (`spectrum`), never the samples. One
+thread analyses every sound while a plugin listens; the mixer never waits for it.
 
 **An audio effect** *(built, ADR-0449)*. Since host API 0.1.3 a plugin that
 holds `audio-effect` stands in the effect chains of the mixer. Each place has
