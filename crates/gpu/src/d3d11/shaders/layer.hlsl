@@ -242,6 +242,15 @@ int3 canvas_rgb(int2 pixel)
     }
     return int3(floor(clamp(value, 0.0, 255.0) + 0.5));
 }
+
+#ifdef DIRECT_ROWS
+// The preview's BGRA rows of that value, as to_bgra.hlsl writes the canvas.
+uint4 rows_main(float4 position : SV_Position) : SV_Target
+{
+    int3 q = canvas_rgb(int2(position.xy));
+    return uint4(q.b, q.g, q.r, 255);
+}
+#endif
 #else
 float4 main(float4 position : SV_Position) : SV_Target
 {

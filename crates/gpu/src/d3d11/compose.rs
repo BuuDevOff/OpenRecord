@@ -94,7 +94,9 @@ pub(super) const PS_TO_BGRA: usize = 7;
 pub(super) const PS_MIX: usize = 8;
 const PS_DIRECT_LUMA: usize = 9;
 const PS_DIRECT_CHROMA: usize = 10;
-const SHADER_COUNT: usize = 11;
+/// One layer over the background to the preview's BGRA rows.
+pub(super) const PS_DIRECT_ROWS: usize = 11;
+const SHADER_COUNT: usize = 12;
 
 const SHADERS: [ShaderSource; SHADER_COUNT] = [
     ShaderSource {
@@ -173,6 +175,13 @@ const SHADERS: [ShaderSource; SHADER_COUNT] = [
         entry: c"chroma_main",
         target: c"ps_5_0",
         defines: &[(c"DIRECT_CANVAS", c"1")],
+    },
+    ShaderSource {
+        name: c"layer.hlsl",
+        text: LAYER_HLSL,
+        entry: c"rows_main",
+        target: c"ps_5_0",
+        defines: &[(c"DIRECT_CANVAS", c"1"), (c"DIRECT_ROWS", c"1")],
     },
 ];
 
@@ -274,7 +283,7 @@ impl From<TransitionMix> for MixConstants {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct YuvConstants {
+pub(super) struct YuvConstants {
     luma: [i32; 4],
     cb: [i32; 4],
     cr: [i32; 4],
@@ -358,7 +367,13 @@ impl PreparedLayer {
     /// Normal layer that is not shrunk, whose every pixel then reads a
     /// few texels at most, as often as the conversion asks for it.
     fn goes_direct(&self) -> bool {
-        self.blend == LayerBlend::Normal && !self.shrunk
+        self.is_normal() && !self.shrunk
+    }
+
+    /// Whether it is mixed as a Normal layer: the one sum the direct
+    /// shaders compute.
+    pub(super) fn is_normal(&self) -> bool {
+        self.blend == LayerBlend::Normal
     }
 }
 
@@ -510,6 +525,49 @@ impl LayerPipeline {
         unsafe {
             context.OMSetBlendState(None, None, u32::MAX);
             context.OMSetRenderTargets(None, None);
+        }
+        Ok(())
+    }
+
+    /// Bind what a direct shader reads: `layer` as the source, and the
+    /// constants of the layer, of the conversion `yuv` (none for the
+    /// preview's rows) and of the canvas it stands for. The caller sets the
+    /// target, the viewport, the scissor and the shader, and draws.
+    pub(super) fn bind_direct(
+        &self,
+        guard: &ContextGuard<'_>,
+        layer: &PreparedLayer,
+        yuv: Option<YuvConstants>,
+        background: [u8; 3],
+    ) -> Result<(), GpuError> {
+        let constants = DirectConstants {
+            layer: layer.constants,
+            yuv: yuv.unwrap_or(YuvConstants {
+                luma: [0; 4],
+                cb: [0; 4],
+                cr: [0; 4],
+            }),
+            bounds: [
+                layer.scissor.left,
+                layer.scissor.top,
+                layer.scissor.right,
+                layer.scissor.bottom,
+            ],
+            background: [
+                f32::from(background[0]),
+                f32::from(background[1]),
+                f32::from(background[2]),
+                1.0,
+            ],
+        };
+        self.bind_common(guard);
+        self.write_constants(guard, &constants)?;
+        // SAFETY: the source view is never a target and belongs to the
+        // guard's device; the guard gives this thread the context.
+        unsafe {
+            let context = guard.context();
+            context.OMSetBlendState(None, None, u32::MAX);
+            context.PSSetShaderResources(0, Some(&[Some(layer.view.clone())]));
         }
         Ok(())
     }
@@ -926,37 +984,19 @@ impl ComposeEngine {
         chroma_view: &ID3D11RenderTargetView,
     ) -> Result<(), GpuError> {
         let (width, height) = (self.width, self.height);
-        let constants = DirectConstants {
-            layer: layer.constants,
-            yuv: self.yuv,
-            bounds: [
-                layer.scissor.left,
-                layer.scissor.top,
-                layer.scissor.right,
-                layer.scissor.bottom,
-            ],
-            background: [
-                f32::from(background[0]),
-                f32::from(background[1]),
-                f32::from(background[2]),
-                1.0,
-            ],
-        };
         let mut timers = self.timers.take();
         let mut open = None;
         let result = (|| {
             open = begin(&mut timers, guard, Pass::Composite)?;
             end(&mut timers, guard, open.take())?;
             open = begin(&mut timers, guard, Pass::Convert)?;
-            self.pipeline.bind_common(guard);
-            self.pipeline.write_constants(guard, &constants)?;
+            self.pipeline
+                .bind_direct(guard, layer, Some(self.yuv), background)?;
             let context = guard.context();
-            // SAFETY: the source view is never a target; the NV12 views
-            // and the shaders belong to the guard's device and outlive
-            // the call; the guard gives this thread the context.
+            // SAFETY: the NV12 views and the shaders belong to the guard's
+            // device and outlive the call; the guard gives this thread the
+            // context.
             unsafe {
-                context.OMSetBlendState(None, None, u32::MAX);
-                context.PSSetShaderResources(0, Some(&[Some(layer.view.clone())]));
                 context.OMSetRenderTargets(Some(&[Some(luma_view.clone())]), None);
                 context.RSSetViewports(Some(&[viewport(width, height)]));
                 context.RSSetScissorRects(Some(&[rect(0, 0, width, height)]));

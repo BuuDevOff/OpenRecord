@@ -1,14 +1,15 @@
 //! A scene of one layer is converted with no canvas (ADR-0472), to the bytes
 //! the canvas gives: the same scene with a second layer that shows nothing
 //! goes through the canvas, and the two pictures are compared, on WARP and on
-//! the default hardware adapter.
+//! the default hardware adapter. The preview does the same at any scale.
 
 #![cfg(windows)]
 
 use std::sync::Arc;
 
 use openrecord_application::ports::compositor::{BlendMode, CanvasFormat};
-use openrecord_compositor::{D3d11Compositor, Layer, Rect, Scene};
+use openrecord_application::ports::program::PreviewRenderer;
+use openrecord_compositor::{D3d11Compositor, D3d11PreviewRenderer, Layer, Rect, Scene};
 use openrecord_gpu::d3d11::{
     read_texture, upload_image, AdapterPreference, D3d11Device, PooledTexture,
 };
@@ -163,4 +164,57 @@ fn a_shrunk_or_mixed_layer_keeps_its_canvas() {
         compositor.compose(&scene, &sources, PTS).unwrap();
         assert!(holds_a_canvas(&compositor), "{name}");
     }
+}
+
+#[test]
+fn the_preview_of_one_layer_gives_the_rows_of_the_canvas() {
+    let (width, height) = (32, 18);
+    for device in devices() {
+        let adapter = device.adapter().description.clone();
+        let sources = [picture(&device, 16, 8, 37), picture(&device, 8, 4, 11)];
+        let unseen = Layer {
+            opacity: 0.0,
+            ..Layer::new(1, Rect::new(1.0, 1.0, 8.0, 4.0))
+        };
+        let mut layers = direct_layers();
+        // The preview is smaller than what it shows, most of the time.
+        layers.push(("shrunk", Layer::new(0, Rect::new(2.5, 2.0, 11.0, 5.0))));
+        for (name, layer) in layers {
+            let alone = Scene {
+                background: [200, 30, 90],
+                layers: vec![layer],
+            };
+            let on_canvas = Scene {
+                background: alone.background,
+                layers: vec![layer, unseen],
+            };
+            let renderer = D3d11PreviewRenderer::new(Arc::clone(&device)).expect("a renderer");
+            let direct = renderer.render(&alone, &sources, width, height).unwrap();
+            assert!(!renderer.holds_canvas(), "{name} on {adapter}");
+            let drawn = renderer
+                .render(&on_canvas, &sources, width, height)
+                .unwrap();
+            assert!(renderer.holds_canvas(), "{name} on {adapter}");
+            assert_eq!(direct, drawn, "{name} on {adapter}");
+            let again = renderer.render(&alone, &sources, width, height).unwrap();
+            assert!(!renderer.holds_canvas(), "{name} on {adapter}");
+            assert_eq!(direct, again, "{name} on {adapter}");
+        }
+    }
+}
+
+#[test]
+fn a_mixed_layer_keeps_the_canvas_of_the_preview() {
+    let device = D3d11Device::create(AdapterPreference::Warp).expect("WARP ships with Windows");
+    let sources = [picture(&device, 16, 8, 37)];
+    let scene = Scene {
+        background: [1, 2, 3],
+        layers: vec![Layer {
+            blend: BlendMode::Additive,
+            ..Layer::new(0, Rect::new(2.0, 2.0, 16.0, 8.0))
+        }],
+    };
+    let renderer = D3d11PreviewRenderer::new(Arc::clone(&device)).expect("a renderer");
+    renderer.render(&scene, &sources, 32, 18).unwrap();
+    assert!(renderer.holds_canvas());
 }
