@@ -38,6 +38,10 @@ while the main recording and the stream go on.
    their own identifiers. It is made again when the collection changes, so an edit
    shows in the file. A source is drawn whole, in the middle; a group keeps its place
    on the canvas.
+   The layers over all scenes (ADR-0464) are those of recordings, as for the main
+   recording of a canvas. As the code stands they show over a canvas and over a
+   scene, and a source or a group is recorded with none; whether a scene recorded
+   on its own should carry them was not decided.
 3. **Captures are shared.** The canvas runs on the program's device and opens its
    displays and windows through the port of the other canvases: one capture for all
    those that ask for the same rate.
@@ -54,6 +58,8 @@ while the main recording and the stream go on.
    of free space with a reserve in its folder, and list of files being written. One
    that fails says why in its own row. Those that follow the main recording start
    after it, on threads of their own: its start neither waits for them nor fails.
+   One that still finishes the file of the take before starts once that file is
+   finished, if the main recording still records.
 7. **No fallback.** When its picture is gone it does not record the display. When its
    encoder does not open it does not take another, and the program's choice of
    encoder is left as it was. The message says to stop another output or to use the

@@ -35,6 +35,10 @@ impl PairTransitions {
     /// The most pairs of one collection.
     pub const MAX: usize = 500;
 
+    /// The most pairs of all the collections together: those that are kept
+    /// between runs.
+    pub const MAX_IN_ALL: usize = 5000;
+
     /// The transition of `canvas` from `from` to `to`, if it has its own.
     /// The way back is another pair.
     #[must_use]

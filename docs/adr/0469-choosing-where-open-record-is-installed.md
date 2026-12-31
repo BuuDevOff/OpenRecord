@@ -167,6 +167,12 @@ removes from there. The folder that was listed is then taken off the PATH,
 so that no command is looked for in a folder that is no longer trusted;
 its files are left as they are.
 
+An uninstall that finds nothing in `Program Files` either removes nothing:
+it would take the shortcuts and the entry of Windows' list away, leave
+every file where it is and call that done. It ends with the reason the
+listed folder is refused, and the entry stays, so that the removal can be
+started again once only administrators can change that folder.
+
 `Program Files\Open Record` itself is checked as before this decision,
 plus the refusal of links: Windows keeps that folder for administrators,
 and the folder made there inherits its permissions. Nothing changes for

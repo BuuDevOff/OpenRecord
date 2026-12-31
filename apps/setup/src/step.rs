@@ -424,14 +424,29 @@ fn remove_files(dir: &Path, kept: Option<&str>) -> io::Result<()> {
 /// place on the PATH and in Windows' list. Settings and recordings are
 /// elsewhere and stay. The entry of the list goes last, so that a removal
 /// that fails can be started again.
+///
+/// When the folder the list names is refused and nothing is installed in
+/// `default` either, nothing is removed and the refusal is the answer: the
+/// shortcuts and the entry would go, every file would stay, and that is
+/// not a removal that was done.
 pub fn uninstall(host: &mut dyn Host, default: &Path) -> Outcome {
     let listed = host.registered();
-    let dir = match installed_in(host) {
-        Some(dir) => dir,
-        None => match host.hold(default, Need::Installed) {
-            Ok(()) => default.to_owned(),
-            Err(problem) => return Outcome::Place(problem),
-        },
+    let refused = listed
+        .as_ref()
+        .and_then(|dir| host.hold(dir, Need::Installed).err());
+    let dir = match (&listed, refused) {
+        (Some(dir), None) => dir.clone(),
+        (_, refused) => {
+            if let Err(problem) = host.hold(default, Need::Installed) {
+                // Of the folder the list names first: it is the one to mend.
+                return Outcome::Place(refused.unwrap_or(problem));
+            }
+            if let Some(problem) = refused.filter(|_| !default.join(UNINSTALLER).is_file()) {
+                host.release(default);
+                return Outcome::Place(problem);
+            }
+            default.to_owned()
+        }
     };
     let outcome = remove(host, &dir);
     host.release(&dir);
@@ -509,6 +524,9 @@ mod tests {
         pub(super) unsealed: bool,
         /// Programs that run.
         pub(super) open: Vec<PathBuf>,
+        /// The folder Windows keeps for administrators: while it is not
+        /// there, nothing is installed in it and there is nothing to hold.
+        pub(super) program_files: Option<PathBuf>,
     }
 
     impl Host for Pc {
@@ -518,6 +536,12 @@ mod tests {
         fn hold(&mut self, dir: &Path, need: Need) -> Result<(), PlaceProblem> {
             if let Some((_, problem)) = self.refused.iter().find(|(refused, _)| refused == dir) {
                 return Err(*problem);
+            }
+            if need == Need::Installed
+                && !dir.exists()
+                && self.program_files.as_deref() == Some(dir)
+            {
+                return Ok(());
             }
             let installed = dir.join(UNINSTALLER).is_file();
             let empty = fs::read_dir(dir).map_or(true, |mut inside| inside.next().is_none());

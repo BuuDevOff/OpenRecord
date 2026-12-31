@@ -111,8 +111,9 @@ pub(super) struct StoredPair {
 }
 
 /// The most pairs written, all collections together: they fit in the
-/// largest file read.
-const MAX_STORED: usize = 5000;
+/// largest file read. The service takes no more, so nothing is cut here
+/// unless more were put there by something else.
+const MAX_STORED: usize = PairTransitions::MAX_IN_ALL;
 
 pub(super) fn stored_pairs(all: &[CollectionPairs]) -> Vec<StoredPair> {
     let mut stored = Vec::new();
@@ -125,7 +126,14 @@ pub(super) fn stored_pairs(all: &[CollectionPairs]) -> Vec<StoredPair> {
             transition: stored_transition(pair.transition),
         }));
     }
-    stored.truncate(MAX_STORED);
+    if stored.len() > MAX_STORED {
+        let lost = stored.len() - MAX_STORED;
+        tracing::warn!(
+            lost,
+            "transitions of pairs of scenes are not kept: too many"
+        );
+        stored.truncate(MAX_STORED);
+    }
     stored
 }
 

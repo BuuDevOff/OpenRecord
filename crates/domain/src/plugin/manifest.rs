@@ -80,6 +80,9 @@ pub enum ManifestError {
     /// A capability is asked for twice, storage quotas aside.
     #[error("a capability is asked for twice")]
     DuplicateCapability,
+    /// An effect does not ask for the graphics card, the one thing it does.
+    #[error("an effect does not ask for the graphics card")]
+    EffectWithoutGpuFilter,
     /// A storage capability asks for zero bytes or more than 1 GiB.
     #[error("a storage quota is out of range")]
     StorageQuotaOutOfRange,
@@ -93,7 +96,8 @@ pub enum ManifestError {
 
 impl PluginManifest {
     /// Every check that needs no file: names and lengths, capabilities
-    /// allowed for the kind, no capability twice, limits in range. The
+    /// allowed for the kind, no capability twice, the one an effect cannot
+    /// do without, limits in range. The
     /// host API range is not checked against the host here.
     pub fn validate(&self) -> Result<(), ManifestError> {
         if !is_display_text(&self.name, MAX_NAME_CHARS) {
@@ -120,6 +124,11 @@ impl PluginManifest {
             {
                 return Err(ManifestError::DuplicateCapability);
             }
+        }
+        // What an effect does is what it has to ask for: with no capability
+        // listed, the user would be shown nothing to grant.
+        if self.kind == PluginKind::Effect && !self.capabilities.contains(&Capability::GpuFilter) {
+            return Err(ManifestError::EffectWithoutGpuFilter);
         }
         if !(MIN_MEMORY_BYTES..=MAX_MEMORY_BYTES).contains(&self.limits.memory_bytes) {
             return Err(ManifestError::MemoryOutOfRange);
@@ -250,6 +259,17 @@ mod tests {
         );
         assert_eq!(media.validate(), Ok(()));
         assert_eq!(manifest(PluginKind::Component, vec![]).validate(), Ok(()));
+    }
+
+    #[test]
+    fn an_effect_asks_for_the_graphics_card() {
+        let effect = |capabilities| manifest(PluginKind::Effect, capabilities);
+        assert_eq!(effect(vec![Capability::GpuFilter]).validate(), Ok(()));
+        // With none asked, nothing would be shown to the user to grant.
+        assert_eq!(
+            effect(vec![]).validate(),
+            Err(ManifestError::EffectWithoutGpuFilter)
+        );
     }
 
     #[test]

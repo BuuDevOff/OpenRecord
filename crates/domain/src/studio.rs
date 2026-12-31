@@ -429,6 +429,10 @@ pub enum StudioError {
     /// More pairs of scenes than [`PairTransitions::MAX`].
     #[error("at most {max} pairs of scenes have a transition of their own", max = PairTransitions::MAX)]
     TooManyPairs,
+    /// More pairs of scenes, all collections together, than
+    /// [`PairTransitions::MAX_IN_ALL`].
+    #[error("at most {max} pairs of scenes have a transition of their own", max = PairTransitions::MAX_IN_ALL)]
+    TooManyPairsInAll,
     /// The scene is not in the collection.
     #[error("scene {} does not exist", .0.get())]
     UnknownScene(SceneId),
@@ -448,7 +452,8 @@ impl From<StudioError> for DomainError {
             | StudioError::MotionCurve
             | StudioError::MotionDelay
             | StudioError::PairStinger
-            | StudioError::TooManyPairs => Self::InvariantViolated(error.to_string()),
+            | StudioError::TooManyPairs
+            | StudioError::TooManyPairsInAll => Self::InvariantViolated(error.to_string()),
         }
     }
 }

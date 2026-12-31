@@ -457,6 +457,49 @@ fn two_rules_that_undo_each_other_are_stopped() {
 }
 
 #[test]
+fn a_rule_turned_off_for_looping_stays_off_while_its_switch_is_not_saved() {
+    let mut rig = Rig::new();
+    let [game, chat] = [rig.scene(0), rig.scene(1)];
+    let on_air = |scene: &SceneRef| {
+        check(Test::SceneOnAir {
+            canvas: StudioCanvas::Pc,
+            scene: scene.clone(),
+        })
+    };
+    let pick = |scene: &SceneRef| {
+        vec![Action::Do(Command::PickScene {
+            canvases: CanvasTarget::Both,
+            scene: scene.clone(),
+        })]
+    };
+    let to_chat = rig.rule(on_air(&game), pick(&chat), |_| {});
+    rig.rule(on_air(&chat), pick(&game), |_| {});
+    rig.look();
+    let scenes = Arc::clone(&rig.facts.project.scenes);
+    rig.facts.project.on_air[0] = Some((game.id, Arc::clone(&scenes)));
+    rig.look();
+    let tripped = rig.engine.take_tripped();
+    assert_eq!(tripped.len(), 1);
+    rig.done();
+
+    // The rules could not be saved, so they are as they were. Long after,
+    // the scene of the other rule comes on air, then that of the one
+    // turned off.
+    let (others, its) = if tripped.contains(&to_chat) {
+        (chat.id, game.id)
+    } else {
+        (game.id, chat.id)
+    };
+    for (ms, scene) in [(60_000, others), (61_000, its)] {
+        rig.facts.project.on_air[0] = Some((scene, Arc::clone(&scenes)));
+        rig.at(ms);
+    }
+    let picked = rig.done().len();
+    assert!(picked <= 1, "the rule turned off ran again: {picked}");
+    assert!(rig.engine.take_tripped().is_empty(), "said once");
+}
+
+#[test]
 fn a_step_that_fails_ends_the_run_and_says_why() {
     let mut rig = Rig::new();
     rig.rule(live(), vec![animate("a"), animate("b")], |_| {});

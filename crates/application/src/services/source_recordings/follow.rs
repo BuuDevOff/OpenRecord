@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::SourceRecordings;
+use super::{SourceRecordingState, SourceRecordings};
 use crate::ports::recorder::{RecordedFile, Recorder, RecorderError, RecorderStatus};
 
 impl SourceRecordings {
@@ -37,12 +37,26 @@ impl SourceRecordings {
             .is_none_or(|main| !matches!(main.status(), RecorderStatus::Recording { .. }))
     }
 
+    /// Start those that follow the main recording, which just started. One
+    /// that still finishes a file, whoever stopped it, is awaited: it starts
+    /// once that file is finished. One that starts or records goes on.
     fn main_started(self: &Arc<Self>) {
-        for recording in self.recordings() {
-            if recording.with_main && !self.is_running(recording.id) {
-                self.start_apart(recording.id, true);
+        let mut awaited = Vec::new();
+        for recording in self.recordings().iter().filter(|kept| kept.with_main) {
+            match self.run_of(recording.id).map(|run| run.state()) {
+                Some(SourceRecordingState::Stopping) => awaited.push(recording.id),
+                Some(state) if state.runs() => {}
+                _ => self.start_apart(recording.id, true),
             }
         }
+        if awaited.is_empty() {
+            return;
+        }
+        let mut state = self.lock();
+        awaited.retain(|id| !state.awaited.contains(id));
+        state.awaited.append(&mut awaited);
+        drop(state);
+        self.watch();
     }
 }
 

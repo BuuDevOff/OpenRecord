@@ -559,9 +559,8 @@ impl PackageHost {
         inner.index = Some(index);
         for id in &revoked {
             tracing::warn!(plugin = %id, "plugin disabled: the registry revoked its version");
-            if let Some(mut supervisor) = inner.supervisors.remove(id) {
-                let _ = supervisor.disable();
-            }
+            // Its program, or its effect, which no program runs.
+            Self::stop(&mut inner, id);
         }
         Ok(revoked)
     }
@@ -827,6 +826,14 @@ impl PackageHost {
         name
     }
 
+    /// Forget what was read of `id`'s effect while it was off: its files
+    /// change, and another package may take the folder of this one.
+    fn forget_read(&self, id: &PluginId) {
+        let read = self.read.lock();
+        let mut read = read.unwrap_or_else(std::sync::PoisonError::into_inner);
+        read.remove(id);
+    }
+
     /// Stop `id`'s running plugin, if any, and say whether there was one.
     fn stop(inner: &mut Inner, id: &PluginId) -> bool {
         let Some(mut supervisor) = inner.supervisors.remove(id) else {
@@ -1040,6 +1047,7 @@ impl PluginHostPort for PackageHost {
         // Stopped before the switch, and before its folder goes: a running
         // program's file cannot be removed on Windows.
         let was_running = Self::stop(&mut inner, &id);
+        self.forget_read(&id);
         if self.save(&next).is_err() {
             let _ = fs::remove_dir_all(&target);
             self.resume(&mut inner, &id, was_running);
@@ -1104,6 +1112,7 @@ impl PluginHostPort for PackageHost {
             entry.previous = None;
         }
         let was_running = Self::stop(&mut inner, id);
+        self.forget_read(id);
         if self.save(&next).is_err() {
             self.resume(&mut inner, id, was_running);
             return Err(PluginHostError::Storage);
@@ -1126,6 +1135,7 @@ impl PluginHostPort for PackageHost {
             return Err(PluginHostError::NotInstalled);
         }
         let was_running = Self::stop(&mut inner, id);
+        self.forget_read(id);
         let mut next = inner.state.clone();
         next.plugins.retain(|entry| entry.id != *id);
         if self.save(&next).is_err() {
