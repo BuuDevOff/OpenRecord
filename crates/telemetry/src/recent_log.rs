@@ -19,6 +19,7 @@ use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::layer::{Context, Layer};
 
 use crate::redact::Redactor;
+use crate::run_file::TailFile;
 
 /// The most kept, in bytes.
 pub const MAX_RECENT_BYTES: usize = 24 * 1024;
@@ -47,6 +48,9 @@ pub struct RecentLog {
     lines: Arc<Mutex<Lines>>,
     watcher: Arc<Mutex<Option<SyncSender<LoggedFault>>>>,
     redactor: Arc<Redactor>,
+    /// The same lines on the disk, for a run that ends without a word
+    /// (ADR-0470).
+    tail: Arc<Mutex<Option<TailFile>>>,
 }
 
 impl RecentLog {
@@ -81,11 +85,23 @@ impl RecentLog {
         heard
     }
 
+    /// Write the lines kept so far to `tail`, and each line after them.
+    pub fn keep_on_disk(&self, tail: TailFile) {
+        let lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
+        for line in &lines.kept {
+            tail.keep(line);
+        }
+        *self.tail.lock().unwrap_or_else(PoisonError::into_inner) = Some(tail);
+    }
+
     fn keep(&self, line: &str) {
         let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
         let mut end = line.len().min(MAX_RECENT_BYTES);
         while !line.is_char_boundary(end) {
             end -= 1;
+        }
+        if let Some(tail) = &*self.tail.lock().unwrap_or_else(PoisonError::into_inner) {
+            tail.keep(&line[..end]);
         }
         lines.bytes += end;
         lines.kept.push_back(line[..end].to_owned());

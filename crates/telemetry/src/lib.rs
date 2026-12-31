@@ -13,22 +13,29 @@
 //!
 //! See `TASK.md` section 13.
 
-#![forbid(unsafe_code)]
+// `unsafe` only in the handlers of native crashes and in the reading of
+// the system's event log (ADR-0470).
+#![deny(unsafe_code)]
 #![deny(missing_docs)]
 
 pub mod crash_log;
 pub mod distribution;
+pub mod hang_watch;
+pub mod last_runs;
 pub mod log_lines;
 pub mod media;
 pub mod metrics;
+#[allow(unsafe_code)]
+pub mod native_crash;
 pub mod outbox;
 mod own_files;
 pub mod recent_log;
 pub mod redact;
+pub mod run_file;
 pub mod state_files;
 pub mod usage;
 
-pub use crash_log::{install_panic_hook, CrashLogFolder, CrashReport, KeptCrash};
+pub use crash_log::{install_panic_hook, CrashKind, CrashLogFolder, CrashReport, KeptCrash};
 pub use distribution::Distribution;
 pub use log_lines::RedactedLog;
 pub use media::{MediaMeterReader, MediaMetrics, MediaMetricsSnapshot, RunCounts, RunningNow};
