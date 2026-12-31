@@ -65,8 +65,30 @@ enum Wanted {
     File(Vec<String>),
 }
 
-/// For whom, the path the user chose, and as what.
-type Key = (PluginId, String, Wanted);
+impl Wanted {
+    /// Whether the file named `path` may be of it, read from its name alone.
+    fn takes(&self, path: &str) -> bool {
+        match self {
+            Self::Picture => true,
+            Self::File(ends) => ends.contains(&end_of(Path::new(path))),
+        }
+    }
+
+    const fn is_file(&self) -> bool {
+        matches!(self, Self::File(_))
+    }
+}
+
+/// The end of the name of `path`, in lower case.
+fn end_of(path: &Path) -> String {
+    let end = path.extension().and_then(OsStr::to_str);
+    end.unwrap_or_default().to_ascii_lowercase()
+}
+
+/// For whom, the path the user chose, and whether as a file and not as a
+/// picture. The ends of name a plugin takes are not part of it: a plugin
+/// that offers another list each time has one copy, read once.
+type Key = (PluginId, String, bool);
 
 type AllCopied = HashMap<Key, Copied>;
 
@@ -91,10 +113,10 @@ impl Copies {
         folder: impl FnOnce() -> PathBuf,
         now: Instant,
     ) -> String {
-        if path.is_empty() {
+        if path.is_empty() || !wanted.takes(path) {
             return String::new();
         }
-        let key = (plugin.clone(), path.to_owned(), wanted);
+        let key = (plugin.clone(), path.to_owned(), wanted.is_file());
         let mut all = self.all();
         let copied = all.entry(key.clone()).or_default();
         let name = copied.name.clone();
@@ -109,7 +131,7 @@ impl Copies {
         let looked = key.clone();
         let started = thread::Builder::new()
             .name("plugin-picture".into())
-            .spawn(move || shared.look(&looked, known, &folder));
+            .spawn(move || shared.look(&looked, &wanted, known, &folder));
         if let Err(error) = started {
             tracing::warn!(%error, "a picture of a plugin was not copied: no thread");
             if let Some(copied) = self.all().get_mut(&key) {
@@ -119,11 +141,11 @@ impl Copies {
         name.unwrap_or_default()
     }
 
-    /// Copy the picture of `key` into `folder`, unless its copy `known` is
-    /// there.
-    fn look(&self, key: &Key, known: Option<String>, folder: &Path) {
+    /// Copy the picture of `key` into `folder` as `wanted`, unless its copy
+    /// `known` is there.
+    fn look(&self, key: &Key, wanted: &Wanted, known: Option<String>, folder: &Path) {
         let known = known.filter(|name| folder.join(name).is_file());
-        let name = known.or_else(|| copy(Path::new(&key.1), &key.2, folder));
+        let name = known.or_else(|| copy(Path::new(&key.1), wanted, folder));
         let mut all = self.all();
         // Forgotten meanwhile, with the plugin.
         let Some(copied) = all.get_mut(key) else {
@@ -155,8 +177,7 @@ fn is_picture(head: &[u8]) -> bool {
 /// The picture at `path`, open at its start, and the end of its name.
 fn open_picture(path: &Path) -> Result<(File, String), PictureProblem> {
     let about = fs::metadata(path).map_err(|_| PictureProblem::NotFound)?;
-    let extension = path.extension().and_then(OsStr::to_str);
-    let extension = extension.unwrap_or_default().to_ascii_lowercase();
+    let extension = end_of(path);
     if !about.is_file() || !PICTURE_EXTENSIONS.contains(&extension.as_str()) {
         return Err(PictureProblem::NotAPicture);
     }
@@ -179,8 +200,7 @@ fn open_picture(path: &Path) -> Result<(File, String), PictureProblem> {
 /// that end.
 fn open_file(path: &Path, extensions: &[String]) -> Result<(File, String), PictureProblem> {
     let about = fs::metadata(path).map_err(|_| PictureProblem::NotFound)?;
-    let extension = path.extension().and_then(OsStr::to_str);
-    let extension = extension.unwrap_or_default().to_ascii_lowercase();
+    let extension = end_of(path);
     if !about.is_file() || !extensions.contains(&extension) {
         return Err(PictureProblem::NotThatKind);
     }
@@ -348,6 +368,40 @@ mod tests {
         let sized = File::options().write(true).open(&mine).unwrap();
         sized.set_len(MAX_PICTURE_BYTES + 1).unwrap();
         assert_eq!(problem(&mine, "ttf"), Some(PictureProblem::TooLarge));
+    }
+
+    #[test]
+    fn a_file_offered_with_one_list_of_ends_after_another_is_copied_once() {
+        let scratch = Scratch::new("views-lists");
+        let (mine, data) = (scratch.path().join("font.ttf"), scratch.path().join("data"));
+        fs::write(&mine, b"letters").unwrap();
+        let copies = Copies::default();
+        let plugin = PluginId::parse("org.example.logo").unwrap();
+        let now = Instant::now();
+        let ask = |ends: &[&str]| {
+            let ends = ends.iter().map(|end| (*end).to_owned()).collect();
+            let of = (&plugin, mine.to_str().unwrap(), Wanted::File(ends));
+            copies.given_at(of, || data.clone(), now)
+        };
+        ask(&["ttf"]);
+        for _ in 0..1_000 {
+            if !copies.all().values().any(|copied| copied.busy) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        let name = ask(&["ttf"]);
+        assert!(data.join(&name).is_file() && !name.is_empty());
+
+        // Another list each time: the same copy, and nothing read again.
+        for n in 0..20 {
+            assert_eq!(ask(&["ttf", &format!("a{n}")]), name);
+        }
+        assert_eq!(copies.all().len(), 1);
+        assert!(!copies.all().values().any(|copied| copied.busy));
+        // A list that does not take it any more gives nothing.
+        assert_eq!(ask(&["otf"]), "");
+        assert_eq!(copies.all().len(), 1);
     }
 
     #[test]
