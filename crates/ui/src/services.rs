@@ -22,6 +22,7 @@ use openrecord_application::ports::audio_engine::AudioMeterSource;
 use openrecord_application::ports::audio_inputs::{AudioInputOffers, NoAudioInputOffers};
 use openrecord_application::ports::audio_meters::{AudioMeterLevels, NoMeterLevels};
 use openrecord_application::ports::audio_routing::EffectPresetFiles;
+use openrecord_application::ports::automation::{NoRulesFiles, RulesFiles};
 use openrecord_application::ports::browser_page::BrowserPageControl;
 use openrecord_application::ports::capture::{DisplayPictures, NoDisplayPictures};
 use openrecord_application::ports::chat::{ChatProvider, LocalClock, UnknownLocalClock};
@@ -67,6 +68,7 @@ use openrecord_application::ports::workspace::WorkspaceStore;
 use openrecord_application::services::adaptive_policy::AdaptiveService;
 use openrecord_application::services::alerts::AlertService;
 use openrecord_application::services::audio_routing::AudioRoutingService;
+use openrecord_application::services::automation::AutomationService;
 use openrecord_application::services::capabilities::CapabilityService;
 use openrecord_application::services::card_effects::CardEffects;
 use openrecord_application::services::chat::ChatService;
@@ -147,6 +149,34 @@ pub struct OtherProgramServices {
 impl std::fmt::Debug for OtherProgramServices {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("OtherProgramServices")
+            .finish_non_exhaustive()
+    }
+}
+
+/// The rules of Advanced Automation (ADR-0466).
+#[derive(Clone)]
+pub struct AutomationServices {
+    /// The rules and who follows them; `None` where there are none.
+    pub service: Option<Arc<AutomationService>>,
+    /// The files of rules the user exports and imports.
+    pub files: Arc<dyn RulesFiles>,
+}
+
+impl AutomationServices {
+    /// No rules: the page says so.
+    #[must_use]
+    pub fn none() -> Self {
+        Self {
+            service: None,
+            files: Arc::new(NoRulesFiles),
+        }
+    }
+}
+
+impl std::fmt::Debug for AutomationServices {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AutomationServices")
+            .field("service", &self.service.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -631,6 +661,8 @@ pub struct UiServices {
     /// The folder of repaired copies and the files Open Record writes for
     /// itself (ADR-0344).
     pub upkeep: crate::upkeep::UpkeepServices,
+    /// The rules of Advanced Automation (ADR-0466).
+    pub automation: AutomationServices,
 }
 
 impl UiServices {
@@ -729,6 +761,7 @@ impl UiServices {
             upload: None,
             startup: crate::startup::StartupServices::in_memory(),
             upkeep: crate::upkeep::UpkeepServices::none(),
+            automation: AutomationServices::none(),
         }
     }
 

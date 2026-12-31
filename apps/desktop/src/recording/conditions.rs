@@ -47,6 +47,10 @@ pub const CONDITIONS_POLL: Duration = Duration::from_millis(100);
 /// once it stopped. Must not block.
 pub type EngineOf = Box<dyn Fn() -> Option<Arc<dyn AudioEnginePort>> + Send>;
 
+/// Told both statuses at each read, on the watch's thread: the rules of
+/// Advanced Automation see them so (ADR-0466). It must not wait.
+pub type OutputsTold = Box<dyn FnMut(&RecorderStatus, &LiveStatus) + Send>;
+
 /// Whether `status` is a recording running: recording, paused or still
 /// closing its file.
 #[must_use]
@@ -155,7 +159,8 @@ impl Drop for ConditionWatch {
 /// Tell the engine `engine` gives whether `recorder` records and whether
 /// `live` streams, on a thread of its own, until the returned watch is
 /// dropped, and keep the system out of idle sleep meanwhile (ADR-0065).
-/// What `sound` finds missing is told meanwhile too.
+/// What `sound` finds missing is told meanwhile too, and the statuses to
+/// `told`.
 /// The thread reads nothing until its [`ConditionWatch::arm`] wakes it,
 /// then reads both statuses every `every` until neither runs. When the
 /// thread cannot start, a warning is logged and the conditions stay off.
@@ -165,19 +170,21 @@ pub fn follow_conditions(
     live: Arc<dyn GoLive>,
     engine: EngineOf,
     sound: SoundWatch,
+    told: OutputsTold,
     every: Duration,
 ) -> ConditionWatch {
-    follow_conditions_awake(
+    follow_all(
         recorder,
         live,
         engine,
-        Some(sound),
+        (Some(sound), Some(told)),
         Arc::new(openrecord_platform::SystemKeepAwake),
         every,
     )
 }
 
 /// [`follow_conditions`], the system kept awake through `keep_awake`.
+#[cfg(test)]
 pub fn follow_conditions_awake(
     recorder: Arc<dyn Recorder>,
     live: Arc<dyn GoLive>,
@@ -186,18 +193,35 @@ pub fn follow_conditions_awake(
     keep_awake: Arc<dyn KeepAwake>,
     every: Duration,
 ) -> ConditionWatch {
+    follow_all(recorder, live, engine, (sound, None), keep_awake, every)
+}
+
+fn follow_all(
+    recorder: Arc<dyn Recorder>,
+    live: Arc<dyn GoLive>,
+    engine: EngineOf,
+    (sound, told): (Option<SoundWatch>, Option<OutputsTold>),
+    keep_awake: Arc<dyn KeepAwake>,
+    every: Duration,
+) -> ConditionWatch {
     let (wake, woken) = mpsc::channel::<Wake>();
     let spawned = std::thread::Builder::new()
         .name("routing-conditions".into())
         .spawn(move || {
             let mut awake = AwakeConditions::new(keep_awake);
-            let mut sound = sound;
+            let (mut sound, mut told) = (sound, told);
             let followed = Followed {
                 recorder: recorder.as_ref(),
                 live: live.as_ref(),
                 engine: &engine,
             };
-            follow(&woken, &followed, &mut awake, sound.as_mut(), every);
+            follow(
+                &woken,
+                &followed,
+                &mut awake,
+                (sound.as_mut(), told.as_mut()),
+                every,
+            );
         });
     let thread = match spawned {
         Ok(thread) => Some(thread),
@@ -222,7 +246,7 @@ fn follow(
     woken: &Receiver<Wake>,
     followed: &Followed<'_>,
     awake: &mut AwakeConditions,
-    mut sound: Option<&mut SoundWatch>,
+    (mut sound, mut told): (Option<&mut SoundWatch>, Option<&mut OutputsTold>),
     every: Duration,
 ) {
     let mut conditions = Conditions::default();
@@ -232,8 +256,12 @@ fn follow(
             Ok(Wake::Stop) | Err(_) => return,
         }
         loop {
-            let recording = recording_runs(&followed.recorder.status());
-            let streaming = live_runs(&followed.live.status());
+            let (recorder, live) = (followed.recorder.status(), followed.live.status());
+            if let Some(told) = told.as_deref_mut() {
+                told(&recorder, &live);
+            }
+            let recording = recording_runs(&recorder);
+            let streaming = live_runs(&live);
             conditions.step((followed.engine)(), recording, streaming);
             awake.step(recording, streaming);
             // Last: it reads the engine, which may be opening a device.

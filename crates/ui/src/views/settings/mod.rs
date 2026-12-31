@@ -29,6 +29,7 @@ mod audio_network;
 mod audio_outputs;
 mod audio_plugins;
 mod audio_settings;
+mod automation;
 mod backup;
 mod category;
 #[cfg(debug_assertions)]
@@ -98,6 +99,7 @@ pub use category::SettingsCategory;
 pub(super) use delay::slider::{delay_slider, DelayScale, STOPS, THUMB};
 pub(crate) use delay::DelaySettingsSaved;
 pub(super) use devices_dialog::{AudioDevicesDialog, CloseDevices};
+pub(in crate::views) use page::{error_note, note, page_note, row, section_title, settings_panel};
 pub(super) use plugins::{asked_text, news_text, state_text as plugin_state_text};
 
 use self::destinations::DestinationsPage;
@@ -170,6 +172,8 @@ pub struct SettingsView {
     /// The Audio page: the devices of the inputs and the monitor
     /// (TASK.md 6.10b).
     audio_devices: audio_devices::DeviceSection,
+    /// The Automation page, once shown (ADR-0466).
+    automation: automation::AutomationPage,
     /// The Instant Delay page (ADR-0225).
     delay: delay::DelayPage,
     /// The Plugins page: the installed plugins, once read (ADR-0233).
@@ -243,6 +247,7 @@ impl SettingsView {
             audio_inputs: audio_inputs::InputsSection::default(),
             routing_modes: None,
             audio_devices: audio_devices::DeviceSection::default(),
+            automation: automation::AutomationPage::default(),
             delay: delay::DelayPage::default(),
             plugins: plugins::PluginsPage::default(),
             recovery: recovery_settings::RecoveryPage::default(),
@@ -325,6 +330,9 @@ impl SettingsView {
         if self.category == SettingsCategory::InstantDelay {
             self.delay.leave();
         }
+        if self.category == SettingsCategory::Automation {
+            self.automation.leave(cx);
+        }
         if self.category == SettingsCategory::Recovery {
             self.recovery.leave();
         }
@@ -350,6 +358,7 @@ impl SettingsView {
         self.camera.leave();
         self.hotkeys.leave();
         self.delay.leave();
+        self.automation.leave(cx);
         self.recovery.leave();
         self.upkeep.forget();
         self.other_programs.forget();
@@ -452,6 +461,7 @@ impl SettingsView {
     ) -> gpui::AnyElement {
         match self.category {
             SettingsCategory::Hotkeys => self.render_hotkeys(palette, cx),
+            SettingsCategory::Automation => self.render_automation(palette, cx),
             SettingsCategory::Destinations => self.render_destinations(palette, cx),
             SettingsCategory::Accounts => self.render_accounts(palette, cx),
             SettingsCategory::Appearance => self.render_appearance(palette, cx),

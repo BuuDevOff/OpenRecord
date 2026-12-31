@@ -27,6 +27,7 @@ use openrecord_domain::stream::{Destination, Protocol};
 use super::*;
 use crate::audio_buffers::AUDIO_BUFFERS_FILE;
 use crate::audio_routing::AUDIO_ROUTING_FILE;
+use crate::automation::AUTOMATION_FILE;
 use crate::browser_switch::{JsonBrowserSwitch, BROWSER_SWITCH_FILE};
 use crate::paths::{DESTINATIONS_FILE, PREFERENCES_FILE, SCENES_FILE, SCENE_COLLECTIONS_DIR};
 use crate::scenes::JsonSceneLibrary;
@@ -297,10 +298,10 @@ fn archives_that_cannot_be_imported_are_refused_with_a_clear_message() {
         "This file is not an Open Record settings archive."
     );
 
-    let newer = edited(&to, |value| value["version"] = 3.into());
+    let newer = edited(&to, |value| value["version"] = 4.into());
     assert_eq!(
         refused(&newer).to_string(),
-        "This archive was made by a newer Open Record (format 3; this build reads format 2). \
+        "This archive was made by a newer Open Record (format 4; this build reads format 3). \
          Update Open Record to import it."
     );
 
@@ -362,8 +363,8 @@ fn archives_that_cannot_be_imported_are_refused_with_a_clear_message() {
     assert_eq!(
         archive.schedule(&PendingSettings::Import { from: newer }),
         Err(SettingsArchiveError::NewerArchive {
-            found: 3,
-            supported: 2
+            found: 4,
+            supported: 3
         })
     );
     assert_eq!(archive.scheduled(), Ok(None));
@@ -789,6 +790,7 @@ fn seed_companions(dir: &Path, relay: &str) {
         STUDIO_FIXTURE.replace("KEY", "collection-000001"),
     )
     .unwrap();
+    fs::write(dir.join(AUTOMATION_FILE), AUTOMATION_FIXTURE).unwrap();
     let sizes = ChosenBufferSizes::from([(
         SourceKey(3),
         BufferSize {
@@ -820,9 +822,16 @@ const STUDIO_FIXTURE: &str = r#"{
   "mobile": { "program": 3, "preview": null, "transition": { "kind": "cut", "duration_ms": 0 } }
 }"#;
 
-const COMPANION_FILES: [&str; 4] = [
+/// The format documented in `automation.rs`.
+const AUTOMATION_FIXTURE: &str = r#"{
+  "format": "openrecord.automation", "version": 1, "on": true, "next_id": 2,
+  "rules": [{ "id": 1, "name": "Pause", "then": [{ "type": "wait", "ms": 5 }] }]
+}"#;
+
+const COMPANION_FILES: [&str; 5] = [
     BROWSER_SWITCH_FILE,
     STUDIO_STATE_FILE,
+    AUTOMATION_FILE,
     AUDIO_BUFFERS_FILE,
     UPLOAD_SETTINGS_FILE,
 ];
@@ -837,11 +846,11 @@ fn the_files_kept_with_a_kind_travel_with_it() {
     let report = source.archive().export(&to).unwrap();
     assert_eq!(report.files, SettingsFile::ALL);
     let archive: serde_json::Value = serde_json::from_slice(&fs::read(&to).unwrap()).unwrap();
-    assert_eq!(archive["version"], 2, "older builds do not know the files");
+    assert_eq!(archive["version"], 3, "older builds do not know the files");
 
     let rig = Rig::new("archive-companions");
     let archive = rig.archive();
-    assert_eq!(archive.check_import(&to).unwrap().version, 2);
+    assert_eq!(archive.check_import(&to).unwrap().version, 3);
     archive
         .schedule(&PendingSettings::Import { from: to })
         .unwrap();

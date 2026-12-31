@@ -16,6 +16,7 @@ use openrecord_application::ports::settings_archive::SettingsFile;
 
 use crate::audio_buffers::AUDIO_BUFFERS_FILE;
 use crate::audio_routing::AUDIO_ROUTING_FILE;
+use crate::automation::AUTOMATION_FILE;
 use crate::browser_switch::BROWSER_SWITCH_FILE;
 use crate::paths::{DESTINATIONS_FILE, PREFERENCES_FILE, SCENES_FILE, SCENE_COLLECTIONS_DIR};
 use crate::scenes::CURRENT_FILE;
@@ -54,15 +55,17 @@ impl std::fmt::Debug for Entry {
     }
 }
 
-/// The file saved beside each of these kinds that only means something
-/// with it, and goes where it goes: the studio mode and the recordings of
-/// sources name scenes of the collections (ADR-0273, ADR-0465), the buffer sizes inputs of the routing
+/// The files saved beside each of these kinds that only mean something
+/// with it, and go where it goes: the studio mode names scenes of the
+/// collections (ADR-0273), the buffer sizes inputs of the routing
 /// (ADR-0285), and the relay forwards to the destinations (ADR-0179). The
 /// switch of the browser sources (ADR-0313) is a preference in a file of
-/// its own.
-const COMPANIONS: [(SettingsFile, &str); 5] = [
+/// its own. The rules of Advanced Automation (ADR-0466) and the
+/// recordings of sources (ADR-0465) name scenes of the collections too.
+const COMPANIONS: [(SettingsFile, &str); 6] = [
     (SettingsFile::Preferences, BROWSER_SWITCH_FILE),
     (SettingsFile::SceneCollections, STUDIO_STATE_FILE),
+    (SettingsFile::SceneCollections, AUTOMATION_FILE),
     (SettingsFile::SceneCollections, SOURCE_RECORDINGS_FILE),
     (SettingsFile::AudioRouting, AUDIO_BUFFERS_FILE),
     (SettingsFile::Destinations, UPLOAD_SETTINGS_FILE),

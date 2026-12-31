@@ -73,6 +73,9 @@ while the main recording and the stream go on.
 - Stopped while another shares its encoder, a recording ends at the last picture that
   came out of it. rav1e holds a few pictures, so its file is short of them; the last
   recording to stop gets them all.
+- A route of the sound that holds while recording, and the system kept awake, count
+  them as recordings. A rule of Advanced Automation on the recording means the main
+  one (ADR-0466).
 - A pause of the main recording does not pause the others.
 - The free space watch of each counts the growth of its own file; the stop level,
   which is fixed, is what protects a disk several of them write to.

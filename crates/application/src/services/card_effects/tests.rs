@@ -390,6 +390,78 @@ fn a_file_of_the_user_is_compiled_while_a_view_runs_it_and_again_when_it_changes
 }
 
 #[test]
+fn a_file_is_asked_for_only_by_a_pass_that_is_not_left_out() {
+    let rig = Rig::new();
+    let mut looks = source("", false);
+    let own = EffectPass {
+        shader: 0,
+        shrink: 1,
+        only_when: Some(("own".into(), "true".into())),
+    };
+    let last = EffectPass {
+        shader: 1,
+        shrink: 1,
+        only_when: None,
+    };
+    let setting = |key: &str, control| EffectSetting {
+        key: key.into(),
+        label: text(key),
+        control,
+        only_when: None,
+    };
+    looks.description.shaders = 2;
+    looks.description.passes = vec![own, last];
+    looks.description.settings = vec![
+        setting("own", EffectControl::Toggle { default: false }),
+        setting("code", EffectControl::Shader),
+    ];
+    looks.description.user_shaders = [(0, "code".to_owned())].into();
+    looks.shaders = vec!["".into(), "looks".into()];
+    assert_eq!(looks.description.validate(), Ok(()));
+    lock(&rig.plugins.files).insert("bad.wgsl".into(), "bad".into());
+    rig.have(Some(looks));
+
+    // Left out, with no file chosen: ready, and drawn without it.
+    rig.wait_for(Some(&EffectStanding::Ready));
+    let values = |own: &str, code: &str| -> SettingValues {
+        [("own", own), ("code", code)]
+            .map(|(key, value)| (key.to_owned(), value.to_owned()))
+            .into()
+    };
+    let standing = |values: &SettingValues| rig.effects.standing(&item(7), values).unwrap();
+    let draw = |values: &SettingValues| {
+        let layer = LayerEffects {
+            filters: vec![SourceFilter::Plugin(PluginFilter {
+                plugin: blur(),
+                settings: values.clone(),
+            })],
+            ..LayerEffects::default()
+        };
+        let now = lock(&rig.view).begin(std::iter::once(&layer));
+        first(now.chain(&[SceneItemId::from_raw(7)], &layer, &|_| None))
+    };
+    let run = draw(&values("false", "")).expect("drawn");
+    assert_eq!(run.left_out, 1);
+    let code: Vec<&[u8]> = run.program.code.iter().map(|code| &**code).collect();
+    assert_eq!(code, [&b""[..], b"looks"]);
+
+    // Wanted, it is asked for, and one that does not run says why.
+    assert_eq!(standing(&values("true", "")), EffectStanding::NoFile);
+    assert!(draw(&values("true", "")).is_none());
+    let broken = values("true", "bad.wgsl");
+    let deadline = Instant::now() + PATIENCE;
+    while standing(&broken) != EffectStanding::Failed("line 1: nothing".into()) {
+        assert!(draw(&broken).is_none());
+        assert!(Instant::now() < deadline, "{:?}", standing(&broken));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    // The broken file does not stop a look that does not run it.
+    let other = values("false", "bad.wgsl");
+    assert_eq!(standing(&other), EffectStanding::Ready);
+    assert!(draw(&other).is_some());
+}
+
+#[test]
 fn an_effect_too_slow_is_off_on_its_item_until_its_values_change_or_it_is_tried_again() {
     let rig = Rig::new();
     rig.have(Some(source("slow card", false)));

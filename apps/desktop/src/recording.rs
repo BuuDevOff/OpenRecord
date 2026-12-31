@@ -111,7 +111,8 @@ pub use auto_remux::RemuxJobs;
 #[cfg(test)]
 pub use conditions::follow_conditions_awake;
 pub use conditions::{
-    follow_conditions, sound_watch, ArmedLive, ArmedRecorder, ConditionWatch, CONDITIONS_POLL,
+    follow_conditions, live_runs, recording_runs, sound_watch, ArmedLive, ArmedRecorder,
+    ConditionWatch, OutputsTold, CONDITIONS_POLL,
 };
 #[cfg(test)]
 pub(crate) use finish::tests::record as record_for_tests;

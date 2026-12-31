@@ -17,6 +17,7 @@
 pub mod alert;
 pub mod audio;
 pub mod audio_routing;
+pub mod automation;
 pub mod canvas;
 pub mod chat;
 pub mod errors;
