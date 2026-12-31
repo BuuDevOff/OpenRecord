@@ -52,8 +52,8 @@ They place the costs; they are not the ten-run medians above.
 - A 1920×1080 display adds 34 MiB: Windows.Graphics.Capture draws into four
   buffers of 8 MiB, three of which may be lent at once (ADR-0439,
   ADR-0359). With three buffers and two lent the application took 83.5 and
-  85.1 MiB against 76.2: the frames that could not be lent were copied, and
-  the copies cost more than the buffer saved.
+  85.1 MiB against 76.2, two runs each. ADR-0439 says a frame that cannot
+  be lent is copied; the copies themselves were not seen in these runs.
 - The previews draw on a device of their own, about 13 MiB with their
   targets, of which ADR-0474 took 1.6.
 - A recording adds its own device, a second capture of the display (four
@@ -71,13 +71,25 @@ thread 5.5 %, unnamed threads 1.6 %.
 - Each preview picture makes the interface draw the window once, 62 times a
   second (counted). The time is spread over the layout and the painting of
   the interface library; no part of ours stands out in the profile.
-- The cost follows the pictures drawn: with the window neither active nor
-  under the pointer the previews draw 30 a second (ADR-0431) and the
-  application takes 6.8 % of a core (main 2.8 %, unnamed 2.0 %, previews
-  1.2 %). OBS was not measured in that state.
+- With the pointer moved off the window and another window asked to the
+  front, one run took 6.8 % of a core (main 2.8 %, unnamed 2.0 %, previews
+  1.2 %). ADR-0431 draws 30 pictures a second in that state; the pictures
+  were not counted in that run. OBS was not measured in that state.
+- With an empty scene the application took 1.5 to 2 % of a core: that is
+  all the timers and polls together, those of the stage (every 33 ms), of
+  the outputs and of the plugins included. They were not taken apart.
 - OBS draws its preview on the graphics card into its own window. Open
   Record reads each preview picture back and hands it to the interface
   library, which has no way in for a texture on Windows.
+
+**Memory at rest, 109 MiB of working set against 169 MiB.** An empty scene
+took 97 MiB of working set and 107 MiB of private bytes; the display adds
+about 11 MiB of working set. Neither was taken apart further.
+
+**Two costs seen and not tried.** Each preview picture is copied once more
+for the interface library (`render_image` in the stage and in the program
+view), and each preview thread wakes about five times per picture, the main
+thread about seven. No change was built for either.
 
 **Not verified.** The bytes of a scene of one layer were compared with those
 of the canvas on a GeForce RTX 3090 Ti and on the software adapter of

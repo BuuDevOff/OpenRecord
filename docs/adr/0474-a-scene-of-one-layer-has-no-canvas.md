@@ -45,7 +45,12 @@ layer, drawn once on the canvas and read back once from it.
   `docs/benchmarks/obs-2026-12-31/README.md`.
 - A scene that goes from one layer to two makes its canvas at that frame,
   and one that goes back lets it go: a texture made or freed at a change of
-  scene, not at every frame.
+  scene, not at every frame. At 1920×1080 on a GeForce RTX 3090 Ti the frame
+  that makes it took 0.11 to 0.51 ms to send, against 0.09 to 0.15 ms with
+  the canvas kept (`measure_the_frame_that_makes_the_canvas_again`).
+- In ten recordings before and ten after, the encode engine of the card
+  read 18.3 % then 19.5 %, with files of the same length, frames and rate.
+  The cause was not found.
 - The time of the composite pass of such a scene is measured as zero, and
   its cost counted in the conversion.
 - A display larger than the picture is shrunk: its recording keeps the

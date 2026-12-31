@@ -290,3 +290,56 @@ fn a_mixed_layer_keeps_the_canvas_of_the_preview() {
     renderer.render(&scene, &sources, 32, 18).unwrap();
     assert!(renderer.holds_canvas());
 }
+
+/// How long the frame that makes the canvas again takes, at 1920×1080 on the
+/// hardware adapter: the frame at which a second layer comes into a scene
+/// that had one.
+///
+/// ```text
+/// cargo test -p openrecord-compositor --test d3d11_one_layer_direct -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore = "a measurement, on the hardware adapter"]
+fn measure_the_frame_that_makes_the_canvas_again() {
+    let Ok(device) = D3d11Device::create(AdapterPreference::Default) else {
+        println!("no hardware device");
+        return;
+    };
+    let canvas = CanvasFormat {
+        width: 1920,
+        height: 1080,
+        pixel_format: PixelFormat::Nv12,
+        color_space: ColorSpace::BT709_SDR,
+    };
+    let sources = [
+        picture(&device, 1920, 1080, 37),
+        picture(&device, 320, 180, 11),
+    ];
+    let whole = Layer::new(0, Rect::new(0.0, 0.0, 1920.0, 1080.0));
+    let alone = Scene {
+        background: [0, 0, 0],
+        layers: vec![whole],
+    };
+    let two = Scene {
+        background: [0, 0, 0],
+        layers: vec![whole, Layer::new(1, Rect::new(40.0, 40.0, 320.0, 180.0))],
+    };
+    let mut compositor = D3d11Compositor::new(Arc::clone(&device), canvas).unwrap();
+    let mut time = |scene: &Scene| {
+        let start = std::time::Instant::now();
+        let frame = compositor.compose(scene, &sources, PTS).unwrap();
+        let took = start.elapsed();
+        // Wait for the card, so that one frame does not pay for another.
+        pixels(&device, &frame);
+        took
+    };
+    for round in 0..5 {
+        let direct = [time(&alone), time(&alone)];
+        let made = time(&two);
+        let kept = time(&two);
+        println!(
+            "round {round}: one layer {:?} and {:?}; canvas made {made:?}; canvas kept {kept:?}",
+            direct[0], direct[1]
+        );
+    }
+}
