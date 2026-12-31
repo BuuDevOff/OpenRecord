@@ -498,6 +498,42 @@ fn nothing_is_made_once_an_effect_is_drawn_and_nothing_is_held_once_it_is_not() 
 }
 
 #[test]
+fn a_scene_filtered_once_in_a_while_does_not_hold_the_past_of_an_effect() {
+    for mut rig in Rig::all() {
+        let count = program(&[COUNT], &[(0, 1)], Some(0));
+        let run = EffectRun {
+            memory: Some(at(1, 0)),
+            ..EffectRun::new(Arc::clone(&count), NONE)
+        };
+        rig.see(&[grey(64, 64, 1)], run);
+        assert!(held(&rig.compositor).0 > 0);
+        let plain = vec![LayerFilter::ColorCorrection(ColorCorrection::default())];
+        for _ in 0..3 {
+            std::thread::sleep(Duration::from_millis(1050));
+            rig.filter(&[grey(16, 16, 1)], std::slice::from_ref(&plain));
+        }
+        assert_eq!(held(&rig.compositor).0, 0);
+    }
+}
+
+#[test]
+fn a_loop_without_end_ends() {
+    let endless = "fn effect(uv: vec2f) -> vec4f {
+        var turns = 0.0;
+        while (uv.x >= 0.0) { turns += 1.0; }
+        return vec4f(vec3f(turns / 2048.0), 1.0);
+    }";
+    let endless = program(&[endless], &[(0, 1)], None);
+    for mut rig in Rig::all() {
+        let run = EffectRun::new(Arc::clone(&endless), NONE);
+        let light = rig.see(&[grey(64, 36, 1)], run).pixel(9, 9)[0];
+        // About 1,024 turns were counted, then it was stopped.
+        assert!((126..=128).contains(&light), "{light}");
+        rig.device.removed_reason().unwrap();
+    }
+}
+
+#[test]
 fn a_still_source_is_uploaded_once_under_an_effect_that_moves() {
     let clock = "fn effect(uv: vec2f) -> vec4f { return picture(uv) * vec4f(vec3f(time()), 1.0); }";
     let clock = program(&[clock], &[(0, 1)], None);
