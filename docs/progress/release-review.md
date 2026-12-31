@@ -150,7 +150,7 @@ release; `cargo run -p xtask -- check-secrets` clean.
    problem reported is closed or in the notes.
 2. The final licence is approved by the owner and counsel; CLA or DCO in
    place if others contribute.
-3. The Windows files are signed (SignPath must accept the project first, ADR-0434), or
+3. The Windows files are signed (SignPath did not accept the project, ADR-0434), or
    the owner records that 1.0.0 goes out unsigned.
 4. `main` is protected (`tools/github/protect-main.sh --apply`).
 5. The 24 h session, and S-08, end with their memory flat.

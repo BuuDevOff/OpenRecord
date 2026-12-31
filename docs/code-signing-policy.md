@@ -1,30 +1,25 @@
 # Code signing policy
 
-**Open Record is not code-signed yet.** This page says how the Windows files
-will be signed once [SignPath Foundation](https://signpath.org) has accepted
-the project. The notes of each release say whether its files are signed.
+**Open Record is not code-signed.** Windows therefore warns about an unknown
+publisher when you run the installer: choose **More info**, then **Run anyway**.
 
-Free code signing provided by [SignPath.io](https://about.signpath.io),
-certificate by [SignPath Foundation](https://signpath.org).
+## How to check a file
 
-## What is signed
-
-The program, its virtual camera component, the uninstaller and the installer:
-only files built from the source code of
+Every file of a release is built from the source code of
 [this repository](https://github.com/BuuDevOff/OpenRecord), by its
 [release workflow](../.github/workflows/release.yml) on GitHub's machines.
-Windows then shows SignPath Foundation as the publisher. The Linux and macOS
-files are not signed.
+
+- Its SHA-256 is in the `SHA256SUMS.txt` of the release.
+- GitHub keeps a signed record of where it was built:
+  `gh attestation verify <file> --repo BuuDevOff/OpenRecord` checks it.
 
 ## Who does what
 
 | Role | Who |
 |---|---|
 | Committers and reviewers | [BuuDevOff](https://github.com/BuuDevOff) |
-| Approvers | [BuuDevOff](https://github.com/BuuDevOff) |
 
-A change from anyone else is reviewed by a committer before it is merged. An
-approver allows each signature by hand, for each release.
+A change from anyone else is reviewed by a committer before it is merged.
 
 ## Privacy
 
@@ -48,5 +43,4 @@ for your permission. To remove Open Record, use **Settings > Apps** in Windows.
 
 ## Reporting a problem
 
-If a signed file looks wrong, tell us as [SECURITY.md](../SECURITY.md)
-explains, or write to SignPath at support@signpath.io.
+If a file looks wrong, tell us as [SECURITY.md](../SECURITY.md) explains.

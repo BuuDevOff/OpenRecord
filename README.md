@@ -125,7 +125,7 @@ hardware.
    [releases page](https://github.com/BuuDevOff/OpenRecord/releases).
 2. Run it. Windows asks for your permission once. The virtual camera is
    installed too, unless you turn it off.
-3. The app is not code-signed yet, so Windows shows a warning. Choose
+3. The app is not code-signed, so Windows shows a warning. Choose
    **More info**, then **Run anyway**.
    ([Code signing policy](docs/code-signing-policy.md))
 
@@ -193,10 +193,9 @@ explains.
 
 ## Code signing policy
 
-The Windows files are not signed yet. Once the project is accepted: free code
-signing provided by [SignPath.io](https://about.signpath.io), certificate by
-[SignPath Foundation](https://signpath.org). What is signed, by whom, and what
-the app sends are in the [code signing policy](docs/code-signing-policy.md).
+Open Record is not code-signed. How to check that a file is ours, who can change
+the code, and what the app sends are in the
+[code signing policy](docs/code-signing-policy.md).
 
 ## License
 

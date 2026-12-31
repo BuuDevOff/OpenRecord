@@ -286,9 +286,9 @@ Release and law:
 - [ ] The patent questions of H.264, HEVC and AAC, and four licence
   questions: [codecs](licensing/codec-patents-and-redistribution.md#owner-decisions),
   [dependencies](licensing/dependency-license-matrix.md#owner-decisions).
-- [ ] Windows signatures: apply to SignPath Foundation, then follow
-  [Releasing](dev/releasing.md#signing-the-windows-files). Until then a release
-  says it is unsigned.
+- [ ] Windows signatures: SignPath Foundation did not accept the project
+  (2026-12-31). Choose another way, or stay unsigned. Until then a release says
+  it is unsigned.
 - [x] (Done on 2026-12-28.) `main` is protected: `tools/github/protect-main.sh`.
 - [ ] Updates are checked by SHA-256 but not signed, and the elevated
   camera setup trusts a folder the user can write to: accept both for the

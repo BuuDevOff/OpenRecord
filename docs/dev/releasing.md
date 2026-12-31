@@ -42,8 +42,7 @@ bill of materials per platform (CycloneDX, ADR-0325), the third-party
 notices in every package, and an attestation that the files were built by
 this repository's workflow from the tagged commit, checked with
 `gh attestation verify <file> --repo BuuDevOff/OpenRecord`. The Windows
-files are code-signed once SignPath is set up (ADR-0434);
-the release notes say whether they are.
+files are not code-signed; the release notes say so.
 
 To check the build and the archives without publishing, run the workflow
 by hand (Actions > release > Run workflow); the files are kept as the
@@ -60,10 +59,11 @@ person's own folder. An older version may not read what a newer one saved.
 
 ## Signing the Windows files
 
-Nothing is code-signed today. [SignPath Foundation](https://signpath.org) will
-sign once it has accepted the project
+Nothing is code-signed. SignPath Foundation did not accept the project
+(2026-12-31), so the steps below, written for it, stay off: the workflow skips
+them while `SIGNPATH_ORGANIZATION_ID` is not set
 ([ADR-0434](../adr/0434-windows-files-signed-through-signpath.md),
-[policy](../code-signing-policy.md)). To turn it on:
+[policy](../code-signing-policy.md)). They would be turned on this way:
 
 1. In SignPath, add the predefined **GitHub.com** trusted build system and link
    it to the project.
