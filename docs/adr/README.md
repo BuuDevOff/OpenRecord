@@ -362,6 +362,7 @@ supersede an earlier one; we never edit history.
 | [0452](0452-plugins-as-destinations-of-go-live.md) | Plugins as destinations of Go Live | Proposed |
 | [0453](0453-the-marketplaces-shop-window.md) | The Marketplace's shop window | Proposed |
 | [0454](0454-script-plugins-in-javascript-and-lua.md) | Script plugins, in JavaScript and Lua | Proposed |
+| [0469](0469-choosing-where-open-record-is-installed.md) | Choosing where Open Record is installed | Proposed |
 
 ## Writing a new ADR
 
