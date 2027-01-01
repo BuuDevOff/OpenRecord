@@ -847,3 +847,16 @@ fn an_open_encoder_is_held_for_its_memory_to_be_read() {
     std::thread::sleep(std::time::Duration::from_secs(seconds));
     encoder.flush(&mut packets).unwrap();
 }
+
+/// With B-frames the encoder holds pictures back, and each one held keeps
+/// an output buffer: three hundred pictures with two B-frames, one of them
+/// fed twice before a read, never find the encoder without a buffer, and
+/// every one comes out.
+#[test]
+fn b_frames_never_run_out_of_output_buffers() {
+    let Some((device, backend, _probe)) = backend() else {
+        return;
+    };
+    let (_encoder, packets) = encode(&device, &backend, VideoCodec::H264, 2, 300);
+    check_stream(VideoCodec::H264, 2, 300, &packets);
+}

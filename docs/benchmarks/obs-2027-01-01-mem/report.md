@@ -69,8 +69,9 @@ What it says:
   working set and 9 threads. Dropping one gives back 2 MiB the first
   time: the driver keeps one device's worth (about 12 MiB private, 2 to
   4 MiB in RAM) for as long as the process lives, once, however many are
-  made and dropped after. So: an encoder session is 84 MiB of private
-  bytes and 20 MiB of working set that are the driver's; closing it gives
+  made and dropped after. So: an encoder session, with the two
+  1920×1080 pictures the test feeds it (about 16 MiB of them), is 84 MiB
+  of private bytes and 20 MiB of working set, the driver's; closing it gives
   back 7.5 MiB and the rest stays with the device; and every device held
   at the same time is 13.5 MiB and nine threads. These are the levers on
   private bytes, and they are in `crates/gpu` and in how many devices the
@@ -98,7 +99,7 @@ What it says:
 | e90ecac4 | the stop looks every 1 ms, not 5 ms twice (10 ms on a pipeline of its own) | a finished stage was seen up to 5 ms late, twice in a row | stop: about 5 ms less on average (half a period, twice) | the stopping thread wakes every millisecond for some tens of milliseconds |
 | 6fc29398 | the mixer wakes the thread of the taps after each block | a mixed block waited up to 10 ms for that thread's next look; the stop waits for the last block | stop: about 5 ms less on average; blocks reach the encoders sooner all the time | one wake-up a block from the mixer thread (an unpark: no lock, no allocation); the taps thread woke itself as often before |
 | 827e6280, be853541 | the encoder probe for streams waits for the window's first picture, 10 s at most | it made a second Direct3D device and opened the driver's encoder while the interface made its own | launch to window: unknown; the probe may only move behind the window, so `answers_ms` and the first recording's start must be read with it | a stream profile edited in the first second is checked against the catalog a little longer |
-| 8f0bd7dc | an NVENC encoder keeps one spare output buffer, not two | every caller of `feed` reads right after it (the encode loop, the slate, the tests): a second spare was never used | **measured alone, without a window** (`nvenc-buffers/`): one process holding one 1920×1080 H.264 encoder open, private bytes 138.2 → 135.1 MiB, working set 61.8 → 58.6 MiB; three regions of 3 194 880 bytes become two. Also one NV12 copy texture less of video memory, not measured | `skipped_busy` must stay 0 in the passes. `crates/nvenc` was not touched by the `vram` or `perf` branches when this was written |
+| 8f0bd7dc | an NVENC encoder keeps one spare output buffer, not two | every caller of `feed` reads right after it (the encode loop, the slate, the tests): a second spare was never used | **measured alone, without a window** (`nvenc-buffers/`): one process holding one 1920×1080 H.264 encoder open, private bytes 138.2 → 135.1 MiB, working set 61.8 → 58.6 MiB; three regions of 3 194 880 bytes become two. Also one NV12 copy texture less of video memory, not measured | `skipped_busy` must stay 0 in the passes. With two B-frames, 300 pictures and one fed twice before a read, every picture comes out on the card (`b_frames_never_run_out_of_output_buffers`). `crates/nvenc` was not touched by the `vram` or `perf` branches when this was written |
 
 Tests: `a_block_reaches_its_tap_without_waiting_for_the_pumps_period`
 fails on the old engine (30 s, "block 0 did not reach the tap") and passes
@@ -135,12 +136,29 @@ give the figure:
 | after (the stop changes and the rest) | 81.6, 79.6 ms | 95.8, 90.7 | 56.5 to 102.2 |
 
 Run in the order after, before, after, before. Both runs after are under
-every run before, by 3 to 11 ms at the median; the two changes were not
-told apart here. All 600 files read back with their sound up to the last
-picture. The floor of private bytes between the second and the last fifth
-of a run moved by −5.9 to +0.7 MiB, and the lowest count of handles rose
-by 3 to 6 in every run, before as after: small, not from these changes,
-and for the `cycles` step to confirm or clear.
+both runs before, by 3 to 11 ms at the median, but the two runs of the
+same code before differ by 6 ms: it points the right way and proves
+nothing. The two changes were not told apart here. All 600 files read
+back with their sound up to the last picture. The floor of private bytes
+between the second and the last fifth of a run moved by −5.9 to +0.7 MiB:
+flat.
+
+**Handles are not flat, before as after.** The lowest count of each
+fifth of a run (twenty recordings):
+
+| Run | 1st | 2nd | 3rd | 4th | 5th |
+|---|---|---|---|---|---|
+| before | 441 | 443 | 445 | 445 | 447 |
+| before | 441 | 443 | 445 | 447 | 449 |
+| after | 440 | 441 | 442 | 443 | 444 |
+| after | 441 | 441 | 443 | 445 | 447 |
+
+One handle for every ten to twenty recordings, steadily. The test allows
+four from the second fifth to the last and failed on it in one run before
+(+6) and one run after (+6); it is left as strict as it was. This is not
+from this work and its source was not looked for: it may be this test's
+own stand-ins (WARP, the simulated devices) as well as the recorder. The
+`cycles` step of the harness on the real path is what tells.
 
 ## Tried and not kept
 
