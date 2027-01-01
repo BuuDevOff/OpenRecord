@@ -150,4 +150,79 @@ mod tests {
         let through = previews.on(&shared).expect("the previews' device");
         assert!(Arc::ptr_eq(&through, &port));
     }
+
+    /// The buffers of captures alive on `device`: what WGC lends, by size.
+    fn buffers_of_captures(device: &Arc<Device>) -> Vec<(u32, u32)> {
+        openrecord_gpu::d3d11::live_textures()
+            .into_iter()
+            .filter(|texture| texture.device == device.id() && texture.owner.starts_with("lent"))
+            .map(|texture| (texture.width, texture.height))
+            .collect()
+    }
+
+    #[test]
+    #[ignore = "captures the primary display for about 3 s on this computer's card, with no window; run by hand"]
+    fn a_display_shown_and_recorded_keeps_the_buffers_of_one_capture() {
+        use openrecord_application::ports::capture::{VideoCaptureConfig, VideoSourceKind};
+        use openrecord_application::services::studio::shared_capture::SharedCapturePort;
+        use std::time::Duration;
+
+        let card = AdapterPreference::Default;
+        let Ok(device) = Device::shared(card) else {
+            println!("SKIPPED: no graphics card");
+            return;
+        };
+        if !WindowsCapturePort::is_supported() {
+            println!("SKIPPED: no Windows.Graphics.Capture");
+            return;
+        }
+        let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+        let wgc = || -> Arc<dyn VideoCapturePort> {
+            Arc::new(WindowsCapturePort::with_gpu(
+                Arc::clone(&clock),
+                Arc::clone(&device),
+            ))
+        };
+        let previews = OfThePreviews {
+            port: Arc::new(SharedCapturePort::new(wgc())),
+            card,
+        };
+        let display = futures::executor::block_on(previews.port.enumerate())
+            .expect("listed")
+            .into_iter()
+            .find(|source| source.kind == VideoSourceKind::Display)
+            .expect("a display");
+        let open = |port: &Arc<dyn VideoCapturePort>| {
+            let mut opened =
+                futures::executor::block_on(port.open(&display, VideoCaptureConfig::default()))
+                    .expect("the display opens");
+            opened.session.start().expect("the capture starts");
+            opened
+        };
+        let settle = || std::thread::sleep(Duration::from_secs(1));
+
+        // The preview alone.
+        let shown = open(&previews.port);
+        settle();
+        let one = buffers_of_captures(&device);
+        assert!(!one.is_empty(), "a capture lends its buffers");
+
+        // Recorded through the previews' port: no buffer more.
+        let recorded = open(&previews.on(&device).expect("the previews' device"));
+        settle();
+        let shared = buffers_of_captures(&device);
+        println!("one capture: {one:?}; shown and recorded: {shared:?}");
+        // A session that lends has four buffers (ADR-0439), each listed
+        // once it was lent.
+        assert!(shared.len() <= 4, "{shared:?}");
+        drop(recorded);
+
+        // Recorded through a port of its own, as before: as many again.
+        let apart = open(&wgc());
+        settle();
+        let twice = buffers_of_captures(&device);
+        println!("with a capture of its own: {twice:?}");
+        assert!(twice.len() > 4, "{twice:?}");
+        drop((apart, shown));
+    }
 }

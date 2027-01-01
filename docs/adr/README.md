@@ -382,6 +382,7 @@ supersede an earlier one; we never edit history.
 | [0472](0472-a-copy-for-the-microsoft-store.md) | A copy for the Microsoft Store: the same program in a package Microsoft signs, without the virtual camera | Proposed |
 | [0473](0473-a-scene-of-one-layer-has-no-canvas.md) | A scene of one layer has no canvas | Proposed |
 | [0474](0474-the-preview-is-shown-from-the-graphics-card.md) | The preview is shown from the graphics card: a swap chain under the window's content, nothing read back | Proposed |
+| [0475](0475-one-device-and-one-capture-for-what-is-shown-and-recorded.md) | One device and one capture for what is shown and recorded | Proposed |
 
 ## Writing a new ADR
 
