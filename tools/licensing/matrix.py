@@ -102,8 +102,10 @@ class Tree:
                 sys.exit(f"cargo tree printed a line this script cannot read: {line}")
             depth = int(found[1])
             key = (found[2], found[3])
-            # Workspace crates are printed with their path.
-            ours = re.search(r"\((?!proc-macro|\*)[^)]*[\\/][^)]*\)", found[4]) is not None
+            # Workspace crates are printed with their path. So are the copies
+            # of other people's crates in vendor/, which stay third parties.
+            path = re.search(r"\((?!proc-macro|\*)([^)]*[\\/][^)]*)\)", found[4])
+            ours = path is not None and not re.search(r"[\\/]vendor[\\/][^\\/]+$", path[1])
             del stack[depth:]
             if not ours:
                 self.crates.add(key)
@@ -186,7 +188,7 @@ class Matrix:
         self.linked_reach = defaultdict(set)
         denied = json.loads(run("cargo", "deny", "--offline", "list", "-f", "json", "-l", "crate"))
         self.in_deny = {
-            tuple(name.split(" ")[:2]) for name in denied if "crates.io" in name
+            tuple(name.split(" ")[:2]) for name in denied if "crates.io" in name or "/vendor/" in name
         }
         self.parents = defaultdict(set)
         for target, triple in TARGETS.items():
