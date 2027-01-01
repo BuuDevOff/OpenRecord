@@ -27,6 +27,9 @@ pub struct TransferCounters {
     readbacks: AtomicU64,
     readback_bytes: AtomicU64,
     readback_nanos: AtomicU64,
+    shown_readbacks: AtomicU64,
+    shown_readback_bytes: AtomicU64,
+    shown_readback_nanos: AtomicU64,
 }
 
 impl TransferCounters {
@@ -58,6 +61,17 @@ impl TransferCounters {
         add(&self.readback_nanos, nanos(elapsed));
     }
 
+    /// One readback of the `bytes` bytes of a picture a preview shows,
+    /// which took the calling thread `elapsed`. A preview reads its own
+    /// small picture back by design (ADR-0030, ADR-0355); it is counted
+    /// apart, so a pipeline that shares the previews' device (ADR-0475)
+    /// still answers for its own transfers only.
+    pub fn record_shown_readback(&self, bytes: u64, elapsed: Duration) {
+        add(&self.shown_readbacks, 1);
+        add(&self.shown_readback_bytes, bytes);
+        add(&self.shown_readback_nanos, nanos(elapsed));
+    }
+
     /// The totals so far.
     #[must_use]
     pub fn snapshot(&self) -> TransferStats {
@@ -71,6 +85,9 @@ impl TransferCounters {
             readbacks: load(&self.readbacks),
             readback_bytes: load(&self.readback_bytes),
             readback_time: Duration::from_nanos(load(&self.readback_nanos)),
+            shown_readbacks: load(&self.shown_readbacks),
+            shown_readback_bytes: load(&self.shown_readback_bytes),
+            shown_readback_time: Duration::from_nanos(load(&self.shown_readback_nanos)),
         }
     }
 }
@@ -104,12 +121,18 @@ pub struct TransferStats {
     /// Readbacks from a texture into CPU memory.
     pub readbacks: u64,
     /// Bytes copied into CPU memory: a whole staging texture, row padding
-    /// included, or only the pixel rows where the reader skips padding
-    /// (the program preview).
+    /// included.
     pub readback_bytes: u64,
     /// Wall time the reading threads spent on them, waiting for the GPU
     /// included.
     pub readback_time: Duration,
+    /// Readbacks of the pictures previews show: not a pipeline's, and not
+    /// among [`readbacks`](Self::readbacks).
+    pub shown_readbacks: u64,
+    /// Bytes of those pictures: the pixel rows, without padding.
+    pub shown_readback_bytes: u64,
+    /// Wall time the previews' threads spent reading them.
+    pub shown_readback_time: Duration,
 }
 
 impl TransferStats {
@@ -126,6 +149,13 @@ impl TransferStats {
             readbacks: self.readbacks.saturating_sub(earlier.readbacks),
             readback_bytes: self.readback_bytes.saturating_sub(earlier.readback_bytes),
             readback_time: self.readback_time.saturating_sub(earlier.readback_time),
+            shown_readbacks: self.shown_readbacks.saturating_sub(earlier.shown_readbacks),
+            shown_readback_bytes: self
+                .shown_readback_bytes
+                .saturating_sub(earlier.shown_readback_bytes),
+            shown_readback_time: self
+                .shown_readback_time
+                .saturating_sub(earlier.shown_readback_time),
         }
     }
 
@@ -142,7 +172,8 @@ impl TransferStats {
     }
 
     /// Whether nothing crossed between CPU and GPU memory: the zero-copy
-    /// promise of ADR-0017. GPU copies are allowed.
+    /// promise of ADR-0017. GPU copies are allowed, and the pictures the
+    /// previews read back are not the pipeline's.
     #[must_use]
     pub fn is_zero_copy(&self) -> bool {
         self.cpu_transfers() == 0
@@ -185,6 +216,31 @@ pub struct FrameTransfers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_preview_reads_back_is_counted_apart() {
+        let counters = TransferCounters::new();
+        let before = counters.snapshot();
+        counters.record_gpu_copy(8);
+        counters.record_shown_readback(288_000, Duration::from_micros(300));
+        counters.record_shown_readback(288_000, Duration::from_micros(200));
+        let run = counters.snapshot().since(&before);
+        assert_eq!(
+            (run.shown_readbacks, run.shown_readback_bytes),
+            (2, 576_000)
+        );
+        assert_eq!(run.shown_readback_time, Duration::from_micros(500));
+        assert_eq!(
+            (run.readbacks, run.cpu_transfers(), run.cpu_bytes()),
+            (0, 0, 0)
+        );
+        assert!(
+            run.is_zero_copy(),
+            "a preview's picture is not the pipeline's"
+        );
+        counters.record_readback(1, Duration::ZERO);
+        assert!(!counters.snapshot().is_zero_copy());
+    }
 
     #[test]
     fn counters_add_up_each_kind_of_transfer() {
@@ -245,6 +301,7 @@ mod tests {
             readbacks: 6,
             readback_bytes: 600,
             readback_time: Duration::from_micros(60),
+            ..TransferStats::default()
         };
         assert_eq!(stats.per_frame(0), None);
         let per_frame = stats.per_frame(30).unwrap();

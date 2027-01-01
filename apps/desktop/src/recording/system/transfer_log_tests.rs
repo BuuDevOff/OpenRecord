@@ -137,3 +137,33 @@ fn a_session_dropped_while_running_still_reports() {
     drop(opened);
     assert_eq!(*runs.lock().unwrap(), 1);
 }
+
+/// ADR-0475: the previews draw on the program's device. What they read back
+/// while a recording runs is reported apart, and the run stays zero-copy.
+#[test]
+fn a_preview_reading_its_picture_back_leaves_the_run_zero_copy() {
+    let device = Device::create(AdapterPreference::Warp).expect("WARP ships with Windows");
+    let runs = Arc::new(Mutex::new(Vec::<TransferStats>::new()));
+    let sink: TransferSink = {
+        let runs = Arc::clone(&runs);
+        Arc::new(move |run: &TransferStats| runs.lock().unwrap().push(*run))
+    };
+    let port = TransferLog::new(Box::new(OneDisplay), Arc::clone(&device), sink);
+    let counters = device.transfer_counters();
+    let mut opened =
+        block_on(port.open(&display(), VideoCaptureConfig::default())).expect("it opens");
+    opened.session.start().unwrap();
+    counters.record_gpu_copy(2_048);
+    counters.record_shown_readback(288_000, Duration::from_millis(1));
+    counters.record_shown_readback(288_000, Duration::from_millis(1));
+    opened.session.stop().unwrap();
+
+    let runs = runs.lock().unwrap();
+    let run = runs[0];
+    assert_eq!(
+        (run.shown_readbacks, run.shown_readback_bytes),
+        (2, 576_000)
+    );
+    assert_eq!((run.readbacks, run.uploads), (0, 0));
+    assert!(run.is_zero_copy(), "{run:?}");
+}
