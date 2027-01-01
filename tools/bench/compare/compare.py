@@ -19,8 +19,10 @@ has no "-alpha" part, made for this and not published.
   python compare.py --work DIR table
   python compare.py --work DIR verify
 
-still, video and minimised measure both at rest: nothing moving on the display,
-the clip playing, and the window minimised while it plays. solo, qhd and uhd
+still, video and minimised measure both at rest: nothing moving on the display
+(the first picture of the clip covers it, shown once, so a wallpaper that
+moves is not captured), the clip playing, and the window minimised while it
+plays. solo, qhd and uhd
 record at 1080p, 1440p and 2160p, both records with both at once, and start
 times the launch. The default is 10 runs of each.
 
@@ -404,22 +406,27 @@ def campaign(what):
                 except (RuntimeError,KeyError,psutil.Error) as e:
                     print(f'{what} {a} run {n} failed: {e}',flush=True); clean()
                     if not left: put(tag='failed',app=a,run=0,what=what,why=str(e),launch={},close_ms=None)
-            if what not in('still','start'): shown()
-def play():
-    """Start the clip, over everything on its display."""
+            if what!='start': shown()
+def play(still=False):
+    """Start the clip, over everything on its display; `still`: its first picture alone, shown once, which covers a wallpaper that moves."""
     _,x,y=display()
     global PLAYER
-    p=subprocess.Popen(['ffplay','-hide_banner','-loglevel','error','-an','-fs','-noborder','-alwaysontop','-left',str(x+90),'-top',str(y+90),'-loop','0',ARGS.clip],env={**os.environ,'SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS':'0'}); time.sleep(4); PLAYER=psutil.Process(p.pid); return p
+    what=ARGS.clip
+    if still:
+        what=S+'/still.png'
+        subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-i',ARGS.clip,'-frames:v','1',what],check=True)
+    p=subprocess.Popen(['ffplay','-hide_banner','-loglevel','error','-an','-fs','-noborder','-alwaysontop','-left',str(x+90),'-top',str(y+90)]+([] if still else ['-loop','0'])+[what],env={**os.environ,'SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS':'0'}); time.sleep(4); PLAYER=psutil.Process(p.pid); return p
 if __name__=='__main__':
-    runs=[x for x in ARGS.steps if x not in('table','verify')]; player=None
+    runs=[x for x in ARGS.steps if x not in('table','verify')]; player=None; was_still=False
     if runs:
         if not(ARGS.openrecord and (ARGS.obs or ARGS.against) and ARGS.clip): sys.exit('give --openrecord, --obs or --against, and --clip')
         if any(p.info['name'] in('openrecord.exe','obs64.exe') and os.path.normcase(p.info['exe'] or '') in mine() for p in psutil.process_iter(['name','exe'])): sys.exit('close Open Record and OBS first')
         if 'obs64.exe' in others() and 'obs' in APPS: sys.exit('close the other OBS Studio first: it holds the shortcut')
     try:
         for x in runs:
-            if x=='still' and player: player.kill(); player=None; time.sleep(3)
-            if x!='still' and not player: player=play(); shown()
+            if (x=='still')!=was_still and player: player.kill(); player=None; time.sleep(3)
+            was_still=x=='still'
+            if not player: player=play(was_still); shown()
             campaign(x)
     finally:
         if player: player.kill()
