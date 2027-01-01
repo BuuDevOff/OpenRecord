@@ -20,6 +20,7 @@ mod device;
 mod done;
 mod effect;
 mod hdr;
+mod inventory;
 mod pool;
 mod preview;
 mod readback;
@@ -44,6 +45,7 @@ pub use effect::{compile_effect, Effect, EffectInputs};
 pub use hdr::{
     create_p010_texture, p010_bind_flags, read_p010, HdrCurve, P010Engine, P010Image, P010Params,
 };
+pub use inventory::{live_devices, live_table, live_textures, live_video_memory, LiveTexture};
 pub use pool::{dxgi_format, PoolStats, PooledTexture, TexturePool, TexturePoolConfig};
 pub use preview::{
     PreviewEngine, PreviewStats, PreviewTicket, ReadWait, DEFAULT_RING_DEPTH, MAX_PREVIEW_SIDE,

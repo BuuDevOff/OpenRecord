@@ -186,6 +186,7 @@ impl TexturePool {
     /// A new size starts a new generation: free textures of the old size are
     /// released at once, and those still in use are released, never reused,
     /// when their last clone drops.
+    #[track_caller]
     pub fn acquire(&self, width: u32, height: u32) -> Result<PooledTexture, GpuError> {
         if width == 0 || height == 0 {
             return Err(GpuError::Invalid(format!(
@@ -372,6 +373,11 @@ impl PooledTexture {
         lender: Box<dyn Send + Sync>,
     ) -> Result<Self, GpuError> {
         let mut lent = Self::standalone(device, texture)?;
+        super::inventory::note(
+            &lent.texture,
+            lent.device,
+            "lent by its owner (a buffer of a capture)",
+        );
         lent.lender = Some(lender);
         Ok(lent)
     }

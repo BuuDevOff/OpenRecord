@@ -235,6 +235,12 @@ pub struct D3d11Device {
     spare: Spare,
 }
 
+impl Drop for D3d11Device {
+    fn drop(&mut self) {
+        super::inventory::forget_device(self.id);
+    }
+}
+
 impl fmt::Debug for D3d11Device {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (major, minor) = self.feature_level();
@@ -315,7 +321,10 @@ impl D3d11Device {
     ///
     /// The device supports BGRA (WGC needs it), runs at feature level 11_1
     /// or 11_0, and has multithread protection on.
+    #[track_caller]
     pub fn create(preference: AdapterPreference) -> Result<Arc<Self>, GpuError> {
+        let maker = std::panic::Location::caller();
+        super::inventory::watch();
         let (adapter, driver) = adapter_and_driver(preference)?;
         let flags = match preference {
             AdapterPreference::Video(_) => {
@@ -377,6 +386,7 @@ impl D3d11Device {
             transfers: TransferCounters::new(),
             spare: Spare::new(),
         });
+        super::inventory::note_device(created.id, maker);
         tracing::info!(device = ?created, "Direct3D 11 device created");
         Ok(created)
     }
@@ -389,6 +399,7 @@ impl D3d11Device {
     /// and their captures use this one (ADR-0355). Nothing is kept once its
     /// last user drops it. A pipeline that must not wait for the previews'
     /// work makes its own with [`create`](Self::create).
+    #[track_caller]
     pub fn shared(preference: AdapterPreference) -> Result<Arc<Self>, GpuError> {
         // Held while a device is made: two users starting together share it.
         let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
@@ -554,6 +565,7 @@ impl D3d11Device {
     }
 
     /// A 2D texture of one mip level and one slice, in default usage.
+    #[track_caller]
     pub fn create_texture(
         &self,
         width: u32,
@@ -586,6 +598,7 @@ impl D3d11Device {
     }
 
     /// A 2D texture described by `desc`, without initial data.
+    #[track_caller]
     pub fn create_texture_from_desc(
         &self,
         desc: &D3D11_TEXTURE2D_DESC,
@@ -599,7 +612,9 @@ impl D3d11Device {
         }
         .map_err(|e| self.error("CreateTexture2D", &e))?;
         self.spare.change();
-        texture.ok_or_else(|| missing("CreateTexture2D texture"))
+        let texture: ID3D11Texture2D = texture.ok_or_else(|| missing("CreateTexture2D texture"))?;
+        super::inventory::note_here(&texture, self.id);
+        Ok(texture)
     }
 }
 
