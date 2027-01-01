@@ -100,12 +100,11 @@ def main():
     note_pids(script=os.getpid(), player=None, app=None)
     c.calm()
     c.setup(1920, 1080, 12000)
-    player = c.play()
-    c.player = player
-    note_pids(player=player.pid)
+    c.play()
+    note_pids(player=c.PLAYER.pid)
     if A.what == "launch":
         try: launches(A.count or 5)
-        finally: c.clean(); player.kill()
+        finally: c.hide(); c.clean()
         return True
     try:
         os.environ["OPENRECORD_HEAP_SITES"] = os.path.join(os.path.abspath(A.work), "heap")
@@ -130,8 +129,8 @@ def main():
         closed = c.close("or")
         print(f"closed in {closed} ms", flush=True)
     finally:
+        c.hide()
         c.clean()
-        player.kill()
     return True
 
 
