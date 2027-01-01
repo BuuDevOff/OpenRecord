@@ -599,9 +599,23 @@ impl SourceRecordings {
     /// recording still records. One whose main recording ended, that
     /// follows it no more, or that was started meanwhile is awaited no
     /// longer.
-    fn awaited_now(state: &mut State, main_ended: bool) -> Vec<SourceRecordingId> {
+    ///
+    /// `main_ended` was read when those of `known` were awaited. One
+    /// awaited since is there because the main recording started after
+    /// that reading, which says nothing of it: it stays awaited, and is
+    /// looked at with the next reading. Given up on the old one, it never
+    /// started again.
+    fn awaited_now(
+        state: &mut State,
+        main_ended: bool,
+        known: &[SourceRecordingId],
+    ) -> Vec<SourceRecordingId> {
         let mut now = Vec::new();
         for id in std::mem::take(&mut state.awaited) {
+            if !known.contains(&id) {
+                state.awaited.push(id);
+                continue;
+            }
             let kept = state.saved.recordings.iter().find(|kept| kept.id == id);
             if main_ended || state.closing || !kept.is_some_and(|kept| kept.with_main) {
                 continue;
@@ -619,14 +633,17 @@ impl SourceRecordings {
         let mut asked = Vec::new();
         let mut told = Vec::new();
         loop {
-            let runs: Vec<(SourceRecordingId, Run)> = {
+            let (runs, awaited): (Vec<(SourceRecordingId, Run)>, Vec<SourceRecordingId>) = {
                 let state = self.lock();
-                state
-                    .runs
-                    .iter()
-                    .map(|(id, run)| (*id, run.clone()))
-                    .collect()
+                let runs = state.runs.iter();
+                (
+                    runs.map(|(id, run)| (*id, run.clone())).collect(),
+                    state.awaited.clone(),
+                )
             };
+            // Read without the lock, which the main recording's own state
+            // may need; after the awaited were listed, so that it holds
+            // for each of them.
             let main_ended = self.main_ended();
             asked.retain(|asked| {
                 runs.iter()
@@ -643,7 +660,7 @@ impl SourceRecordings {
                 }
             }
             let mut state = self.lock();
-            let starts = Self::awaited_now(&mut state, main_ended);
+            let starts = Self::awaited_now(&mut state, main_ended, &awaited);
             for id in &starts {
                 self.start_apart(*id, true);
             }
@@ -657,6 +674,11 @@ impl SourceRecordings {
             if left.is_empty() && state.awaited.is_empty() && starts.is_empty() {
                 state.watching = false;
                 return;
+            }
+            // One awaited while this round ran is looked at now, not
+            // after a wait nobody ends.
+            if state.awaited.iter().any(|id| !awaited.contains(id)) {
+                continue;
             }
             let _ = self
                 .changed
