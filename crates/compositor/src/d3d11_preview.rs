@@ -78,8 +78,9 @@ struct State {
     engine: PreviewEngine,
     uploads: KeptUploads<UploadSlot>,
     /// Where the frames kept on the card are presented (ADR-0474); made by
-    /// the first of them, with the number the views know it by.
-    surface: Option<(u64, PreviewSurface)>,
+    /// the first of them, with what the views know it by: made once, and
+    /// shared by every frame.
+    surface: Option<(ShownSurface, PreviewSurface)>,
     /// The card made no surface: the frames are read back from then on.
     no_surface: bool,
 }
@@ -323,10 +324,20 @@ impl D3d11PreviewRenderer {
     fn surface_made(&self) -> Result<(), CompositorError> {
         let mut state = self.state();
         if state.surface.is_none() {
-            let surface = PreviewSurface::new(Arc::clone(&self.device)).map_err(gpu_error)?;
-            state.surface = Some((SURFACES.fetch_add(1, Ordering::Relaxed), surface));
+            state.surface = Some(self.new_surface()?);
         }
         Ok(())
+    }
+
+    /// A surface, and what the views know it by.
+    fn new_surface(&self) -> Result<(ShownSurface, PreviewSurface), CompositorError> {
+        let surface = PreviewSurface::new(Arc::clone(&self.device)).map_err(gpu_error)?;
+        let content = surface.content();
+        let known = ShownSurface {
+            id: SURFACES.fetch_add(1, Ordering::Relaxed),
+            content: Arc::new(move || Box::new(content.unknown()) as Box<dyn Any>),
+        };
+        Ok((known, surface))
     }
 
     /// Draw `scene` as [`submit`](Self::submit) does and present it to the
@@ -349,12 +360,9 @@ impl D3d11PreviewRenderer {
             surface,
             ..
         } = &mut *state;
-        let (id, surface) = match surface {
+        let (known, surface) = match surface {
             Some(made) => made,
-            empty => empty.insert((
-                SURFACES.fetch_add(1, Ordering::Relaxed),
-                PreviewSurface::new(Arc::clone(&self.device)).map_err(gpu_error)?,
-            )),
+            empty => empty.insert(self.new_surface()?),
         };
         let guard = self.device.lock_context();
         let slots = uploads.claim(&guard, sources, &[&geometries])?;
@@ -368,13 +376,7 @@ impl D3d11PreviewRenderer {
         uploads.release_unclaimed();
         Ok(PreviewRows::kept(Arc::new(OnTheCard {
             rows,
-            surface: ShownSurface {
-                id: *id,
-                content: {
-                    let content = surface.content();
-                    Arc::new(move || Box::new(content.unknown()) as Box<dyn Any>)
-                },
-            },
+            surface: known.clone(),
             read: OnceLock::new(),
         })))
     }
