@@ -18,9 +18,9 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_IGNORE, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
-    IDXGIDevice, IDXGIFactory2, IDXGISwapChain1, DXGI_PRESENT, DXGI_SCALING_STRETCH,
-    DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
-    DXGI_USAGE_RENDER_TARGET_OUTPUT,
+    IDXGIDevice, IDXGIFactory2, IDXGISwapChain1, DXGI_ERROR_WAS_STILL_DRAWING,
+    DXGI_PRESENT_DO_NOT_WAIT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG,
+    DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
 
 use super::compose::{pixel_shader, rect, viewport, Target, PS_ROWS_SHOWN};
@@ -41,6 +41,8 @@ pub struct PreviewSurface {
     back: Option<ID3D11RenderTargetView>,
     shader: ID3D11PixelShader,
     presented: u64,
+    /// Frames the system could not take at once, and that were not shown.
+    not_taken: u64,
 }
 
 impl fmt::Debug for PreviewSurface {
@@ -49,6 +51,7 @@ impl fmt::Debug for PreviewSurface {
             .field("device", &self.device.id())
             .field("size", &self.size)
             .field("presented", &self.presented)
+            .field("not_taken", &self.not_taken)
             .finish_non_exhaustive()
     }
 }
@@ -132,6 +135,7 @@ impl PreviewSurface {
             back: None,
             shader,
             presented: 0,
+            not_taken: 0,
         })
     }
 
@@ -151,6 +155,13 @@ impl PreviewSurface {
     #[must_use]
     pub fn presented(&self) -> u64 {
         self.presented
+    }
+
+    /// Frames the system could not take at once: each was left out rather
+    /// than waited for, and the next one came a tick later.
+    #[must_use]
+    pub fn not_taken(&self) -> u64 {
+        self.not_taken
     }
 
     /// The rows of the buffer drawn to next, `width * 4` bytes each: with
@@ -233,8 +244,15 @@ impl PreviewSurface {
             context.Draw(3, 0);
             context.OMSetRenderTargets(None, None);
             context.PSSetShaderResources(0, Some(&[None]));
-            self.swap_chain
-                .Present(0, DXGI_PRESENT(0))
+            // Never waited for: a present that would block the thread
+            // that draws the preview, as where nothing composes the
+            // desktop, is given up, and the frame with it.
+            let taken = self.swap_chain.Present(0, DXGI_PRESENT_DO_NOT_WAIT);
+            if taken == DXGI_ERROR_WAS_STILL_DRAWING {
+                self.not_taken += 1;
+                return Ok(());
+            }
+            taken
                 .ok()
                 .map_err(|e| device.error("IDXGISwapChain::Present", &e))?;
         }
@@ -320,7 +338,15 @@ mod tests {
 
     #[test]
     fn the_object_handed_to_the_window_holds_one_reference_and_gives_it_back() {
-        let device = D3d11Device::create(AdapterPreference::Warp).expect("WARP ships with Windows");
+        // Only a graphics card shows a surface (a software adapter's
+        // frames are read back), so only one is asked for it.
+        let device = match D3d11Device::create(AdapterPreference::Default) {
+            Ok(device) if !device.adapter().software => device,
+            _ => {
+                println!("no graphics card: not checked here");
+                return;
+            }
+        };
         let surface = PreviewSurface::new(device).expect("a composition swap chain");
         let content = surface.content();
         let before = references(&content);

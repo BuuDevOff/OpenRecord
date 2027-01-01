@@ -3,8 +3,9 @@
 //!
 //! A frame kept on the card is presented to a swap chain the window shows,
 //! and its rows are read only if someone asks for them. Three things are
-//! held here, on WARP, which every Windows installation has, and on the
-//! default hardware adapter when one can be created:
+//! held here on the default hardware adapter, when there is one (a computer
+//! without a graphics card, as a hosted runner, says so and checks the
+//! rest):
 //!
 //! - the rows of a frame shown are, byte for byte, those `render` reads
 //!   back for the same scene;
@@ -14,26 +15,65 @@
 //!   own pixels and keeps them, a frame read after later ones has theirs,
 //!   and no texture is made for a frame.
 //!
+//! On a software adapter (WARP, the Basic Render Driver of a virtual
+//! machine or a remote session) no surface is shown: the frames asked to be
+//! kept are read back, which is held on WARP, on every computer.
+//!
+//! Every test ends within [`DEADLINE`] or fails saying so: a present or a
+//! wait for the card that never returns must not hang a run.
+//!
 //! Inputs are synthetic.
 
 #![cfg(windows)]
 
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
+use std::time::Duration;
 
 use openrecord_application::ports::program::{PreviewRenderer, Rendered};
 use openrecord_compositor::{D3d11PreviewRenderer, Layer, Rect, Scene};
 use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device};
 use openrecord_media_core::{ColorSpace, PixelFormat, Timestamp, VideoFrame};
 
-/// WARP always; the default hardware adapter when it can be created.
-fn devices() -> Vec<Arc<D3d11Device>> {
-    let mut devices =
-        vec![D3d11Device::create(AdapterPreference::Warp).expect("WARP ships with Windows")];
-    match D3d11Device::create(AdapterPreference::Default) {
-        Ok(device) => devices.push(device),
-        Err(error) => println!("no hardware device ({error}): hardware variant skipped"),
+/// The longest a test may take.
+const DEADLINE: Duration = Duration::from_secs(120);
+
+/// Run `test` on a thread of its own and fail if it has not ended within
+/// [`DEADLINE`]; a panic of the test is the test's.
+fn within_the_deadline(test: fn()) {
+    let (ended, end) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        test();
+        let _ = ended.send(());
+    });
+    match end.recv_timeout(DEADLINE) {
+        Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+            if let Err(panic) = worker.join() {
+                std::panic::resume_unwind(panic);
+            }
+        }
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            panic!("the test had not ended after {DEADLINE:?}: a call to the card never returned")
+        }
     }
-    devices
+}
+
+/// The default adapter when it is a graphics card: the only kind a
+/// surface is shown from.
+fn devices() -> Vec<Arc<D3d11Device>> {
+    match D3d11Device::create(AdapterPreference::Default) {
+        Ok(device) if !device.adapter().software => vec![device],
+        Ok(device) => {
+            println!(
+                "{} draws in software: the surface is not checked here",
+                device.adapter().description
+            );
+            Vec::new()
+        }
+        Err(error) => {
+            println!("no hardware device ({error}): the surface is not checked here");
+            Vec::new()
+        }
+    }
 }
 
 /// A CPU BGRA frame whose pixels depend on their place and on `seed`.
@@ -89,6 +129,10 @@ fn opaque(mut rows: Vec<u8>) -> Vec<u8> {
 
 #[test]
 fn a_frame_shown_has_the_pixels_of_one_read_back() {
+    within_the_deadline(a_frame_shown_has_the_pixels_of_one_read_back_checked);
+}
+
+fn a_frame_shown_has_the_pixels_of_one_read_back_checked() {
     for device in devices() {
         let name = device.adapter().description.clone();
         let renderer = D3d11PreviewRenderer::new(Arc::clone(&device)).expect("renderer");
@@ -129,6 +173,10 @@ fn a_frame_shown_has_the_pixels_of_one_read_back() {
 
 #[test]
 fn a_frame_read_at_once_is_its_own_and_one_read_late_is_the_latest() {
+    within_the_deadline(a_frame_read_at_once_is_its_own_and_one_read_late_is_the_latest_checked);
+}
+
+fn a_frame_read_at_once_is_its_own_and_one_read_late_is_the_latest_checked() {
     for device in devices() {
         let name = device.adapter().description.clone();
         let renderer = D3d11PreviewRenderer::new(Arc::clone(&device)).expect("renderer");
@@ -166,7 +214,13 @@ fn a_frame_read_at_once_is_its_own_and_one_read_late_is_the_latest() {
 
 #[test]
 fn no_texture_is_made_for_a_frame() {
-    let device = D3d11Device::create(AdapterPreference::Warp).expect("WARP ships with Windows");
+    within_the_deadline(no_texture_is_made_for_a_frame_checked);
+}
+
+fn no_texture_is_made_for_a_frame_checked() {
+    let Some(device) = devices().pop() else {
+        return;
+    };
     let renderer = D3d11PreviewRenderer::new(device).expect("renderer");
     let sources = [image(32, 24, 7)];
     // Every frame is held while the next is drawn, as the preview holds
@@ -191,4 +245,31 @@ fn no_texture_is_made_for_a_frame() {
     assert_eq!(after.allocations, settled.allocations);
     assert_eq!(after.shown, 63);
     assert_eq!(after.read, 0, "nothing was read back");
+}
+
+#[test]
+fn a_software_adapter_reads_back_the_frames_it_is_asked_to_keep() {
+    within_the_deadline(a_software_adapter_reads_back_the_frames_it_is_asked_to_keep_checked);
+}
+
+fn a_software_adapter_reads_back_the_frames_it_is_asked_to_keep_checked() {
+    let device = D3d11Device::create(AdapterPreference::Warp).expect("WARP ships with Windows");
+    assert!(device.adapter().software, "WARP draws in software");
+    let renderer = D3d11PreviewRenderer::new(device).expect("renderer");
+    for seed in 0..3 {
+        let sources = [image(32, 24, seed)];
+        let read = renderer
+            .render(&scene(), &sources, 96, 54)
+            .expect("read back");
+        match renderer
+            .render_kept(&scene(), &sources, 96, 54)
+            .expect("drawn")
+        {
+            Rendered::Rows(rows) => assert!(rows == read, "frame {seed} read back"),
+            Rendered::Kept(_) => panic!("a software adapter showed a surface"),
+        }
+    }
+    let stats = renderer.stats().engine;
+    assert_eq!(stats.shown, 0, "nothing was presented");
+    assert_eq!(stats.read, 6);
 }

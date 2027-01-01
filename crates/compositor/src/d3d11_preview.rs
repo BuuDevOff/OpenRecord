@@ -81,7 +81,8 @@ struct State {
     /// the first of them, with what the views know it by: made once, and
     /// shared by every frame.
     surface: Option<(ShownSurface, PreviewSurface)>,
-    /// The card made no surface: the frames are read back from then on.
+    /// No surface is shown: the adapter draws in software, or making or
+    /// presenting one failed. The frames are read back from then on.
     no_surface: bool,
 }
 
@@ -155,13 +156,18 @@ impl D3d11PreviewRenderer {
         depth: usize,
     ) -> Result<Self, CompositorError> {
         let engine = PreviewEngine::new(Arc::clone(&device), depth).map_err(gpu_error)?;
+        // A software adapter (WARP, the Basic Render Driver of a virtual
+        // machine or of a remote session) has no card to show a picture
+        // from, and a present on one was seen never to return where
+        // nothing composes the desktop: its frames are read back.
+        let no_surface = device.adapter().software;
         Ok(Self {
             device,
             state: Mutex::new(State {
                 engine,
                 uploads: KeptUploads::default(),
                 surface: None,
-                no_surface: false,
+                no_surface,
             }),
         })
     }
@@ -414,19 +420,31 @@ impl PreviewRenderer for D3d11PreviewRenderer {
         width: u32,
         height: u32,
     ) -> Result<Rendered, CompositorError> {
-        if !self.state().no_surface {
-            match self.surface_made() {
-                Ok(()) => return self.show(scene, sources, width, height).map(Rendered::Kept),
-                Err(error) => {
-                    // Not a failure of the card, which still draws: the
-                    // frames are read back, as where there is no surface.
-                    warn!(%error, "no surface for the preview: its frames are read back");
-                    self.state().no_surface = true;
-                }
-            }
+        if self.state().no_surface {
+            return self
+                .render(scene, sources, width, height)
+                .map(Rendered::Rows);
         }
-        self.render(scene, sources, width, height)
-            .map(Rendered::Rows)
+        let error = match self
+            .surface_made()
+            .and_then(|()| self.show(scene, sources, width, height))
+        {
+            Ok(rows) => return Ok(Rendered::Kept(rows)),
+            // A card that is gone is the caller's to recover from.
+            Err(error) if self.device.removed_reason().is_err() => return Err(error),
+            Err(error) => error,
+        };
+        // A frame that cannot be drawn at all fails here too, and says
+        // nothing of the surface. One that is drawn was refused by the
+        // surface alone: the card still draws, and the frames are read
+        // back from now on, as where there is no surface.
+        let rows = self.render(scene, sources, width, height)?;
+        warn!(%error, "no surface for the preview: its frames are read back");
+        let mut state = self.state();
+        state.no_surface = true;
+        state.surface = None;
+        drop(state);
+        Ok(Rendered::Rows(rows))
     }
 }
 

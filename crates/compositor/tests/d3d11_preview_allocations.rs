@@ -2,9 +2,11 @@
 //!
 //! The preview draws sixty frames a second for as long as the window is
 //! shown; what it asks of the allocator for each of them is paid sixty
-//! times a second. This counts it, on WARP, for a frame shown from the
-//! card (ADR-0474) and for a frame read back, in the steady state, and
-//! holds both to what was counted when the test was written. The counts
+//! times a second. This counts it, for a frame shown from the card
+//! (ADR-0474), on the default adapter when it is a graphics card, and for
+//! a frame read back, on WARP, in the steady state, and holds both to what
+//! was counted when the test was written. It ends within [`DEADLINE`] or
+//! fails saying so. The counts
 //! are of this thread only: the test harness and the driver have threads
 //! of their own.
 //!
@@ -16,7 +18,8 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
+use std::time::Duration;
 
 use openrecord_application::ports::program::PreviewRenderer;
 use openrecord_compositor::{D3d11PreviewRenderer, Layer, Rect, Scene};
@@ -96,15 +99,44 @@ fn scene(width: f32, height: f32) -> Scene {
 const FRAMES: u64 = 100;
 const SIZE: (u32, u32) = (640, 360);
 
+/// The longest the test may take.
+const DEADLINE: Duration = Duration::from_secs(120);
+
 #[test]
 fn a_frame_asks_the_allocator_for_no_more_than_it_did() {
-    let device = D3d11Device::create(AdapterPreference::Warp).expect("WARP ships with Windows");
+    // On a thread of its own, which is also the one that counts: a call
+    // to the card that never returns fails the test instead of hanging it.
+    let (ended, end) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        shown_from_the_card();
+        read_back();
+        let _ = ended.send(());
+    });
+    match end.recv_timeout(DEADLINE) {
+        Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+            if let Err(panic) = worker.join() {
+                std::panic::resume_unwind(panic);
+            }
+        }
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            panic!("the test had not ended after {DEADLINE:?}: a call to the card never returned")
+        }
+    }
+}
+
+/// A frame shown from the card: the preview keeps the latest frame, as its
+/// service does. Only a graphics card shows one.
+fn shown_from_the_card() {
+    let device = match D3d11Device::create(AdapterPreference::Default) {
+        Ok(device) if !device.adapter().software => device,
+        _ => {
+            println!("no graphics card: a frame shown from one is not counted here");
+            return;
+        }
+    };
     let renderer = D3d11PreviewRenderer::new(device).expect("renderer");
     let sources = [image(SIZE.0, SIZE.1)];
     let scene = scene(640.0, 360.0);
-
-    // Shown from the card: the preview keeps the latest frame, as its
-    // service does.
     let mut latest = None;
     for _ in 0..5 {
         latest = Some(
@@ -123,8 +155,25 @@ fn a_frame_asks_the_allocator_for_no_more_than_it_did() {
         }
     });
     drop(latest);
+    println!(
+        "in {FRAMES} frames shown: {shown} allocations, {} bytes a frame",
+        shown_bytes / FRAMES
+    );
+    assert_eq!(renderer.stats().engine.read, 0, "nothing was read back");
+    assert!(
+        shown <= SHOWN * FRAMES,
+        "a frame shown: {shown} in {FRAMES}"
+    );
+    // The rows of a frame shown never reach the processor.
+    assert!(shown_bytes / FRAMES < u64::from(SIZE.0 * SIZE.1));
+}
 
-    // Read back: the rows are a buffer of their own for each frame.
+/// A frame read back: the rows are a buffer of their own for each frame.
+fn read_back() {
+    let device = D3d11Device::create(AdapterPreference::Warp).expect("WARP ships with Windows");
+    let renderer = D3d11PreviewRenderer::new(device).expect("renderer");
+    let sources = [image(SIZE.0, SIZE.1)];
+    let scene = scene(640.0, 360.0);
     for _ in 0..5 {
         renderer.render(&scene, &sources, SIZE.0, SIZE.1).unwrap();
     }
@@ -133,23 +182,14 @@ fn a_frame_asks_the_allocator_for_no_more_than_it_did() {
             renderer.render(&scene, &sources, SIZE.0, SIZE.1).unwrap();
         }
     });
-
     println!(
-        "in {FRAMES} frames, shown: {shown} allocations, {} bytes a frame; \
-         read back: {read} allocations, {} bytes a frame",
-        shown_bytes / FRAMES,
-        read_bytes / FRAMES,
-    );
-    assert!(
-        shown <= SHOWN * FRAMES,
-        "a frame shown: {shown} in {FRAMES}"
+        "in {FRAMES} frames read back: {read} allocations, {} bytes a frame",
+        read_bytes / FRAMES
     );
     assert!(
         read <= READ * FRAMES,
         "a frame read back: {read} in {FRAMES}"
     );
-    // The rows of a frame shown never reach the processor.
-    assert!(shown_bytes / FRAMES < u64::from(SIZE.0 * SIZE.1));
 }
 
 /// Allocations a frame shown from the card may ask for.

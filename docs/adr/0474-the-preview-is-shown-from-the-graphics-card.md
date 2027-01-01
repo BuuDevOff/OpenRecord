@@ -68,6 +68,13 @@ beneath the window's content, implemented on macOS only.
    previews to read back from then on.
 6. How many frames a second a preview draws does not change: the limits of
    ADR-0034 and ADR-0431 apply as they did.
+   A software adapter (WARP, the Basic Render Driver of a virtual machine
+   or of a remote session) never shows a surface: its frames are read
+   back from the first. A surface that cannot be made, or a present that
+   fails while the card is still there, moves the preview to the read-back
+   path for good, provided the frame can be drawn that way. A present is
+   never waited for: one the system cannot take at once is given up with
+   its frame.
 
 ## Consequences
 
