@@ -87,8 +87,8 @@ on any computer. Two things follow, and both are reasons for the key
 named under [what is missing](#what-is-missing):
 
 - `live_ms` (press to 60 pictures received) is not comparable between the
-  two: Open Record's holds the start of PowerShell and of UI Automation,
-  about a second; OBS's is a key.
+  two: Open Record's holds the start of PowerShell and of UI Automation;
+  OBS's is a key.
 - a program that reads the interface as a screen reader makes Open Record
   keep its description of the interface up to date for the rest of that
   session. What that costs during the stream was not measured apart; OBS
@@ -199,6 +199,8 @@ A pass is also thrown away and made again when the window of the
 application was not the one in front at its place, at nine points of it,
 at the start or at the end of what was measured (`covered`): a covered
 window stops drawing its previews, and one such pass read 1.7 % of a core.
+The same is asked of the player on the display of the clip, so that
+another measurement's player over it is not what gets captured.
 
 The clip plays only while a pass runs. Several measurements waiting on
 the same computer therefore see it calm between two passes and take
@@ -213,7 +215,8 @@ an earlier run still lives, and names it.
 The tool takes no picture of the screen, of a region or of a window. The
 applications capture the display of the clip, as the scene says; the
 player covers that display during a pass, and the recordings are deleted
-once read back unless `-KeepFiles` is given.
+once read back, those of a pass that was thrown away included, unless
+`-KeepFiles` is given.
 
 ## What is missing
 

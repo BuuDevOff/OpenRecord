@@ -73,7 +73,7 @@ DIR/results.jsonl; tools/bench/summarise.py makes the tables. Recordings are
 deleted once read back (--keep-files keeps them). See
 docs/benchmarks/campaign/README.md.
 """
-import argparse
+import argparse, traceback
 import ctypes as C, ctypes.wintypes as W, glob, json, os, re, shutil, statistics as st, subprocess, sys, threading, time, uuid
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np, psutil
@@ -283,10 +283,11 @@ def leftovers():
 def first(exe):
     """Whether this file has not been started by this since the computer did: the only start that is cold."""
     f=S+'/launched.json'; j=json.load(open(f)) if os.path.exists(f) else {}; boot=round(psutil.boot_time())
-    was=j.get(exe)!=boot; j[exe]=boot; json.dump(j,open(f,'w')); return was
+    was=abs(j.get(exe,0)-boot)>5; j[exe]=boot; json.dump(j,open(f,'w')); return was
 def launch(a):
     x=APPS[a]; env=dict(os.environ,OPENRECORD_CONFIG_DIR=(S+'/or-config').replace('/','\\'),NO_COLOR='1',RUST_LOG='info')
     x['log']=S+f'/logs/{a}-{time.strftime("%H%M%S")}.log'; os.makedirs(S+'/logs',exist_ok=True)
+    if others(): raise Taken('another Open Record or OBS Studio was opened meanwhile')
     si=subprocess.STARTUPINFO(); cold=first(os.path.normcase(os.path.abspath(x['cmd'][0])))
     t=now(); q=subprocess.Popen(x['cmd']+x.get('extra',[]),cwd=x['cwd'],env=env,stdout=open(x['log'],'w'),stderr=subprocess.STDOUT,startupinfo=si)
     p=psutil.Process(q.pid); x['p']=p; x['q']=q; r={}; h=None; note(q,x['name'])
@@ -300,7 +301,7 @@ def launch(a):
     if cold: r['first_since_boot']=1
     if not h: raise RuntimeError('no window')
     # the shortcuts are the computer's: with another one open, a key would reach it too
-    if others(): raise Busy('another Open Record or OBS Studio was opened meanwhile')
+    if others(): raise Taken('another Open Record or OBS Studio was opened meanwhile')
     return r
 # --- record
 def files(a): return set(glob.glob(APPS[a]['rec']+'/**/*.mp4',recursive=True))
@@ -481,6 +482,7 @@ def put(**k):
     if busy>ARGS.busy: raise Busy(f'{busy} % of the computer was busy elsewhere')
 class Busy(Exception): pass
 class Covered(Busy): pass
+class Taken(Busy): pass
 def mine(): return {os.path.normcase(os.path.abspath(x['cmd'][0])) for x in APPS.values()}
 def others():
     """Open Record or OBS started from another file than the ones measured: not ours to close."""
@@ -515,12 +517,20 @@ def front(a):
         for fy in(.1,.5,.9):
             h=U.WindowFromPoint(W.POINT(int(r.left+fx*(r.right-r.left)),int(r.top+fy*(r.bottom-r.top)))); p=W.DWORD()
             U.GetWindowThreadProcessId(U.GetAncestor(h,2) or h,C.byref(p))
-            if p.value!=x['p'].pid: return False
-    return True
+            if p.value!=x['p'].pid: return f"{x['name']} at {int(100*fx)},{int(100*fy)} % of its window by {name_of(p.value)}"
+    return ''
+def name_of(pid):
+    try: return psutil.Process(pid).name()
+    except psutil.Error: return 'a process that is gone'
+def clip_front():
+    """Whether the player is what is seen on the display of the clip: another measurement's player over it would be captured instead."""
+    if not PLAYER: return ''
+    _,x,y=display(); h=U.WindowFromPoint(W.POINT(x+300,y+300)); p=W.DWORD(); U.GetWindowThreadProcessId(U.GetAncestor(h,2) or h,C.byref(p))
+    return '' if p.value==PLAYER.pid else f'the clip by {name_of(p.value)}' 
 def seen(procs,seconds,keep=0):
     """sample(), refused when a window was not in front at its start or at its end."""
-    was=[a for a in procs if not front(a)]; m=sample({a:APPS[a]['p'] for a in procs},seconds,keep); was+=[a for a in procs if not front(a)]
-    if was: raise Covered('the window was covered: '+', '.join(dict.fromkeys(APPS[a]['name'] for a in was)))
+    was=[front(a) for a in procs]+[clip_front()]; m=sample({a:APPS[a]['p'] for a in procs},seconds,keep); was+=[front(a) for a in procs]+[clip_front()]
+    if any(was): raise Covered('covered: '+'; '.join(dict.fromkeys(w for w in was if w)))
     return m
 def take(apps,tag,n,idle,rec,short,keep=0):
     out={a:{} for a in apps}
@@ -607,7 +617,8 @@ def cycles_(a,tag,n):
     out=dict(launch=launch(a)); top(a); time.sleep(8); p=APPS[a]['p']; q=Pdh(); time.sleep(1); fs=[]; pts=[dict(snap(p,q),cycle=0)]; was=front(a)
     for i in range(1,ARGS.cycles+1):
         r=start([a]); time.sleep(3); stop([a],r); time.sleep(1.5); fs.append(r[a]); pts.append(dict(snap(p,q),cycle=i))
-    if not(was and front(a)): raise Covered('the window was covered: '+APPS[a]['name'])
+    was=was or front(a)
+    if was: raise Covered('covered: '+was)
     skip=min(5,ARGS.cycles//4); out.update(files=fs,series=pts,close_ms=close(a)); finish(a,out)
     grown={f:round(pts[-1][f]-pts[skip][f],2) for f in SERIES if f!='cpu'}
     out.update(unreadable=sum(not f.get('readable') for f in fs),growth=dict(per='cycle',skipped=skip,total=grown,**growth(pts,'cycle',skip)))
@@ -623,6 +634,12 @@ def clean():
     for x in list(APPS.values())+[dict(q=q) for q in SINKS]:
         if 'q' in x and x['q'].poll() is None: x['q'].kill(); x['q'].wait(10)
     SINKS.clear(); time.sleep(3)
+    if not ARGS.keep_files:
+        # what a thrown-away pass recorded is a capture of a display: it is not kept
+        for a in APPS:
+            for f in files(a):
+                try: os.remove(f)
+                except OSError: pass
 def verify():
     """Decode the long recordings and count the pictures equal to the one before."""
     def one(r):
@@ -650,7 +667,7 @@ PLAYER=None
 def shown():
     """A recording without the clip on the display says nothing."""
     _,x,y=display(); on=[r for _,r in windows(PLAYER.pid) if r[0]<=x+90<r[2] and r[1]<=y+90<r[3]]
-    if not on: hide(); sys.exit('the clip is not on the display: run this again')
+    if not on: raise RuntimeError('the clip is not on the display')
 def play(still=False):
     """Start the clip, over everything on its display; `still`: its first picture alone, shown once, which covers a wallpaper that moves (asked to loop one picture, ffplay took 64 % of a core here)."""
     _,x,y=display()
@@ -691,15 +708,20 @@ def campaign(what):
         # OBS Studio has one canvas: a second one takes a plugin that is not its own
         for a in (('or',) if what=='both' else [k for k in order(n) if not(what=='canvases' and 'live' in APPS[k])]):
             if (a,n) in done: continue
-            for left in(2,1,0):
+            left=3; met=0
+            while left:
                 calm()
                 try: play(still=what=='still'); one(a,n); break
+                except Taken as e:
+                    # another measurement took its turn at the same moment: not a try, but not for ever
+                    print(f'{what} {a} run {n}: {e}',flush=True); clean(); met+=1; time.sleep(20+10*(met%4))
+                    if met>20: left=0; put(tag='failed',app=a,run=0,what=what,why=str(e),launch={},close_ms=None)
                 except Busy as e:
-                    print(f'{what} {a} run {n}: {e}',flush=True); clean()
+                    print(f'{what} {a} run {n}: {e}',flush=True); clean(); left-=1
                     if isinstance(e,Covered): open(R,'a').write(json.dumps(dict(tag=TAG,app=a,run=n,covered=str(e),gate=dict(GATE)))+'\n')
-                except (RuntimeError,KeyError,IndexError,OSError,psutil.Error) as e:
-                    print(f'{what} {a} run {n} failed: {e}',flush=True); clean()
-                    if not left: put(tag='failed',app=a,run=0,what=what,why=str(e),launch={},close_ms=None)
+                except Exception as e:
+                    print(f'{what} {a} run {n} failed: {e!r}',flush=True); traceback.print_exc(); clean(); left-=1
+                    if not left: put(tag='failed',app=a,run=0,what=what,why=repr(e),launch={},close_ms=None)
                 finally: hide()
 if __name__=='__main__':
     steps=[y for x in ARGS.steps for y in(CAMPAIGN if x=='campaign' else [x])]; runs=[x for x in steps if x not in('table','verify')]
