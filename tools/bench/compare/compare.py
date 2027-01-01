@@ -342,7 +342,7 @@ def pictures(f,fps=60):
     t=sorted(float(x.split(',')[0]) for x in q.stdout.split() if x[:1].isdigit())
     lost=sum(round((b-a)*fps)-1 for a,b in zip(t,t[1:]) if (b-a)*fps>1.5)
     q=subprocess.run(['ffmpeg','-hide_banner','-hwaccel','auto','-i',f,'-an','-vf','scale=480:270,format=gray,tblend=all_mode=difference,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-','-f','null','-'],capture_output=True,text=True)
-    v=[float(y) for y in re.findall(r'YAVG=([\d.]+)',q.stdout)][1:]
+    v=[float(y) for y in re.findall(r'YAVG=([\d.]+)',q.stdout)]  # one for each picture but the first
     return dict(lost_frames=lost,dup_frames=sum(y<0.02 for y in v),decoded=len(v)+1,decode_errors=len(re.findall(r'error|corrupt|invalid',q.stderr,re.I)))
 def counts(a):
     """What the application counted by itself, from its own log: told, not measured here."""
@@ -355,9 +355,13 @@ def counts(a):
             for k,pat in(('drawn',r'Total drawn frames: (\d+)'),('lagged',r'lagged frames due to rendering lag/stalls: (\d+)'),('skipped',r'skipped frames due to encoding lag: (\d+)'),('dropped',r'dropped frames due to insufficient bandwidth/connection stalls: (\d+)')):
                 out[k]=sum(int(v) for v in re.findall(pat,t))
             work,_,between=t.partition('== Profiler Time Between Calls')
-            for k,part,name in(('render_ms',work,'obs_graphics_thread'),('frame_interval_ms',between,'obs_graphics_thread'),('encode_submit_ms',work,'gpu_encode_frame')):
-                m=re.search(re.escape(name)+r'[^\n]*?: min=([\d.]+) ms, median=([\d.]+) ms, max=([\d.]+) ms, 99th percentile=([\d.]+) ms',part)
-                if m: out[k]=dict(zip(('min','median','max','p99'),map(float,m.groups())))
+            for k,part,name in(('render_ms',work,'obs_graphics_thread'),('encode_submit_ms',work,'gpu_encode_frame')):
+                m=re.search(re.escape(name)+r'[^\n]*?: min=([\d.,]+)\s*ms, median=([\d.,]+)\s*ms, max=([\d.,]+)\s*ms, 99th percentile=([\d.,]+)\s*ms',part)
+                # the log is written as the computer writes numbers: a space that does not break, a comma
+                if m: out[k]=dict(zip(('min','median','max','p99'),(float(v.replace(',','.')) for v in m.groups())))
+            # between two pictures its profiler gives no percentile: the share of them within 2 % of a sixtieth of a second
+            m=re.search(r'obs_graphics_thread[^\n]*?: min=([\d.,]+)\s*ms, median=([\d.,]+)\s*ms, max=([\d.,]+)\s*ms, ([\d.,]+)% within',between)
+            if m: out['frame_interval_ms']=dict(zip(('min','median','max','within_2_pct'),(float(v.replace(',','.')) for v in m.groups())))
         else:
             t=open(APPS[a]['log'],encoding='utf-8',errors='replace').read()
             for name,k,must in(('program pipeline stopped','program','encoded'),('recording pipeline counts','recording','encoded'),('stream destination counts','stream','video_frames_sent'),('stream stopped','stream_end','frames_lost'),('replay saved','replay','bytes')):
@@ -553,7 +557,11 @@ def live(a,tag,n):
             if now()-t>25: raise RuntimeError('the stream did not reach the receiver')
             time.sleep(.2)
         out['live_ms']=round(1000*(now()-t)); r=start([a]); time.sleep(8); m=sample({a:APPS[a]['p']},40); stop([a],r)
-        out.update(rec=m[a],rec_sys=m['system'],files=[r[a]]); time.sleep(2); was=received(q); go(a,False); time.sleep(4)
+        out.update(rec=m[a],rec_sys=m['system'],files=[r[a]]); time.sleep(2); was=received(q)
+        # a stream that does not end by its button ends with the window: the pass is kept, and says so
+        try: go(a,False)
+        except RuntimeError as e: out['end_failed']=str(e)
+        time.sleep(4); out['ended']=q.poll() is not None
         out['close_ms']=close(a)
     finally: out['stream']=hang_up(q)
     out['stream']['before_end']=was; finish(a,out)

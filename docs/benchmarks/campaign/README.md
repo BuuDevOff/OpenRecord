@@ -80,8 +80,19 @@ Open Record gets a destination of its own in `destinations.json`, with no
 account and no key kept by Windows; OBS a custom service in its profile.
 
 **Going live (6).** OBS has a key for it. Open Record has none, so its
-Go Live and End Live buttons are pressed by name through Windows' UI
-Automation, as a screen reader would: see [what is missing](#what-is-missing).
+Go Live and End Live buttons, and the answer to "End the stream?", are
+pressed by name through Windows' UI Automation, as a screen reader would;
+its interface is set to English for this scenario so that the names hold
+on any computer. Two things follow, and both are reasons for the key
+named under [what is missing](#what-is-missing):
+
+- `live_ms` (press to 60 pictures received) is not comparable between the
+  two: Open Record's holds the start of PowerShell and of UI Automation,
+  about a second; OBS's is a key.
+- a program that reads the interface as a screen reader makes Open Record
+  keep its description of the interface up to date for the rest of that
+  session. What that costs during the stream was not measured apart; OBS
+  is not read that way.
 
 **A second canvas (7).** OBS Studio 32.2.2 draws one canvas; a second one
 takes a third-party plugin, which the copy must not hold. The scenario has
@@ -164,7 +175,7 @@ and shown apart in the tables:
 | Figure | Open Record | OBS Studio |
 |---|---|---|
 | Encode latency | P50, P95 and P99 (`program pipeline stopped`); P50 and P99 only when the recording has a pipeline of its own | none; the time to hand a picture to the encoder instead (`encode_submit_ms`) |
-| Frame time | none | median and P99 of the time between two pictures, and of the time to render one (its profiler) |
+| Frame time | none | shortest, median and longest time between two pictures and the share of them within 2 % of a sixtieth of a second; median and P99 of the time to render one (its profiler). No P95 or P99 of the time between two |
 | Pictures repeated, late, not encoded | `repeated`, `late`, `slots_skipped`, `skipped_busy` | `lagged`, `skipped` |
 | Stream | `stream destination counts` | `dropped` |
 
@@ -196,7 +207,7 @@ process ids are kept in `pids.jsonl`.
 | Missing | Why | What would give it |
 |---|---|---|
 | Frame time P95 and P99 of Open Record | shown in its Stats panel only; no log line, no file | two fields (`frame_p95_us`, `frame_p99_us`) in `program pipeline stopped` and `recording pipeline counts` |
-| Frame time P95 of OBS | its profiler logs the median and P99 | nothing short of a plugin |
+| Frame time P95 and P99 of OBS | its profiler logs the shortest, the median and the longest time between two pictures, and a share within 2 % | nothing short of a plugin |
 | Encode latency of OBS | not logged | nothing short of a plugin |
 | Encode latency P95 when Open Record records on a pipeline of its own | `recording pipeline counts` has P50, P99 and the maximum | `encode_p95_us` in that line |
 | Allocations per frame | Open Record counts them in test builds only; OBS does not | a counting allocator switched on by an environment variable in a release build, its total and the pictures drawn written when a pipeline stops |

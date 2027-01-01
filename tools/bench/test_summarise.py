@@ -55,9 +55,9 @@ class Passes(unittest.TestCase):
     def test_what_the_application_tells_is_read_from_its_last_line(self):
         run = recording("or", 1, 10.0, counts={"program": [{"encode_p95_us": 1000.0}, {"encode_p95_us": 2500.0, "repeated": 3.0}]})
         self.assertEqual(summarise.own("program", "encode_p95_us", scale=0.001)(run), [2.5])
-        obs = recording("obs", 1, 8.0, counts={"frame_interval_ms": {"median": 16.667, "p99": 17.1}, "lagged": 0})
-        self.assertEqual(summarise.own("frame_interval_ms", "p99")(obs), [17.1])
-        self.assertEqual(summarise.own("frame_interval_ms", "p99")(run), [])
+        obs = recording("obs", 1, 8.0, counts={"frame_interval_ms": {"median": 16.667, "max": 17.1}, "lagged": 0})
+        self.assertEqual(summarise.own("frame_interval_ms", "max")(obs), [17.1])
+        self.assertEqual(summarise.own("frame_interval_ms", "max")(run), [])
 
     def test_the_long_runs_keep_every_pass_and_show_their_growth(self):
         series = [{"t": t, "ws": 100 + t / 100, "private": 200.0, "vram": 50.0, "gpu_shared": 4.0, "handles": 900, "threads": 40}

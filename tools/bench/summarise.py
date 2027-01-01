@@ -150,7 +150,8 @@ TOLD = [
     ("Pictures late in rendering (told by the application)", "frames", 0,
      either(own("program", "late"), own("recording", "late"), own("lagged"))),
     ("Time between two pictures, median (told by the application)", "ms", 3, own("frame_interval_ms", "median")),
-    ("Time between two pictures, P99 (told by the application)", "ms", 3, own("frame_interval_ms", "p99")),
+    ("Time between two pictures, longest (told by the application)", "ms", 3, own("frame_interval_ms", "max")),
+    ("Pictures within 2 % of their time (told by the application)", "%", 2, own("frame_interval_ms", "within_2_pct")),
     ("Time to render a picture, P99 (told by the application)", "ms", 3, own("render_ms", "p99")),
     ("Time to hand a picture to the encoder, P99 (told by the application)", "ms", 3, own("encode_submit_ms", "p99")),
 ]
@@ -200,7 +201,7 @@ MISSING = """## What no pass holds
 
 | Figure | Open Record | OBS Studio | What would give it |
 |---|---|---|---|
-| Frame time P95 and P99 | not written anywhere a tool can read: the Stats panel alone shows them | P99 of the time between two pictures, from the profiler in its log; no P95 | a line in Open Record's log when a pipeline stops (`frame_p95_us`, `frame_p99_us`), beside the encode latency it already writes |
+| Frame time P95 and P99 | not written anywhere a tool can read: the Stats panel alone shows them | neither: its profiler logs the shortest, the median and the longest time between two pictures and the share within 2 % of a sixtieth of a second, and the P99 of the time to render one | a line in Open Record's log when a pipeline stops (`frame_p95_us`, `frame_p99_us`), beside the encode latency it already writes |
 | Encode latency | median, P95 and P99 of `program pipeline stopped`; no P95 when a recording has a pipeline of its own (`recording pipeline counts`) | not logged: only the time to hand a picture to the encoder | `encode_p95_us` in `recording pipeline counts`; nothing to do for OBS |
 | Allocations per frame | counted in test builds only | not counted | a counting allocator behind an environment variable in a release build, its total written when a pipeline stops |
 | Frames lost and repeated, as the application counts them | in its log | in its log, when not zero | – (the tables above count them in the file instead, the same way for both) |
