@@ -75,6 +75,7 @@ mod sources_tests;
 mod stamp;
 mod system;
 
+use openrecord_application::services::{startup_trace, window_shown};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::Arc;
@@ -458,6 +459,10 @@ pub fn offer_graphics_cards(services: &mut openrecord_ui::UiServices, program: &
     ))));
 }
 
+/// The longest the encoder probe waits for the window's first picture: a
+/// start that shows none (hidden in the notification area) probes then.
+const PROBE_WAITS: Duration = Duration::from_secs(10);
+
 /// Hand `destinations` the video encoders of this computer (ADR-0178), on
 /// a thread of its own so the window never waits for the probe: NVENC on
 /// the first NVIDIA adapter when it offers it, the Media Foundation
@@ -468,7 +473,23 @@ pub fn hand_encoders(
 ) {
     let spawned = std::thread::Builder::new()
         .name("openrecord-encoder-probe".to_owned())
-        .spawn(move || hand_over_encoders(&destinations, system_encoders()));
+        .spawn(move || {
+            // The probe makes a Direct3D device and opens the encoders of
+            // the driver, which the window's own device waits behind: it
+            // starts once the window has drawn (ADR-0480).
+            let asked = Instant::now();
+            let window_drawn = window_shown::WINDOW.wait(PROBE_WAITS);
+            let waited = asked.elapsed();
+            startup_trace::mark("encoder probe begins");
+            let count = hand_over_encoders(&destinations, system_encoders());
+            tracing::info!(
+                window_drawn,
+                waited_ms = waited.as_secs_f64() * 1000.0,
+                probe_ms = (asked.elapsed() - waited).as_secs_f64() * 1000.0,
+                "the encoders for streams were probed after the window"
+            );
+            count
+        });
     if let Err(error) = spawned {
         tracing::warn!(%error, "the encoders were not probed; stream profiles are not checked against them");
     }

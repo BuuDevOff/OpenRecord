@@ -9,6 +9,7 @@ use gpui::{
 };
 use gpui_platform::application;
 use openrecord_application::services::startup_trace;
+use openrecord_application::services::window_shown;
 
 use crate::assets::Assets;
 use crate::exposure::INACTIVE_FRAME_INTERVAL;
@@ -57,6 +58,10 @@ pub fn run(services: UiServices) -> bool {
         // Hidden when the system started Open Record to clip (ADR-0391).
         background::begin(cx);
         let hidden = background::is_hidden(cx);
+        if hidden {
+            // No picture is drawn: nothing waits for one.
+            window_shown::WINDOW.open();
+        }
         let options = WindowOptions {
             window_bounds: Some(bounds),
             display_id,
@@ -102,14 +107,15 @@ pub fn run(services: UiServices) -> bool {
     opened.get()
 }
 
-/// Say the times of this start once the window has drawn three times,
-/// when they were kept (ADR-0478): the pictures after the first show that
-/// the loop answers.
+/// Once the window has drawn its first picture, let what waited for it
+/// go on (ADR-0480); and say the times of this start after two more, when
+/// they were kept: the second shows that the loop answers after the first.
 fn after_first_picture(window: &mut gpui::Window) {
     window.on_next_frame(|window, _| {
         startup_trace::mark("first frame begins");
         window.on_next_frame(|window, _| {
             startup_trace::mark("second frame begins");
+            window_shown::WINDOW.open();
             window.on_next_frame(|_, _| {
                 startup_trace::mark("third frame begins");
                 if let Some(table) = startup_trace::report() {
