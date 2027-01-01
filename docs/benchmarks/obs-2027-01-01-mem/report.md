@@ -167,13 +167,17 @@ and for the `cycles` step to confirm or clear.
   harness reads them in every pass; none was made.
 - Linux and macOS: nothing platform-specific changed outside
   `cfg(windows)` blocks, but no build was made there.
-- Two tests of `openrecord-desktop` failed once each in full parallel
-  runs while the computer was in use, and passed otherwise:
-  `opus_tracks_are_recorded_in_mp4_matroska_and_webm` (tone too weak in
-  the WebM track; once in five full runs with the audio change, three
-  times alone without failing) and
-  `an_error_is_sent_once_with_the_log_and_only_while_allowed` (a wait of
-  the reports, which this work does not touch; once in the same five).
-  Three full runs of the commit before the audio change passed. Five runs
-  against three do not tell a rare failure from chance: the Opus one is
-  to be run again on a calm computer before the audio change is merged.
+- Tests of `openrecord-desktop` that fail now and then while the computer
+  is in use. In five full parallel runs with the audio change,
+  `opus_tracks_are_recorded_in_mp4_matroska_and_webm` failed once (tone
+  too weak in the WebM track) and
+  `an_error_is_sent_once_with_the_log_and_only_while_allowed` once (a
+  wait of the reports, which this work does not touch); three full runs
+  of the commit before it passed. Then the sound tests alone, eight runs
+  with the change and eight without:
+  `a_recording_its_encoder_does_not_keep_up_with_is_told_and_keeps_its_sound`
+  failed once on each side, the Opus one on neither. So the sound tests
+  do fail under load without the change, at the same rate in what was
+  run; the Opus failure was seen once, with the change only, and sixteen
+  runs did not bring it back. It is to be run again on a calm computer
+  before the audio change is merged.
