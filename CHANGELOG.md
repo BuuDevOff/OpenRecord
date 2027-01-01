@@ -72,11 +72,6 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Fixed
 
-- Two things grew with every recording over a long session and no longer
-  do: a Windows handle now and then, because Media Foundation was shut down
-  and started again each time (it now stays started, which keeps about 55
-  handles and 4 MiB at rest after a first recording), and 18 KiB of memory
-  in the audio encoders' list of streams.
 - A source recording stopped by hand at the very moment the main recording
   started could be given up and never record with it. It now starts.
 
