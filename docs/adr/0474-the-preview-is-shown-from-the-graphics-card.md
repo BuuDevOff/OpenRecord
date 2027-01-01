@@ -66,8 +66,6 @@ beneath the window's content, implemented on macOS only.
    the window is not composed with DirectComposition and when the swap
    chain cannot be made. A view that could not show a surface tells the
    previews to read back from then on.
-6. How many frames a second a preview draws does not change: the limits of
-   ADR-0034 and ADR-0431 apply as they did.
    A software adapter (WARP, the Basic Render Driver of a virtual machine
    or of a remote session) never shows a surface: its frames are read
    back from the first. A surface that cannot be made, or a present that
@@ -75,6 +73,8 @@ beneath the window's content, implemented on macOS only.
    path for good, provided the frame can be drawn that way. A present is
    never waited for: one the system cannot take at once is given up with
    its frame.
+6. How many frames a second a preview draws does not change: the limits of
+   ADR-0034 and ADR-0431 apply as they did.
 
 ## Consequences
 
