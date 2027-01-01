@@ -46,11 +46,54 @@ pub(crate) fn reasons(inputs: &Inputs, skipped: &[(SourceId, layers::Skipped)]) 
 /// which Windows times precisely.
 pub(crate) const LATE_WAKE: Duration = Duration::from_millis(16);
 
+/// The shortest wait on a channel worth a wake-up of its own. At 60 frames
+/// a second a frame drawn in a third of a millisecond left one of that
+/// length before the sleep, and its thread woke twice for each frame.
+pub(crate) const SHORT_WAIT: Duration = Duration::from_millis(2);
+
+/// How long of the `left` to a tick is waited on channels, where a stop or
+/// an edit ends the wait; the rest, at most [`LATE_WAKE`] and
+/// [`SHORT_WAIT`], is slept to end on time. Nothing when it would be
+/// shorter than [`SHORT_WAIT`]: the whole is slept, with one wake-up.
+pub(crate) fn heard_before_a_tick(left: Duration) -> Duration {
+    let heard = left.saturating_sub(LATE_WAKE);
+    if heard < SHORT_WAIT {
+        Duration::ZERO
+    } else {
+        heard
+    }
+}
+
 /// Time between two frames at `rate`; 30 fps for an invalid rate.
 pub(crate) fn frame_interval(rate: FrameRate) -> Duration {
     if rate.is_valid() {
         Duration::from_secs_f64(f64::from(rate.den) / f64::from(rate.num))
     } else {
         Duration::from_secs(1) / 30
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wait_too_short_to_be_heard_is_slept_whole() {
+        let ms = Duration::from_millis;
+        // Sixty frames a second, a frame drawn in a third of a
+        // millisecond: what is left is slept, with one wake-up.
+        assert_eq!(
+            heard_before_a_tick(Duration::from_micros(16_367)),
+            Duration::ZERO
+        );
+        assert_eq!(heard_before_a_tick(ms(9)), Duration::ZERO);
+        assert_eq!(heard_before_a_tick(ms(17)), Duration::ZERO);
+        // Thirty frames a second: a stop is heard for all but the end.
+        assert_eq!(heard_before_a_tick(LATE_WAKE + SHORT_WAIT), SHORT_WAIT);
+        assert_eq!(heard_before_a_tick(ms(33)), ms(17));
+        // What is slept never passes the late wake and the short wait.
+        for left in (0..200).map(ms) {
+            assert!(left.saturating_sub(heard_before_a_tick(left)) < LATE_WAKE + SHORT_WAIT);
+        }
     }
 }

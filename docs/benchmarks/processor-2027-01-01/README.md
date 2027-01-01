@@ -73,3 +73,44 @@ recording, and the window's thread is half of it. ADR-0474 presents the
 preview from the card, with no copy and no redraw of the window for each
 picture. Its own figures are added here once measured under the same
 gate.
+
+## Measured with no window
+
+Taken while the computer was in use, so that no window could be opened:
+loops that do what one thread of the application does, its cycles and its
+context switches read by thread over 5 s. They place costs; they are not
+ten-run medians, and the figures of the application itself come with the
+campaign.
+
+Two previews drawn at 60 pictures a second from a 1920x1080 picture, at
+716x403 and 224x400, each by its thread, on the GeForce RTX 3090 Ti (two
+rounds):
+
+| What each picture does | Processor, % of a core | The two preview threads | The driver's thread | Wake-ups a second, each preview thread |
+| --- | --- | --- | --- | --- |
+| Drawn, then read back to the processor (before ADR-0474) | 3.4 to 3.5 | 2.7 to 2.8 | 0.66 | 203 to 271 |
+| Drawn and presented to its surface (ADR-0474) | 2.8 to 2.9 | 0.86 to 0.98 | 1.88 to 1.93 | 61 to 85 |
+| Drawn and sent to the card, not presented (scratch) | 1.7 | 1.0 | 0.65 | 121 to 145 |
+| Drawn, never sent (scratch) | 0.7 | 0.55 | 0.05 | 61 to 80 |
+
+Three readings for the first two lines, two for the others.
+
+On its own side the surface takes 0.6 point less than the read-back: the
+preview threads no longer wait for the copy (1.8 points less), and the
+driver's thread presents two surfaces (1.25 more, 0.6 a preview at 60
+pictures a second). A picture on screen takes one present, so that part
+has no way down short of one surface for both previews, which was not
+tried. What the surface removes beyond this is on the window's thread,
+which no longer draws the window again for each picture: that is not in
+these loops, and is measured with the campaign.
+
+The wait between two pictures, alone, at 60 a second (three readings
+each, a debug build):
+
+| | Wake-ups a second | Processor, % of a core |
+| --- | --- | --- |
+| Before: heard on channels until 16 ms before the tick, then slept | 124 to 129 | 0.29 to 0.30 |
+| After: slept whole when the part heard would last under 2 ms | 60 to 62 | 0.13 to 0.16 |
+
+Three threads wait this way while recording: the program canvas and the
+two previews.

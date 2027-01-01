@@ -31,6 +31,12 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   the same, byte for byte, in automated tests on two graphics adapters.
   Fades and wipes, projectors, Linux and macOS show the preview as before.
   Not yet measured in ten runs, and not yet seen on screen by a person.
+- The threads that draw the program and the previews wake once for each
+  picture instead of twice when a picture is drawn in under two thirds of
+  a millisecond at 60 pictures a second: the whole wait to the next
+  picture is slept when the part a stop could interrupt would last under
+  2 ms. Measured on the wait alone, with no window: 124 to 129 wake-ups a
+  second before, 60 to 62 after.
 
 ## [1.0.0-beta.1.1] - 2026-12-31
 

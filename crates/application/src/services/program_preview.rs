@@ -86,7 +86,7 @@ use crate::services::scene_sources::inputs::alert_widget::AlertPorts;
 use crate::services::scene_sources::inputs::chat_widget::{system_wall_clock, ChatPorts};
 use crate::services::scene_sources::inputs::{InputPorts, Inputs};
 use crate::services::scene_sources::over::{LaidOver, Over, Shown};
-use crate::services::scene_sources::{frame_interval, reasons, LATE_WAKE};
+use crate::services::scene_sources::{frame_interval, heard_before_a_tick, reasons};
 use crate::services::source_status::SourceReconnects;
 use crate::services::studio::motion::{LaidOut, Layout, MotionStage};
 use crate::services::studio::{CollectionOnAir, ProgramTrack, StudioService};
@@ -935,7 +935,7 @@ impl Inner {
             // at the end; a look at the rates may come late, and one
             // wake-up is enough for it.
             let exact = until == pace.tick;
-            if exact && left <= LATE_WAKE {
+            if exact && heard_before_a_tick(left).is_zero() {
                 std::thread::sleep(left);
                 left = Duration::ZERO;
             }
@@ -948,7 +948,7 @@ impl Inner {
                     pace.tick = next_tick(Instant::now(), pace.interval);
                     false
                 }
-                default(if exact { left.saturating_sub(LATE_WAKE) } else { left }) => false,
+                default(if exact { heard_before_a_tick(left) } else { left }) => false,
             };
             now = Instant::now();
             if now.saturating_duration_since(pace.read) >= rate::READ_EVERY {
