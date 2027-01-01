@@ -89,6 +89,22 @@ def titles():
     return found
 
 
+def tie(process):
+    """Put a process in a job of Windows that ends it, and what it starts, when this ends, however it ends."""
+    kernel = C.WinDLL("kernel32")
+    kernel.CreateJobObjectW.restype = W.HANDLE
+    kernel.SetInformationJobObject.argtypes = [W.HANDLE, C.c_int, C.c_void_p, W.DWORD]
+    kernel.AssignProcessToJobObject.argtypes = [W.HANDLE, W.HANDLE]
+    limits = (C.c_uint64 * 18)()  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION, 144 bytes
+    C.cast(limits, C.POINTER(W.DWORD))[4] = 0x2000  # LimitFlags: kill on job close
+    job = kernel.CreateJobObjectW(None, None)
+    if not job or not kernel.SetInformationJobObject(job, 9, limits, C.sizeof(limits)) \
+            or not kernel.AssignProcessToJobObject(job, int(process._handle)):
+        process.kill()
+        sys.exit("the scene could not be tied to this process: nothing is left running without it")
+    return job
+
+
 def measure(options):
     os.makedirs(options.work, exist_ok=True)
     page = os.path.join(options.work, "fps-scene.html")
@@ -102,6 +118,7 @@ def measure(options):
         "--no-default-browser-check", "--disable-sync", "--disable-extensions", "--disable-gpu-vsync",
         "--disable-frame-rate-limit", "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
         f"--window-position={left},{top}", f"--window-size={width},{height}", f"--app={url}"])
+    held = tie(started)  # kept until the end: closing it ends the scene
     seen, rates, worst = 0, [], []
     try:
         until = time.time() + options.warmup + options.seconds + 20
@@ -116,6 +133,7 @@ def measure(options):
     finally:
         # only what was started here: Edge of the owner, with another profile, is another tree
         subprocess.run(["taskkill", "/PID", str(started.pid), "/T", "/F"], capture_output=True)
+        C.WinDLL("kernel32").CloseHandle(W.HANDLE(held))
     rates, worst = rates[options.warmup:], worst[options.warmup:]
     if len(rates) < max(3, options.seconds // 2):
         sys.exit(f"the scene gave {len(rates)} seconds of figures: is Edge allowed to start, and WebGL 2 on?")
