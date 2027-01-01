@@ -151,20 +151,29 @@ mod tests {
         assert!(Arc::ptr_eq(&through, &port));
     }
 
-    /// The buffers of captures alive on `device`: what WGC lends, by size.
-    fn buffers_of_captures(device: &Arc<Device>) -> Vec<(u32, u32)> {
-        openrecord_gpu::d3d11::live_textures()
-            .into_iter()
-            .filter(|texture| texture.device == device.id() && texture.owner.starts_with("lent"))
-            .map(|texture| (texture.width, texture.height))
-            .collect()
+    /// The textures of the size of a display alive on `device`: the buffers
+    /// WGC lends, and the copies made of the frames it could not lend.
+    fn of_captures(device: &Arc<Device>) -> (usize, usize) {
+        let alive = openrecord_gpu::d3d11::live_textures();
+        let on = |owner: &str| {
+            alive
+                .iter()
+                .filter(|texture| texture.device == device.id() && texture.owner.contains(owner))
+                .count()
+        };
+        (on("lent by its owner"), on("gpu_delivery.rs"))
     }
 
     #[test]
-    #[ignore = "captures the primary display for about 3 s on this computer's card, with no window; run by hand"]
+    #[ignore = "captures the primary display for about 8 s on this computer's card, with no window; run by hand"]
     fn a_display_shown_and_recorded_keeps_the_buffers_of_one_capture() {
-        use openrecord_application::ports::capture::{VideoCaptureConfig, VideoSourceKind};
+        use openrecord_application::ports::capture::{
+            VideoCaptureConfig, VideoCaptureOpenResult, VideoSourceKind,
+        };
         use openrecord_application::services::studio::shared_capture::SharedCapturePort;
+        use openrecord_media_core::FrameRate;
+        use std::collections::VecDeque;
+        use std::sync::atomic::{AtomicBool, Ordering};
         use std::time::Duration;
 
         let card = AdapterPreference::Default;
@@ -192,37 +201,71 @@ mod tests {
             .into_iter()
             .find(|source| source.kind == VideoSourceKind::Display)
             .expect("a display");
-        let open = |port: &Arc<dyn VideoCapturePort>| {
-            let mut opened =
-                futures::executor::block_on(port.open(&display, VideoCaptureConfig::default()))
+        // What a scene's input asks for, shown or recorded at 60 a second.
+        let config = VideoCaptureConfig {
+            frame_rate: FrameRate::FPS_60,
+            capture_cursor: true,
+            frame_queue_capacity: 2,
+            event_queue_capacity: 8,
+        };
+        let done = Arc::new(AtomicBool::new(false));
+        // A reader that keeps three frames, as an input does (ADR-0359),
+        // and takes them off its queue every `tick`.
+        let read = |port: &Arc<dyn VideoCapturePort>, tick: Duration| {
+            let mut opened: VideoCaptureOpenResult =
+                futures::executor::block_on(port.open(&display, config.clone()))
                     .expect("the display opens");
             opened.session.start().expect("the capture starts");
-            opened
+            let done = Arc::clone(&done);
+            std::thread::spawn(move || {
+                let mut held = VecDeque::new();
+                while !done.load(Ordering::Relaxed) {
+                    while let Ok(frame) = opened.frames.try_recv() {
+                        held.push_back(frame);
+                        if held.len() > 3 {
+                            held.pop_front();
+                        }
+                    }
+                    std::thread::sleep(tick);
+                }
+                drop(held);
+                drop(opened);
+            })
         };
-        let settle = || std::thread::sleep(Duration::from_secs(1));
+        let settle = || std::thread::sleep(Duration::from_secs(2));
+        let sixtieth = Duration::from_micros(16_667);
 
         // The preview alone.
-        let shown = open(&previews.port);
+        let shown = read(&previews.port, sixtieth);
         settle();
-        let one = buffers_of_captures(&device);
-        assert!(!one.is_empty(), "a capture lends its buffers");
+        let one = of_captures(&device);
+        assert!(one.0 > 0, "a capture lends its buffers");
 
-        // Recorded through the previews' port: no buffer more.
-        let recorded = open(&previews.on(&device).expect("the previews' device"));
+        // Recorded through the previews' port, read at another pace.
+        let theirs = previews.on(&device).expect("the previews' device");
+        let recorded = read(&theirs, sixtieth * 2);
         settle();
-        let shared = buffers_of_captures(&device);
-        println!("one capture: {one:?}; shown and recorded: {shared:?}");
+        let shared = of_captures(&device);
+
+        // Recorded through a port of its own as well, as before.
+        let apart = read(&wgc(), sixtieth * 2);
+        settle();
+        let twice = of_captures(&device);
+        println!(
+            "(buffers, copies) of one capture: {one:?}; shown and recorded: {shared:?}; \
+             with a capture of its own beside: {twice:?}"
+        );
+        done.store(true, Ordering::Relaxed);
+        for reader in [shown, recorded, apart] {
+            reader.join().expect("a reader ends");
+        }
         // A session that lends has four buffers (ADR-0439), each listed
         // once it was lent.
-        assert!(shared.len() <= 4, "{shared:?}");
-        drop(recorded);
-
-        // Recorded through a port of its own, as before: as many again.
-        let apart = open(&wgc());
-        settle();
-        let twice = buffers_of_captures(&device);
-        println!("with a capture of its own: {twice:?}");
-        assert!(twice.len() > 4, "{twice:?}");
-        drop((apart, shown));
+        assert!(shared.0 <= 4, "{shared:?}");
+        assert!(twice.0 > 4, "{twice:?}");
+        assert!(
+            shared.0 + shared.1 < twice.0 + twice.1,
+            "{shared:?} {twice:?}"
+        );
     }
 }
