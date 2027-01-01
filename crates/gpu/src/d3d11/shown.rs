@@ -9,6 +9,7 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use windows::core::Interface;
 use windows::Win32::Graphics::Direct3D11::{
@@ -26,7 +27,7 @@ use windows::Win32::Graphics::Dxgi::{
 use super::compose::{pixel_shader, rect, viewport, Target, PS_ROWS_SHOWN};
 use super::context::ContextGuard;
 use super::device::D3d11Device;
-use super::readback::read_texture;
+use super::readback::{read_texture, read_texture_within};
 use crate::GpuError;
 
 /// Buffers of the swap chain: the fewest a flip swap chain takes.
@@ -261,6 +262,10 @@ impl PreviewSurface {
     }
 }
 
+/// The longest a frame shown is waited for when someone reads its rows: the
+/// time the read-back path gives a frame.
+pub const READ_WITHIN: Duration = Duration::from_secs(2);
+
 /// The BGRA rows of a frame that was shown, still on the card: the
 /// texture every frame of its size is drawn into. Read at once they are
 /// the frame's own; read after later frames they are the latest frame's.
@@ -298,9 +303,11 @@ impl ShownRows {
     }
 
     /// The rows, `width * 4` bytes each, top to bottom: what the read-back
-    /// path gives for the frame last drawn at this size. Waits for the GPU.
+    /// path gives for the frame last drawn at this size. Waits for the GPU,
+    /// at most [`READ_WITHIN`]: an error after that, which the caller
+    /// answers as it answers a card that is gone.
     pub fn read(&self) -> Result<Vec<u8>, GpuError> {
-        let image = read_texture(&self.device.lock_context(), &self.rows.texture)?;
+        let image = read_texture_within(&self.device, &self.rows.texture, READ_WITHIN)?;
         let row = self.width as usize * 4;
         if image.stride as usize == row {
             return Ok(image.data);
