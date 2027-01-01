@@ -504,3 +504,106 @@ fn an_empty_scene_and_an_undrawn_one_record_black_and_say_so() {
         assert_eq!(note.as_deref(), Some(said));
     }
 }
+
+/// ADR-0475: what is recorded composes on the device the previews share.
+/// A thread draws a two-layer 1920×1080 scene on that device 120 times a
+/// second, far more than the previews ask, while the scene is recorded: no
+/// frame is lost, and there is one device.
+#[test]
+#[ignore = "records the primary display, composed as a scene, for about 5 s with NVENC while a thread draws on the same device; run by hand"]
+fn a_preview_drawing_on_the_shared_device_loses_no_recorded_frame() {
+    use std::sync::atomic::AtomicBool;
+
+    use openrecord_application::ports::compositor::CanvasFormat;
+    use openrecord_compositor::{D3d11Compositor, Layer, Rect, Scene};
+    use openrecord_gpu::d3d11::{live_devices, upload_image, AdapterPreference, D3d11Device};
+    use openrecord_media_core::{ColorSpace, PixelFormat, Timestamp, VideoFrame};
+
+    log();
+    let scratch = Scratch::new("openrecord-shared-device-live");
+    let folder = scratch.0.join("Open Record");
+    let Some((recorder, _outputs)) =
+        recorder_on_the_program(folder, Some(scene_source(Shows::DisplayAndColor)))
+    else {
+        println!("SKIPPED: no NVENC here, Record keeps a pipeline of its own");
+        return;
+    };
+    let device = D3d11Device::shared(AdapterPreference::Default).expect("the previews' device");
+    let done = Arc::new(AtomicBool::new(false));
+    let drawn = Arc::new(AtomicU64::new(0));
+    let preview = {
+        let (device, done, drawn) = (Arc::clone(&device), Arc::clone(&done), Arc::clone(&drawn));
+        std::thread::spawn(move || {
+            let pts = Timestamp::from_nanos(0);
+            let picture = |width: u32, height: u32| {
+                let data = vec![0x60_u8; (width * height * 4) as usize];
+                let texture = upload_image(
+                    &device.lock_context(),
+                    width,
+                    height,
+                    PixelFormat::Bgra8,
+                    &data,
+                    width * 4,
+                )
+                .expect("an upload");
+                VideoFrame::Gpu {
+                    format: PixelFormat::Bgra8,
+                    width,
+                    height,
+                    handle: texture.into_handle(),
+                    color_space: ColorSpace::SRGB,
+                    pts,
+                }
+            };
+            let sources = [picture(1920, 1080), picture(640, 360)];
+            let scene = Scene {
+                background: [0, 0, 0],
+                layers: vec![
+                    Layer::new(0, Rect::new(0.0, 0.0, 1920.0, 1080.0)),
+                    Layer::new(1, Rect::new(100.0, 100.0, 640.0, 360.0)),
+                ],
+            };
+            let canvas = CanvasFormat {
+                width: 1920,
+                height: 1080,
+                pixel_format: PixelFormat::Nv12,
+                color_space: ColorSpace::BT709_SDR,
+            };
+            let mut compositor = D3d11Compositor::new(Arc::clone(&device), canvas).unwrap();
+            while !done.load(Ordering::Relaxed) {
+                compositor
+                    .compose(&scene, &sources, pts)
+                    .expect("a picture");
+                drawn.fetch_add(1, Ordering::Relaxed);
+                std::thread::sleep(Duration::from_micros(8_333));
+            }
+        })
+    };
+    recorder.start().expect("the recording starts");
+    std::thread::sleep(Duration::from_secs(5));
+    let devices = live_devices();
+    let file = recorder.stop().expect("the recording stops");
+    done.store(true, Ordering::Relaxed);
+    preview.join().expect("the preview thread ends");
+    let data = std::fs::read(&file.path).expect("read the recording");
+    let scan = scan_fragmented_mp4(&data).expect("a fragmented MP4");
+    let in_file = scan.duration.unwrap_or_default().as_secs_f64();
+    println!(
+        "\n== recorded beside a preview on one device ==\n{} devices; {} pictures drawn beside; \
+         {in_file:.2} s in the file; {} frames, {} lost",
+        devices.len(),
+        drawn.load(Ordering::Relaxed),
+        file.frames,
+        file.dropped,
+    );
+    assert_eq!(devices.len(), 1, "{devices:?}");
+    assert!(drawn.load(Ordering::Relaxed) > 300, "the preview drew");
+    assert!(file.complete, "{file:?}");
+    assert_eq!(file.dropped, 0, "frames lost");
+    let expected = (in_file * 30.0).round();
+    let frames = f64::from(u32::try_from(file.frames).unwrap());
+    assert!(
+        (frames - expected).abs() <= 1.0,
+        "{frames} frames for {in_file:.3} s"
+    );
+}

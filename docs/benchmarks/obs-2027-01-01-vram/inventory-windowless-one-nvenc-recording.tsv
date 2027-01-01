@@ -1,0 +1,5 @@
+device	count	size	format	MiB each	where	oldest s	owner
+2	1		device			7	apps/desktop/src/recording/graphics/direct3d.rs:57
+2	2	1920x1080	NV12	2.97	video	6	compositor/src/d3d11.rs:363
+2	1	2x2	BGRA8	0.00	video	6	gpu/src/d3d11/upload.rs:26
+total video	3			5.93

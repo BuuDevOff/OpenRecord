@@ -14,7 +14,7 @@ window (said so, with the test that gave it), or computed from sizes and
 marked "expected". The ten-run campaign and `README.md` of this folder are
 still to be made; `table.py` is ready for them.
 
-## Kept changes
+## Changes made, not yet measured in the application
 
 ### 1. Every texture and device is listed with who asked for it
 
@@ -48,9 +48,15 @@ still to be made; `table.py` is ready for them.
 - Gain expected: 8.4 MiB while recording (an empty device measured alone
   with no window: 8.4, 16.9, 25.3, 33.8 MiB for one to four, whatever the
   flags). Not yet measured in the application.
-- What else may move: previews and recording take turns on one context; the
-  pace of the recording must be compared (frames, time lost, repeated
-  pictures) before this is called kept for good.
+- What else may move: previews and recording take turns on one context.
+  Every device of the `gpu` crate has Direct3D's multithread protection on,
+  and NVENC enters it as our code does. Measured without a window
+  (`a_preview_drawing_on_the_shared_device_loses_no_recorded_frame`, debug
+  build): a thread drew 557 two-layer 1920x1080 scenes on the shared device
+  in the 5 s of a scene recording at 30 frames a second; the file holds 149
+  frames for 4.97 s, none lost, and one device was alive. The pace in the
+  application at 60 frames a second (time lost, repeated pictures) is still
+  to compare.
 
 ### 3. A display shown and recorded is captured once
 
@@ -62,12 +68,19 @@ still to be made; `table.py` is ready for them.
   `crates/application/src/ports/capture.rs`.
 - Measured without a window, on the card
   (`a_display_shown_and_recorded_keeps_the_buffers_of_one_capture`, primary
-  display 3440x1440): 3 buffers alive with the preview alone, 3 with the
-  preview and the recorder through the shared port, 6 with a port of its
-  own as before.
-- Gain expected at 1920x1080: 31.6 MiB while recording (4 x 7.9). Shared
-  only when the recording and the preview ask for the same rate and cursor;
-  a cropped display and a window keep their own session.
+  display 3440x1440 refreshed faster than the readers read, each reader
+  keeping three frames and asking what an input asks: 60 a second, cursor,
+  queue of two), two runs: (buffers, copies) = (4, 2) with the preview alone;
+  (4, 3) and (4, 2) with the recorder reading through the shared port at
+  half the pace; (8, 5) and (8, 4) with a port of its own beside, as before.
+  The second reader cost at most one copy; a second session cost four
+  buffers and two copies.
+- Gain expected at 1920x1080: 31.6 MiB while recording (4 x 7.9), more
+  where the second session also copied. Both go through the same
+  `open_capture` of a scene's input, with the source's cursor setting; the
+  session is shared when the canvas recorded runs at the previews' 60 frames
+  a second. At another rate, for a cropped display and for a window, each
+  keeps its own session as before.
 
 ### 4. The window keeps two buffers, and 16 bits of depth
 
@@ -83,16 +96,30 @@ still to be made; `table.py` is ready for them.
 
 ## The inventory so far
 
-Windowless recording of a scene (display 3440x1440 and a colour, 1080p30,
-NVENC; `records_the_active_scene_on_the_program`, debug build):
-`inventory-windowless-scene-recording.tsv`. Listed: 132.1 MiB (canvas 31.6,
-four capture buffers and one copy of 18.9 each, two NV12 pictures of 3.0).
-Windows counted 220.4 MiB dedicated and 12.5 MiB shared for the process: the
-device is 8.4, and 79.9 MiB are NVENC's session and the driver, which no
-code of ours allocates.
+Measured without a window, on the card (GeForce RTX 3090 Ti), dedicated and
+shared memory as Windows counts them for the test process:
 
-Expected for the bench scene (window 1080x900, one 1920x1080 display), to be
-replaced by the inventory of the real runs:
+| What ran | Dedicated | Shared | Listed by the inventory | Rest |
+|---|---|---|---|---|
+| One NVENC H.264 recording of a colour, 1920x1080 at 60 (`what_one_more_recording_costs_on_the_graphics_card`) | 66.4 MiB | 12.2 MiB | 5.9 MiB: two NV12 pictures | device 8.4; NVENC's session and the driver 52.1 |
+| The same, stopped, device kept | 15.4 MiB | - | 0 | device 8.4; 7.0 the driver keeps |
+| A scene recorded: display 3440x1440 and a colour, 1080p30 (`records_the_active_scene_on_the_program`) | 220.4 MiB | 12.5 MiB | 132.1 MiB: canvas 31.6, four capture buffers and one copy of 18.9 each, two NV12 of 3.0 | device 8.4; 79.9 not listed |
+
+Files: `inventory-windowless-one-nvenc-recording.tsv`,
+`inventory-windowless-scene-recording.tsv`. Of the 79.9 MiB of the scene
+recording, 52.1 are the encoder's as in the first row; the other 27.8 are
+not attributed (the capture's own objects and what the driver adds to large
+textures are candidates, not shown).
+
+The copy texture of the scene recording was as old as the buffers in every
+table of the run: each refused loan starts the count of ADR-0439 again, so
+where the display is refreshed faster than it is read the copies are never
+given back. Whether that happens on the bench display (60 Hz read at 60) is
+to be read in the inventory of the real runs; if it does, it is 7.9 MiB at
+rest and while recording, and the next thing to work on.
+
+Expected for the bench scene (window 1080x900, one 1920x1080 display), from
+sizes; to be replaced by the inventory of the real runs:
 
 | Item | Rest | Recording | Can it go |
 |---|---|---|---|
@@ -101,26 +128,31 @@ replaced by the inventory of the real runs:
 | Device of the recorder | 0 | 8.4 -> 0 | Gone (change 2) |
 | Window, buffers | 11.1 -> 7.4 | same | Two is the least of the flip model |
 | Window, depth | 3.7 -> 1.9 | same | Kept: GPUI's opaque pass needs it |
-| GPUI atlases and preview pictures | about 6.6 | same | The surface preview of the "perf" job removes the pictures |
-| Capture buffers of the preview | 31.6 | 31.6 | Four are what ADR-0359 and ADR-0439 hold; three was measured worse |
-| Capture buffers of the recorder | 0 | 31.6 -> 0 | Gone when rate and cursor match (change 3) |
+| GPUI atlases and preview pictures | about 6.6 | same | The surface preview of the "perf" job removes the pictures and adds a swap chain |
+| Capture buffers of the preview | 31.6 | 31.6 | Open: an input holds three frames (ADR-0359); a preview that held one would need two buffers |
+| Copies of frames not lent | 0 to 7.9 | 0 to 7.9 | Open, see above |
+| Capture buffers of the recorder | 0 | 31.6 -> 0 | Gone at the same rate and cursor (change 3) |
 | Preview targets | about 1 | same | Already small (613x344, 192x344) |
-| NV12 pictures to encode | 0 | 6 to 9 | Pool bounded at 16, two seen alive |
-| NVENC session and driver | 0 | 65 to 80 | Not ours; OBS pays it too |
+| NV12 pictures to encode | 0 | 5.9 | Pool bounded at 16, two alive |
+| NVENC session and driver | 0 | 52.1 | Not ours; changing it means changing what is encoded |
+| Not attributed | about 5 | up to 28 | Unknown |
 
-Sum expected: rest about 70 MiB, recording about 145 MiB.
+Before: 76.2 MiB at rest and 191.0 recording. Taking off what the changes
+remove (5.5 MiB at rest; 5.5 + 8.4 + 31.6 = 45.5 MiB recording) gives about
+71 MiB at rest and about 145 MiB recording. These are subtractions, not
+measurements.
 
-**Rest below OBS (37.6 MiB) is not reached and cannot be with this design:**
-two devices (16.9) and the four buffers of a 1920x1080 capture (31.6) are
-48.5 MiB before the window. It would take both the interface on the
-capture's device and a preview that holds one buffer instead of three.
+**Rest below OBS (37.6 MiB) is not reached.** Two devices (16.9) and the
+four buffers of a 1920x1080 capture (31.6) are 48.5 MiB before the window.
+Getting under would take both open items above and the interface on the
+capture's device; none of the three was done.
 
 ## Tried or considered, and dropped
 
 - Three capture buffers with two lent: measured before this work at 83.5
-  and 85.1 MiB against 76.2; not retried, the cause (copies of 7.9 MiB
-  replace the buffer saved) is visible in the windowless inventory, where
-  one copy texture lives beside the four buffers.
+  and 85.1 MiB against 76.2; not retried. The likely cause, copies of
+  7.9 MiB in place of the buffer saved, fits the copies counted in the
+  windowless runs above.
 - `windows-core` as a dependency for the COM object of change 1: refused by
   the architecture check; written by hand instead, no dependency added.
 - Trimming the driver's memory to look better: not done (ADR-0441's existing
