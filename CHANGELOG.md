@@ -37,8 +37,6 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - Stopping a recording no longer waits for periods it can be told the end
   of: the sound's last block is handed over when it is mixed, and the stop
   looks every millisecond whether its stages have ended (ADR-0479).
-- The encoders for stream profiles are probed once the window has drawn,
-  not while it is being made (ADR-0480).
 - An NVENC encoder keeps one spare output buffer instead of two: 3 MiB
   less memory for each open encoder at 1080p.
 - Recording or streaming a scene that is one source at its own size or
