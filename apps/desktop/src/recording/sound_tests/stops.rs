@@ -13,7 +13,8 @@
 //! cargo test -p openrecord-desktop --release -- --ignored --nocapture --test-threads=1 many_recordings
 //! ```
 //!
-//! `OPENRECORD_STOP_RUNS` is how many recordings, 100 when unset. Built
+//! `OPENRECORD_STOP_RUNS` is how many recordings, 100 when unset, and
+//! `OPENRECORD_STOP_RECORDS_MS` how long each runs, 700 when unset. Built
 //! with `--features heap-sites` and `OPENRECORD_HEAP_SITES=PREFIX`, it
 //! also writes what holds the heap to `PREFIX.rest.txt`,
 //! `PREFIX.recording.txt`, `PREFIX.stopped.txt` and `PREFIX.end.txt`.
@@ -122,6 +123,14 @@ fn many_recordings_with_sound_stop_whole_and_leave_the_memory_flat() {
             tracing_subscriber::registry().with(stages.clone()),
         );
     }
+    // How long each recording runs: long ones are for reading the
+    // process from outside while it records.
+    let records = Duration::from_millis(
+        std::env::var("OPENRECORD_STOP_RECORDS_MS")
+            .ok()
+            .and_then(|length| length.parse().ok())
+            .unwrap_or(700),
+    );
     let scratch = Scratch::new("stops");
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
     let backend = devices();
@@ -165,9 +174,10 @@ fn many_recordings_with_sound_stop_whole_and_leave_the_memory_flat() {
         let run = recorder
             .launch(&path)
             .expect("the recording starts on the program");
-        wait_for("the recording", || {
-            run.recorded() >= Duration::from_millis(700)
-        });
+        // Asleep for most of it, so that a long recording is not cut by
+        // the wait's own limit nor stirred by its looks.
+        std::thread::sleep(records.saturating_sub(Duration::from_millis(700)));
+        wait_for("the recording", || run.recorded() >= records);
         if index == 10 {
             list("recording");
         }
