@@ -24,6 +24,14 @@ use super::super::stamp::stamped_muxer;
 use super::super::system::system_encoder_tests::{program_with, wait_for, Never};
 use super::*;
 
+/// How long after a stop the process is read.
+const SETTLES: Duration = Duration::from_millis(400);
+
+/// Private memory, in MiB, that the floor of the last fifth of the
+/// recordings may be above that of the second fifth before the test says
+/// that it grows.
+const GROWS: f64 = 2.0;
+
 /// What the process holds after a recording.
 #[derive(Debug, Clone, Copy)]
 struct Held {
@@ -138,6 +146,9 @@ fn many_recordings_with_sound_stop_whole_and_leave_the_memory_flat() {
         std::fs::remove_file(&path).expect("nothing holds the file open");
         let _ = std::fs::remove_file(journal_path_for(&path));
 
+        // What a recording made is let go a little after it: the process
+        // is read once that is done.
+        std::thread::sleep(SETTLES);
         let now = held(&monitor);
         println!(
             "{index:3}  stop {stop:6.1} ms  {} frames  private {:7.2} MiB  in RAM {:7.2} MiB  {} handles",
@@ -166,27 +177,36 @@ fn many_recordings_with_sound_stop_whole_and_leave_the_memory_flat() {
     );
     if runs >= 40 {
         // The first recordings warm what is made once; what matters is
-        // whether the rest grows. A tenth of the runs early, a tenth late.
-        let part = runs / 10;
-        let early = &after[runs / 5..runs / 5 + part];
+        // whether the rest grows: the fifth of the runs after the first
+        // fifth against the last fifth. What a recording made may still
+        // be held when the process is read, so each fifth is taken at its
+        // lowest: the floor it comes back to.
+        let part = runs / 5;
+        let early = &after[part..2 * part];
         let late = &after[runs - part..];
-        let of = |part: &[Held], field: fn(&Held) -> u64| {
-            median(&part.iter().map(|held| mib(field(held))).collect::<Vec<_>>())
-        };
-        let private = of(late, |held| held.private) - of(early, |held| held.private);
-        let resident = of(late, |held| held.resident) - of(early, |held| held.resident);
-        let handles = late.iter().map(|held| held.handles).min().unwrap_or(0);
-        let handles_early = early.iter().map(|held| held.handles).min().unwrap_or(0);
-        println!(
-            "from recordings {}-{} to the last {part}: private {private:+.2} MiB, in RAM {resident:+.2} MiB, \
-             handles {handles_early} -> {handles}",
-            runs / 5,
-            runs / 5 + part - 1,
+        let floor =
+            |part: &[Held], field: fn(&Held) -> u64| part.iter().map(field).min().unwrap_or(0);
+        let grown = |field: fn(&Held) -> u64| mib(floor(late, field)) - mib(floor(early, field));
+        let private = grown(|held| held.private);
+        let resident = grown(|held| held.resident);
+        let handles = (
+            floor(early, |held| held.handles),
+            floor(late, |held| held.handles),
         );
-        assert!(private < 2.0, "the memory grows: {private:+.2} MiB");
+        println!(
+            "the floor from recordings {}-{} to the last {part}: private {private:+.2} MiB, in RAM {resident:+.2} MiB, \
+             handles {} -> {}",
+            part,
+            2 * part - 1,
+            handles.0,
+            handles.1,
+        );
+        assert!(private < GROWS, "the memory grows: {private:+.2} MiB");
         assert!(
-            handles <= handles_early + 4,
-            "handles grow: {handles_early} -> {handles}"
+            handles.1 <= handles.0 + 4,
+            "handles grow: {} -> {}",
+            handles.0,
+            handles.1
         );
     }
 }
