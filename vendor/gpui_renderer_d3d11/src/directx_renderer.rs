@@ -66,6 +66,7 @@ use windows::{
 use crate::FontRenderingParams;
 use crate::directx_atlas::DirectXAtlas;
 use crate::directx_devices::{DirectXDevices, try_to_recover_from_device_lost};
+use crate::directx_native_views::NativeViews;
 use crate::directx_renderer::shader_resources::{ShaderModule, ShaderStage, shader_bytes};
 
 const RENDER_TARGET_FORMAT: DXGI_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -80,6 +81,8 @@ pub struct D3D11Renderer {
     globals: DirectXGlobalElements,
     pipelines: DirectXRenderPipelines,
     direct_composition: Option<DirectComposition>,
+    /// Open Record: the platform content shown beneath the window's own.
+    native_views: NativeViews,
     font_rendering_params: FontRenderingParams,
     invalidate_devices: Arc<AtomicBool>,
 
@@ -128,6 +131,8 @@ struct DirectXRenderPipelines {
     mono_sprites: PipelineState<MonochromeSprite>,
     subpixel_sprites: PipelineState<SubpixelSprite>,
     poly_sprites: PipelineState<PolychromeSprite>,
+    /// Open Record: quads that erase what is under a native view.
+    native_view_holes: PipelineState<Quad>,
 }
 
 struct DirectXGlobalElements {
@@ -153,7 +158,12 @@ impl Drop for Annotation<'_> {
 
 struct DirectComposition {
     comp_device: IDCompositionDevice,
+    /// Held for as long as the window shows `comp_root`.
+    #[allow(dead_code)]
     comp_target: IDCompositionTarget,
+    /// Open Record: what the target shows, the window's swap chain in front
+    /// of the native views.
+    comp_root: IDCompositionVisual,
     comp_visual: IDCompositionVisual,
 }
 
@@ -230,6 +240,7 @@ impl D3D11Renderer {
             globals,
             pipelines,
             direct_composition,
+            native_views: NativeViews::default(),
             font_rendering_params,
             invalidate_devices,
             width: 1,
@@ -391,6 +402,7 @@ impl D3D11Renderer {
         self.globals = globals;
         self.pipelines = pipelines;
         self.direct_composition = direct_composition;
+        self.native_views.forget_visuals();
         self.skip_draws = true;
         Ok(())
     }
@@ -407,7 +419,40 @@ impl D3D11Renderer {
             return Ok(());
         }
         self.render(scene, background_appearance)?;
+        if let Some(composition) = &self.direct_composition {
+            self.native_views
+                .place(
+                    scene,
+                    &composition.comp_device,
+                    &composition.comp_root,
+                    &composition.comp_visual,
+                )
+                .context("placing native views")
+                .log_err();
+        }
         self.present()
+    }
+
+    /// Open Record: shows `content`, a DirectComposition content such as a
+    /// composition swap chain, beneath the window's own content wherever a
+    /// scene paints the native view `id`. Returns whether the window can:
+    /// it cannot without DirectComposition.
+    pub fn attach_native_view(
+        &mut self,
+        id: gpui::NativeViewId,
+        content: windows::core::IUnknown,
+    ) -> bool {
+        if self.direct_composition.is_none() {
+            return false;
+        }
+        self.native_views.attach(id, content);
+        true
+    }
+
+    /// Open Record: stops showing the native view `id`, from the next
+    /// frame drawn.
+    pub fn detach_native_view(&mut self, id: gpui::NativeViewId) {
+        self.native_views.detach(id);
     }
 
     /// Clear the render target for `background_appearance` and encode every
@@ -487,8 +532,11 @@ impl D3D11Renderer {
                     self.draw_polychrome_sprites(texture_id, range.start, range.len())
                 }
                 PrimitiveBatch::Surfaces(range) => self.draw_surfaces(&scene.surfaces[range]),
-                // Native views are only composited on macOS.
-                PrimitiveBatch::NativeViews(_) => Ok(()),
+                // Open Record: what was painted before a native view is
+                // erased where the view is, so the view shows through.
+                PrimitiveBatch::NativeViews(range) => {
+                    self.draw_native_view_holes(range.start, range.len())
+                }
             }
             .with_context(|| {
                 format!(
@@ -687,6 +735,14 @@ impl D3D11Renderer {
                 &devices.device,
                 &devices.device_context,
                 &scene.quads,
+            )?;
+        }
+
+        if !scene.native_views.is_empty() {
+            self.pipelines.native_view_holes.update_buffer(
+                &devices.device,
+                &devices.device_context,
+                &crate::directx_native_views::holes(scene),
             )?;
         }
 
@@ -900,6 +956,22 @@ impl D3D11Renderer {
         )
     }
 
+    fn draw_native_view_holes(&mut self, start: usize, len: usize) -> Result<()> {
+        if len == 0 {
+            return Ok(());
+        }
+        let devices = self.devices.as_ref().context("devices missing")?;
+        self.pipelines.native_view_holes.draw_range(
+            &devices.device_context,
+            self.globals
+                .batch_params_buffer
+                .as_ref()
+                .context("batch params buffer missing")?,
+            start as u32,
+            len as u32,
+        )
+    }
+
     fn draw_surfaces(&mut self, surfaces: &[PaintSurface]) -> Result<()> {
         if surfaces.is_empty() {
             return Ok(());
@@ -1063,6 +1135,13 @@ impl DirectXRenderPipelines {
             create_blend_state(device)?,
         )?;
         let opaque_quad_pipeline = OpaqueQuadPipeline::new(device)?;
+        let native_view_holes = PipelineState::new(
+            device,
+            "native_view_holes",
+            ShaderModule::Quad,
+            4,
+            crate::directx_native_views::create_hole_blend_state(device)?,
+        )?;
 
         Ok(Self {
             shadow_pipeline,
@@ -1075,6 +1154,7 @@ impl DirectXRenderPipelines {
             mono_sprites,
             subpixel_sprites,
             poly_sprites,
+            native_view_holes,
         })
     }
 }
@@ -1084,10 +1164,16 @@ impl DirectComposition {
         let comp_device = get_comp_device(dxgi_device)?;
         let comp_target = unsafe { comp_device.CreateTargetForHwnd(hwnd, false) }?;
         let comp_visual = unsafe { comp_device.CreateVisual() }?;
+        let comp_root = unsafe { comp_device.CreateVisual() }?;
+        unsafe {
+            comp_root.AddVisual(&comp_visual, true, None::<&IDCompositionVisual>)?;
+            comp_target.SetRoot(&comp_root)?;
+        }
 
         Ok(Self {
             comp_device,
             comp_target,
+            comp_root,
             comp_visual,
         })
     }
@@ -1095,7 +1181,6 @@ impl DirectComposition {
     pub fn set_swap_chain(&self, swap_chain: &IDXGISwapChain1) -> Result<()> {
         unsafe {
             self.comp_visual.SetContent(swap_chain)?;
-            self.comp_target.SetRoot(&self.comp_visual)?;
             self.comp_device.Commit()?;
         }
         Ok(())

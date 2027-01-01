@@ -1061,6 +1061,37 @@ impl PlatformWindow for WindowsWindow {
             .set(Some(callback));
     }
 
+    /// Open Record: on Windows a native view is a DirectComposition content,
+    /// such as a swap chain made with `CreateSwapChainForComposition`: `view`
+    /// points to its `IUnknown`. It is shown beneath the window's content
+    /// and takes no input of its own.
+    #[cfg(feature = "d3d11")]
+    unsafe fn attach_native_view(
+        &self,
+        id: gpui::NativeViewId,
+        view: std::ptr::NonNull<std::ffi::c_void>,
+    ) -> Option<Box<dyn std::any::Any>> {
+        struct Attachment(std::rc::Weak<WindowsWindowInner>, gpui::NativeViewId);
+        impl Drop for Attachment {
+            fn drop(&mut self) {
+                if let Some(window) = self.0.upgrade() {
+                    window.state.renderer.borrow_mut().detach_native_view(self.1);
+                }
+            }
+        }
+        let view = view.as_ptr();
+        // SAFETY: the caller says `view` points to a live COM object; the
+        // clone takes a reference of its own, released with the attachment.
+        let content = unsafe { windows::core::IUnknown::from_raw_borrowed(&view) }?.clone();
+        self.state
+            .renderer
+            .borrow_mut()
+            .attach_native_view(id, content)
+            .then(|| {
+                Box::new(Attachment(Rc::downgrade(&self.inner), id)) as Box<dyn std::any::Any>
+            })
+    }
+
     fn draw(&self, scene: &Scene) {
         self.state
             .renderer

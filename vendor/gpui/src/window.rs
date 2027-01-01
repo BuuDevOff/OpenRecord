@@ -76,6 +76,8 @@ mod prompts;
 
 pub use a11y::A11ySubtreeBuilder;
 use native_view::NativeViewState;
+#[cfg(target_os = "windows")]
+pub use native_view::NativeContent;
 pub use native_view::{NativeView, NativeViewId};
 
 use self::a11y::A11y;

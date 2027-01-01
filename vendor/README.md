@@ -19,13 +19,11 @@ never reads: the `.cargo-ok` marker, the crate's own `Cargo.lock`, and
 
 ## Changes made to the copies
 
-None yet: this is GPUI 0.3.0 as published.
-
-Every later change is one commit that touches `vendor/` and adds a row
-here:
+Every change is one commit that touches `vendor/` and adds a row here:
 
 | Commit subject | Files | What it changes and why |
 | --- | --- | --- |
+| `feat(gpui): native views on Windows, beneath the window's content` | `gpui/src/window/native_view.rs`, `gpui/src/window.rs`, `gpui/src/scene.rs`, `gpui_platform_windows/src/window.rs`, `gpui_renderer_d3d11/src/directx_native_views.rs` (new), `gpui_renderer_d3d11/src/directx_renderer.rs`, `gpui_renderer_d3d11/src/gpui_renderer_d3d11.rs` | GPUI 0.3.0 composes native views on macOS only. On Windows a native view is now a DirectComposition content (a composition swap chain): the Direct3D 11 renderer erases what was painted earlier where the view is and places a visual behind the window's swap chain, under a root visual it now owns. Added to `NativeView`: `from_com` (safe, from a typed COM object), `shown(corner_radius)` (an element that takes neither mouse nor focus) and `NativeContent`; to `PaintNativeView`: `corner_radii`. Open Record shows its program preview this way, with no copy to the processor and no redraw of the window for each frame (ADR-0474). Without DirectComposition `attach_native_view` answers `None`, as on the platforms that have none. |
 
 ## Taking a new GPUI version
 
