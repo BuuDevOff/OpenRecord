@@ -8,6 +8,7 @@
 //! bytes later: the same texture, so the same pixels.
 
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -251,6 +252,7 @@ impl PreviewSurface {
             let taken = self.swap_chain.Present(0, DXGI_PRESENT_DO_NOT_WAIT);
             if taken == DXGI_ERROR_WAS_STILL_DRAWING {
                 self.not_taken += 1;
+                NOT_TAKEN.fetch_add(1, Ordering::Relaxed);
                 return Ok(());
             }
             taken
@@ -260,6 +262,17 @@ impl PreviewSurface {
         self.presented += 1;
         Ok(())
     }
+}
+
+/// Frames of every surface that the system could not take at once.
+static NOT_TAKEN: AtomicU64 = AtomicU64::new(0);
+
+/// Frames given up since the process started because a present would have
+/// waited, every surface together: pictures a preview did not show. What a
+/// measure reads to know that a preview on a surface showed all of them.
+#[must_use]
+pub fn presents_not_taken() -> u64 {
+    NOT_TAKEN.load(Ordering::Relaxed)
 }
 
 /// The longest a frame shown is waited for when someone reads its rows: the

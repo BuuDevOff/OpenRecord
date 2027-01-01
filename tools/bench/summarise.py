@@ -121,6 +121,10 @@ def measured(name):
         ("GPU, Video Encode engine", "%", 2, part(name, "gpu_encode")),
         ("Threads", "", 0, part(name, "threads")),
         ("Handles", "", 0, part(name, "handles")),
+        # The desktop's compositor meanwhile: what the application no longer does must not be found here.
+        ("dwm.exe beside it, processor", "% of one core", 1, part(name + "_sys", "dwm_cpu")),
+        ("dwm.exe beside it, GPU, 3D engine", "%", 2, part(name + "_sys", "dwm_3d")),
+        ("dwm.exe beside it, GPU memory, dedicated", "MiB", 1, part(name + "_sys", "dwm_vram")),
     ]
 
 
@@ -149,6 +153,8 @@ TOLD = [
      either(own("program", "slots_skipped"), own("recording", "slots_skipped"), own("skipped"))),
     ("Pictures late in rendering (told by the application)", "frames", 0,
      either(own("program", "late"), own("recording", "late"), own("lagged"))),
+    ("Preview pictures drawn and not presented, since launch (told by the application)", "frames", 0,
+     either(own("previews", "presents_not_taken"), own("recording", "presents_not_taken"))),
     ("Time between two pictures, median (told by the application)", "ms", 3, own("frame_interval_ms", "median")),
     ("Time between two pictures, longest (told by the application)", "ms", 3, own("frame_interval_ms", "max")),
     ("Pictures within 2 % of their time (told by the application)", "%", 2, own("frame_interval_ms", "within_2_pct")),

@@ -647,6 +647,8 @@ fn log_counts(video: &'static str, report: &RecordingReport) {
     // canvas composed since the application started: a benchmark reads it
     // here, one recording to a launch.
     let frame = crate::stats::media_metrics().snapshot().render_latency;
+    // Pictures the previews did not show since the application started.
+    let (presents_not_taken, preview_late_reads) = crate::stats::preview_counts();
     info!(
         path = video,
         state = ?report.state,
@@ -667,6 +669,8 @@ fn log_counts(video: &'static str, report: &RecordingReport) {
         encode_max_us = micros(latency.max()),
         frame_p95_us = micros(frame.p95),
         frame_p99_us = micros(frame.p99),
+        presents_not_taken,
+        preview_late_reads,
         lost = lost_frames(report),
         "recording pipeline counts"
     );

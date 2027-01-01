@@ -136,6 +136,14 @@ pub fn late_reads() -> u64 {
     LATE_READS.load(Ordering::Relaxed)
 }
 
+/// Frames the previews drew and did not show since the process started:
+/// the system could not take them at once, and a present is never waited
+/// for. None in ordinary use.
+#[must_use]
+pub fn presents_not_taken() -> u64 {
+    openrecord_gpu::d3d11::presents_not_taken()
+}
+
 impl fmt::Debug for D3d11PreviewRenderer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("D3d11PreviewRenderer")

@@ -161,6 +161,21 @@ Measured from outside the process, the same way for both (`idle` at rest,
 | `gpu_3d`, `gpu_copy`, `gpu_encode` | the 3D, Copy and Video Encode engines, percent, for the process (`GPU Engine`) |
 | `threads`, `handles` | their counts |
 
+Measured beside the process over the same seconds (`idle_sys`, `rec_sys`),
+for every application and for an Open Record given with `-Against` alike:
+
+| Key | What |
+|---|---|
+| `cpu`, `player` | the whole computer busy, percent, and what the clip's player takes of it |
+| `dwm_cpu` | processor time of dwm.exe, the desktop's compositor, every one of them, as a share of one core |
+| `dwm_3d`, `dwm_copy` | its 3D and Copy engines, percent |
+| `dwm_vram`, `dwm_shared` | its dedicated and shared GPU memory, MiB |
+
+Open Record presents its preview beneath its window from the graphics
+card (ADR-0474), and dwm.exe composes it: a gain in the process counts
+only if these do not rise by as much. The tables show them under each
+application.
+
 Counted in the first file of a pass, after the pass:
 
 | Key | What |
@@ -177,6 +192,7 @@ and shown apart in the tables:
 | Encode latency | P50, P95 and P99 (`program pipeline stopped`); P50 and P99 only when the recording has a pipeline of its own | none; the time to hand a picture to the encoder instead (`encode_submit_ms`) |
 | Frame time | none | shortest, median and longest time between two pictures and the share of them within 2 % of a sixtieth of a second; median and P99 of the time to render one (its profiler). No P95 or P99 of the time between two |
 | Pictures repeated, late, not encoded | `repeated`, `late`, `slots_skipped`, `skipped_busy` | `lagged`, `skipped` |
+| Preview pictures drawn and not presented | `presents_not_taken` of `preview counts` (written when a pipeline stops) and of `recording pipeline counts`, since launch; `late_reads` beside it | none |
 | Stream | `stream destination counts` | `dropped` |
 
 ## The gate

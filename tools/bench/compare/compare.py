@@ -77,6 +77,8 @@ import argparse, traceback
 import ctypes as C, ctypes.wintypes as W, glob, json, os, re, shutil, statistics as st, subprocess, sys, threading, time, uuid
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np, psutil
+sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+from figures import gpu, beside
 _p=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter)
 _p.add_argument('--work',required=True); _p.add_argument('--openrecord'); _p.add_argument('--obs'); _p.add_argument('--clip')
 _p.add_argument('--display',default='DISPLAY1'); _p.add_argument('--slots',default='0,0/0,900')
@@ -154,14 +156,6 @@ class Pdh:
 def tree(p):
     try: return [p]+p.children(recursive=True)
     except psutil.Error: return [p]
-def gpu(r,pids):
-    e={}
-    for n,v in r['eng']:
-        if int(n.split('_')[1]) in pids:
-            t=n.split('engtype_')[1]; k=n.split('_phys_')[1].split('_engtype')[0]+n.split('luid_')[1][:21]; e.setdefault(t,{}); e[t][k]=e[t].get(k,0)+v
-    m=lambda k:sum(v for n,v in r[k] if int(n.split('_')[1]) in pids)/2**20
-    g={t:max(x.values()) for t,x in e.items()}
-    return dict(gpu_3d=g.get('3D',0),gpu_encode=g.get('VideoEncode',0),gpu_copy=g.get('Copy',0),gpu_compute=max([v for t,v in g.items() if 'ompute' in t] or [0]),vram=m('ded'),gpu_shared=m('sha'))
 def ticks():
     """How fast the counter behind the cycle times runs: this thread's own while it does nothing but work."""
     K.QueryThreadCycleTime.argtypes=[W.HANDLE,C.POINTER(C.c_ulonglong)]; K.GetCurrentThread.restype=W.HANDLE; best=0
@@ -227,7 +221,7 @@ def sample(procs,seconds,keep=0):
                 try: m=x.memory_info(); row['ws']+=m.rss/2**20; row['private']+=m.private/2**20; row['threads']+=x.num_threads(); row['handles']+=x.num_handles()
                 except psutil.Error: pass
             row.update(gpu(r,{x.pid for x in ps})); rows[k].append(row)
-        sysr.append(dict(cpu=psutil.cpu_percent(),player=playing(),dwm_cpu=sum(v for _,v in r['cpu']),dwm_3d=gpu(r,set(dwm))['gpu_3d']))
+        sysr.append(dict(cpu=psutil.cpu_percent(),player=playing(),**beside(r,dwm)))
     mean=lambda rs:{f:round(float(np.mean([x[f] for x in rs])),2) for f in rs[0]}
     out={k:dict(mean(v),ws_max=round(max(x['ws'] for x in v),1),private_max=round(max(x['private'] for x in v),1)) for k,v in rows.items()}
     span=now()-t0
@@ -385,7 +379,7 @@ def counts(a):
             if m: out['frame_interval_ms']=dict(zip(('min','median','max','within_2_pct'),(float(v.replace(',','.')) for v in m.groups())))
         else:
             t=open(APPS[a]['log'],encoding='utf-8',errors='replace').read()
-            for name,k,must in(('program pipeline stopped','program','encoded'),('recording pipeline counts','recording','encoded'),('stream destination counts','stream','video_frames_sent'),('stream stopped','stream_end','frames_lost'),('replay saved','replay','bytes')):
+            for name,k,must in(('program pipeline stopped','program','encoded'),('recording pipeline counts','recording','encoded'),('preview counts','previews','presents_not_taken'),('stream destination counts','stream','video_frames_sent'),('stream stopped','stream_end','frames_lost'),('replay saved','replay','bytes')):
                 rows=[{f:num(v) for f,v in re.findall(r'(\w+)=("[^"]*"|\S+)',l.split(name,1)[1])} for l in t.splitlines() if name in l]
                 rows=[r for r in rows if must in r]
                 if rows: out[k]=rows

@@ -53,7 +53,7 @@ pub use preview::{
 };
 pub use readback::{read_texture, write_texture, CpuImage, TextureReader};
 pub use scrgb::ScrgbEngine;
-pub use shown::{PreviewSurface, ShownRows, SurfaceContent};
+pub use shown::{presents_not_taken, PreviewSurface, ShownRows, SurfaceContent};
 pub use source_filter::{
     filter_output_bind_flags, BackdropParams, ChromaKeyParams, ColorFilterParams, MaskParams,
     SourceFilterEngine,
