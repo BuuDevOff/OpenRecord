@@ -86,6 +86,8 @@ still to be made; `table.py` is ready for them.
 
 - Problem: the window took 16 bytes a pixel (three buffers and a 32-bit
   depth buffer).
+- Test: `every_quad_of_a_frame_keeps_a_depth_of_its_own_in_16_bits`
+  (`crates/ui/tests/window_depth.rs`), with GPUI's own depth functions.
 - Files: `vendor/gpui_renderer_d3d11/src/directx_renderer.rs`,
   `vendor/README.md` (two commits).
 - Gain expected at 1080x900: 3.7 MiB (one buffer) and 1.9 MiB (depth), at
@@ -146,6 +148,31 @@ measurements.
 four buffers of a 1920x1080 capture (31.6) are 48.5 MiB before the window.
 Getting under would take both open items above and the interface on the
 capture's device; none of the three was done.
+
+## The preview shown from the card (ADR-0474, branch `w-perf`)
+
+Not in this branch. As read in its code, it adds for each preview a swap
+chain of two BGRA buffers at the size shown and one spare texture of rows,
+and removes GPUI's picture texture and the staging textures; its first
+reading at rest was 86.1 MiB against 76.2, not gated. To look at once both
+branches are together, with the inventory (swap-chain buffers are made by
+DXGI and are not listed: they are to be added to it):
+
+- the Mobile canvas's swap chain only while its preview is shown;
+- one swap chain for both previews, drawn side by side, if the two visuals
+  can be one;
+- two buffers is already the least; their size must follow the size shown,
+  never the canvas's.
+
+## How the measurements are to be run
+
+When no other Open Record or OBS Studio is open, from
+`C:/Users/mafia/AppData/Local/Temp/claude/s/493455879677/scratchpad/vram`:
+`python inv.py NAME i-NAME 10 12` for NAME in base, inv, dev1, cap2, gp1,
+gp2, fin (one run each, with the inventory at rest, recording and after),
+then `bash cmp.sh c-fin fin 3:base 10 video solo` for the ten passes against
+the build before and OBS Studio, `verify` for the repeated pictures, and
+`python table.py` on its `results.jsonl`.
 
 ## Tried or considered, and dropped
 
