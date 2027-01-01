@@ -1,6 +1,6 @@
 """Draw the charts and tables of the comparison with OBS Studio.
 
-The raw runs in docs/benchmarks/obs-2026-12-24/*.jsonl are the only source
+The raw runs in docs/benchmarks/obs-2026-12-24 and obs-2026-12-31 are the only source
 of the numbers. This script writes the SVG files of docs/assets/benchmarks
 and fills the generated blocks of docs/benchmarks.md and README.md (between
 `<!-- generated:<name> -->` and `<!-- end:<name> -->`). The text around the
@@ -35,8 +35,13 @@ APPS = {"or": "Open Record", "obs": "OBS Studio"}
 # processor figures may be used. Those of results.jsonl come from the tick
 # times of Windows, which miss or double loads this small.
 SERIES = {
-    "start": ("results.jsonl", "start", None, 6, None, False),
-    "recording": ("results-cycles.jsonl", "1080p-cycles", "after", 3, "1920x1080", True),
+    # The passes of 2026-12-31, ten runs of each application: what the chart
+    # and the first table show. Their file is in the folder of those runs.
+    "recording": ("../obs-2026-12-31/results.jsonl", "1080p", "a747f05a", 10, "1920x1080", True),
+    "start": ("../obs-2026-12-31/results.jsonl", "1080p", "a747f05a", 10, "1920x1080", True),
+    # The runs of 2026-12-24, kept below as they were.
+    "start-24": ("results.jsonl", "start", None, 6, None, False),
+    "recording-24": ("results-cycles.jsonl", "1080p-cycles", "after", 3, "1920x1080", True),
     "earlier": ("results.jsonl", "1080p", None, 4, "1920x1080", False),
     "both": ("results.jsonl", "both", None, 3, "1920x1080", False),
     "2160p": ("results.jsonl", "2160p", None, 3, "3840x2160", False),
@@ -100,7 +105,9 @@ def load(series):
     runs = {app: [] for app in APPS}
     for run in map(json.loads, filter(str.strip, lines)):
         # Run 0 of a series fills the caches of the system.
-        if run["tag"] != tag or run["run"] == 0:
+        # Nor does a run during which the rest of the computer was busy count,
+        # nor one of an application this page does not compare.
+        if run["tag"] != tag or run["run"] == 0 or "busy" in run or run["app"] not in APPS:
             continue
         if run["app"] == "or" and build and run.get("build") != build:
             continue
@@ -281,7 +288,7 @@ def svg(chart, theme):
             y += 70
     out.append(f'<path d="M{LEFT} {y}H{WIDTH - LEFT}" stroke="{c["edge"]}"/>')
     text(LEFT, y + 21, "Medians; thin lines run from the lowest run to the highest. Processor: % of one core.", 12, "muted")
-    text(LEFT, y + 38, "One computer in use, short runs, 2026-12-24. Each row starts at zero, on its own scale.", 12, "muted")
+    text(LEFT, y + 38, "One computer, ten runs of each, 2026-12-31. Each row starts at zero, on its own scale.", 12, "muted")
     height = y + 54
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{height}" '
@@ -325,8 +332,9 @@ def blocks():
         ROOT / "docs/benchmarks.md": {
             "obs-chart": picture("obs-comparison", "assets/benchmarks"),
             "obs-table": table(("recording", "start", "recording"), (RECORDING[1] + ("gpu_encode",), ("window",), ("stop",))),
-            "obs-start": f"{counts('start')}.\n\n" + table(("start",), (("window", "answers", "close"),)),
-            "obs-idle": f"{counts('recording')}.\n\n" + table(("recording",), (IDLE + LATENCY,)),
+            "obs-start": f"{counts('start-24')}.\n\n" + table(("start-24",), (("window", "answers", "close"),)),
+            "obs-idle": f"{counts('recording-24')}.\n\n" + table(("recording-24",), (IDLE + LATENCY,)),
+            "obs-recording-24": f"{counts('recording-24')}.\n\n" + table(("recording-24",), (RECORDING[1] + ("gpu_encode", "stop"),)),
             "obs-earlier": f"{counts('earlier')}.\n\n" + table(("earlier",), (RECORDING[1][1:] + ("gpu_encode",) + IDLE[1:] + LATENCY,)),
             "obs-both": f"{counts('both')}.\n\n" + table(("both",), (RECORDING[1][1:] + ("gpu_encode",) + LATENCY,)),
             "obs-2160p": f"{counts('2160p')}.\n\n" + table(("2160p",), (RECORDING[1][1:] + ("gpu_encode",) + LATENCY,)),

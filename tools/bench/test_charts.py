@@ -30,7 +30,7 @@ class Figures(unittest.TestCase):
             charts.compare("earlier", "cpu")
 
     def test_the_first_start_is_left_out(self):
-        self.assertTrue(all(r["run"] for runs in charts.load("start").values() for r in runs))
+        self.assertTrue(all(r["run"] for runs in charts.load("start-24").values() for r in runs))
 
     def test_missing_figures_and_runs_are_refused(self):
         with self.assertRaises(charts.Bad):
@@ -39,7 +39,7 @@ class Figures(unittest.TestCase):
             run = {"tag": "start", "app": "or", "run": 1}
             Path(folder, "results.jsonl").write_text(json.dumps(run), encoding="utf-8")
             with self.assertRaises(charts.Bad):
-                charts.load("start")
+                charts.load("start-24")
 
 
 class Pictures(unittest.TestCase):

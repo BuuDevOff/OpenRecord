@@ -1,22 +1,25 @@
 # Benchmarks
 
-Open Record next to OBS Studio, recording 1080p60 on the same computer.
+Open Record next to OBS Studio on the same computer, at rest and recording
+1080p60. Last measured on 2026-12-31, ten runs of each.
 
 ## TL;DR
 
-- **Memory (working set):** Open Record used 169 MiB, OBS 243 MiB (30 % less).
-  Private bytes were nearly equal.
-- **Launch:** its window was up in 0.33 s, OBS's in 1.27 s.
-- **Video memory:** OBS used less, 174 MiB against 234 MiB.
-- **Processor:** too close to call.
+- **Memory:** Open Record uses less. At rest 109 MiB against 169 MiB of
+  working set; recording, 153 MiB against 244 MiB, and 237 MiB against
+  350 MiB of private bytes.
+- **Launch:** its window is up in 0.33 s, OBS's in 1.28 s.
+- **Processor:** OBS uses less, 7.4 % of a core against 9.7 % at rest and
+  10.4 % against 14.0 % recording. The three runs of 2026-12-24 had it the
+  other way round; ten runs do not confirm them.
+- **Video memory:** OBS uses less, 38 MiB against 76 MiB at rest and
+  174 MiB against 191 MiB recording. The gap while recording was 53 MiB
+  before [ADR-0473](adr/0473-a-scene-of-one-layer-has-no-canvas.md).
 
-- **2026-12-31, ten runs each:** at rest Open Record takes less memory
-  (109 MiB against 169 MiB) and OBS less video memory (38 MiB against
-  76 MiB) and less processor (7.4 % of a core against 9.7 %). See
-  [the passes of 2026-12-31](#passes-of-2026-12-31).
-
-One computer, a few short runs, an early build. Games, streaming and
-picture quality were not compared.
+One computer, one graphics card, one scene of one source. Games, streaming
+and picture quality were not compared. What is being worked on: the
+processor at rest and the video memory, see
+[the folder of the runs](benchmarks/obs-2026-12-31/README.md).
 
 ## Open Record vs OBS Studio
 
@@ -24,12 +27,92 @@ picture quality were not compared.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/benchmarks/obs-comparison-dark.svg" />
-    <img src="assets/benchmarks/obs-comparison-light.svg" width="640" alt="Open Record against OBS Studio 32.2.2, 1080p60 recording: processor 9.2 % against 12.1 %; memory (working set) 169 MiB against 243 MiB; memory (private bytes) 338 MiB against 351 MiB; video memory 234 MiB against 174 MiB; GPU, 3D engine 2.9 % against 3.6 %; launch to window shown 325 ms against 1272 ms; stop key to file ready 92 ms against 150 ms." />
+    <img src="assets/benchmarks/obs-comparison-light.svg" width="640" alt="Open Record against OBS Studio 32.2.2, 1080p60 recording: processor 14.0 % against 10.4 %; memory (working set) 153 MiB against 244 MiB; memory (private bytes) 237 MiB against 350 MiB; video memory 191 MiB against 174 MiB; GPU, 3D engine 4.2 % against 2.8 %; launch to window shown 331 ms against 1283 ms; stop key to file ready 77 ms against 113 ms." />
   </picture>
 </p>
 <!-- end:obs-chart -->
 
 <!-- generated:obs-table -->
+| Metric | Open Record | OBS Studio | Difference |
+|---|---|---|---|
+| Processor, of one core | 14.0 % (13.8–14.4) | 10.4 % (10.0–11.5) | 3.6 points more (34 % more) |
+| Memory (working set) | 153 MiB (152–154) | 244 MiB (241–246) | 37 % less |
+| Memory (private bytes) | 237 MiB (233–240) | 350 MiB (348–352) | 32 % less |
+| Video memory | 191 MiB (188–194) | 174 MiB (174–174) | 10 % more |
+| GPU, 3D engine | 4.2 % (3.1–4.8) | 2.8 % (2.5–3.0) | 1.4 points more |
+| GPU, encode engine | 19.5 % (19.2–19.7) | 21.9 % (21.4–22.3) | 2.3 points less (11 % less) |
+| Launch to window shown | 331 ms (317–375) | 1283 ms (1234–1300) | 74 % less |
+| Stop key to file ready | 77 ms (68–93) | 113 ms (105–133) | 32 % less |
+<!-- end:obs-table -->
+
+Medians, with the lowest and highest run in brackets. Lower is better in every
+row. Windows 11, Ryzen 7 7800X3D, RTX 3090 Ti, NVENC H.264 at 12000 kb/s,
+OBS Studio 32.2.2, 2026-12-31. Open Record is the build of `a747f05a`, which
+is the published 1.0.0-beta.1.1 with ADR-0473; the published files
+themselves take 36 MiB more video memory while recording, as
+[the passes of 2026-12-31](#passes-of-2026-12-31) show.
+
+Each application had one source, the display on which a 1080p60 clip plays,
+a 1920×1080 canvas at 60 fps and a window of 1080×900 in front. Ten runs of
+each, one application at a time, 40 s measured in each. The builds, the
+settings, the runs left out and what was not run are in
+[the folder of the runs](benchmarks/obs-2026-12-31/README.md). Differences
+take OBS Studio as the baseline, before rounding.
+
+## What to know before quoting these numbers
+
+- They come from ten runs of 40 s on one computer. A run waited until less
+  than 11 % of the computer was busy elsewhere and was redone above 13 %;
+  the protocol asks for 5 %, which this computer does not reach at rest. The
+  planned comparison (three runs of 300 s, OBS Studio 33.0.3) has not been
+  made.
+- The build measured was made with the version set to `1.0.0`, and with
+  statistics, reports and usage off.
+- Streaming was not run, nor a scene without a moving picture.
+- Nothing here covers Linux, macOS, or AMD and Intel graphics.
+- On 2026-12-24 the build then in the table recorded 25 to 44 of about 2870 pictures twice, OBS 0
+  to 2. The next build repeats 1 or 2, and uses more video memory: 258 MiB in
+  2 runs, without OBS beside it.
+- At 2160p an earlier build used less video memory than OBS.
+
+<details>
+<summary><strong>Not covered, and known inconsistencies</strong></summary>
+
+Not covered: streaming, real sound (its meters draw the window more often),
+several sources, filters, software encoding, long runs, screens at other
+rates, and picture quality (the recordings are not aligned with the clip).
+
+Inconsistencies found when this page was checked against the raw files:
+
+- Three builds of Open Record were measured on 2026-12-24. Private bytes
+  while recording are lower than OBS's in the first two (332 and 338 MiB
+  against 349 and 351) and higher in the last (363 MiB, without OBS beside
+  it). Video memory rose from 210 to 234, then 258 MiB.
+- The counts of repeated pictures were printed by the tool and copied by
+  hand. The raw files hold only four of them, all of Open Record (23, 28, 2
+  and 1).
+- Asked for the same 12000 kb/s, Open Record's files come out near 11.9 Mb/s
+  and OBS's near 12.5, sound included.
+- The page of the runs says the computer was 17 to 20 % busy. That holds for
+  its first file; the runs counted in cycles reached 24 %.
+- The same page gives 794 MiB as Open Record's highest private bytes at 2160p.
+  The raw file has 793.49. The other figures checked agree, rounding aside.
+- Until this revision this page said that no comparison with OBS had been
+  made, while the README and the page of the runs published one.
+
+</details>
+
+## Detailed results
+
+<details>
+<summary><strong>Recording, the runs of 2026-12-24</strong></summary>
+
+Three runs of an earlier build, which the chart showed until 2026-12-31.
+Their processor figures are not confirmed by the ten runs above.
+
+<!-- generated:obs-recording-24 -->
+3 runs of Open Record, 5 of OBS Studio.
+
 | Metric | Open Record | OBS Studio | Difference |
 |---|---|---|---|
 | Processor, of one core | 9.2 % (8.2–10.4) | 12.1 % (9.1–12.4) | 2.8 points less (23 % less); ranges overlap |
@@ -38,16 +121,8 @@ picture quality were not compared.
 | Video memory | 234 MiB (225–234) | 174 MiB (174–174) | 35 % more |
 | GPU, 3D engine | 2.9 % (2.6–3.0) | 3.6 % (3.2–4.8) | 0.7 points less |
 | GPU, encode engine | 32.4 % (30.6–32.4) | 31.4 % (30.1–33.8) | 1.0 points more (3 % more); ranges overlap |
-| Launch to window shown | 325 ms (314–374) | 1272 ms (1248–1299) | 74 % less |
 | Stop key to file ready | 92 ms (74–110) | 150 ms (111–179) | 39 % less |
-<!-- end:obs-table -->
-
-Medians, with the lowest and highest run in brackets. Lower is better in every
-row. Windows 11, RTX 3090 Ti, NVENC H.264 at 12000 kb/s, OBS Studio 32.2.2,
-2026-12-24.
-
-<details>
-<summary><strong>Test environment and settings</strong></summary>
+<!-- end:obs-recording-24 -->
 
 | | |
 |---|---|
@@ -81,49 +156,8 @@ Differences take OBS Studio as the baseline, before rounding.
 
 </details>
 
-## What to know before quoting these numbers
-
-- They come from 3 to 6 short runs on one computer that was in use. The planned
-  comparison (three runs of 300 s, idle computer, OBS Studio 33.0.3) has not
-  been made.
-- Nothing here covers Linux, macOS, or AMD and Intel graphics.
-- The build in the table recorded 25 to 44 of about 2870 pictures twice, OBS 0
-  to 2. The next build repeats 1 or 2, and uses more video memory: 258 MiB in
-  2 runs, without OBS beside it.
-- At 2160p an earlier build used less video memory than OBS.
-- Later builds were not measured beside OBS.
-
 <details>
-<summary><strong>Not covered, and known inconsistencies</strong></summary>
-
-Not covered: streaming, real sound (its meters draw the window more often),
-several sources, filters, software encoding, long runs, screens at other
-rates, and picture quality (the recordings are not aligned with the clip).
-
-Inconsistencies found when this page was checked against the raw files:
-
-- Three builds of Open Record were measured on 2026-12-24. Private bytes
-  while recording are lower than OBS's in the first two (332 and 338 MiB
-  against 349 and 351) and higher in the last (363 MiB, without OBS beside
-  it). Video memory rose from 210 to 234, then 258 MiB.
-- The counts of repeated pictures were printed by the tool and copied by
-  hand. The raw files hold only four of them, all of Open Record (23, 28, 2
-  and 1).
-- Asked for the same 12000 kb/s, Open Record's files come out near 11.9 Mb/s
-  and OBS's near 12.5, sound included.
-- The page of the runs says the computer was 17 to 20 % busy. That holds for
-  its first file; the runs counted in cycles reached 24 %.
-- The same page gives 794 MiB as Open Record's highest private bytes at 2160p.
-  The raw file has 793.49. The other figures checked agree, rounding aside.
-- Until this revision this page said that no comparison with OBS had been
-  made, while the README and the page of the runs published one.
-
-</details>
-
-## Detailed results
-
-<details>
-<summary><strong>Launching and closing</strong></summary>
+<summary><strong>Launching and closing, 2026-12-24</strong></summary>
 
 <!-- generated:obs-start -->
 6 runs of Open Record, 6 of OBS Studio.

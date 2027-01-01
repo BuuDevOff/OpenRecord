@@ -79,13 +79,14 @@ Recording 1080p60 with NVENC, next to OBS Studio 32.2.2 on the same computer
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmarks/obs-summary-dark.svg" />
-    <img src="docs/assets/benchmarks/obs-summary-light.svg" width="640" alt="Open Record against OBS Studio 32.2.2, 1080p60 recording: processor 9.2 % against 12.1 %; memory (working set) 169 MiB against 243 MiB; video memory 234 MiB against 174 MiB; launch to window shown 325 ms against 1272 ms." />
+    <img src="docs/assets/benchmarks/obs-summary-light.svg" width="640" alt="Open Record against OBS Studio 32.2.2, 1080p60 recording: processor 14.0 % against 10.4 %; memory (working set) 153 MiB against 244 MiB; video memory 191 MiB against 174 MiB; launch to window shown 331 ms against 1283 ms." />
   </picture>
 </p>
 <!-- end:obs-summary -->
 
-OBS uses less video memory, and the processor results overlap. These are a few
-short runs of an early build; games and streaming were not compared.
+Open Record uses less memory and opens faster; OBS uses less processor and
+less video memory. Ten runs of each on 2026-12-31, one computer; games and
+streaming were not compared.
 [All results and how to reproduce them](docs/benchmarks.md)
 
 ## Status
