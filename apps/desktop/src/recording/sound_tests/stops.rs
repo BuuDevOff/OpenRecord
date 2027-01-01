@@ -13,7 +13,10 @@
 //! cargo test -p openrecord-desktop --release -- --ignored --nocapture --test-threads=1 many_recordings
 //! ```
 //!
-//! `OPENRECORD_STOP_RUNS` is how many recordings, 100 when unset.
+//! `OPENRECORD_STOP_RUNS` is how many recordings, 100 when unset. Built
+//! with `--features heap-sites` and `OPENRECORD_HEAP_SITES=PREFIX`, it
+//! also writes what holds the heap to `PREFIX.rest.txt`,
+//! `PREFIX.recording.txt`, `PREFIX.stopped.txt` and `PREFIX.end.txt`.
 
 use openrecord_application::ports::resources::ResourceMonitor;
 use openrecord_application::services::program_output::ProgramOutputs;
@@ -140,6 +143,21 @@ fn many_recordings_with_sound_stop_whole_and_leave_the_memory_flat() {
     let recorder = ProgramRecorder::new(program, outputs, Arc::new(Never) as _);
     let monitor = SystemResourceMonitor::new();
 
+    // In a build that counts the heap by call site (`--features
+    // heap-sites`), the lists of what holds it before the recordings,
+    // during the eleventh, after it and after the last, for
+    // `tools/memory/heap_sites.py`.
+    #[cfg(feature = "heap-sites")]
+    let list = |name: &str| {
+        if let Some(prefix) = std::env::var_os("OPENRECORD_HEAP_SITES") {
+            let path = format!("{}.{name}.txt", PathBuf::from(prefix).display());
+            let _ = openrecord_telemetry::heap_sites::write(Path::new(&path));
+        }
+    };
+    #[cfg(not(feature = "heap-sites"))]
+    let list = |_: &str| {};
+    list("rest");
+
     let mut stops = Vec::with_capacity(runs);
     let mut after = Vec::with_capacity(runs);
     for index in 0..runs {
@@ -150,6 +168,9 @@ fn many_recordings_with_sound_stop_whole_and_leave_the_memory_flat() {
         wait_for("the recording", || {
             run.recorded() >= Duration::from_millis(700)
         });
+        if index == 10 {
+            list("recording");
+        }
         let asked = Instant::now();
         let file = run.stop().expect("the recording stops");
         let stop = asked.elapsed().as_secs_f64() * 1000.0;
@@ -190,7 +211,11 @@ fn many_recordings_with_sound_stop_whole_and_leave_the_memory_flat() {
         );
         stops.push(stop);
         after.push(now);
+        if index == 10 {
+            list("stopped");
+        }
     }
+    list("end");
     assert!(audio.stop(), "the engine stops");
     drop(feeder);
 

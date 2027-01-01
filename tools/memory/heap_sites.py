@@ -17,7 +17,8 @@ sixteen bytes the build adds to each are not counted), the blocks, and the
 code: the frames of the allocator, of the standard library and of the
 containers are passed over, then `--frames` callers are shown. `--by crate`
 adds the sites up by the crate of that first caller, `--by function` by the
-caller itself.
+caller itself. `--whole` passes nothing over and gives each frame its line:
+for the one site a list has named.
 """
 import collections
 import ctypes as C
@@ -37,6 +38,15 @@ class SI(C.Structure):
                 ("sz", C.c_uint32), ("mod", C.c_uint64), ("fl", C.c_uint32), ("v", C.c_uint64),
                 ("a", C.c_uint64), ("reg", C.c_uint32), ("sc", C.c_uint32), ("tag", C.c_uint32),
                 ("nl", C.c_uint32), ("ml", C.c_uint32), ("nm", C.c_wchar * 1000)]
+
+
+class LINE(C.Structure):
+    _fields_ = [("size", C.c_uint32), ("key", C.c_void_p), ("line", C.c_uint32), ("file", C.c_wchar_p),
+                ("address", C.c_uint64)]
+
+
+# `--whole`: every frame of a site, with its line, nothing passed over.
+WHOLE = "--whole" in sys.argv
 
 
 class Names:
@@ -69,6 +79,12 @@ class Names:
                 d = C.c_uint64()
                 name = b.nm if self.d.SymFromAddrW(self.h, a, C.byref(d), C.byref(b)) else "(a library)"
                 name = re.sub(r"::h[0-9a-f]{16}$", "", name)
+            if WHOLE and name != "(a library)":
+                line = LINE()
+                line.size = C.sizeof(LINE)
+                moved = C.c_uint32()
+                if self.d.SymGetLineFromAddrW64(self.h, C.c_uint64(a), C.byref(moved), C.byref(line)):
+                    name += f"  ({os.path.basename(line.file or '')}:{line.line})"
             self.cache[a] = name
         return self.cache[a]
 
@@ -96,6 +112,8 @@ def read(path):
 def callers(names, frames, n):
     """The first `n` frames past the allocator, the standard library and the containers."""
     named = [names.of(a) for a in frames]
+    if WHOLE:
+        return tuple(named)
     i = 0
     while i < len(named) and (SKIP.match(named[i]) or named[i] == "(a library)"):
         i += 1
