@@ -79,17 +79,23 @@ impl MfRuntime {
             let _ = unsafe { CoDecrementMTAUsage(cookie) };
             return Err(error);
         }
-        // Media Foundation stays started once it was: Windows leaves a
-        // thread handle and an event behind about once in thirty full
-        // shutdowns and starts, and a recording made one of each.
-        static KEPT: std::sync::Once = std::sync::Once::new();
-        // SAFETY: as above; never balanced, on purpose: this start is the
-        // one that lasts as long as the process.
-        KEPT.call_once(|| {
-            let _ = unsafe { MFStartup(MF_VERSION, MFSTARTUP_LITE) };
-        });
+        keep_started();
         Ok(Self { cookie })
     }
+}
+
+/// Media Foundation stays started once it was: Windows leaves a thread
+/// handle and an event behind about once in thirty full shutdowns and
+/// starts, and a recording made one of each.
+fn keep_started() {
+    static KEPT: std::sync::Once = std::sync::Once::new();
+    KEPT.call_once(|| {
+        // SAFETY: the SDK version constant and the lite flag. Never
+        // balanced, on purpose: this start is the one that lasts as long
+        // as the process, and a process may end with Media Foundation
+        // started.
+        let _ = unsafe { MFStartup(MF_VERSION, MFSTARTUP_LITE) };
+    });
 }
 
 impl Drop for MfRuntime {
