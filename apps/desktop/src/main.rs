@@ -1558,6 +1558,11 @@ fn previews_on(mut services: UiServices, clock: &Arc<dyn MediaClock>) -> UiServi
     services.source_reconnects = Some(reconnects);
     let capture =
         capture.map(|port| Arc::new(SharedCapturePort::new(port)) as Arc<dyn VideoCapturePort>);
+    // What is recorded on the previews' device reads their captures (ADR-0475).
+    #[cfg(windows)]
+    if let Some(port) = &capture {
+        recording::share_with_previews(Arc::clone(port), preview::CARD);
+    }
     let ports = move |renderer| PreviewPorts {
         capture: capture.clone(),
         capture_unavailable: capture_unavailable.clone(),

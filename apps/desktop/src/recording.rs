@@ -114,6 +114,8 @@ pub use conditions::{
     follow_conditions, live_runs, recording_runs, sound_watch, ArmedLive, ArmedRecorder,
     ConditionWatch, OutputsTold, CONDITIONS_POLL,
 };
+#[cfg(windows)]
+pub(crate) use display::share_with_previews;
 #[cfg(test)]
 pub(crate) use finish::tests::record as record_for_tests;
 pub use links::SceneLinks;
@@ -479,7 +481,7 @@ pub fn hand_encoders(
 fn system_encoders(
 ) -> impl Iterator<Item = Box<dyn openrecord_application::ports::encoding::EncodingPort>> {
     use openrecord_application::ports::encoding::EncodingPort;
-    let nvenc = || match graphics::Device::create(graphics::AdapterPreference::Vendor(
+    let nvenc = || match graphics::card_device(graphics::AdapterPreference::Vendor(
         graphics::NVIDIA_VENDOR_ID,
     )) {
         Ok(device) => Some(graphics::nvenc(&device)),
