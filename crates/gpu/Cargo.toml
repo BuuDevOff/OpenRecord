@@ -37,14 +37,10 @@ windows = { workspace = true, features = [
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Security",
-    "Win32_System_Com",
     "Win32_System_LibraryLoader",
     "Win32_System_Threading",
     "Win32_System_WinRT_Direct3D11",
 ] }
-# `#[implement]`, for the token that says a texture is gone (ADR-0475); it
-# expands to `::windows_core` paths.
-windows-core = "0.101"
 
 # Vulkan and Metal for the compositor (ADR-0393), at the version and with the
 # back ends GPUI already builds. Both are opened at run time: the program

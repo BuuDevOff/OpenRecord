@@ -9,17 +9,16 @@
 //! The list costs one small allocation per texture made. Textures are made
 //! when a pool grows or a size changes, never per frame.
 
-// `#[implement]` generates `#[inline(always)]` conversions.
-#![allow(clippy::inline_always)]
-
 use std::collections::HashMap;
+use std::ffi::c_void;
 use std::fmt::Write as _;
 use std::panic::Location;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, Once, PoisonError};
 use std::time::{Duration, Instant};
 
-use windows::core::{IUnknown, GUID};
+use windows::core::{IUnknown, Interface, GUID, HRESULT};
+use windows::Win32::Foundation::{E_NOINTERFACE, E_POINTER, S_OK};
 use windows::Win32::Graphics::Direct3D11::{
     ID3D11Texture2D, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
 };
@@ -27,8 +26,6 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT, DXGI_FORMAT_D16_UNORM, DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_R16_UNORM,
     DXGI_FORMAT_R32_FLOAT,
 };
-use windows::Win32::System::Com::{IAgileObject, IAgileObject_Impl};
-use windows_core::implement;
 
 use super::copy::texture_bytes;
 use super::device::DeviceId;
@@ -74,19 +71,90 @@ struct Entry {
 static LIVE: Mutex<Option<HashMap<u64, Entry>>> = Mutex::new(None);
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
-/// Dropped by Direct3D when the texture it is attached to is destroyed.
-#[implement(IAgileObject)]
-struct Token(u64);
+/// A COM object of one interface, `IUnknown`, let go of by Direct3D when the
+/// texture it is attached to is destroyed: its last release takes the
+/// texture out of the list.
+#[repr(C)]
+struct Token {
+    /// First, as COM reads an object.
+    vtable: &'static TokenVtable,
+    references: AtomicU32,
+    id: u64,
+}
 
-impl IAgileObject_Impl for Token_Impl {}
+#[repr(C)]
+struct TokenVtable {
+    query_interface:
+        unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT,
+    add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
+    release: unsafe extern "system" fn(*mut c_void) -> u32,
+}
 
-impl Drop for Token {
-    fn drop(&mut self) {
-        let mut live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(live) = live.as_mut() {
-            live.remove(&self.0);
+static TOKEN_VTABLE: TokenVtable = TokenVtable {
+    query_interface: token_query_interface,
+    add_ref: token_add_ref,
+    release: token_release,
+};
+
+impl Token {
+    /// A token of the texture listed under `id`, with one reference.
+    fn unknown(id: u64) -> IUnknown {
+        let token = Box::into_raw(Box::new(Self {
+            vtable: &TOKEN_VTABLE,
+            references: AtomicU32::new(1),
+            id,
+        }));
+        // SAFETY: `token` points to a live object whose first field is a
+        // table of the three methods of IUnknown, with the one reference
+        // the returned interface owns; `token_release` frees it.
+        unsafe { IUnknown::from_raw(token.cast()) }
+    }
+}
+
+unsafe extern "system" fn token_query_interface(
+    this: *mut c_void,
+    iid: *const GUID,
+    out: *mut *mut c_void,
+) -> HRESULT {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    // SAFETY: COM passes a valid interface identifier and, checked above,
+    // a place for the answer; `this` is a live `Token`.
+    unsafe {
+        if !iid.is_null() && *iid == IUnknown::IID {
+            token_add_ref(this);
+            *out = this;
+            S_OK
+        } else {
+            *out = std::ptr::null_mut();
+            E_NOINTERFACE
         }
     }
+}
+
+unsafe extern "system" fn token_add_ref(this: *mut c_void) -> u32 {
+    // SAFETY: COM calls this on a live `Token` only.
+    let token = unsafe { &*this.cast::<Token>() };
+    token.references.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+unsafe extern "system" fn token_release(this: *mut c_void) -> u32 {
+    // SAFETY: COM calls this on a live `Token` only.
+    let left = unsafe { &*this.cast::<Token>() }
+        .references
+        .fetch_sub(1, Ordering::AcqRel)
+        - 1;
+    if left == 0 {
+        // SAFETY: the last reference is gone, so nobody else reaches the
+        // object `Token::unknown` boxed; it is freed once, here.
+        let token = unsafe { Box::from_raw(this.cast::<Token>()) };
+        let mut live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(live) = live.as_mut() {
+            live.remove(&token.id);
+        }
+    }
+    left
 }
 
 /// The bytes of a texture described by `desc`.
@@ -140,7 +208,7 @@ pub(crate) fn note(texture: &ID3D11Texture2D, device: DeviceId, owner: &str) {
         .unwrap_or_else(PoisonError::into_inner)
         .get_or_insert_with(HashMap::new)
         .insert(id, entry);
-    let token: IUnknown = Token(id).into();
+    let token = Token::unknown(id);
     // SAFETY: `token` is a live COM object; the texture takes a reference
     // of its own and releases it when it is destroyed.
     if unsafe { texture.SetPrivateDataInterface(&TOKEN, &token) }.is_err() {
