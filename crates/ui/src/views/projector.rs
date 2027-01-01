@@ -373,12 +373,9 @@ fn room(window: &Window) -> (u32, u32) {
     (physical(viewport.width), physical(viewport.height))
 }
 
-/// `frame` as a GPUI image. GPUI draws a `RenderImage`'s bytes as BGRA
-/// whatever the buffer's pixel type says, so the rows are copied as they
-/// are.
+/// `frame` as a GPUI image: the one its rows are kept as.
 fn render_image(frame: &PreviewFrame) -> Option<Arc<RenderImage>> {
-    let buffer = image::RgbaImage::from_raw(frame.width, frame.height, frame.bgra.to_vec())?;
-    Some(Arc::new(RenderImage::new([image::Frame::new(buffer)])))
+    crate::preview_rows::image(frame)
 }
 
 impl Render for ProjectorView {

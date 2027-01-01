@@ -25,6 +25,7 @@ mod locale;
 pub mod media;
 mod native;
 mod preview_quality;
+pub mod preview_rows;
 pub mod probe;
 mod services;
 mod startup;

@@ -257,7 +257,7 @@ impl Screen {
             shown.picture = Some(Arc::new(PreviewFrame {
                 width: picture.width,
                 height: picture.height,
-                bgra: picture.bgra,
+                bgra: picture.bgra.into(),
                 sequence: shown.published,
             }));
         });

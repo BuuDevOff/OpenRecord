@@ -494,12 +494,10 @@ fn poll(
     }
 }
 
-/// `frame` as a GPUI image. GPUI draws a `RenderImage`'s bytes as BGRA
-/// whatever the buffer's pixel type says, so the rows are copied as they
-/// are.
+/// `frame` as a GPUI image: the one its rows are kept as
+/// (`preview_rows.rs`).
 fn render_image(frame: &PreviewFrame) -> Option<Arc<RenderImage>> {
-    let buffer = image::RgbaImage::from_raw(frame.width, frame.height, frame.bgra.to_vec())?;
-    Some(Arc::new(RenderImage::new([image::Frame::new(buffer)])))
+    crate::preview_rows::image(frame)
 }
 
 /// What the header says about the preview, briefly: why nothing or not
@@ -974,13 +972,13 @@ mod tests {
         let frame = PreviewFrame {
             width: 2,
             height: 1,
-            bgra: Arc::new(vec![1, 2, 3, 255, 4, 5, 6, 255]),
+            bgra: vec![1, 2, 3, 255, 4, 5, 6, 255].into(),
             sequence: 7,
         };
         let image = render_image(&frame).unwrap();
         assert_eq!(image.as_bytes(0), Some(&[1, 2, 3, 255, 4, 5, 6, 255][..]));
         let short = PreviewFrame {
-            bgra: Arc::new(vec![0; 4]),
+            bgra: vec![0; 4].into(),
             ..frame
         };
         assert!(render_image(&short).is_none(), "rows shorter than the size");
@@ -1030,7 +1028,7 @@ mod tests {
             frame: Arc::new(PreviewFrame {
                 width: 1,
                 height: 1,
-                bgra: Arc::new(vec![0; 4]),
+                bgra: vec![0; 4].into(),
                 sequence: 3,
             }),
             collection: drawn_from,

@@ -454,10 +454,9 @@ fn poll(
     }
 }
 
-/// `frame` as a GPUI image, its BGRA rows copied as they are.
+/// `frame` as a GPUI image: the one its rows are kept as.
 fn render_image(frame: &PreviewFrame) -> Option<Arc<RenderImage>> {
-    let buffer = image::RgbaImage::from_raw(frame.width, frame.height, frame.bgra.to_vec())?;
-    Some(Arc::new(RenderImage::new([image::Frame::new(buffer)])))
+    crate::preview_rows::image(frame)
 }
 
 /// The Program beside the Preview, in one panel laid out as the Preview

@@ -1720,7 +1720,8 @@ fn program_preview(
     media.apply(
         ProgramPreviewService::new(scenes, ports, PreviewConfig::DEFAULT)
             .with_filters(preview::filters())
-            .with_gpu_frames(),
+            .with_gpu_frames()
+            .with_kept_rows(openrecord_ui::preview_rows::keeper()),
     )
 }
 

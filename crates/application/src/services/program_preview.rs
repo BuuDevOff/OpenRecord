@@ -70,7 +70,8 @@ use crate::ports::network_video::NetworkVideoReader;
 use crate::ports::plugin_pictures::PluginPictures;
 use crate::ports::program::{
     CaptureTargets, DrawnFrame, FrameSubscription, ImageFolderReader, NotDrawn, PreviewFrame,
-    PreviewRenderer, PreviewStatus, ProgramPreview, StillImageLoader, VideoFileReader,
+    PreviewRenderer, PreviewRows, PreviewStatus, ProgramPreview, RowsKeeper, StillImageLoader,
+    VideoFileReader,
 };
 use crate::ports::resources::RenderMetrics;
 use crate::ports::text::TextRasterizer;
@@ -261,6 +262,8 @@ struct Inner {
     /// Where the rate of the canvas shown is read; without it the
     /// preview runs at its configuration's.
     rates: Option<RateSource>,
+    /// Makes what holds the rows of each frame; the buffer itself without.
+    keeper: Option<RowsKeeper>,
     config: PreviewConfig,
     shared: Mutex<Shared>,
 }
@@ -314,6 +317,7 @@ impl ProgramPreviewService {
                 sound_clock: None,
                 timings: PreviewTimings::default(),
                 rates: None,
+                keeper: None,
                 config,
                 shared: Mutex::new(Shared {
                     status: PreviewStatus::Stopped,
@@ -537,6 +541,14 @@ impl ProgramPreviewService {
     #[must_use]
     pub fn with_rates(mut self, rates: RateSource) -> Self {
         self.inner_mut().rates = Some(rates);
+        self
+    }
+
+    /// The same preview, the rows of each frame held by what `keeper`
+    /// makes of their buffer: the one who shows them then copies nothing.
+    #[must_use]
+    pub fn with_kept_rows(mut self, keeper: RowsKeeper) -> Self {
+        self.inner_mut().keeper = Some(keeper);
         self
     }
 
@@ -943,6 +955,14 @@ impl Inner {
         true
     }
 
+    /// The rows of a frame, held by the keeper the preview was given.
+    fn keep(&self, bgra: Vec<u8>, width: u32, height: u32) -> PreviewRows {
+        match &self.keeper {
+            Some(keeper) => keeper(bgra, width, height),
+            None => bgra.into(),
+        }
+    }
+
     /// Whether a fade or a wipe plays now. One that has ended held canvases
     /// of its own, which nothing needs until the next one: they are let go.
     fn mixing(&self, was: bool, now: bool) -> bool {
@@ -1232,7 +1252,7 @@ impl Inner {
                 frame: Arc::new(PreviewFrame {
                     width: size.width,
                     height: size.height,
-                    bgra: Arc::new(bgra),
+                    bgra: self.keep(bgra, size.width, size.height),
                     sequence: shared.sequence,
                 }),
                 collection: Arc::clone(&on_air.scenes),

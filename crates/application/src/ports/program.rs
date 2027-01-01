@@ -11,8 +11,10 @@
 //! canvas where the frame shows them (ADR-0029). Video file sources
 //! are read through a [`VideoFileReader`] (ADR-0193).
 
+use std::any::Any;
 use std::collections::HashMap;
 use std::fmt;
+use std::ops::Deref;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -40,10 +42,96 @@ pub struct PreviewFrame {
     pub height: u32,
     /// Opaque BGRA8 rows, `width * 4` bytes each, top to bottom. The
     /// buffer the picture was read back into, never copied to share it.
-    pub bgra: Arc<Vec<u8>>,
+    pub bgra: PreviewRows,
     /// Grows by one with every frame the preview publishes.
     pub sequence: u64,
 }
+
+/// What holds the rows of a frame: the buffer they were read back into,
+/// or whatever the one who shows them made of that buffer, so that showing
+/// a frame copies nothing.
+pub trait KeptRows: Any + Send + Sync {
+    /// The BGRA rows.
+    fn rows(&self) -> &[u8];
+    /// Itself, for the one who made it to find it again.
+    fn as_any(&self) -> &(dyn Any + Send + Sync);
+}
+
+impl KeptRows for Vec<u8> {
+    fn rows(&self) -> &[u8] {
+        self
+    }
+
+    fn as_any(&self) -> &(dyn Any + Send + Sync) {
+        self
+    }
+}
+
+/// The rows of a frame, shared and never copied. Read as a byte slice.
+#[derive(Clone)]
+pub struct PreviewRows(Arc<dyn KeptRows>);
+
+impl PreviewRows {
+    /// Rows held by `kept`.
+    #[must_use]
+    pub fn kept(kept: Arc<dyn KeptRows>) -> Self {
+        Self(kept)
+    }
+
+    /// What holds them, as `T`, when that is what does.
+    #[must_use]
+    pub fn held_as<T: Any>(&self) -> Option<&T> {
+        self.0.as_any().downcast_ref()
+    }
+}
+
+impl Deref for PreviewRows {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        self.0.rows()
+    }
+}
+
+impl KeptRows for Arc<Vec<u8>> {
+    fn rows(&self) -> &[u8] {
+        self
+    }
+
+    fn as_any(&self) -> &(dyn Any + Send + Sync) {
+        self
+    }
+}
+
+impl From<Arc<Vec<u8>>> for PreviewRows {
+    fn from(rows: Arc<Vec<u8>>) -> Self {
+        Self(Arc::new(rows))
+    }
+}
+
+impl From<Vec<u8>> for PreviewRows {
+    fn from(rows: Vec<u8>) -> Self {
+        Self(Arc::new(rows))
+    }
+}
+
+impl PartialEq for PreviewRows {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+
+impl Eq for PreviewRows {}
+
+impl fmt::Debug for PreviewRows {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "PreviewRows({} bytes)", self.len())
+    }
+}
+
+/// Makes what holds the rows of a `width` × `height` frame from the buffer
+/// they were read back into.
+pub type RowsKeeper = Arc<dyn Fn(Vec<u8>, u32, u32) -> PreviewRows + Send + Sync>;
 
 impl fmt::Debug for PreviewFrame {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
