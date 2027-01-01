@@ -36,13 +36,14 @@ commits.
    is built with it.
 3. `tools/memory/` reads a running process from outside: its committed
    regions by kind (heap, stacks by thread, libraries, mapped files, the
-   rest), and what of each is in RAM (`regions.py`); it starts and stops a
-   recording many times, or holds one for hours, while reading the
-   system's counters, and says whether they stay flat (`soak.py`); it
-   names the code of the heap-sites lists from the symbols
-   (`heap_sites.py`). It launches the program through the harness of
-   `tools/bench/compare`, with its waits: never beside another Open Record
-   or OBS.
+   rest) and what of each is in RAM (`regions.py`); it takes that reading
+   at rest, while recording and after the stop, and starts the program
+   with its trace (`inside.py`); it names the code of the heap-sites lists
+   from the symbols (`heap_sites.py`). It launches the program through
+   the harness of `tools/bench/compare`, with its gate: never beside
+   another Open Record or OBS. Whether the memory grows over many
+   recordings or a long one stays the `cycles` and `soak` steps of that
+   harness.
 
 ## Consequences
 

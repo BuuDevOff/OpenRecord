@@ -2,7 +2,7 @@
 `--features heap-sites`, named from its symbols.
 
 Windows only. The build writes a list each time a file asks for one
-(`OPENRECORD_HEAP_SITES=PREFIX`, then a name in `PREFIX.ask`): soak.py's
+(`OPENRECORD_HEAP_SITES=PREFIX`, then a name in `PREFIX.ask`): inside.py's
 `snap` asks for `rest` and `recording`. Build it with the symbols kept:
 
   CARGO_PROFILE_RELEASE_DEBUG=line-tables-only CARGO_PROFILE_RELEASE_STRIP=none

@@ -22,7 +22,7 @@ A heap is known by the list the process keeps of them; its segments and
 its large blocks are followed when it is of the older kind. The newer kind
 (the segment heap) keeps its memory in allocations this cannot follow from
 outside: they count as `other` unless `--heap LIST` names a list written by
-a build made with `--features heap-sites` (soak.py's `snap` passes it).
+a build made with `--features heap-sites` (inside.py's `snap` passes it).
 Allocations are named by who made them only
 when that is a heap or a stack: for the rest, `--diff` between a snapshot
 at rest and one while recording shows what a recording adds, by size.
