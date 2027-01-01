@@ -488,6 +488,41 @@ mod tests {
         }
     }
 
+    /// ADR-0475 shares the device of a card; a computer with no card, or
+    /// whose card makes no device (a virtual machine, a remote session),
+    /// records as before: the same refusal as a device of its own gave,
+    /// then WARP where the scene may be composed by it.
+    #[cfg(windows)]
+    #[test]
+    fn a_card_that_makes_no_device_is_refused_as_before_and_warp_composes() {
+        // No adapter has this identifier.
+        const NOWHERE: i64 = 0x7fff_ffff_0000_0001;
+        for card in [
+            AdapterPreference::Adapter(NOWHERE),
+            AdapterPreference::Video(NOWHERE),
+        ] {
+            let before = Device::create(card).map(|device| device.id());
+            let now = graphics::card_device(card).map(|device| device.id());
+            assert!(before.is_err(), "{card:?}");
+            assert_eq!(now, before, "{card:?}");
+            // Refused twice the same way: nothing was kept of the first try.
+            assert_eq!(
+                graphics::card_device(card).map(|device| device.id()),
+                before
+            );
+
+            let composed = device_or_warp(card).expect("WARP ships with Windows");
+            assert!(composed.adapter().software, "{:?}", composed.adapter());
+            // WARP is nobody else's: each asker has a device of its own.
+            let other = device_or_warp(card).expect("WARP ships with Windows");
+            assert_ne!(composed.id(), other.id());
+
+            // The device kept for scenes falls back the same way.
+            let kept = KeptDevice::on(card).get().expect("WARP ships with Windows");
+            assert!(kept.adapter().software, "{:?}", kept.adapter());
+        }
+    }
+
     fn without_a_device() -> Prepared {
         Prepared {
             path: VideoPath::SoftwareAv1,
