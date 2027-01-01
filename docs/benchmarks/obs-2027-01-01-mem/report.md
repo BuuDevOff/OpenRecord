@@ -1,0 +1,116 @@
+# System memory, launch time and stop time: report of 2027-01-01
+
+Branch `w-mem`, on origin/main d7de76ab. Targets (recording 1080p60,
+medians of ten passes): working set 153 → ≤ 140 MiB, private bytes 237 →
+≤ 210 MiB, launch to window 331 → ≤ 300 ms, stop key to file ready 77 →
+≤ 65 ms.
+
+**No target is shown met, because nothing could be measured beside OBS:**
+the owner's Open Record and OBS Studio were open for the whole session and
+the harness, rightly, does not run beside them. The changes below are
+kept on what was read and on their tests; each still needs its passes,
+and the commands are in the [README](README.md). A change that shows no
+gain then is to be reverted: each is one commit.
+
+## Where the memory is
+
+One reading of 6f49e8a5 (`attribution/`), MiB, private bytes committed /
+of which in RAM:
+
+| | At rest | Recording | After the stop |
+|---|---|---|---|
+| Whole process | 109.7 / 110.3 | 236.9 / 156.0 | 157.1 / 134.4 |
+| Neither heap, stack nor file ("other") | 64.6 / 28.5 | 190.3 / 69.1 | |
+| Written pages of libraries | 34.6 / 55.8 | 34.6 / 58.6 | |
+| of which `nvwgf2umx.dll` (NVIDIA's Direct3D driver) | 25.7 / 9.9 | 25.7 / 11.5 | |
+| `openrecord.exe` itself | 0.2 / 13.4 | 0.2 / 14.6 | |
+| Process heap as the reader follows it | 7.3 / 7.0 | 7.6 / 7.4 | |
+| Stacks (88, 124, 111 threads) | 3.0 / 1.6 | 4.1 / 2.2 | |
+
+What it says:
+
+- **Private bytes are the graphics driver's, not the program's.** Of the
+  127 MiB a recording adds, 96 MiB are two new allocations of 32 MiB and
+  one grown to 31.8 MiB, all mapped write-combined (protection `0x404`),
+  which only a driver does, and 11 MiB of them are in RAM. Another grows
+  from 12.1 to 28.1 MiB with 0.9 MiB in RAM. They come with a Direct3D
+  device and an encoder session; how many devices exist is the `vram`
+  job's ground (`crates/gpu`). Nothing in `tools/memory` can make them
+  smaller, and touching the counters is not done.
+- **Threads are not memory.** 88 at rest, 58 of them without a name
+  (Windows' pools and the driver's), 30 the program's own, each named.
+  All their stacks together touch 1.65 MiB. Fewer threads would change
+  the count, not the figures.
+- **Three buffers of exactly 3 194 880 bytes, all of it in RAM, appear
+  with a recording**: the output buffers of the NVENC encoder, which the
+  driver commits whole and writes. The encoder asked for `1 + B-frames +
+  2`; see the change below.
+- **The rest of what a recording puts in RAM is not named yet**: about
+  18 MiB in three allocations that grow (6.7 → 15.1, 5.9 → 12.9, 11.1 →
+  13.4 MiB). Their shape (a hundred small regions each) is that of the
+  heap of Windows 11, which the reader cannot follow from outside. The
+  `heap-sites` build names every block of them by its call site; it was
+  built and tested, and not run, for the same reason as everything else.
+- **After the stop 47 MiB of private bytes and 23 threads stay**: the
+  driver's regions (31.7 and 24.8 MiB) keep their size. Whether a second
+  recording adds to them is what the `cycles` step says; not run.
+
+## Kept, to be measured
+
+| Commit | Change | Why | What it should move | What else could move |
+|---|---|---|---|---|
+| daac2e5e | a start says its times (`OPENRECORD_STARTUP_TRACE`), the `heap-sites` build, `tools/memory` | nothing said where a start or the memory went | nothing: one atomic load a mark | nothing |
+| 98490675, 5e0d25fc | a stop logs when each stage ended; the hundred-recordings test | what a stop waits for was guessed | nothing | nothing |
+| e90ecac4 | the stop looks every 1 ms, not 5 ms twice (10 ms on a pipeline of its own) | a finished stage was seen up to 5 ms late, twice in a row | stop: about 5 ms less on average (half a period, twice) | the stopping thread wakes every millisecond for some tens of milliseconds |
+| 6fc29398 | the mixer wakes the thread of the taps after each block | a mixed block waited up to 10 ms for that thread's next look; the stop waits for the last block | stop: about 5 ms less on average; blocks reach the encoders sooner all the time | one wake-up a block from the mixer thread (an unpark: no lock, no allocation); the taps thread woke itself as often before |
+| 827e6280, be853541 | the encoder probe for streams waits for the window's first picture, 10 s at most | it made a second Direct3D device and opened the driver's encoder while the interface made its own | launch to window: unknown; the probe may only move behind the window, so `answers_ms` and the first recording's start must be read with it | a stream profile edited in the first second is checked against the catalog a little longer |
+| 8f0bd7dc | an NVENC encoder keeps one spare output buffer, not two | the loop reads after every picture: a second spare was never used | 3.05 MiB of working set and private bytes for each open encoder at 1080p, and one NV12 copy texture of video memory | `skipped_busy` must stay 0 in the passes |
+
+Tests: `a_block_reaches_its_tap_without_waiting_for_the_pumps_period`
+fails on the old engine (30 s, "block 0 did not reach the tap") and passes
+in 0.2 s; the latch has three; the heap-sites allocator three; NVENC's
+model of its buffers (`a_still_screen_never_runs_out_of_copies_whatever_the_b_frames`)
+and its three live tests pass with one spare. The recordings read back in
+`sound_tests.rs` (sound cut at the last picture to the sample, durations,
+journal) pass unchanged.
+
+## What a stop is made of
+
+Read in the code, to be checked against the new log lines: the sound of a
+recording ends at its last picture; the engine mixes a 10 ms block once
+its end is 30 ms old. So a stop waits for 0 to 16.7 ms of picture, 0 to
+10 ms of block, 30 ms of the engine's wait, then the periods removed
+above, then the muxer's last sync and the file finished in place (about
+12 ms, durability, not touched). **About 50 to 55 ms are the sound's own
+wait**: the ≤ 50 ms of the optimal target is out of reach without
+shortening the engine's 30 ms, which would take from the margin the
+devices have, so it was not tried.
+
+## Tried and not kept
+
+- A comparison of the stop in one process without a window
+  (`headless-stops/`): the same code gave 96.2 then 111.9 ms. Kept as a
+  test of the files and of the memory's floor, not as a measure of time.
+- Reading the memory after each recording by its middle value: the
+  process holds a device for a moment after some stops and not others
+  (41 or 52 to 66 MiB). The test compares floors instead.
+
+## Not verified
+
+- Every figure against the targets and against OBS: ten passes of
+  `launch` and `solo`, base d7de76ab against the last commit.
+- Each kept change alone (six passes of the build before and after it).
+- The hundred cycles and the ten-minute growth run (`cycles`, `soak
+  --soak-seconds 600`); the two-hour run is the same command without the
+  option.
+- The trace of a start and the lists of the heap: tools tested on their
+  own, never run on the application in a calm session.
+- Cold launch: one pass a restart (`-Steps cold` of the campaign).
+- GPU 3D, copy, encode and shared GPU memory beside each change: the
+  harness reads them in every pass; none was made.
+- Linux and macOS: nothing platform-specific changed outside
+  `cfg(windows)` blocks, but no build was made there.
+- `opus_tracks_are_recorded_in_mp4_matroska_and_webm` failed once in a
+  full parallel run of the desktop tests while the computer was in use
+  (tone too weak in the WebM track), passed three times alone and in the
+  next full run.

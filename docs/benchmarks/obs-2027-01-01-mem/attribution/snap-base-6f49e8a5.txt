@@ -1,0 +1,90 @@
+started pid 56920, window in 1042 ms, log WORK/snap1/logs/or-050956.log
+at rest
+process 56920: private 109.7 MiB committed, working set 110.3 MiB, 6404 MiB reserved and not committed
+  kind                         private    in RAM
+  other                           64.6      28.5
+  image: libraries                34.6      55.8
+  image: openrecord.exe            0.2      13.4
+  heap 0                           7.3       7.0
+  mapped                           0.0       3.9
+  stack                            3.0       1.6
+threads 88: stacks reserve 77 MiB, touched 1.65 MiB
+  by name: (no name) x58 (1108 KiB), openrecord-audio-notify x2 (24 KiB), openrecord-preview x2 (132 KiB), openrecord-newest-frame x2 (24 KiB), main x1 (164 KiB), crash log x1 (8 KiB), openrecord-second-starts x1 (8 KiB), hang watch x1 (4 KiB), fault reports x1 (12 KiB), openrecord-studio-save x1 (8 KiB), openrecord-scene-audio x1 (8 KiB), replay-settings x1 (8 KiB), openrecord-audio-mixer x1 (8 KiB), openrecord-audio-control x1 (12 KiB), openrecord-audio-taps x1 (8 KiB), openrecord-monitor-output x1 (8 KiB), routing-conditions x1 (8 KiB), openrecord-clips x1 (8 KiB), performance statistics x1 (36 KiB), openrecord-adaptive-policy x1 (8 KiB), start settle x1 (8 KiB), VSyncProvider x1 (12 KiB), DManip Delegate Thread x1 (8 KiB), openrecord-area x1 (20 KiB), openrecord-exposure x1 (12 KiB), openrecord-hotkeys x1 (8 KiB), openrecord-wgc-display-watch x1 (8 KiB), openrecord-shared-capture x1 (8 KiB)
+libraries with the most in RAM (private written pages, in RAM), MiB:
+  openrecord.exe                         0.2    13.4
+  nvwgf2umx.dll                         25.7     9.9
+  nvgpucomp64.dll                        3.4     8.1
+  OneCoreUAPCommonProxyStub.dll          0.0     4.2
+  ntdll.dll                              0.0     2.4
+  D3DCompiler_47.dll                     0.1     2.0
+  combase.dll                            0.0     2.0
+  d3d11.dll                              0.0     1.2
+  KernelBase.dll                         0.0     1.1
+  windows.storage.dll                    0.0     1.0
+  shell32.dll                            0.0     1.0
+  DWrite.dll                             0.0     1.0
+  TextInputFramework.dll                 0.0     0.8
+  msctf.dll                              0.0     0.8
+the largest allocations that are neither heap nor stack (committed, in RAM), MiB:
+  21.5/3.0, 12.1/0.3, 11.1/10.0, 6.7/5.3, 5.9/5.8, 2.7/1.2, 1.0/0.0, 0.8/0.8, 0.8/0.8, 0.7/0.7, 0.5/0.2, 0.3/0.3, 0.1/0.0, 0.1/0.0, 0.1/0.0, 0.1/0.0, 0.1/0.1, 0.1/0.1, 0.0/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0
+  by size of allocation: >=8 MiB 44.7, 1-8 MiB 16.2, 64 KiB-1 MiB 3.5, <64 KiB 0.2
+
+recording
+process 56920: private 236.9 MiB committed, working set 156.0 MiB, 6445 MiB reserved and not committed
+  kind                         private    in RAM
+  other                          190.3      69.1
+  image: libraries                34.6      58.6
+  image: openrecord.exe            0.2      14.6
+  heap 0                           7.6       7.4
+  stack                            4.1       2.2
+  mapped                           0.0       4.0
+threads 124: stacks reserve 107 MiB, touched 2.16 MiB
+  by name: (no name) x81 (1460 KiB), openrecord-newest-frame x3 (36 KiB), openrecord-audio-notify x2 (24 KiB), openrecord-preview x2 (132 KiB), openrecord-wgc-display-watch x2 (16 KiB), openrecord-shared-capture x2 (20 KiB), openrecord-canvas x2 (36 KiB), main x1 (164 KiB), crash log x1 (8 KiB), openrecord-second-starts x1 (8 KiB), hang watch x1 (4 KiB), fault reports x1 (12 KiB), openrecord-studio-save x1 (8 KiB), openrecord-scene-audio x1 (8 KiB), replay-settings x1 (8 KiB), openrecord-audio-mixer x1 (8 KiB), openrecord-audio-control x1 (12 KiB), openrecord-audio-taps x1 (8 KiB), openrecord-monitor-output x1 (8 KiB), routing-conditions x1 (12 KiB), openrecord-clips x1 (8 KiB), performance statistics x1 (36 KiB), openrecord-adaptive-policy x1 (8 KiB), VSyncProvider x1 (12 KiB), DManip Delegate Thread x1 (8 KiB), openrecord-area x1 (20 KiB), openrecord-exposure x1 (12 KiB), openrecord-hotkeys x1 (8 KiB), openrecord-audio-encode-program-1-track-1 x1 (16 KiB), openrecord-audio-encode-program-1-track-2 x1 (16 KiB), openrecord-encode x1 (32 KiB), openrecord-audio-gate x1 (8 KiB), openrecord-fanout x1 (8 KiB), openrecord-store-writer x1 (8 KiB), openrecord-mux x1 (8 KiB), openrecord-space x1 (8 KiB), openrecord-durability x1 (8 KiB)
+libraries with the most in RAM (private written pages, in RAM), MiB:
+  openrecord.exe                         0.2    14.6
+  nvwgf2umx.dll                         25.7    11.5
+  nvgpucomp64.dll                        3.4     8.2
+  OneCoreUAPCommonProxyStub.dll          0.0     4.2
+  ntdll.dll                              0.0     2.4
+  D3DCompiler_47.dll                     0.1     2.0
+  combase.dll                            0.0     2.0
+  d3d11.dll                              0.0     1.2
+  KernelBase.dll                         0.0     1.1
+  windows.storage.dll                    0.0     1.0
+  shell32.dll                            0.0     1.0
+  DWrite.dll                             0.0     1.0
+  TextInputFramework.dll                 0.0     0.8
+  msctf.dll                              0.0     0.8
+the largest allocations that are neither heap nor stack (committed, in RAM), MiB:
+  32.0/6.9, 32.0/0.0, 31.8/4.2, 28.1/0.9, 15.1/13.8, 13.4/12.6, 12.9/12.6, 6.0/1.4, 3.0/3.0, 3.0/3.0, 3.0/3.0, 2.6/2.6, 1.1/1.1, 1.1/1.1, 1.0/0.0, 1.0/1.0, 0.6/0.2, 0.6/0.3, 0.4/0.4, 0.3/0.3, 0.1/0.0, 0.1/0.0, 0.1/0.0, 0.1/0.0
+  by size of allocation: >=8 MiB 165.3, 1-8 MiB 20.8, 64 KiB-1 MiB 3.4, <64 KiB 0.7
+
+what the recording added
+  kind                                 private    in RAM   (MiB, second minus first)
+  other (new allocation)                  74.7      17.1
+  other (grown)                           51.0      23.5
+  stack (new allocation)                   1.1       0.4
+  heap 0 (grown)                           0.4       0.4
+  stack (grown)                            0.1       0.1
+  stack (freed)                           -0.1      -0.0
+  image and mapped                         0.0       4.2
+  total                                  127.2      45.7
+new allocations that are neither heap nor stack (committed/in RAM, MiB):
+  32.0/6.9, 32.0/0.0, 3.0/3.0, 3.0/3.0, 3.0/3.0, 0.6/0.2, 0.4/0.4, 0.0/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0
+threads: 88 then 124
+
+what is left of it after the stop
+  kind                                 private    in RAM   (MiB, second minus first)
+  other (grown)                           32.3      11.2
+  other (new allocation)                  14.2       7.7
+  stack (new allocation)                   0.5       0.2
+  heap 0 (grown)                           0.2       0.2
+  stack (grown)                            0.1       0.1
+  image and mapped                         0.0       4.6
+  stack (freed)                           -0.0      -0.0
+  total                                   47.4      24.1
+new allocations that are neither heap nor stack (committed/in RAM, MiB):
+  12.9/6.9, 0.8/0.3, 0.5/0.5, 0.0/0.0
+threads: 88 then 111
+closed in 1156 ms
+exit 0
