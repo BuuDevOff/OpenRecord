@@ -109,6 +109,13 @@ impl D3d11PreviewRenderer {
         &self.device
     }
 
+    /// Whether the engine holds a canvas: not while a scene of one layer
+    /// is drawn (ADR-0473).
+    #[must_use]
+    pub fn holds_canvas(&self) -> bool {
+        self.state().engine.holds_canvas()
+    }
+
     /// Counters so far.
     #[must_use]
     pub fn stats(&self) -> D3d11PreviewStats {

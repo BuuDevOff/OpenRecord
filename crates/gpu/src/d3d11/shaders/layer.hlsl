@@ -30,6 +30,15 @@ cbuffer LayerConstants : register(b0)
     float g_skew;         // canvas pixels to the right per pixel below the center
     float4 g_clip[8];     // normal x, y and offset of the lines the layer is
                           // cut along; w of the first: how many there are
+#ifdef DIRECT_CANVAS
+    // `cbuffer YuvConstants` of to_nv12.hlsl, then what the canvas pass
+    // would have known.
+    int4 g_luma;
+    int4 g_cb;
+    int4 g_cr;
+    int4 g_bounds;        // canvas pixels the layer may cover: x0, y0, x1, y1
+    float4 g_background;  // R'G'B' of the scene's background, 0..255
+#endif
 };
 
 // Blend modes whose output differs from the premultiplied color; the
@@ -157,16 +166,20 @@ float4 bicubic(float lx, float ly)
     return float4(clamp(sum.rgb, 0.0, 255.0 * a), a);
 }
 
-float4 main(float4 position : SV_Position) : SV_Target
+// The layer's premultiplied color, times its opacity, at the canvas point
+// `position` (a pixel's center); false where the layer does not cover it.
+bool shade(float2 position, out float4 c)
 {
+    c = float4(0.0, 0.0, 0.0, 0.0);
     // Cut along the edges of the nested scenes the layer is in.
+    bool kept = true;
     int clips = int(g_clip[0].w);
     [loop]
     for (int i = 0; i < clips; ++i)
     {
         if (g_clip[i].x * position.x + g_clip[i].y * position.y < g_clip[i].z)
         {
-            discard;
+            kept = false;
         }
     }
     // Into layer space (x right, y down, origin at the layer's top-left
@@ -182,27 +195,70 @@ float4 main(float4 position : SV_Position) : SV_Target
     float ly = below + g_half_size.y;
     if (lx < 0.0 || ly < 0.0 || lx >= g_size.x || ly >= g_size.y)
     {
+        kept = false;
+    }
+    [branch]
+    if (kept)
+    {
+        [branch]
+        if (g_filter == 0)
+        {
+            c = area(lx, ly);
+        }
+        else if (g_filter == 2)
+        {
+            c = nearest(lx, ly);
+        }
+        else if (g_filter == 3)
+        {
+            c = bicubic(lx, ly);
+        }
+        else
+        {
+            c = bilinear(lx, ly);
+        }
+        c = c * g_opacity;
+    }
+    return kept;
+}
+
+#ifdef DIRECT_CANVAS
+// One layer over the background, with no canvas between them (ADR-0473):
+// the value the scene canvas would hold at `pixel`, as the blender computes
+// it for a Normal layer (`src + dst * (1 - src.a)`), quantized as to_nv12.hlsl
+// quantizes the canvas. to_nv12.hlsl, compiled after this file, converts it.
+int3 canvas_rgb(int2 pixel)
+{
+    float3 value = g_background.rgb;
+    [branch]
+    if (pixel.x >= g_bounds.x && pixel.y >= g_bounds.y && pixel.x < g_bounds.z
+        && pixel.y < g_bounds.w)
+    {
+        float4 c;
+        if (shade(float2(pixel) + 0.5, c))
+        {
+            value = c.rgb + value * (1.0 - c.a);
+        }
+    }
+    return int3(floor(clamp(value, 0.0, 255.0) + 0.5));
+}
+
+#ifdef DIRECT_ROWS
+// The preview's BGRA rows of that value, as to_bgra.hlsl writes the canvas.
+uint4 rows_main(float4 position : SV_Position) : SV_Target
+{
+    int3 q = canvas_rgb(int2(position.xy));
+    return uint4(q.b, q.g, q.r, 255);
+}
+#endif
+#else
+float4 main(float4 position : SV_Position) : SV_Target
+{
+    float4 c;
+    if (!shade(position.xy, c))
+    {
         discard;
     }
-    float4 c;
-    [branch]
-    if (g_filter == 0)
-    {
-        c = area(lx, ly);
-    }
-    else if (g_filter == 2)
-    {
-        c = nearest(lx, ly);
-    }
-    else if (g_filter == 3)
-    {
-        c = bicubic(lx, ly);
-    }
-    else
-    {
-        c = bilinear(lx, ly);
-    }
-    c = c * g_opacity;
     // Multiply and screen scale the canvas by the color, so it leaves in
     // 0..1; screen carries 255 in alpha for the SRC_ALPHA source factor.
     [branch]
@@ -217,3 +273,4 @@ float4 main(float4 position : SV_Position) : SV_Target
     }
     return c;
 }
+#endif

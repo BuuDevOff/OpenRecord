@@ -44,8 +44,8 @@ use windows::Win32::Graphics::Dxgi::DXGI_ERROR_WAS_STILL_DRAWING;
 
 use super::compose::{
     abandon, begin, check_formats, create_target, end, pixel_shader, rect, viewport, GpuPassTimes,
-    LayerDraw, LayerPipeline, MixConstants, Pass, PassTimers, PreparedLayer, Target, PS_MIX,
-    PS_TO_BGRA,
+    LayerDraw, LayerPipeline, MixConstants, Pass, PassTimers, PreparedLayer, Target,
+    PS_DIRECT_ROWS, PS_MIX, PS_TO_BGRA,
 };
 use super::context::ContextGuard;
 use super::device::D3d11Device;
@@ -151,8 +151,9 @@ struct Targets {
     width: u32,
     height: u32,
     /// Premultiplied R'G'B' in 0..255 and alpha, as the scene pipeline
-    /// draws it.
-    canvas: Target,
+    /// draws it; made by the first frame that needs it, and let go by the
+    /// first that is one layer drawn with no canvas (ADR-0473).
+    canvas: Option<Target>,
     /// The BGRA rows (an `R8G8B8A8_UINT` texture written blue first).
     rows: Target,
     /// The outgoing and incoming scenes of a transition, mixed into
@@ -167,6 +168,7 @@ struct Targets {
 pub struct PreviewEngine {
     pipeline: LayerPipeline,
     to_bgra: ID3D11PixelShader,
+    direct_rows: ID3D11PixelShader,
     mix: ID3D11PixelShader,
     depth: usize,
     targets: Option<Targets>,
@@ -219,11 +221,13 @@ impl PreviewEngine {
             ],
         )?;
         let to_bgra = pixel_shader(&device, PS_TO_BGRA)?;
+        let direct_rows = pixel_shader(&device, PS_DIRECT_ROWS)?;
         let mix = pixel_shader(&device, PS_MIX)?;
         let pipeline = LayerPipeline::new(device)?;
         Ok(Self {
             pipeline,
             to_bgra,
+            direct_rows,
             mix,
             depth,
             targets: None,
@@ -316,6 +320,21 @@ impl PreviewEngine {
         check_size(width, height)?;
         let prepared = self.pipeline.prepare(layers, (width, height))?;
         self.ensure_targets(width, height)?;
+        // One Normal layer is asked for once per pixel of the rows, as the
+        // canvas would ask: it needs no canvas, at any scale.
+        if let [only] = prepared.as_slice() {
+            if only.is_normal() {
+                self.hold_canvas(false)?;
+                return self.draw_frame(
+                    guard,
+                    Composite::Layer {
+                        background,
+                        layer: only,
+                    },
+                );
+            }
+        }
+        self.hold_canvas(true)?;
         self.draw_frame(
             guard,
             Composite::Scene {
@@ -343,6 +362,7 @@ impl PreviewEngine {
         let outgoing = self.pipeline.prepare(from.1, (width, height))?;
         let incoming = self.pipeline.prepare(to.1, (width, height))?;
         self.ensure_targets(width, height)?;
+        self.hold_canvas(true)?;
         let Some(targets) = self.targets.as_mut() else {
             unreachable!("sized above");
         };
@@ -378,19 +398,19 @@ impl PreviewEngine {
         let context = guard.context();
         let pipeline = &self.pipeline;
         let to_bgra = &self.to_bgra;
+        let direct_rows = &self.direct_rows;
         let mix_shader = &self.mix;
+        let canvas = targets.canvas.as_ref();
+        let held = || canvas.ok_or_else(|| GpuError::Invalid("the preview has no canvas".into()));
         let mut timers = self.timers.take();
         let mut open = None;
         let result = (|| {
             open = begin(&mut timers, guard, Pass::Composite)?;
             match composite {
-                Composite::Scene { background, layers } => pipeline.draw(
-                    guard,
-                    &targets.canvas.rtv,
-                    (width, height),
-                    background,
-                    layers,
-                )?,
+                Composite::Layer { .. } => {}
+                Composite::Scene { background, layers } => {
+                    pipeline.draw(guard, &held()?.rtv, (width, height), background, layers)?;
+                }
                 Composite::Transition { from, to, mix } => {
                     let Some([outgoing, incoming]) = &targets.transition else {
                         unreachable!("made by submit_transition");
@@ -405,7 +425,7 @@ impl PreviewEngine {
                     // guard gives this thread the context.
                     unsafe {
                         context.OMSetBlendState(None, None, u32::MAX);
-                        context.OMSetRenderTargets(Some(&[Some(targets.canvas.rtv.clone())]), None);
+                        context.OMSetRenderTargets(Some(&[Some(held()?.rtv.clone())]), None);
                         context.RSSetViewports(Some(&[viewport(width, height)]));
                         context.RSSetScissorRects(Some(&[rect(0, 0, width, height)]));
                         context.PSSetShaderResources(
@@ -421,6 +441,13 @@ impl PreviewEngine {
             }
             end(&mut timers, guard, open.take())?;
             open = begin(&mut timers, guard, Pass::Convert)?;
+            let source = match composite {
+                Composite::Layer { background, layer } => {
+                    pipeline.bind_direct(guard, layer, None, background)?;
+                    None
+                }
+                Composite::Scene { .. } | Composite::Transition { .. } => Some(held()?.srv.clone()),
+            };
             // SAFETY: the canvas is no longer a render target (`draw` and
             // the mix unbind it); the BGRA target, the staging texture, the
             // view and the shader belong to the guard's device; the staging
@@ -431,8 +458,12 @@ impl PreviewEngine {
                 context.OMSetRenderTargets(Some(&[Some(targets.rows.rtv.clone())]), None);
                 context.RSSetViewports(Some(&[viewport(width, height)]));
                 context.RSSetScissorRects(Some(&[rect(0, 0, width, height)]));
-                context.PSSetShader(to_bgra, None);
-                context.PSSetShaderResources(0, Some(&[Some(targets.canvas.srv.clone())]));
+                if let Some(canvas) = source {
+                    context.PSSetShader(to_bgra, None);
+                    context.PSSetShaderResources(0, Some(&[Some(canvas)]));
+                } else {
+                    context.PSSetShader(direct_rows, None);
+                }
                 context.Draw(3, 0);
                 context.OMSetRenderTargets(None, None);
                 context.CopyResource(&targets.staging[slot].texture, &targets.rows.texture);
@@ -534,8 +565,36 @@ impl PreviewEngine {
         Ok(true)
     }
 
-    /// Size the canvas, the BGRA target and the ring to `width` × `height`,
-    /// unless they already are.
+    /// Make the canvas of the current targets, or let it go, with the
+    /// scenes of a transition: one layer alone needs neither.
+    fn hold_canvas(&mut self, held: bool) -> Result<(), GpuError> {
+        let Some(targets) = self.targets.as_mut() else {
+            return Ok(());
+        };
+        if !held {
+            targets.canvas = None;
+            targets.transition = None;
+        } else if targets.canvas.is_none() {
+            targets.canvas = Some(create_target(
+                &self.pipeline.device,
+                targets.width,
+                targets.height,
+                DXGI_FORMAT_R32G32B32A32_FLOAT,
+            )?);
+        }
+        Ok(())
+    }
+
+    /// Whether a canvas is held: not while one layer alone is drawn.
+    #[must_use]
+    pub fn holds_canvas(&self) -> bool {
+        self.targets
+            .as_ref()
+            .is_some_and(|targets| targets.canvas.is_some())
+    }
+
+    /// Size the BGRA target and the ring to `width` × `height`, unless
+    /// they already are.
     fn ensure_targets(&mut self, width: u32, height: u32) -> Result<(), GpuError> {
         if self.size() == Some((width, height)) {
             return Ok(());
@@ -543,7 +602,6 @@ impl PreviewEngine {
         // Release the old size first: a large preview's canvas is big.
         self.targets = None;
         let device = &self.pipeline.device;
-        let canvas = create_target(device, width, height, DXGI_FORMAT_R32G32B32A32_FLOAT)?;
         let rows = create_target(device, width, height, DXGI_FORMAT_R8G8B8A8_UINT)?;
         let staging_desc = D3D11_TEXTURE2D_DESC {
             Width: width,
@@ -572,7 +630,7 @@ impl PreviewEngine {
         self.targets = Some(Targets {
             width,
             height,
-            canvas,
+            canvas: None,
             rows,
             transition: None,
             staging,
@@ -586,6 +644,11 @@ impl PreviewEngine {
 /// What the composite pass of a frame draws into the canvas.
 #[derive(Clone, Copy)]
 enum Composite<'a> {
+    /// One Normal layer over a background, drawn with no canvas.
+    Layer {
+        background: [u8; 3],
+        layer: &'a PreparedLayer,
+    },
     /// One scene: a background and its layers.
     Scene {
         background: [u8; 3],
