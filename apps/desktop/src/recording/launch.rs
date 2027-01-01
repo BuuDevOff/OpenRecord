@@ -643,6 +643,10 @@ fn log_counts(video: &'static str, report: &RecordingReport) {
     let pacing = report.canvas.pacing;
     let latency = report.encode.feed_to_packet;
     let micros = |at: Option<Duration>| at.map_or(0, |at| at.as_micros());
+    // The frame time of the Stats panel, over every frame the program
+    // canvas composed since the application started: a benchmark reads it
+    // here, one recording to a launch.
+    let frame = crate::stats::media_metrics().snapshot().render_latency;
     info!(
         path = video,
         state = ?report.state,
@@ -661,6 +665,8 @@ fn log_counts(video: &'static str, report: &RecordingReport) {
         encode_p50_us = micros(latency.quantile(500)),
         encode_p99_us = micros(latency.quantile(990)),
         encode_max_us = micros(latency.max()),
+        frame_p95_us = micros(frame.p95),
+        frame_p99_us = micros(frame.p99),
         lost = lost_frames(report),
         "recording pipeline counts"
     );
