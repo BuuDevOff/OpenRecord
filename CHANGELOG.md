@@ -19,6 +19,16 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Changed
 
+- A display shown in a preview and recorded at 60 frames a second is
+  captured once, and what is recorded composes on the graphics device the
+  previews share, instead of a second capture and a third device; the window
+  keeps two buffers instead of three and a depth buffer of 16 bits
+  (ADR-0475). On a GeForce RTX 3090 Ti a device is 8.4 MiB of video memory
+  and the four buffers of a 1920×1080 capture 31.6 MiB; the figures of the
+  application are in `docs/benchmarks/obs-2027-01-01-vram/`.
+- `OPENRECORD_GPU_INVENTORY=<file>` writes, each second, the table of the
+  textures and graphics devices alive, with the place that asked for each
+  (ADR-0475).
 - Recording or streaming a scene that is one source at its own size or
   larger, such as a display that fills the picture, takes less video
   memory: 191 MiB against 227 MiB at 1080p60 in ten runs on a GeForce RTX
