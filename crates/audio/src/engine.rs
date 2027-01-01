@@ -245,10 +245,13 @@ impl AudioEngine {
                 if pump.is_empty() {
                     pump.wait_for_a_tap(&taps_stopped);
                 } else {
-                    // Until the mixer has rendered a block (ADR-0479); the
-                    // period is the most a tap waits when no wake comes,
-                    // as for a frame kept back by a full channel.
-                    std::thread::park_timeout(tap_period);
+                    // Until the mixer has rendered a block (ADR-0479).
+                    // Two periods are the most a tap waits when no wake
+                    // comes, as for a frame kept back by a full channel:
+                    // at one period the wait ran out just before the
+                    // mixer's wake about every other block, and the thread
+                    // woke 144 times a second for 100 blocks.
+                    std::thread::park_timeout(tap_period * 2);
                 }
             }
         })?;
