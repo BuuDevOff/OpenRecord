@@ -485,7 +485,7 @@ pub fn hand_encoders(
             tracing::info!(
                 window_drawn,
                 waited_ms = waited.as_secs_f64() * 1000.0,
-                probe_ms = (asked.elapsed() - waited).as_secs_f64() * 1000.0,
+                probe_ms = asked.elapsed().saturating_sub(waited).as_secs_f64() * 1000.0,
                 "the encoders for streams were probed after the window"
             );
             count
