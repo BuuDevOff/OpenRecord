@@ -1,0 +1,62 @@
+median 11.1 ms, P95 12.7 ms, 6.9 to 14.8 ms
+audio_ms     median    0.6 ms, P95    0.7 ms  (160 read)
+canvas_ms    median    0.6 ms, P95    0.7 ms  (160 read)
+capture_ms   median    0.6 ms, P95    0.7 ms  (160 read)
+drained_ms   median    4.6 ms, P95    5.1 ms  (160 read)
+encode_ms    median    3.1 ms, P95    3.2 ms  (160 read)
+fanout_ms    median    3.1 ms, P95    3.2 ms  (160 read)
+file_ms      median    6.5 ms, P95    7.8 ms  (160 read)
+total_ms     median    3.1 ms, P95    3.4 ms  (160 read)
+the floor from recordings 32-63 to the last 32: private +0.91 MiB, in RAM +0.45 MiB, handles 436 -> 446
+
+220 readings; the lowest count of each fifth
+(not readable)                 268   268   268   268   268
+ALPC Port                        9     7     7     7     7
+Desktop                          1     1     1     1     1
+Directory                        2     2     2     2     2
+Event                           45    45    47    48    50  <- rises
+File                            19    19    19    19    19
+IRTimer                          8     8     8     9     8
+IoCompletion                     4     4     4     4     4
+Key                             23    23    23    23    23
+Mutant                          11    11    11    11    11
+Process                          3     3     3     3     3
+SchedulerSharedData              1     1     1     1     1
+Section                          6     6     6     6     6
+Semaphore                       14    14    14    14    14
+Thread                          12    12    14    15    17  <- rises
+Timer                            1     1     1     1     1
+TpWorkerFactory                  2     2     2     2     2
+WaitCompletionPacket             7     7     7     7     7
+WindowStation                    2     2     2     2     2
+all                            438   437   441   443   446
+
+220 samples; floor per fifth
+('(no name)', 'runs', 'combase.dll')                                                                 0 0 1 1 1
+('(no name)', 'runs', 'crypt32.dll')                                                                 1 1 1 1 1
+('(no name)', 'runs', 'ntdll.dll')                                                                   2 2 3 4 6
+('(no name)', 'runs', 'the test')                                             1 1 1 1 1
+('openrecord-audio-control', 'runs', 'the test')                              1 1 1 1 1
+('openrecord-audio-mixer', 'runs', 'the test')                                1 1 1 1 1
+('openrecord-audio-start', 'ended', 'the test')                               1 1 1 1 1
+('openrecord-audio-taps', 'runs', 'the test')                                 1 1 1 1 1
+('openrecord-monitor-output', 'runs', 'the test')                             1 1 1 1 1
+handles in the last sample on threads not seen in the first fifth:
+  tid 54356 ('(no name)', 'runs', 'mfh264enc.dll') 0x7ff9ba9e3250
+  tid 17316 ('(no name)', 'runs', 'ntdll.dll') 0x7ffa2fb14990
+  tid 4888 ('(no name)', 'runs', 'ntdll.dll') 0x7ffa2fb14990
+  tid 71328 ('openrecord-mux', 'runs', 'the test') 0x7ff6b82b4100
+  tid 38320 ('openrecord-durability', 'runs', 'the test') 0x7ff6b82b4100
+  tid 51580 ('(no name)', 'runs', 'ntdll.dll') 0x7ffa2fb14990
+  tid 71308 ('(no name)', 'runs', 'mfh264enc.dll') 0x7ff9ba9e3250
+  tid 60916 ('(no name)', 'runs', 'combase.dll') 0x7ffa2e296250
+  tid 53428 ('openrecord-fanout', 'runs', 'the test') 0x7ff6b82b4100
+  tid 54404 ('(no name)', 'runs', 'mfh264enc.dll') 0x7ff9baa4dd30
+  tid 59052 ('openrecord-encode', 'runs', 'the test') 0x7ff6b82b4100
+  tid 17208 ('openrecord-canvas', 'runs', 'the test') 0x7ff6b82b4100
+  tid 62520 ('openrecord-canvas', 'runs', 'the test') 0x7ff6b82b4100
+  tid 16276 ('(no name)', 'runs', 'mfh264enc.dll') 0x7ff9ba9e3250
+  tid 22764 ('(no name)', 'runs', 'ntdll.dll') 0x7ffa2fb14990
+  tid 61532 ('(no name)', 'runs', 'crypt32.dll') 0x7ffa2d69a220
+  tid 15588 ('(no name)', 'runs', 'ntdll.dll') 0x7ffa2fb14990
+tids with more than one handle in last sample: [55252]

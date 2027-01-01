@@ -1,0 +1,28 @@
+the process heap, every user together: 40.0 MiB committed in its regions and 21.6 MiB in large blocks outside them, 30.0 MiB in 12853 blocks in use (16 bytes of each are this build's own), 0.1 MiB of heap overhead, 0.0 MiB free inside it
+the process heap, every user together: 21.2 MiB committed in its regions and 21.6 MiB in large blocks outside them, 31.5 MiB in 14376 blocks in use (16 bytes of each are this build's own), 0.1 MiB of heap overhead, 0.0 MiB free inside it
+t.end.txt minus t.stopped.txt: +1.5 MiB
+     1.61 MiB     1246 blocks  openrecord_application::services::program_output::impl$9::start_with_audio::async_fn$0
+                                futures_executor::local_pool::block_on<enum2$<openrecord_application::services::program_output::impl$9::start_with_audio::async_fn_env$0> >
+                                openrecord::recording::system::SystemProgram::start
+                                openrecord::recording::system::impl$7::launch
+    -0.09 MiB     -241 blocks  test::__rust_begin_short_backtrace<enum2$<core::result::Result<tuple$<>,alloc::string::String> >,enum2$<core::result::Result<tuple$<>,alloc::string::S
+                                test::run_test::closure$0
+                                std::sys::backtrace::__rust_begin_short_backtrace<test::run_test::closure_env$1,tuple$<> >
+                                core::ops::function::FnOnce::call_once<std::thread::lifecycle::spawn_unchecked::closure_env$1<test::run_test::closure_env$1,tuple$<> >,tuple$<> >
+     0.07 MiB      623 blocks  openrecord_application::services::recording_audio::impl$10::open::async_fn$0
+                                openrecord_application::services::program_output::impl$9::start_with_audio::async_fn$0
+                                futures_executor::local_pool::block_on<enum2$<openrecord_application::services::program_output::impl$9::start_with_audio::async_fn_env$0> >
+                                openrecord::recording::system::SystemProgram::start
+    -0.07 MiB      173 blocks  openrecord::recording::sound_tests::stops::many_recordings_with_sound_stop_whole_and_leave_the_memory_flat::closure$1
+                                core::ops::function::FnOnce::call_once<openrecord::recording::sound_tests::stops::many_recordings_with_sound_stop_whole_and_leave_the_memory_flat::clo
+                                test::__rust_begin_short_backtrace<enum2$<core::result::Result<tuple$<>,alloc::string::String> >,enum2$<core::result::Result<tuple$<>,alloc::string::S
+                                test::run_test::closure$0
+    -0.02 MiB      -17 blocks  openrecord_tests::fmp4::read
+                                core::ops::function::FnOnce::call_once<openrecord::recording::sound_tests::stops::many_recordings_with_sound_stop_whole_and_leave_the_memory_flat::clo
+                                test::__rust_begin_short_backtrace<enum2$<core::result::Result<tuple$<>,alloc::string::String> >,enum2$<core::result::Result<tuple$<>,alloc::string::S
+                                test::run_test::closure$0
+     0.01 MiB        0 blocks  openrecord::recording::sound_tests::stops::impl$0::record_f64
+                                tracing_subscriber::layer::layered::impl$1::event<openrecord::recording::sound_tests::stops::Stages,tracing_subscriber::registry::sharded::Registry>
+                                tracing_core::event::Event::dispatch
+                                openrecord_application::services::program_output::ProgramPipeline::stop
+     0.00 MiB in the 395 other sites

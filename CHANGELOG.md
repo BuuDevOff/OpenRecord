@@ -60,6 +60,18 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   2 ms. Measured on the wait alone, with no window: 124 to 129 wake-ups a
   second before, 60 to 62 after.
 
+### Fixed
+
+- Many recordings in one session no longer leave handles and memory behind.
+  Media Foundation was shut down whole after each recording and started
+  again for the next, and Windows leaves a thread handle and an event behind
+  about once in thirty such rounds; it now stays started once it was. The
+  list of shared audio encoders also kept an entry for every track of every
+  recording, 18 KiB a recording. Measured without a window, on Windows'
+  software encoders: the handles of a hundred recordings went from 441 to
+  447 and the memory grew by 1.2 MiB; after, two hundred leave the memory
+  where it was.
+
 ## [1.0.0-beta.1.1] - 2026-12-31
 
 An addition to Beta 1, under the same name. All of it was checked by automated

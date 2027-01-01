@@ -1,0 +1,11 @@
+median 65.7 ms, P95 75.2 ms, 54.8 to 98.5 ms
+audio_ms     median   53.6 ms, P95   60.5 ms  (200 read)
+canvas_ms    median    0.6 ms, P95    0.7 ms  (200 read)
+capture_ms   median    0.6 ms, P95    0.7 ms  (200 read)
+drained_ms   median   58.0 ms, P95   64.8 ms  (200 read)
+encode_ms    median    2.1 ms, P95    2.1 ms  (200 read)
+end_after_key_ms median   17.7 ms, P95   24.7 ms  (200 read)
+fanout_ms    median   57.9 ms, P95   64.7 ms  (200 read)
+file_ms      median    8.8 ms, P95   10.4 ms  (200 read)
+total_ms     median   58.0 ms, P95   64.8 ms  (200 read)
+the floor from recordings 40-79 to the last 40: private +0.27 MiB, in RAM +0.33 MiB, handles 498 -> 500

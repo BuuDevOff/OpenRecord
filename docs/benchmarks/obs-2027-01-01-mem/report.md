@@ -170,6 +170,82 @@ own stand-ins (WARP, the simulated devices) as well as the recorder. The
   same code gave medians of 96.2 and 111.9 ms. Only the back-to-back runs
   above are read.
 
+## Second round: branch `w-mem-2`, on origin/w-opt 8b1d791e
+
+Still without a window: the owner's programs were open. The branch is
+`w-mem` replayed on the combined processor and video-memory work; the two
+conflicts were the list of ADRs and the changelog, both sides kept. The
+`vram` job's choosing runs found no gain of video memory from 8f0bd7dc:
+it is kept for its 3 MiB of RAM alone.
+
+### The handle that rose, and the memory that rose with it
+
+`tools/memory/handles.py` (new) counts the handles of a process by type
+from outside. Over the hundred recordings two types rose together, Thread
+and Event, one of each every fifteen to twenty recordings, and over four
+hundred they kept rising (447 → 459 handles, +5.4 MiB private): a leak,
+not a warm-up. The threads behind those handles still run, were started
+by Windows' own thread pool and wait idle in it. The same rise without
+sound; none with the program running and no recording (`handles/`).
+
+| Cause | Where | Fix | Measured |
+|---|---|---|---|
+| Media Foundation was shut down whole at the end of each recording and started again for the next; Windows leaves a pool thread's handle and an event behind about once in thirty rounds | `crates/encoding/src/media_foundation/com.rs`, `crates/audio-codecs/src/mf.rs` | it stays started once it was (cc46677c); a test in each crate fails before | handles, lowest of each fifth of 400 recordings: 442, 448, 451, 456, 460 before; 494, 501, 499, 498, 501 after. The 55 more from the start are Media Foundation's own, held all along instead of during each recording; the working set at rest after a first recording is 4 MiB higher, nothing changes while recording |
+| The hub of shared audio encoders kept an entry for every stream ever made, and a recording names its streams after itself: seven entries and 18 KiB a recording | `crates/application/src/services/audio_encode_hub.rs` | ended streams are forgotten when one is added; `the_streams_that_ended_are_forgotten` fails before (21 remembered after twenty) | found by call site (`heap-headless/`): 1.61 MiB in 1246 blocks after ninety recordings. Floor of private bytes over 400 recordings: +5.43 MiB before, +0.07 MiB after both fixes |
+
+Both were there before this work. The first is on the path of every
+recording with AAC sound, whatever the video encoder; the second on every
+recording with sound.
+
+### The stop, stage by stage
+
+The headless test now reads the stop's own log (`headless-stops/`,
+`handles/after-400.txt`; WARP, software H.264, seven tracks, medians of
+400 stops):
+
+| Stage | Median | P95 |
+|---|---|---|
+| the picture ends (capture, canvas, encoder flushed) | 2.1 ms | 2.1 |
+| the sound reaches the end of the last picture | 52.3 ms | 59.2 |
+| the outputs have everything | 57.1 ms | 63.9 |
+| the file is finished in place (two writes to disk, one after the other so that a cut leaves a file that reads) | +8.4 ms | +9.9 |
+| the whole stop | 64.9 ms | 72.0 |
+
+Without sound the whole stop is 11 ms. The sound's 52 ms are: the end of
+the last picture lies 17.7 ms after the key at the median (24.7 at P95),
+the engine mixes a block once its end is 30 ms old, and a block is 10 ms.
+Nothing in it is a wait that could be told sooner any more. With Media
+Foundation kept started the whole stop went from 72 to 65 ms at the median
+and from 91 to 72 at P95 (same test, same day; the shutdown was inside
+the stop).
+
+What is left is design, and was not done: ending a recording on the last
+picture already shown at the key rather than on the one waiting for its
+turn (about 17 ms, and the file then ends at the key, not after it); or
+the engine's wait, 30 ms with a floor of 20 in its settings (10 ms,
+against sound that arrives late from a slow device). Either brings the
+headless stop near 50 ms; each changes what a recording holds at its end
+or how late a device may be, so each needs its ADR and the owner's ear.
+
+### Memory and launch
+
+What a recording adds to the program's own heap in the headless test is
+6.3 MiB, of which 5.1 are the rings of the seven recorded tracks
+(0.73 MiB each, two seconds of sound; one track by default in the app).
+No site of the program's own reaches 1 MiB besides. The rest of the
+private bytes of a recording is the driver's, per device and per encoder
+session as measured above: nothing more to take from this side without
+the application's window, and nothing was changed on guesses.
+
+The launch cannot be run without a window: nothing was measured, and
+827e6280 (the probe after the window) is still unmeasured. Merge it only
+once the harness shows a gain.
+
+### The Opus test
+
+`opus_tracks_are_recorded_in_mp4_matroska_and_webm`: thirty runs alone on
+the tip with 6fc29398, thirty passes.
+
 ## Not verified
 
 - Every figure against the targets and against OBS: ten passes of

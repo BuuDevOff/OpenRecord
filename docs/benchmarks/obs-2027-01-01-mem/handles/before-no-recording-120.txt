@@ -1,0 +1,35 @@
+median 0.0 ms, P95 0.0 ms, 0.0 to 0.0 ms
+the floor from recordings 24-47 to the last 24: private -0.11 MiB, in RAM -0.06 MiB, handles 405 -> 397
+
+164 readings; the lowest count of each fifth
+(not readable)                 234   234   234   234   234
+ALPC Port                        6     3     3     3     3
+Desktop                          1     1     1     1     1
+Directory                        2     2     2     2     2
+Event                           57    57    57    56    52
+File                            19    19    19    19    19
+IRTimer                          7     7     7     6     7
+IoCompletion                     4     4     4     4     4
+Key                             22    22    22    22    22
+Mutant                          11    11    11    11    11
+Process                          3     3     3     3     3
+SchedulerSharedData              1     1     1     1     1
+Section                          5     5     5     5     5
+Semaphore                       14    14    14    14    14
+Thread                          11    11    11    11     9
+Timer                            1     1     1     0     0
+TpWorkerFactory                  2     2     2     2     2
+WaitCompletionPacket             7     7     7     7     7
+WindowStation                    2     2     2     2     2
+all                            409   406   406   404   398
+
+164 samples; floor per fifth
+('(no name)', 'runs', 'ntdll.dll')                                                                   2 2 2 2 0
+('(no name)', 'runs', 'the test')                                             1 1 1 1 1
+('openrecord-audio-control', 'runs', 'the test')                              1 1 1 1 1
+('openrecord-audio-mixer', 'runs', 'the test')                                1 1 1 1 1
+('openrecord-audio-start', 'ended', 'the test')                               1 1 1 1 1
+('openrecord-audio-taps', 'runs', 'the test')                                 1 1 1 1 1
+('openrecord-monitor-output', 'runs', 'the test')                             1 1 1 1 1
+handles in the last sample on threads not seen in the first fifth:
+tids with more than one handle in last sample: [29176]

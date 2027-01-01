@@ -1,0 +1,40 @@
+the process heap, every user together: 9.3 MiB committed in its regions and 16.0 MiB in large blocks outside them, 19.1 MiB in 6664 blocks in use (16 bytes of each are this build's own), 0.0 MiB of heap overhead, 0.0 MiB free inside it
+the process heap, every user together: 79.9 MiB committed in its regions and 58.0 MiB in large blocks outside them, 89.1 MiB in 29384 blocks in use (16 bytes of each are this build's own), 0.2 MiB of heap overhead, 0.0 MiB free inside it
+t.recording.txt minus t.rest.txt: +6.3 MiB
+     5.13 MiB       14 blocks  openrecord_audio::rt::tap::tap_ring
+                                openrecord_audio::engine::impl$7::open_tap
+                                openrecord_application::services::recording_audio::impl$10::open::async_fn$0
+     0.33 MiB        1 blocks  openrecord_gpu::d3d11::readback::TextureReader::read
+                                openrecord::recording::graphics::direct3d::FrameReader::read
+                                openrecord::recording::system::readback::impl$2::compose
+     0.25 MiB      235 blocks  openrecord_application::services::program_output::impl$9::start_with_audio::async_fn$0
+                                futures_executor::local_pool::block_on<enum2$<openrecord_application::services::program_output::impl$9::start_with_audio::async_fn_env$0> >
+                                openrecord::recording::system::SystemProgram::start
+     0.12 MiB        3 blocks  openrecord_platform::resources::impl$3::sample
+                                core::ops::function::FnOnce::call_once<openrecord::recording::sound_tests::stops::many_recordings_with_sound_stop_whole_and_leave_the_memory_flat::clo
+                                test::__rust_begin_short_backtrace<enum2$<core::result::Result<tuple$<>,alloc::string::String> >,enum2$<core::result::Result<tuple$<>,alloc::string::S
+     0.10 MiB       13 blocks  openrecord_gpu::d3d11::shader::compile_with
+                                std::sync::once::impl$2::call_once_force::closure$0<std::sync::once_lock::impl$0::initialize::closure_env$0<enum2$<core::result::Result<openrecord_gpu
+                                std::sys::sync::once::futex::Once::call
+     0.08 MiB      504 blocks  openrecord::recording::sound_tests::stops::many_recordings_with_sound_stop_whole_and_leave_the_memory_flat::closure$1
+                                core::ops::function::FnOnce::call_once<openrecord::recording::sound_tests::stops::many_recordings_with_sound_stop_whole_and_leave_the_memory_flat::clo
+                                test::__rust_begin_short_backtrace<enum2$<core::result::Result<tuple$<>,alloc::string::String> >,enum2$<core::result::Result<tuple$<>,alloc::string::S
+     0.05 MiB       28 blocks  openrecord_audio::engine::impl$7::open_tap
+                                openrecord_application::services::recording_audio::impl$10::open::async_fn$0
+                                openrecord_application::services::program_output::impl$9::start_with_audio::async_fn$0
+     0.05 MiB      120 blocks  openrecord_application::services::recording_audio::impl$10::open::async_fn$0
+                                openrecord_application::services::program_output::impl$9::start_with_audio::async_fn$0
+                                futures_executor::local_pool::block_on<enum2$<openrecord_application::services::program_output::impl$9::start_with_audio::async_fn_env$0> >
+     0.05 MiB       21 blocks  openrecord_application::services::audio_encode_hub::StreamState::join
+                                openrecord_application::services::recording_audio::impl$10::open::async_fn$0
+                                openrecord_application::services::program_output::impl$9::start_with_audio::async_fn$0
+     0.04 MiB       22 blocks  openrecord_application::services::program_output::ProgramOutputs::attach_recording
+                                openrecord_application::services::program_output::ProgramOutputs::start_recording_with
+                                openrecord_application::services::program_output::ProgramOutputs::start_recording_of
+     0.03 MiB       63 blocks  openrecord_audio_codecs::mf::MfAacEncoder::collect
+                                openrecord_audio_codecs::mf::MfAacEncoder::push
+                                openrecord_audio_codecs::mf::impl$8::feed
+     0.02 MiB       31 blocks  std::sys::thread::windows::impl$0::new::thread_start
+                                (a library)
+                                (a library)
+     0.10 MiB in the 353 other sites
