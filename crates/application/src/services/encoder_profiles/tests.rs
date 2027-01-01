@@ -653,7 +653,14 @@ fn an_encoder_failure_ends_its_own_outputs_and_no_other_encode() {
         }),
     )
     .unwrap();
-    feed(&record_input, 0..30);
+    // The encoder takes its first eleven frames, the last of which fails
+    // it. Its thread then lets go of the frames' channel, before or after
+    // the rest is sent: a frame refused from there on is part of the
+    // failure, not a fault of the test.
+    feed(&record_input, 0..11);
+    for index in 11..30 {
+        let _ = record_input.send(frame(index));
+    }
     feed(&stream_input, 0..15);
     // The recording's encoder fails at its eleventh frame: its output
     // ends with what came before and says why.
