@@ -12,7 +12,21 @@ use crate::recording::graphics::{AdapterPreference, Device};
 
 /// The port the previews open their displays and windows through, and the
 /// card whose shared device its sessions are on.
-static OF_THE_PREVIEWS: OnceLock<(Arc<dyn VideoCapturePort>, AdapterPreference)> = OnceLock::new();
+struct OfThePreviews {
+    port: Arc<dyn VideoCapturePort>,
+    card: AdapterPreference,
+}
+
+impl OfThePreviews {
+    /// The port, when `device` is the one its sessions are on.
+    fn on(&self, device: &Arc<Device>) -> Option<Arc<dyn VideoCapturePort>> {
+        Device::shared_now(self.card)
+            .is_some_and(|shared| shared.id() == device.id())
+            .then(|| Arc::clone(&self.port))
+    }
+}
+
+static OF_THE_PREVIEWS: OnceLock<OfThePreviews> = OnceLock::new();
 
 /// Have what is recorded or streamed on the shared device of `card` open
 /// its displays and windows through `port`, the one the previews open
@@ -20,15 +34,12 @@ static OF_THE_PREVIEWS: OnceLock<(Arc<dyn VideoCapturePort>, AdapterPreference)>
 /// (ADR-0475). Said once, when the previews are wired.
 pub(crate) fn share_with_previews(port: Arc<dyn VideoCapturePort>, card: AdapterPreference) {
     // A second wiring, which only tests make, keeps the first.
-    let _ = OF_THE_PREVIEWS.set((port, card));
+    let _ = OF_THE_PREVIEWS.set(OfThePreviews { port, card });
 }
 
 /// The previews' port, when `device` is the one their captures are on.
 fn of_the_previews(device: &Arc<Device>) -> Option<Arc<dyn VideoCapturePort>> {
-    let (port, card) = OF_THE_PREVIEWS.get()?;
-    Device::shared_now(*card)
-        .is_some_and(|shared| shared.id() == device.id())
-        .then(|| Arc::clone(port))
+    OF_THE_PREVIEWS.get()?.on(device)
 }
 
 /// What captures the displays (ADR-0140).
@@ -112,5 +123,31 @@ impl DisplayBackend {
             (Self::Wgc, None) => Arc::new(WindowsCapturePort::new(Arc::clone(clock))),
             (Self::Duplication, _) => Arc::new(DxgiDuplicationPort::new(Arc::clone(clock))),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use openrecord_media_core::SystemMediaClock;
+
+    use super::*;
+
+    #[test]
+    fn only_what_is_recorded_on_the_previews_device_opens_through_their_port() {
+        let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+        // Listed, never opened.
+        let port: Arc<dyn VideoCapturePort> = Arc::new(WindowsCapturePort::new(clock));
+        let previews = OfThePreviews {
+            port: Arc::clone(&port),
+            card: AdapterPreference::Warp,
+        };
+        let own = Device::create(AdapterPreference::Warp).expect("WARP ships with Windows");
+        assert!(
+            previews.on(&own).is_none(),
+            "a device of its own cannot read the previews' textures"
+        );
+        let shared = Device::shared(AdapterPreference::Warp).expect("WARP ships with Windows");
+        let through = previews.on(&shared).expect("the previews' device");
+        assert!(Arc::ptr_eq(&through, &port));
     }
 }
