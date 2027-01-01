@@ -48,6 +48,28 @@ fn held(monitor: &SystemResourceMonitor) -> Held {
     }
 }
 
+/// The times the stop says in its log (`..._ms`), kept by name: what each
+/// stage of a stop waited, over all the recordings.
+#[derive(Clone, Default)]
+struct Stages(Arc<std::sync::Mutex<std::collections::BTreeMap<&'static str, Vec<f64>>>>);
+
+impl tracing::field::Visit for Stages {
+    fn record_f64(&mut self, field: &tracing::field::Field, value: f64) {
+        if field.name().ends_with("_ms") {
+            let mut stages = self.0.lock().unwrap();
+            stages.entry(field.name()).or_default().push(value);
+        }
+    }
+
+    fn record_debug(&mut self, _: &tracing::field::Field, _: &dyn std::fmt::Debug) {}
+}
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Stages {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        event.record(&mut self.clone());
+    }
+}
+
 /// The middle value of `values`.
 fn median(values: &[f64]) -> f64 {
     let mut sorted = values.to_vec();
@@ -88,6 +110,15 @@ fn many_recordings_with_sound_stop_whole_and_leave_the_memory_flat() {
         .ok()
         .and_then(|runs| runs.parse().ok())
         .unwrap_or(100);
+    // The stop says its stages in the log; nothing else reads the log of
+    // this process, which runs this test alone.
+    let stages = Stages::default();
+    {
+        use tracing_subscriber::layer::SubscriberExt as _;
+        let _ = tracing::subscriber::set_global_default(
+            tracing_subscriber::registry().with(stages.clone()),
+        );
+    }
     let scratch = Scratch::new("stops");
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
     let backend = devices();
@@ -175,6 +206,14 @@ fn many_recordings_with_sound_stop_whole_and_leave_the_memory_flat() {
         median(&stops),
         p95(&stops),
     );
+    for (stage, times) in stages.0.lock().unwrap().iter() {
+        println!(
+            "{stage:12} median {:6.1} ms, P95 {:6.1} ms  ({} read)",
+            median(times),
+            p95(times),
+            times.len()
+        );
+    }
     if runs >= 40 {
         // The first recordings warm what is made once; what matters is
         // whether the rest grows: the fifth of the runs after the first
