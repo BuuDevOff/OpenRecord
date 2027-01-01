@@ -35,10 +35,12 @@ comparisons are reproducible and honest.
   unpacked in portable mode with the profiles of `tools/bench/obs-profile`.
   It stays the reference for every later comparison until the owner moves
   it on purpose, and then every comparison is made again. No run of
-  33.0.3 has been made yet. Short runs beside OBS 32.2.2, driven by
+  33.0.3 has been made yet. Runs beside OBS 32.2.2, driven by
   `tools/bench/compare/compare.py`, are in
-  [obs-2026-12-24](obs-2026-12-24/README.md), with where each
-  application does better.
+  [obs-2026-12-24](obs-2026-12-24/README.md) and
+  [obs-2026-12-31](obs-2026-12-31/README.md), with where each
+  application does better; [the campaign](#the-campaign) runs every
+  scenario of that comparison by one command.
 - Open Record version: pinned per release tag, or by commit for runs
   between releases.
 
@@ -216,6 +218,59 @@ A run is set by `OPENRECORD_BENCH_SIZE` (`1920x1080` by default),
 None of these runs has been made yet with `gpu_recording_live`. The runs
 beside OBS Studio 32.2.2 used `tools/bench/compare/compare.py` instead
 ([obs-2026-12-24](obs-2026-12-24/README.md)).
+
+## The campaign
+
+`tools/bench/campaign.ps1` runs every scenario below for Open Record and
+OBS Studio 32.2.2 by one command, with `tools/bench/compare/compare.py`,
+and `tools/bench/summarise.py` writes the tables
+([how to run it, and what each scenario is](campaign/README.md)). It is
+what the runs of [2026-12-31](obs-2026-12-31/README.md) used, with the
+scenarios those runs had no tool for.
+
+| # | Step | Stands for |
+|---|---|---|
+| 1 | `still`: at rest, one picture shown once on the captured display | S-01 |
+| 2 | `video`: at rest, the clip playing | S-01 |
+| 3, 4, 5 | `solo`, `qhd`, `uhd`: recording at 1080p, 1440p and 2160p | S-02, S-05, S-06 |
+| 6 | `stream`: a stream to a receiver on loopback and its recording, one encoder | S-03 |
+| 7 | `canvases`: PC and Mobile recorded at once; Open Record only | S-04 |
+| 8 | `clips`: the last 30 s kept ready, one clip saved | – |
+| 9 | `soak`: one recording of 2 h, growth an hour | S-08 |
+| 10 | `cycles`: 100 recordings in one session, every file read back | – |
+| 11 | `launch`, `cold`: launch and stop, warm and cold | – |
+
+What it holds to, beside the non-negotiables above:
+
+- **Passes.** Ten of each scenario and application, after a pass 0 that is
+  written and left out. The tables give the median, the 95th percentile,
+  the lowest, the highest and the spread. The long recording and the
+  cycles are made once each by default and leave their own beginning out
+  instead; ten long recordings of each are 40 hours, and are asked for with
+  `-SoakRuns`.
+- **The gate.** A pass starts when no game and no compiler runs, no other
+  Open Record or OBS Studio is open and the processor is under 6 % busy;
+  it is made again when the rest of the computer took more than 5 %
+  during it. Both values, and what was seen, are written in every pass
+  (`gate`). A computer that rests above them is measured with the values
+  of 2026-12-31 at most (11 and 13), and the published runs say so.
+- **The counters are never touched.** No working set is trimmed, no file
+  cache emptied, before or during a pass. That is why a cold start is one
+  pass a restart of the computer, left to the owner (`-Steps cold`).
+- **The same for both.** Scene, clip, encoder, rate control and bit rate
+  are written into each application's settings by the tool, at 12000,
+  24000 and 40000 kb/s for the three sizes and 6000 kb/s for the stream.
+  `compare.py` used 20000 kb/s at 1440p until 2027-01-01; it now uses the
+  24000 this page always named, so earlier 1440p passes are not mixed
+  with new ones.
+- **Measured and told are kept apart.** Processor time (process and
+  children, as a share of one core), working set, private bytes, dedicated
+  and shared GPU memory, the 3D, Copy and Video Encode engines, thread
+  wake-ups, and the frames lost and repeated in the file are measured from
+  outside, the same way for both. Encode latency and frame times are what
+  each application writes in its own log, where it writes any: they are
+  marked as told, and [what neither gives](campaign/README.md#what-is-missing)
+  is listed, not estimated.
 
 ## Scenarios (all TBD until measured)
 
