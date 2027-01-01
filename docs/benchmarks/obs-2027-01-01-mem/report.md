@@ -167,7 +167,13 @@ and for the `cycles` step to confirm or clear.
   harness reads them in every pass; none was made.
 - Linux and macOS: nothing platform-specific changed outside
   `cfg(windows)` blocks, but no build was made there.
-- `opus_tracks_are_recorded_in_mp4_matroska_and_webm` failed once in a
-  full parallel run of the desktop tests while the computer was in use
-  (tone too weak in the WebM track), passed three times alone and in the
-  next full run.
+- Two tests of `openrecord-desktop` failed once each in full parallel
+  runs while the computer was in use, and passed otherwise:
+  `opus_tracks_are_recorded_in_mp4_matroska_and_webm` (tone too weak in
+  the WebM track; once in five full runs with the audio change, three
+  times alone without failing) and
+  `an_error_is_sent_once_with_the_log_and_only_while_allowed` (a wait of
+  the reports, which this work does not touch; once in the same five).
+  Three full runs of the commit before the audio change passed. Five runs
+  against three do not tell a rare failure from chance: the Opus one is
+  to be run again on a calm computer before the audio change is merged.
