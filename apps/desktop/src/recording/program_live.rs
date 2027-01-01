@@ -508,7 +508,8 @@ fn an_empty_scene_and_an_undrawn_one_record_black_and_say_so() {
 /// ADR-0475: what is recorded composes on the device the previews share.
 /// A thread draws a two-layer 1920×1080 scene on that device 120 times a
 /// second, far more than the previews ask, while the scene is recorded: no
-/// frame is lost, and there is one device.
+/// frame is lost, and there is one device. Direct3D: Windows only.
+#[cfg(windows)]
 #[test]
 #[ignore = "records the primary display, composed as a scene, for about 5 s with NVENC while a thread draws on the same device; run by hand"]
 fn a_preview_drawing_on_the_shared_device_loses_no_recorded_frame() {
