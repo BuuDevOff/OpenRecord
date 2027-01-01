@@ -52,6 +52,33 @@ What it says:
   RAM, and the driver's libraries. The private bytes of Open Record follow
   the number of devices and sessions it holds far more than anything the
   program allocates.
+- **What each device and session costs, read step by step** in a test
+  process without a window (`device-phases/`, one run each, MiB private /
+  working set / threads):
+
+  | Step | Private | Working set | Threads |
+  |---|---|---|---|
+  | nothing yet | 1.3 | 8.9 | 8 |
+  | one device on the NVIDIA card | 53.0 | 40.6 | 15 |
+  | NVENC probed and described | 53.5 | 41.7 | 15 |
+  | one 1920×1080 H.264 encoder open, 30 pictures | 137.4 | 62.1 | 15 |
+  | encoder closed | 129.9 | 55.8 | 16 |
+  | device dropped | 65.3 | 30.7 | 8 |
+
+  A second and a third empty device each add 13.5 MiB private, 3.3 MiB of
+  working set and 9 threads. Dropping one gives back 2 MiB the first
+  time: the driver keeps one device's worth (about 12 MiB private, 2 to
+  4 MiB in RAM) for as long as the process lives, once, however many are
+  made and dropped after. So: an encoder session is 84 MiB of private
+  bytes and 20 MiB of working set that are the driver's; closing it gives
+  back 7.5 MiB and the rest stays with the device; and every device held
+  at the same time is 13.5 MiB and nine threads. These are the levers on
+  private bytes, and they are in `crates/gpu` and in how many devices the
+  program holds, the `vram` job's ground. This job's part of it is the
+  encoder probe of the start, which makes a device and drops it: if it is
+  the only device ever dropped in a session it costs those 12 MiB; the
+  status probe of Record makes and drops one too, so it probably costs
+  nothing more. Not shown either way.
 - **The rest of what a recording puts in RAM is not named yet**: about
   18 MiB in three allocations that grow (6.7 → 15.1, 5.9 → 12.9, 11.1 →
   13.4 MiB). Their shape (a hundred small regions each) is that of the
@@ -93,14 +120,37 @@ wait**: the ≤ 50 ms of the optimal target is out of reach without
 shortening the engine's 30 ms, which would take from the margin the
 devices have, so it was not tried.
 
+## The stop, without a window
+
+A hundred recordings with sound in one process (WARP, Microsoft's
+software H.264, simulated devices, the engine's own 30 ms), each stop
+timed, each file read back (`headless-stops/`). It is not the NVENC path
+of the targets and the owner was at the computer, so it ranks, it does not
+give the figure:
+
+| Code | Median | P95 | Lowest to highest |
+|---|---|---|---|
+| before (5e0d25fc), computer busy | 96.2, 111.9 ms | 180.8, 321.1 | 63.6 to 897.5 |
+| before (5e0d25fc), back to back with the next | 84.8, 91.0 ms | 102.0, 136.5 | 60.7 to 167.0 |
+| after (the stop changes and the rest) | 81.6, 79.6 ms | 95.8, 90.7 | 56.5 to 102.2 |
+
+Run in the order after, before, after, before. Both runs after are under
+every run before, by 3 to 11 ms at the median; the two changes were not
+told apart here. All 600 files read back with their sound up to the last
+picture. The floor of private bytes between the second and the last fifth
+of a run moved by −5.9 to +0.7 MiB, and the lowest count of handles rose
+by 3 to 6 in every run, before as after: small, not from these changes,
+and for the `cycles` step to confirm or clear.
+
 ## Tried and not kept
 
-- A comparison of the stop in one process without a window
-  (`headless-stops/`): the same code gave 96.2 then 111.9 ms. Kept as a
-  test of the files and of the memory's floor, not as a measure of time.
-- Reading the memory after each recording by its middle value: the
-  process holds a device for a moment after some stops and not others
-  (41 or 52 to 66 MiB). The test compares floors instead.
+- Reading the memory after each recording by its middle value: private
+  bytes are at 41 MiB after some stops and at 52 to 66 after others
+  (probably the device kept for the next output, ADR-0440; not checked).
+  The test compares floors instead.
+- Timing the stop without a window while the computer was in use: the
+  same code gave medians of 96.2 and 111.9 ms. Only the back-to-back runs
+  above are read.
 
 ## Not verified
 
