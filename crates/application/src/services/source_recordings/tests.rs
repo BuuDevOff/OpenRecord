@@ -556,3 +556,25 @@ fn whoever_shows_them_is_woken_by_changes_alone() {
     rig.fake(camera).set(Phase::Ready);
     wait_for("the end to be told", &mut woken);
 }
+
+/// The watch reads whether the main recording ended, then takes the lock.
+/// A main recording that starts in between awaits one that still finishes
+/// its file: judged on that reading, it was given up and never started
+/// with the main recording.
+#[test]
+fn one_awaited_after_the_main_recording_was_read_is_not_given_up_on_that_reading() {
+    let rig = rig();
+    let follows = rig.add_with("slow camera", |new| new.with_main = true);
+    let awaited_now = |main_ended, known: &[SourceRecordingId]| {
+        let mut state = rig.recordings.lock();
+        state.awaited = vec![follows];
+        let now = SourceRecordings::awaited_now(&mut state, main_ended, known);
+        (now, std::mem::take(&mut state.awaited))
+    };
+    // Awaited since the reading, which said the main recording had ended.
+    assert_eq!(awaited_now(true, &[]), (vec![], vec![follows]));
+    assert_eq!(awaited_now(false, &[]), (vec![], vec![follows]));
+    // Awaited before it: the reading holds.
+    assert_eq!(awaited_now(true, &[follows]), (vec![], vec![]));
+    assert_eq!(awaited_now(false, &[follows]), (vec![follows], vec![]));
+}
