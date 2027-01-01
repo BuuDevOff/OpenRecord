@@ -51,7 +51,7 @@ use windows::{
             Dxgi::{
                 Common::{
                     DXGI_ALPHA_MODE_IGNORE, DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT,
-                    DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_D32_FLOAT, DXGI_SAMPLE_DESC,
+                    DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_D16_UNORM, DXGI_FORMAT_D32_FLOAT, DXGI_SAMPLE_DESC,
                 },
                 DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_PRESENT, DXGI_SCALING_NONE, DXGI_SCALING_STRETCH,
                 DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
@@ -70,6 +70,10 @@ use crate::directx_native_views::NativeViews;
 use crate::directx_renderer::shader_resources::{ShaderModule, ShaderStage, shader_bytes};
 
 const RENDER_TARGET_FORMAT: DXGI_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM;
+/// How many quads a 16-bit depth buffer tells apart. `quad_depth` sets them
+/// one step of 1/2^n apart; up to 2^14 steps, each is several values of the
+/// 65535 the format has. A scene with more takes 32 bits.
+const MOST_QUADS_IN_16_BITS: usize = (1 << 14) - 1;
 const MAX_INSTANCE_BUFFER_SIZE: usize = 256 * 1024 * 1024;
 
 /// Renders GPUI scenes into a window using Direct3D 11.
@@ -115,6 +119,8 @@ struct DirectXResources {
     render_target_view: Option<ID3D11RenderTargetView>,
     depth_stencil_texture: ID3D11Texture2D,
     depth_stencil_view: Option<ID3D11DepthStencilView>,
+    /// `DXGI_FORMAT_D16_UNORM` until a scene has too many quads for it.
+    depth_format: DXGI_FORMAT,
 
     // Cached viewport
     viewport: D3D11_VIEWPORT,
@@ -312,6 +318,25 @@ impl D3D11Renderer {
         Ok(())
     }
 
+    /// Tell more quads apart, from this frame on.
+    fn use_deeper_depth(&mut self) -> Result<()> {
+        let devices = self.devices.as_ref().context("devices missing")?;
+        let resources = self.resources.as_mut().context("resources missing")?;
+        if resources.depth_format == DXGI_FORMAT_D32_FLOAT {
+            return Ok(());
+        }
+        let (texture, view) = create_depth_stencil_texture_and_view(
+            &devices.device,
+            self.width,
+            self.height,
+            DXGI_FORMAT_D32_FLOAT,
+        )?;
+        resources.depth_stencil_texture = texture;
+        resources.depth_stencil_view = view;
+        resources.depth_format = DXGI_FORMAT_D32_FLOAT;
+        Ok(())
+    }
+
     fn discard_depth_buffer(&self) -> Option<()> {
         let context1 = self.devices.as_ref()?.device_context1.as_ref()?;
         let depth_stencil_view = self.resources.as_ref()?.depth_stencil_view.as_ref()?;
@@ -465,6 +490,9 @@ impl D3D11Renderer {
         scene: &Scene,
         background_appearance: WindowBackgroundAppearance,
     ) -> Result<()> {
+        if scene.quads.len() > MOST_QUADS_IN_16_BITS {
+            self.use_deeper_depth()?;
+        }
         let depth_scale = quad_depth_scale(scene.quads.len());
         self.pre_draw(
             &match background_appearance {
@@ -1045,7 +1073,7 @@ impl DirectXResources {
             depth_stencil_texture,
             depth_stencil_view,
             viewport,
-        ) = create_resources(devices, &swap_chain, width, height)?;
+        ) = create_resources(devices, &swap_chain, width, height, DXGI_FORMAT_D16_UNORM)?;
         set_rasterizer_state(&devices.device, &devices.device_context)?;
 
         Ok(Self {
@@ -1054,6 +1082,7 @@ impl DirectXResources {
             render_target_view,
             depth_stencil_texture,
             depth_stencil_view,
+            depth_format: DXGI_FORMAT_D16_UNORM,
             viewport,
         })
     }
@@ -1071,7 +1100,7 @@ impl DirectXResources {
             depth_stencil_texture,
             depth_stencil_view,
             viewport,
-        ) = create_resources(devices, &self.swap_chain, width, height)?;
+        ) = create_resources(devices, &self.swap_chain, width, height, self.depth_format)?;
         self.render_target = Some(render_target);
         self.render_target_view = render_target_view;
         self.depth_stencil_texture = depth_stencil_texture;
@@ -1535,6 +1564,7 @@ fn create_resources(
     swap_chain: &IDXGISwapChain1,
     width: u32,
     height: u32,
+    depth_format: DXGI_FORMAT,
 ) -> Result<(
     ID3D11Texture2D,
     Option<ID3D11RenderTargetView>,
@@ -1545,7 +1575,7 @@ fn create_resources(
     let (render_target, render_target_view) =
         create_render_target_and_its_view(swap_chain, &devices.device)?;
     let (depth_stencil_texture, depth_stencil_view) =
-        create_depth_stencil_texture_and_view(&devices.device, width, height)?;
+        create_depth_stencil_texture_and_view(&devices.device, width, height, depth_format)?;
     let viewport = set_viewport(&devices.device_context, width as f32, height as f32);
     Ok((
         render_target,
@@ -1586,6 +1616,7 @@ fn create_depth_stencil_texture_and_view(
     device: &ID3D11Device,
     width: u32,
     height: u32,
+    format: DXGI_FORMAT,
 ) -> Result<(ID3D11Texture2D, Option<ID3D11DepthStencilView>)> {
     let texture = unsafe {
         let mut output = None;
@@ -1594,7 +1625,7 @@ fn create_depth_stencil_texture_and_view(
             Height: height,
             MipLevels: 1,
             ArraySize: 1,
-            Format: DXGI_FORMAT_D32_FLOAT,
+            Format: format,
             SampleDesc: DXGI_SAMPLE_DESC {
                 Count: 1,
                 Quality: 0,
