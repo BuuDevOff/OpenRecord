@@ -732,7 +732,8 @@ impl Recording {
                 self.canceller.cancel();
                 break;
             }
-            std::thread::sleep(Duration::from_millis(10));
+            // Often: the Stop waits for this loop (ADR-0479).
+            std::thread::sleep(Duration::from_millis(1));
         }
         let canvas = self
             .canvas

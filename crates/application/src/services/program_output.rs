@@ -1635,7 +1635,7 @@ impl ProgramPipeline {
                 cancelled = true;
                 break;
             }
-            std::thread::sleep(Duration::from_millis(5));
+            std::thread::sleep(STOP_POLL);
         }
         let failed = |stage: &str| error!(stage, "a program pipeline thread panicked");
         let canvas = self.canvas.join().unwrap_or_else(|_| {
@@ -1691,6 +1691,11 @@ impl ProgramPipeline {
         report
     }
 }
+
+/// How often a stop looks whether the threads it waits for have ended. The
+/// Stop is felt: what it adds to the wait is half of this on average, for
+/// the pipeline and again for the file (ADR-0479).
+const STOP_POLL: Duration = Duration::from_millis(1);
 
 /// When each stage of a stopping pipeline was first seen finished, counted
 /// from the stop: what a stop waited for is read in the log, not guessed.
@@ -2095,7 +2100,7 @@ impl AttachedRecording {
                 self.canceller.cancel();
                 break;
             }
-            std::thread::sleep(Duration::from_millis(5));
+            std::thread::sleep(STOP_POLL);
         }
         let mux = self
             .mux
