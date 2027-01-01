@@ -7,8 +7,8 @@
 For each scenario and application: the median, the 95th percentile, the
 lowest and the highest of the passes, and their spread (highest minus
 lowest, and that as a share of the median). Pass 0 of a scenario fills the
-caches and is left out, as are the passes written with "busy" and the
-failed ones; how many were left out is said. A figure no pass holds is
+caches and is left out, as are the passes written with "busy" or "covered"
+and the failed ones; how many were left out is said. A figure no pass holds is
 shown as a dash, and the figures nothing gives today are listed at the end
 with what would give them.
 
@@ -232,11 +232,13 @@ def load(paths):
 
 def kept(runs, tag):
     """The passes of a scenario that count, by application, and how many were left out and why."""
-    by_app, left = {}, {"pass 0": 0, "busy": 0}
+    by_app, left = {}, {"pass 0": 0, "busy": 0, "covered": 0}
     for run in runs:
         if run["tag"] != tag:
             continue
-        if "busy" in run:
+        if "covered" in run:
+            left["covered"] += 1
+        elif "busy" in run:
             left["busy"] += 1
         elif tag not in WHOLE and not run.get("run"):
             left["pass 0"] += 1

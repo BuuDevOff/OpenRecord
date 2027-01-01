@@ -53,9 +53,17 @@ and OBS: the second column of the table is then the old build. A pass waits
 until no compiler and no game runs, no other Open Record or OBS Studio is
 open and the computer is calm (--calm, percent of the whole processor), and
 one during which the rest of the computer took more than --busy percent is
-written with "busy" and made again, twice at most. The gate of each pass is
+written with "busy" and made again, twice at most; so is one whose window
+was not in front at its place at the start or at the end of what was
+measured ("covered"): a covered window stops drawing and reads too low. The gate of each pass is
 written with it ("gate"). The clip plays only while a pass runs, so that
 another measurement waiting on this computer sees it calm in between.
+
+Every process started here is tied to this one and ends with it, however
+it ends; a run refuses to start while one of an earlier run still lives.
+No picture of the screen is ever taken by this tool: the applications
+capture the display of the clip, which the player covers, and their
+recordings are deleted once read back.
 
 OBSDIR is a copy of OBS Studio made for this: its config folder is
 rewritten. --slots are the corners, in pixels, of the places the windows
@@ -246,19 +254,31 @@ def version(exe):
     f=C.cast(p,C.POINTER(W.DWORD*13)).contents; return '%d.%d.%d'%(f[2]>>16,f[2]&0xffff,f[3]>>16)
 # --- launch
 PIDS=S+'/pids.jsonl'
-def note(q):
-    """Every process started here is written down: only those are ever stopped."""
-    try: open(PIDS,'a').write(json.dumps(dict(pid=q.pid,made=psutil.Process(q.pid).create_time()))+'\n')
+class JOB(C.Structure): _fields_=[('a',C.c_int64*2),('limit',W.DWORD),('b',C.c_size_t*2),('c',W.DWORD),('d',C.c_size_t),('e',W.DWORD*2),('io',C.c_uint64*6),('m',C.c_size_t*4)]
+def job():
+    """A job of Windows that ends every process put in it when its last handle closes: when this ends, by itself, by Ctrl+C or killed, nothing it started stays open."""
+    K.CreateJobObjectW.restype=W.HANDLE; K.SetInformationJobObject.argtypes=[W.HANDLE,C.c_int,C.c_void_p,W.DWORD]; K.AssignProcessToJobObject.argtypes=[W.HANDLE,W.HANDLE]
+    h=K.CreateJobObjectW(None,None); i=JOB(); i.limit=0x2000  # kill on job close
+    if not h or not K.SetInformationJobObject(h,9,C.byref(i),C.sizeof(i)): sys.exit('no job for the processes started here: nothing is started without one')
+    return h
+HELD=None
+def note(q,what):
+    """Every process started here is put in the job and written down: only those are ever stopped."""
+    global HELD
+    HELD=HELD or job()
+    if not K.AssignProcessToJobObject(HELD,int(q._handle)): q.kill(); raise RuntimeError(f'{what} could not be tied to this process')
+    try: open(PIDS,'a').write(json.dumps(dict(pid=q.pid,what=what,made=psutil.Process(q.pid).create_time()))+'\n')
     except psutil.Error: pass
 def leftovers():
-    """Stop what an earlier run of this started and left open, and nothing else."""
+    """What an earlier run of this started and left open: nothing is measured, and nothing is stopped behind anyone's back, while one lives."""
     if not os.path.exists(PIDS): return
+    alive=[]
     for l in open(PIDS):
         j=json.loads(l)
         try:
-            p=psutil.Process(j['pid'])
-            if abs(p.create_time()-j['made'])<0.01: p.kill(); p.wait(10)
+            if abs(psutil.Process(j['pid']).create_time()-j['made'])<0.01: alive.append(f"{j.get('what','process')} {j['pid']}")
         except psutil.Error: pass
+    if alive: sys.exit('an earlier run left these open, stop them first: '+', '.join(alive))
     os.remove(PIDS)
 def first(exe):
     """Whether this file has not been started by this since the computer did: the only start that is cold."""
@@ -269,7 +289,7 @@ def launch(a):
     x['log']=S+f'/logs/{a}-{time.strftime("%H%M%S")}.log'; os.makedirs(S+'/logs',exist_ok=True)
     si=subprocess.STARTUPINFO(); cold=first(os.path.normcase(os.path.abspath(x['cmd'][0])))
     t=now(); q=subprocess.Popen(x['cmd']+x.get('extra',[]),cwd=x['cwd'],env=env,stdout=open(x['log'],'w'),stderr=subprocess.STDOUT,startupinfo=si)
-    p=psutil.Process(q.pid); x['p']=p; x['q']=q; r={}; h=None; note(q)
+    p=psutil.Process(q.pid); x['p']=p; x['q']=q; r={}; h=None; note(q,x['name'])
     while now()-t<9:
         if not h:
             w=windows(p.pid)
@@ -460,6 +480,7 @@ def put(**k):
     open(R,'a').write(json.dumps(k)+'\n'); print(json.dumps(k)[:260],flush=True)
     if busy>ARGS.busy: raise Busy(f'{busy} % of the computer was busy elsewhere')
 class Busy(Exception): pass
+class Covered(Busy): pass
 def mine(): return {os.path.normcase(os.path.abspath(x['cmd'][0])) for x in APPS.values()}
 def others():
     """Open Record or OBS started from another file than the ones measured: not ours to close."""
@@ -486,13 +507,28 @@ def calm():
 def top(a,on=True):
     U.SetWindowPos.argtypes=[W.HWND,C.c_ssize_t,C.c_int,C.c_int,C.c_int,C.c_int,W.UINT]
     x=APPS[a]; U.SetWindowPos(x['h'],-1 if on else -2,x['slot'][0],x['slot'][1],SIZE[0],SIZE[1],0x10)
+U.WindowFromPoint.argtypes=[W.POINT]; U.WindowFromPoint.restype=W.HWND; U.GetAncestor.restype=W.HWND
+def front(a):
+    """Whether the window is the one seen at nine points of its place: a covered window stops drawing its previews, and what it then takes says nothing."""
+    x=APPS[a]; r=W.RECT(); U.GetWindowRect(x['h'],C.byref(r))
+    for fx in(.1,.5,.9):
+        for fy in(.1,.5,.9):
+            h=U.WindowFromPoint(W.POINT(int(r.left+fx*(r.right-r.left)),int(r.top+fy*(r.bottom-r.top)))); p=W.DWORD()
+            U.GetWindowThreadProcessId(U.GetAncestor(h,2) or h,C.byref(p))
+            if p.value!=x['p'].pid: return False
+    return True
+def seen(procs,seconds,keep=0):
+    """sample(), refused when a window was not in front at its start or at its end."""
+    was=[a for a in procs if not front(a)]; m=sample({a:APPS[a]['p'] for a in procs},seconds,keep); was+=[a for a in procs if not front(a)]
+    if was: raise Covered('the window was covered: '+', '.join(dict.fromkeys(APPS[a]['name'] for a in was)))
+    return m
 def take(apps,tag,n,idle,rec,short,keep=0):
     out={a:{} for a in apps}
     for a in apps: out[a]['launch']=launch(a); top(a)
     time.sleep(8); procs={a:APPS[a]['p'] for a in apps}
-    if idle: m=sample(procs,idle); [out[a].update(idle=m[a],idle_sys=m['system']) for a in apps]
+    if idle: m=seen(apps,idle); [out[a].update(idle=m[a],idle_sys=m['system']) for a in apps]
     before={a:files(a) for a in apps}
-    r=start(apps); time.sleep(8); m=sample(procs,rec,keep); stop(apps,r)
+    r=start(apps); time.sleep(8); m=seen(apps,rec,keep); stop(apps,r)
     for a in apps:
         out[a].update(rec=m[a],rec_sys=m['system'],files=[r[a]]+(also(a,before[a],r[a]) if tag=='canvases' else []))
         if keep:
@@ -510,7 +546,7 @@ def rest(a,tag,n):
     out=dict(launch=launch(a))
     if tag=='minimised': U.ShowWindow(APPS[a]['h'],6)
     else: top(a)
-    time.sleep(12); m=sample({a:APPS[a]['p']},30); out.update(idle=m[a],idle_sys=m['system'])
+    time.sleep(12); m=(sample({a:APPS[a]['p']},30) if tag=='minimised' else seen([a],30)); out.update(idle=m[a],idle_sys=m['system'])
     if tag=='clips':
         before=files(a); t=chord(APPS[a]['clip']); f=None
         while now()-t<15 and not f: f=next((x for x in sorted(files(a)-before) if free(x)),None); time.sleep(.01)
@@ -536,7 +572,7 @@ def receive():
     """The receiver of the stream, on this computer only: it counts what comes and throws it away. One stream each."""
     f=S+'/logs/sink-%s.txt'%time.strftime('%H%M%S')
     q=subprocess.Popen(['ffmpeg','-hide_banner','-nostdin','-loglevel','error','-progress','pipe:1','-stats_period','0.5','-listen','1','-timeout','120','-i',URL+'/bench','-c','copy','-f','null','-'],stdout=open(f,'w'),stderr=subprocess.STDOUT)
-    note(q); q.file=f; SINKS.append(q); HELPERS.append(psutil.Process(q.pid)); time.sleep(1)
+    note(q,'receiver'); q.file=f; SINKS.append(q); HELPERS.append(psutil.Process(q.pid)); time.sleep(1)
     if q.poll() is not None: raise RuntimeError(f'the receiver did not start: is port {ARGS.port} taken?')
     return q
 def received(q):
@@ -556,7 +592,7 @@ def live(a,tag,n):
         while received(q)['frames']<60:
             if now()-t>25: raise RuntimeError('the stream did not reach the receiver')
             time.sleep(.2)
-        out['live_ms']=round(1000*(now()-t)); r=start([a]); time.sleep(8); m=sample({a:APPS[a]['p']},40); stop([a],r)
+        out['live_ms']=round(1000*(now()-t)); r=start([a]); time.sleep(8); m=seen([a],40); stop([a],r)
         out.update(rec=m[a],rec_sys=m['system'],files=[r[a]]); time.sleep(2); was=received(q)
         # a stream that does not end by its button ends with the window: the pass is kept, and says so
         try: go(a,False)
@@ -568,9 +604,10 @@ def live(a,tag,n):
     put(tag=tag,app=a,run=n,log=APPS[a]['log'],**out); time.sleep(3)
 def cycles_(a,tag,n):
     """Recordings of 3 s one after the other in one session, the memory and the handles read after each."""
-    out=dict(launch=launch(a)); top(a); time.sleep(8); p=APPS[a]['p']; q=Pdh(); time.sleep(1); fs=[]; pts=[dict(snap(p,q),cycle=0)]
+    out=dict(launch=launch(a)); top(a); time.sleep(8); p=APPS[a]['p']; q=Pdh(); time.sleep(1); fs=[]; pts=[dict(snap(p,q),cycle=0)]; was=front(a)
     for i in range(1,ARGS.cycles+1):
         r=start([a]); time.sleep(3); stop([a],r); time.sleep(1.5); fs.append(r[a]); pts.append(dict(snap(p,q),cycle=i))
+    if not(was and front(a)): raise Covered('the window was covered: '+APPS[a]['name'])
     skip=min(5,ARGS.cycles//4); out.update(files=fs,series=pts,close_ms=close(a)); finish(a,out)
     grown={f:round(pts[-1][f]-pts[skip][f],2) for f in SERIES if f!='cpu'}
     out.update(unreadable=sum(not f.get('readable') for f in fs),growth=dict(per='cycle',skipped=skip,total=grown,**growth(pts,'cycle',skip)))
@@ -592,14 +629,14 @@ def verify():
         q=subprocess.run(['ffmpeg','-hide_banner','-hwaccel','auto','-i',r['files'][0]['file'],'-an','-vf','scale=480:270,format=gray,tblend=all_mode=difference,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-','-f','null','-'],capture_output=True,text=True)
         v=[float(y) for y in re.findall(r'YAVG=([\d.]+)',q.stdout)][30:]
         return r['tag'],r['app'],len(v),sum(y<0.02 for y in v),len(re.findall(r'error|corrupt|invalid',q.stderr,re.I))
-    jobs=[r for r in map(json.loads,open(R)) if r.get('files') and os.path.exists(r['files'][0]['file'])]
+    jobs=[r for r in map(json.loads,open(R)) if r.get('files') and 'covered' not in r and os.path.exists(r['files'][0]['file'])]
     with ThreadPoolExecutor(4) as e:
         for x in e.map(one,jobs): print('%s %s: %d pictures, %d repeated, %d decode errors'%x)
 def table():
     rows=[json.loads(l) for l in open(R)]
     s=lambda v:f"{st.median(v):.1f} ({min(v):.1f}-{max(v):.1f})" if v else '-'
     for tag in dict.fromkeys(r['tag'] for r in rows):
-        X={a:[r for r in rows if r['tag']==tag and r['app']==a and r['run']>0 and 'busy' not in r] for a in dict.fromkeys(['or']+[r['app'] for r in rows if r['app']!='or'])}
+        X={a:[r for r in rows if r['tag']==tag and r['app']==a and r['run']>0 and 'busy' not in r and 'covered' not in r] for a in dict.fromkeys(['or']+[r['app'] for r in rows if r['app']!='or'])}
         print(f'\n{tag}: median (lowest-highest) of',', '.join(f'{len(v)} runs of {a}' for a,v in X.items()))
         def line(n,f):
             c=[[y for r in X[a] for y in f(r) if y is not None] for a in X]
@@ -623,7 +660,7 @@ def play(still=False):
         what=S+'/still.png'
         subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-i',ARGS.clip,'-frames:v','1',what],check=True)
     q=subprocess.Popen(['ffplay','-hide_banner','-loglevel','error','-an','-fs','-noborder','-alwaysontop','-left',str(x+90),'-top',str(y+90)]+([] if still else ['-loop','0'])+[what],env={**os.environ,'SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS':'0'})
-    note(q); time.sleep(4); PLAYER=psutil.Process(q.pid); PLAYER.q=q; HELPERS.append(PLAYER); shown()
+    note(q,'player'); time.sleep(4); PLAYER=psutil.Process(q.pid); PLAYER.q=q; HELPERS.append(PLAYER); shown()
 def hide():
     global PLAYER
     if PLAYER:
@@ -633,7 +670,7 @@ def campaign(what):
     TAG={'solo':'1080p','qhd':'1440p','uhd':'2160p','cold':'launch-cold'}.get(what,what)
     rows=[json.loads(l) for l in open(R)] if os.path.exists(R) else []
     # a campaign that was stopped goes on where it was: what is in the results is not measured again
-    done={(r['app'],r['run']) for r in rows if r['tag']==TAG and 'busy' not in r}
+    done={(r['app'],r['run']) for r in rows if r['tag']==TAG and 'busy' not in r and 'covered' not in r}
     size={'uhd':(3840,2160,40000),'qhd':(2560,1440,24000),'stream':(1920,1080,6000)}.get(what,(1920,1080,12000)); setup(*size,what)
     def one(a,n):
         if what in('still','video','minimised','clips'): rest(a,what,n)
@@ -657,7 +694,9 @@ def campaign(what):
             for left in(2,1,0):
                 calm()
                 try: play(still=what=='still'); one(a,n); break
-                except Busy as e: print(f'{what} {a} run {n}: {e}',flush=True); clean()
+                except Busy as e:
+                    print(f'{what} {a} run {n}: {e}',flush=True); clean()
+                    if isinstance(e,Covered): open(R,'a').write(json.dumps(dict(tag=TAG,app=a,run=n,covered=str(e),gate=dict(GATE)))+'\n')
                 except (RuntimeError,KeyError,IndexError,OSError,psutil.Error) as e:
                     print(f'{what} {a} run {n} failed: {e}',flush=True); clean()
                     if not left: put(tag='failed',app=a,run=0,what=what,why=str(e),launch={},close_ms=None)

@@ -195,12 +195,25 @@ them never starts: on the one of 2026-12-31, which rests at about 7 %,
 `-Calm 11 -Busy 13` was used and said so. Never more than that, and the
 README of the published runs says which.
 
+A pass is also thrown away and made again when the window of the
+application was not the one in front at its place, at nine points of it,
+at the start or at the end of what was measured (`covered`): a covered
+window stops drawing its previews, and one such pass read 1.7 % of a core.
+
 The clip plays only while a pass runs. Several measurements waiting on
 the same computer therefore see it calm between two passes and take
 turns; the shortcuts (Ctrl+Shift+F20 to F24) are the computer's, which is
 why a pass is thrown away when another Open Record or OBS Studio opens
 during it. Only processes the tool started are ever stopped: their
-process ids are kept in `pids.jsonl`.
+process ids are kept in `pids.jsonl`, and each is put in a job of Windows
+that ends it when the tool ends, by itself, by Ctrl+C or killed, so that
+no player stays over a display. A run refuses to start while a process of
+an earlier run still lives, and names it.
+
+The tool takes no picture of the screen, of a region or of a window. The
+applications capture the display of the clip, as the scene says; the
+player covers that display during a pass, and the recordings are deleted
+once read back unless `-KeepFiles` is given.
 
 ## What is missing
 

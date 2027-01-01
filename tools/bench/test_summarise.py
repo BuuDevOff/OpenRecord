@@ -39,10 +39,11 @@ class Statistics(unittest.TestCase):
 class Passes(unittest.TestCase):
     def test_pass_0_and_busy_passes_are_left_out(self):
         runs = [recording("or", 0, 50.0), recording("or", 1, 10.0), recording("or", 2, 12.0),
-                recording("or", 3, 90.0, busy=14.0), recording("obs", 1, 8.0)]
+                recording("or", 3, 90.0, busy=14.0), recording("obs", 1, 8.0),
+                {"tag": "1080p", "app": "or", "run": 4, "covered": "the window was covered: Open Record"}]
         by_app, left = summarise.kept(runs, "1080p")
         self.assertEqual([r["run"] for r in by_app["or"]], [1, 2])
-        self.assertEqual((left["pass 0"], left["busy"]), (1, 1))
+        self.assertEqual((left["pass 0"], left["busy"], left["covered"]), (1, 1, 1))
         made = summarise.summary(runs)
         self.assertIn("| Processor, every thread and child process, % of one core | Open Record | 2 | 11.0 | 11.9 | 10.0 | 12.0 | 2.0 (18 %) |", made)
         self.assertIn("started under 6.0 % of the computer busy, redone above 5.0 %", made)
