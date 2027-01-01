@@ -112,7 +112,7 @@ pub use d3d11_filters::{D3d11SourceFilters, FilterTextures, MAX_FILTER_OUTPUTS};
 #[cfg(windows)]
 pub use d3d11_hdr::{p010_params, D3d11HdrConverter};
 #[cfg(windows)]
-pub use d3d11_preview::{D3d11PreviewRenderer, D3d11PreviewStats};
+pub use d3d11_preview::{late_reads, D3d11PreviewRenderer, D3d11PreviewStats};
 pub use on_the_card::{ReadBackPreviewRenderer, SharedDeviceFilterer};
 #[cfg(windows)]
 pub use openrecord_gpu::d3d11::{GpuPassTimes, PreviewStats, PreviewTicket, ReadWait};

@@ -68,12 +68,13 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::frame_wait::FrameWait;
+use crate::preview_picture::{surfaces_wanted, Drawing, Picture, StillShown};
 use gpui::{
-    container_query, div, img, linear_color_stop, linear_gradient, prelude::*, AnyElement, App,
-    BoxShadow, Context, Div, Entity, FocusHandle, ImageSource, KeyUpEvent, Pixels, RenderImage,
-    SharedString, Size, Subscription, Task, Window,
+    container_query, div, linear_color_stop, linear_gradient, prelude::*, AnyElement, App,
+    BoxShadow, Context, Div, Entity, FocusHandle, KeyUpEvent, Pixels, SharedString, Size,
+    Subscription, Task, Window,
 };
-use openrecord_application::ports::program::{PreviewFrame, PreviewStatus, ProgramPreview};
+use openrecord_application::ports::program::{PreviewStatus, ProgramPreview};
 use openrecord_application::services::scene::SceneService;
 use openrecord_domain::ids::SceneItemId;
 use openrecord_domain::scene::SceneCollection;
@@ -134,6 +135,8 @@ pub fn fit_canvas_height(width: f32, height: f32, aspects: &[f32], gap: f32) -> 
 /// The preview stage.
 pub struct PreviewStage {
     gate: ShowGate,
+    /// Spaces the redraws asked for while the picture is on a surface.
+    still_shown: StillShown,
     /// Whether the PC canvas can be seen (ADR-0034): the preview also
     /// stops while other windows cover all of it.
     exposed: Entity<Exposed>,
@@ -205,8 +208,15 @@ struct Surface {
 struct Shown {
     /// Its sequence number.
     sequence: u64,
-    image: Arc<RenderImage>,
+    picture: Picture,
     /// What it was drawn from: the outlines.
+    drawn: Drawn,
+}
+
+/// A frame the stage does not show yet, as a poll read it.
+struct Fresh {
+    sequence: u64,
+    polled: crate::preview_picture::Polled,
     drawn: Drawn,
 }
 
@@ -215,7 +225,7 @@ struct Polled {
     started: Option<(u32, u32)>,
     status: PreviewStatus,
     /// The newest frame, when it is not the one on screen.
-    frame: Option<Shown>,
+    frame: Option<Fresh>,
     sizes: Sizes,
 }
 
@@ -262,6 +272,7 @@ impl PreviewStage {
         }
         Self {
             gate: ShowGate::default(),
+            still_shown: StillShown::default(),
             exposed,
             power: Power::new(cx),
             poller: None,
@@ -399,12 +410,14 @@ impl PreviewStage {
                         .spawn(async move {
                             preview.shown_at(refresh);
                             preview.presented_at(presented);
+                            preview.shown_from_surface(surfaces_wanted());
                             poll(&*preview, wanted, started, shown)
                         })
                         .await
                 } else {
                     preview.shown_at(refresh);
                     preview.presented_at(presented);
+                    preview.shown_from_surface(surfaces_wanted());
                     poll(&*preview, wanted, started, shown)
                 };
                 let applied = cx.update(|window, cx| {
@@ -422,11 +435,30 @@ impl PreviewStage {
     fn apply(&mut self, polled: Polled, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.started = polled.started;
         let mut changed = false;
-        if let Some(frame) = polled.frame {
-            if let Some(old) = self.shown.replace(frame) {
-                let _ = window.drop_image(old.image);
+        if let Some(fresh) = polled.frame {
+            match &mut self.shown {
+                // On the surface the stage shows already, drawn from the
+                // same scenes: it is on screen, and nothing is redrawn.
+                Some(shown)
+                    if shown.picture.shows(&fresh.polled) && shown.drawn.is_as(&fresh.drawn) =>
+                {
+                    shown.sequence = fresh.sequence;
+                    shown.drawn = fresh.drawn;
+                    // Unless the stage left the screen, which only a
+                    // redraw request that goes unanswered tells.
+                    changed = self.still_shown.due(Instant::now());
+                }
+                _ => {
+                    let old = self.shown.take().map(|shown| shown.picture);
+                    self.shown =
+                        Picture::adopt(fresh.polled, old, window, cx).map(|picture| Shown {
+                            sequence: fresh.sequence,
+                            picture,
+                            drawn: fresh.drawn,
+                        });
+                    changed = true;
+                }
             }
-            changed = true;
         }
         if self.status.as_ref() != Some(&polled.status) {
             self.status = Some(polled.status);
@@ -455,7 +487,7 @@ impl PreviewStage {
         self.started = None;
         self.status = None;
         if let Some(old) = self.shown.take() {
-            let _ = window.drop_image(old.image);
+            old.picture.forget(window);
         }
         // Redraws only if the stage is still shown, which starts it again.
         cx.notify();
@@ -485,10 +517,9 @@ fn poll(
         .as_ref()
         .filter(|drawn| Some(drawn.frame.sequence) != shown)
         .and_then(|drawn| {
-            let image = render_image(&drawn.frame)?;
-            Some(Shown {
+            Some(Fresh {
                 sequence: drawn.frame.sequence,
-                image,
+                polled: crate::preview_picture::Polled::of(&drawn.frame)?,
                 drawn: Drawn::of(drawn, StudioCanvas::Pc),
             })
         });
@@ -498,12 +529,6 @@ fn poll(
         frame,
         sizes: drawn.map_or_default(|drawn| drawn.sizes),
     }
-}
-
-/// `frame` as a GPUI image: the one its rows are kept as
-/// (`preview_rows.rs`).
-fn render_image(frame: &PreviewFrame) -> Option<Arc<RenderImage>> {
-    crate::preview_rows::image(frame)
 }
 
 /// What the header says about the preview, briefly: why nothing or not
@@ -559,7 +584,7 @@ impl Render for PreviewStage {
         self.time_render(picture.unwrap_or(revision), picture);
         let well = Rc::clone(&self.well);
         let exposed = self.exposed.clone();
-        let image = self.shown.as_ref().map(|shown| Arc::clone(&shown.image));
+        let image = self.shown.as_ref().map(|shown| shown.picture.drawing());
         let colors = palette;
         // The user's choice, or the adaptive policy's cap when coarser
         // (ADR-0220).
@@ -763,7 +788,7 @@ fn canvases(
     scale: f32,
     well: &Cell<Option<(u32, u32)>>,
     exposed: &Entity<Exposed>,
-    (image, mobile): (Option<Arc<RenderImage>>, Option<Entity<ProgramView>>),
+    (image, mobile): (Option<Drawing>, Option<Entity<ProgramView>>),
     palette: &Palette,
     [pc_overlay, mobile_overlay]: [Option<Overlay>; 2],
 ) -> Div {
@@ -787,7 +812,7 @@ fn canvases(
                 StudioCanvas::Pc,
                 PC_ASPECT,
                 height,
-                image.map(picture),
+                image.map(|image| image.over(px(radius::MD - 1.0))),
                 palette,
                 pc_overlay,
             )
@@ -812,17 +837,6 @@ fn physical(width: f32, height: f32, scale: f32) -> Option<(u32, u32)> {
     let height = (height * scale).round();
     // Well sides stay far below u32::MAX.
     (width >= 2.0 && height >= 2.0).then_some((width as u32, height as u32))
-}
-
-/// `image` over a whole well.
-fn picture(image: Arc<RenderImage>) -> AnyElement {
-    img(ImageSource::Render(image))
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .rounded(px(radius::MD - 1.0))
-        .into_any_element()
 }
 
 /// The view of the Mobile canvas, when the app draws the scene prepared
@@ -920,7 +934,7 @@ fn canvas(
 
 #[cfg(test)]
 mod tests {
-    use openrecord_application::ports::program::{DrawnFrame, NotDrawn};
+    use openrecord_application::ports::program::{DrawnFrame, NotDrawn, PreviewFrame};
     use openrecord_domain::canvas::Size as CanvasSize;
     use openrecord_domain::ids::SourceId;
     use openrecord_domain::scene::{Transform, Vec2};
@@ -981,13 +995,16 @@ mod tests {
             bgra: vec![1, 2, 3, 255, 4, 5, 6, 255].into(),
             sequence: 7,
         };
-        let image = render_image(&frame).unwrap();
+        let image = crate::preview_rows::image(&frame).unwrap();
         assert_eq!(image.as_bytes(0), Some(&[1, 2, 3, 255, 4, 5, 6, 255][..]));
         let short = PreviewFrame {
             bgra: vec![0; 4].into(),
             ..frame
         };
-        assert!(render_image(&short).is_none(), "rows shorter than the size");
+        assert!(
+            crate::preview_rows::image(&short).is_none(),
+            "rows shorter than the size"
+        );
     }
 
     /// A running preview that drew `0`.

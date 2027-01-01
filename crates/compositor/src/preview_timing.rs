@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use openrecord_application::ports::compositor::{CompositorError, Scene};
-use openrecord_application::ports::program::PreviewRenderer;
+use openrecord_application::ports::program::{PreviewRenderer, RenderOutput, Rendered};
 use openrecord_media_core::{MediaClock, VideoFrame};
 use tracing::debug;
 
@@ -148,22 +148,19 @@ impl TimedPreviewRenderer {
     }
 }
 
-impl PreviewRenderer for TimedPreviewRenderer {
-    fn rest(&self) {
-        self.inner.rest();
-    }
-
-    fn render(
+impl TimedPreviewRenderer {
+    /// A frame of either kind ([`RenderOutput`]), drawn the same way.
+    fn drawn<R: RenderOutput>(
         &self,
         scene: &Scene,
         sources: &[VideoFrame],
         width: u32,
         height: u32,
-    ) -> Result<Vec<u8>, CompositorError> {
+    ) -> Result<R, CompositorError> {
         let newest = newest_capture(sources);
         let start = self.now();
         let started = Instant::now();
-        let result = self.inner.render(scene, sources, width, height);
+        let result = R::draw(&*self.inner, scene, sources, width, height);
         let render = started.elapsed();
         let end = self.now();
 
@@ -203,6 +200,32 @@ impl PreviewRenderer for TimedPreviewRenderer {
             log_summary(&period, width, height);
         }
         result
+    }
+}
+
+impl PreviewRenderer for TimedPreviewRenderer {
+    fn rest(&self) {
+        self.inner.rest();
+    }
+
+    fn render(
+        &self,
+        scene: &Scene,
+        sources: &[VideoFrame],
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, CompositorError> {
+        self.drawn(scene, sources, width, height)
+    }
+
+    fn render_kept(
+        &self,
+        scene: &Scene,
+        sources: &[VideoFrame],
+        width: u32,
+        height: u32,
+    ) -> Result<Rendered, CompositorError> {
+        self.drawn(scene, sources, width, height)
     }
 }
 

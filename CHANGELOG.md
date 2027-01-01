@@ -25,6 +25,12 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   3090 Ti. The picture is converted for the encoder with no canvas in
   between, to the same bytes (ADR-0473). The preview of such a scene does
   the same.
+- On Windows the program preview is shown straight from the graphics card
+  (ADR-0474): its pictures are no longer copied to the processor and back,
+  and the window is no longer drawn again for each of them. The picture is
+  the same, byte for byte, in automated tests on two graphics adapters.
+  Fades and wipes, projectors, Linux and macOS show the preview as before.
+  Not yet measured in ten runs, and not yet seen on screen by a person.
 
 ## [1.0.0-beta.1.1] - 2026-12-31
 

@@ -32,7 +32,7 @@ The per-crate data is also in [`dependencies.csv`](dependencies.csv).
 
 <!-- generated:summary -->
 
-- Made from the `Cargo.lock` whose SHA-256 is `1ce0dc697f3ef401…` (line ends as LF).
+- Made from the `Cargo.lock` whose SHA-256 is `fc1930420e07ec4e…` (line ends as LF).
 - It holds 963 packages: 32 workspace crates and 931 third-party crates, 792 of them built for at least one of the six targets.
 - **654 third-party crates are linked** into what ships on at least one target: 449 on win-x64, 449 on win-arm64, 573 on linux-x64, 570 on linux-arm64, 495 on mac-x64, 492 on mac-arm64.
 - Crates whose only licence is a GPL, LGPL or AGPL one: none. Crates of the six targets that offer one beside another licence: `self_cell` 1.3.0.
@@ -788,11 +788,11 @@ tool that requires strict SPDX expressions may reject them.
 | windows | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | direct |
 | windows | 0.57.0 | `MIT OR Apache-2.0` | not built | Windows | sysinfo |
 | windows | 0.61.3 | `MIT OR Apache-2.0` | not built | Windows | windows-capture, zed-scap |
-| windows | 0.62.2 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform |
+| windows | 0.62.2 | `MIT OR Apache-2.0` | linked | Windows | direct, gpui, gpui_platform |
 | windows-core | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | direct, windows |
 | windows-core | 0.57.0 | `MIT OR Apache-2.0` | not built | Windows | windows |
 | windows-core | 0.61.2 | `MIT OR Apache-2.0` | not built | Windows | windows, windows-collections, windows-future, windows-numerics |
-| windows-core | 0.62.2 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform |
+| windows-core | 0.62.2 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform, windows |
 | windows-sys | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | direct, dirs, fs4 |
 | windows-sys | 0.52.0 | `MIT OR Apache-2.0` | linked | Windows arm64 | ring, rustls, rustls-platform-verifier, ureq |
 | windows-sys | 0.61.2 | `MIT OR Apache-2.0` | linked | Windows | rustls-platform-verifier, tracing-subscriber, ureq, wasmtime, +1 |
@@ -888,6 +888,7 @@ tool that requires strict SPDX expressions may reject them.
 | wasmtime | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | `openrecord-plugins` | all six | 76 | 32 |
 | wgpu | 31.0.1 | `MIT OR Apache-2.0` | `openrecord-gpu` | Linux, macOS | 68 | 2 |
 | windows | 0.101.0 | `MIT OR Apache-2.0` | `openrecord-audio-codecs`, `openrecord-audio-devices`, `openrecord-capture`, `openrecord-encoding`, `openrecord-gpu`, `openrecord-nvenc`, `openrecord-platform`, `openrecord-virtual-camera`, `openrecord-virtual-camera-source` | Windows | 11 | 7 |
+| windows | 0.62.2 | `MIT OR Apache-2.0` | `openrecord-gpu` | Windows | 9 | 0 |
 | windows-core | 0.101.0 | `MIT OR Apache-2.0` | `openrecord-audio-devices`, `openrecord-capture`, `openrecord-platform`, `openrecord-virtual-camera-source` | Windows | 4 | 0 |
 | windows-native-keyring-store | 1.1.0 | `MIT OR Apache-2.0` | `openrecord-storage` | Windows | 8 | 1 |
 | windows-sys | 0.101.0 | `MIT OR Apache-2.0` | `openrecord-telemetry` | Windows | 2 | 0 |
@@ -1685,34 +1686,34 @@ dependency (the tables say "direct"). `in_cargo_deny_graph` says whether
 | winapi-util | 0.1.11 | `Unlicense OR MIT` | linked | Windows | wasmtime |
 | windowfunctions | 0.1.1 | `MIT` | linked | all six | rubato |
 | windows | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | direct |
-| windows | 0.62.2 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform |
+| windows | 0.62.2 | `MIT OR Apache-2.0` | linked | Windows | direct, gpui, gpui_platform |
 | windows-collections | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | windows |
-| windows-collections | 0.3.2 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform |
+| windows-collections | 0.3.2 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform, windows |
 | windows-core | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | direct, windows |
-| windows-core | 0.62.2 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform |
+| windows-core | 0.62.2 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform, windows |
 | windows-future | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | windows |
-| windows-future | 0.3.2 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform |
+| windows-future | 0.3.2 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform, windows |
 | windows-implement | 0.101.0 | `MIT OR Apache-2.0` | proc-macro | Windows | windows, windows-core |
-| windows-implement | 0.60.2 | `MIT OR Apache-2.0` | proc-macro | Windows | gpui, gpui_platform |
+| windows-implement | 0.60.2 | `MIT OR Apache-2.0` | proc-macro | Windows | gpui, gpui_platform, windows |
 | windows-interface | 0.101.0 | `MIT OR Apache-2.0` | proc-macro | Windows | windows, windows-core |
-| windows-interface | 0.59.3 | `MIT OR Apache-2.0` | proc-macro | Windows | gpui, gpui_platform |
+| windows-interface | 0.59.3 | `MIT OR Apache-2.0` | proc-macro | Windows | gpui, gpui_platform, windows |
 | windows-link | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | dirs, fs4, windows, windows-core, +1 |
-| windows-link | 0.2.1 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform, mlua, rustls-platform-verifier, +4 |
+| windows-link | 0.2.1 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform, mlua, rustls-platform-verifier, +5 |
 | windows-native-keyring-store | 1.1.0 | `MIT OR Apache-2.0` | linked | Windows | direct |
 | windows-numerics | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | windows |
-| windows-numerics | 0.3.1 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform |
+| windows-numerics | 0.3.1 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform, windows |
 | windows-reference | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | windows |
 | windows-registry | 0.6.1 | `MIT OR Apache-2.0` | linked | Windows | gpui_platform |
 | windows-result | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | windows, windows-core |
-| windows-result | 0.4.1 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform |
+| windows-result | 0.4.1 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform, windows |
 | windows-strings | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | windows, windows-core |
-| windows-strings | 0.5.1 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform |
+| windows-strings | 0.5.1 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform, windows |
 | windows-sys | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | direct, dirs, fs4 |
 | windows-sys | 0.52.0 | `MIT OR Apache-2.0` | linked | Windows arm64 | ring, rustls, rustls-platform-verifier, ureq |
 | windows-sys | 0.61.2 | `MIT OR Apache-2.0` | linked | Windows | rustls-platform-verifier, tracing-subscriber, ureq, wasmtime, +1 |
 | windows-targets | 0.52.6 | `MIT OR Apache-2.0` | linked | Windows arm64 | ring, rustls, rustls-platform-verifier, ureq |
 | windows-threading | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | windows |
-| windows-threading | 0.2.1 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform |
+| windows-threading | 0.2.1 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform, windows |
 | windows-time | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | windows |
 | windows_aarch64_msvc | 0.52.6 | `MIT OR Apache-2.0` | linked | Windows arm64 | ring, rustls, rustls-platform-verifier, ureq |
 | winnow | 0.7.15 | `MIT` | build (native macOS host) | macOS | toml_edit |

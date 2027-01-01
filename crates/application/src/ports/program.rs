@@ -55,6 +55,93 @@ pub trait KeptRows: Any + Send + Sync {
     fn rows(&self) -> &[u8];
     /// Itself, for the one who made it to find it again.
     fn as_any(&self) -> &(dyn Any + Send + Sync);
+    /// The surface of the platform that shows the frame already, when it
+    /// was presented there and never read back (ADR-0474): whoever can put
+    /// that surface in its window needs no rows. [`rows`](Self::rows) then
+    /// reads them from the graphics card, when first asked. None by default.
+    fn surface(&self) -> Option<ShownSurface> {
+        None
+    }
+}
+
+/// Where a preview presents its frames without reading them back: a
+/// surface of the platform, which a window that can shows as it is.
+#[derive(Clone)]
+pub struct ShownSurface {
+    /// One number for each surface made, never given twice.
+    pub id: u64,
+    /// Gives the surface as the toolkit of the window takes it (on
+    /// Windows, the COM object GPUI makes a native view from), on the
+    /// thread that asks. The surface lives while this value does.
+    pub content: Arc<dyn Fn() -> Box<dyn Any> + Send + Sync>,
+}
+
+impl fmt::Debug for ShownSurface {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "ShownSurface({})", self.id)
+    }
+}
+
+/// What a renderer drew.
+#[derive(Debug, Clone)]
+pub enum Rendered {
+    /// Read back: opaque BGRA8 rows, `width * 4` bytes each.
+    Rows(Vec<u8>),
+    /// Kept by the renderer, as on a [`ShownSurface`].
+    Kept(PreviewRows),
+}
+
+impl Rendered {
+    /// The rows, read back now if they were not.
+    #[must_use]
+    pub fn into_rows(self) -> Vec<u8> {
+        match self {
+            Self::Rows(rows) => rows,
+            Self::Kept(rows) => rows.to_vec(),
+        }
+    }
+}
+
+/// What a renderer can be asked for: rows read back, or what it drew
+/// wherever it keeps it. Lets a renderer that wraps another draw either
+/// with one body.
+pub trait RenderOutput: Clone + Send + Sized + 'static {
+    /// Ask `renderer` for a frame of this kind.
+    ///
+    /// # Errors
+    ///
+    /// Those of the renderer.
+    fn draw(
+        renderer: &dyn PreviewRenderer,
+        scene: &Scene,
+        sources: &[VideoFrame],
+        width: u32,
+        height: u32,
+    ) -> Result<Self, CompositorError>;
+}
+
+impl RenderOutput for Vec<u8> {
+    fn draw(
+        renderer: &dyn PreviewRenderer,
+        scene: &Scene,
+        sources: &[VideoFrame],
+        width: u32,
+        height: u32,
+    ) -> Result<Self, CompositorError> {
+        renderer.render(scene, sources, width, height)
+    }
+}
+
+impl RenderOutput for Rendered {
+    fn draw(
+        renderer: &dyn PreviewRenderer,
+        scene: &Scene,
+        sources: &[VideoFrame],
+        width: u32,
+        height: u32,
+    ) -> Result<Self, CompositorError> {
+        renderer.render_kept(scene, sources, width, height)
+    }
 }
 
 impl KeptRows for Vec<u8> {
@@ -76,6 +163,13 @@ impl PreviewRows {
     #[must_use]
     pub fn kept(kept: Arc<dyn KeptRows>) -> Self {
         Self(kept)
+    }
+
+    /// The surface that shows them already, when they were never read
+    /// back ([`KeptRows::surface`]).
+    #[must_use]
+    pub fn surface(&self) -> Option<ShownSurface> {
+        self.0.surface()
     }
 
     /// What holds them, as `T`, when that is what does.
@@ -306,6 +400,14 @@ pub trait ProgramPreview: Send + Sync {
         HashMap::new()
     }
 
+    /// Whether a window shows the frames from the surface they are
+    /// presented on ([`KeptRows::surface`]): while one does, a preview
+    /// that can presents them there and reads none back. Said by the view
+    /// that shows the preview; ignored by default.
+    fn shown_from_surface(&self, shown: bool) {
+        let _ = shown;
+    }
+
     /// Wakes whenever a frame is published, so that it can be shown at
     /// once. By default it never wakes.
     fn subscribe(&self) -> FrameSubscription {
@@ -406,6 +508,25 @@ pub trait PreviewRenderer: Send + Sync {
         width: u32,
         height: u32,
     ) -> Result<Vec<u8>, CompositorError>;
+
+    /// Draw as [`render`](Self::render) does, and keep the frame where it
+    /// was drawn when the renderer can show it from there
+    /// ([`KeptRows::surface`]): nothing is read back then. Rows read back
+    /// by default.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`render`](Self::render).
+    fn render_kept(
+        &self,
+        scene: &Scene,
+        sources: &[VideoFrame],
+        width: u32,
+        height: u32,
+    ) -> Result<Rendered, CompositorError> {
+        self.render(scene, sources, width, height)
+            .map(Rendered::Rows)
+    }
 
     /// Nothing is drawn until further notice, as when the preview is
     /// hidden: let go of what is held on the graphics card. The next draw

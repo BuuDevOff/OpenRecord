@@ -50,6 +50,7 @@ use super::compose::{
 use super::context::ContextGuard;
 use super::device::D3d11Device;
 use super::done::{Done, Patience};
+use super::shown::{PreviewSurface, ShownRows};
 use super::timing::GpuTimer;
 use crate::params::TransitionMix;
 use crate::GpuError;
@@ -119,6 +120,8 @@ pub enum ReadWait {
 pub struct PreviewStats {
     /// Frames submitted.
     pub submitted: u64,
+    /// Frames presented to a surface, with no copy for the CPU.
+    pub shown: u64,
     /// Frames read.
     pub read: u64,
     /// Frames replaced in the ring before anyone read them.
@@ -155,10 +158,14 @@ struct Targets {
     /// first that is one layer drawn with no canvas (ADR-0473).
     canvas: Option<Target>,
     /// The BGRA rows (an `R8G8B8A8_UINT` texture written blue first).
-    rows: Target,
+    /// Shared with the frames shown from it, which read it if someone
+    /// asks for their bytes: every frame is drawn into the same one.
+    rows: Arc<Target>,
     /// The outgoing and incoming scenes of a transition, mixed into
     /// `canvas`; made on the first transition at this size.
     transition: Option<[Target; 2]>,
+    /// Made by the first frame that is read back: none while every frame
+    /// is shown from the card.
     staging: Vec<Staging>,
     next: usize,
 }
@@ -331,6 +338,7 @@ impl PreviewEngine {
                         background,
                         layer: only,
                     },
+                    None,
                 );
             }
         }
@@ -341,7 +349,87 @@ impl PreviewEngine {
                 background,
                 layers: &prepared,
             },
+            None,
         )
+    }
+
+    /// Draw a frame as [`submit`](Self::submit) does and present it to
+    /// `surface` instead of queueing a copy for the CPU. The rows stay on
+    /// the card, in the value returned, for whoever wants their bytes.
+    pub fn submit_shown(
+        &mut self,
+        guard: &ContextGuard<'_>,
+        (width, height): (u32, u32),
+        background: [u8; 3],
+        layers: &[LayerDraw<'_>],
+        surface: &mut PreviewSurface,
+    ) -> Result<ShownRows, GpuError> {
+        self.pipeline.check_guard(guard)?;
+        check_size(width, height)?;
+        let prepared = self.pipeline.prepare(layers, (width, height))?;
+        self.ensure_targets(width, height)?;
+        let composite = match prepared.as_slice() {
+            [only] if only.is_normal() => {
+                self.hold_canvas(false)?;
+                Composite::Layer {
+                    background,
+                    layer: only,
+                }
+            }
+            _ => {
+                self.hold_canvas(true)?;
+                Composite::Scene {
+                    background,
+                    layers: &prepared,
+                }
+            }
+        };
+        let _shown = self.draw_frame(guard, composite, Some(surface))?;
+        let Some(targets) = self.targets.as_ref() else {
+            unreachable!("sized above");
+        };
+        Ok(ShownRows::new(
+            Arc::clone(&self.pipeline.device),
+            Arc::clone(&targets.rows),
+            (width, height),
+        ))
+    }
+
+    /// Make the staging ring of the current targets, unless it is made.
+    fn ensure_staging(&mut self) -> Result<(), GpuError> {
+        let Some(targets) = self.targets.as_mut() else {
+            return Ok(());
+        };
+        if !targets.staging.is_empty() {
+            return Ok(());
+        }
+        let device = &self.pipeline.device;
+        let staging_desc = D3D11_TEXTURE2D_DESC {
+            Width: targets.width,
+            Height: targets.height,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_R8G8B8A8_UINT,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_STAGING,
+            BindFlags: 0,
+            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0.cast_unsigned(),
+            MiscFlags: 0,
+        };
+        targets.staging = (0..self.depth)
+            .map(|_| {
+                Ok(Staging {
+                    texture: device.create_texture_from_desc(&staging_desc)?,
+                    holds: None,
+                    done: Done::new()?,
+                })
+            })
+            .collect::<Result<Vec<_>, GpuError>>()?;
+        targets.next = 0;
+        Ok(())
     }
 
     /// Draw `from` and `to`, each a background (R'G'B') and its layers
@@ -378,16 +466,26 @@ impl PreviewEngine {
                 to: (to.0, &incoming),
                 mix: MixConstants::from(mix),
             },
+            None,
         )
     }
 
     /// Draw `composite` into the canvas of the current targets, make its
     /// BGRA rows and queue their copy into the next staging texture.
+    ///
+    /// With a surface to `show` it on, the rows are presented to it
+    /// instead, and the ticket returned names no frame that can be read.
     fn draw_frame(
         &mut self,
         guard: &ContextGuard<'_>,
         composite: Composite<'_>,
+        mut show: Option<&mut PreviewSurface>,
     ) -> Result<PreviewTicket, GpuError> {
+        if show.is_none() {
+            // A frame read back needs the ring, which a preview that only
+            // shows its frames never makes.
+            self.ensure_staging()?;
+        }
         let Some(targets) = self.targets.as_mut() else {
             unreachable!("sized by the callers");
         };
@@ -466,7 +564,17 @@ impl PreviewEngine {
                 }
                 context.Draw(3, 0);
                 context.OMSetRenderTargets(None, None);
-                context.CopyResource(&targets.staging[slot].texture, &targets.rows.texture);
+                context.PSSetShaderResources(0, Some(&[None]));
+            }
+            match show.as_deref_mut() {
+                Some(surface) => surface.show(guard, &targets.rows, width, height)?,
+                // SAFETY: the staging texture has the size and format of
+                // the rows, as CopyResource requires, and is not mapped
+                // (reads unmap before returning); both belong to the
+                // guard's device, whose context the guard gives.
+                None => unsafe {
+                    context.CopyResource(&targets.staging[slot].texture, &targets.rows.texture);
+                },
             }
             end(&mut timers, guard, open.take())?;
             Ok(())
@@ -475,6 +583,26 @@ impl PreviewEngine {
         self.timers = timers;
         LayerPipeline::unbind(guard);
         result?;
+        if show.is_some() {
+            self.sequence = sequence;
+            self.stats.submitted += 1;
+            self.stats.shown += 1;
+            return Ok(PreviewTicket {
+                sequence,
+                slot: usize::MAX,
+                width,
+                height,
+            });
+        }
+        Ok(self.queued(guard, slot, sequence))
+    }
+
+    /// The ticket of the frame just copied to place `slot` of the ring,
+    /// whose copy the GPU is asked to say the end of.
+    fn queued(&mut self, guard: &ContextGuard<'_>, slot: usize, sequence: u64) -> PreviewTicket {
+        let Some(targets) = self.targets.as_mut() else {
+            unreachable!("sized by the callers");
+        };
         let done = &targets.staging[slot].done;
         // One that came late for the frame before says nothing of this one.
         done.wait(Duration::ZERO);
@@ -487,12 +615,12 @@ impl PreviewEngine {
         }
         targets.next = (slot + 1) % targets.staging.len();
         self.stats.submitted += 1;
-        Ok(PreviewTicket {
+        PreviewTicket {
             sequence,
             slot,
-            width,
-            height,
-        })
+            width: targets.width,
+            height: targets.height,
+        }
     }
 
     /// Copy the BGRA rows of `ticket` into `out` (replacing its content,
@@ -602,38 +730,19 @@ impl PreviewEngine {
         // Release the old size first: a large preview's canvas is big.
         self.targets = None;
         let device = &self.pipeline.device;
-        let rows = create_target(device, width, height, DXGI_FORMAT_R8G8B8A8_UINT)?;
-        let staging_desc = D3D11_TEXTURE2D_DESC {
-            Width: width,
-            Height: height,
-            MipLevels: 1,
-            ArraySize: 1,
-            Format: DXGI_FORMAT_R8G8B8A8_UINT,
-            SampleDesc: DXGI_SAMPLE_DESC {
-                Count: 1,
-                Quality: 0,
-            },
-            Usage: D3D11_USAGE_STAGING,
-            BindFlags: 0,
-            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0.cast_unsigned(),
-            MiscFlags: 0,
-        };
-        let staging = (0..self.depth)
-            .map(|_| {
-                Ok(Staging {
-                    texture: device.create_texture_from_desc(&staging_desc)?,
-                    holds: None,
-                    done: Done::new()?,
-                })
-            })
-            .collect::<Result<Vec<_>, GpuError>>()?;
+        let rows = Arc::new(create_target(
+            device,
+            width,
+            height,
+            DXGI_FORMAT_R8G8B8A8_UINT,
+        )?);
         self.targets = Some(Targets {
             width,
             height,
             canvas: None,
             rows,
             transition: None,
-            staging,
+            staging: Vec::new(),
             next: 0,
         });
         self.stats.allocations += 1;

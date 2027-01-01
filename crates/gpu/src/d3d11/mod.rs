@@ -25,6 +25,7 @@ mod preview;
 mod readback;
 mod scrgb;
 mod shader;
+mod shown;
 mod source_filter;
 mod timing;
 mod upload;
@@ -50,6 +51,7 @@ pub use preview::{
 };
 pub use readback::{read_texture, write_texture, CpuImage, TextureReader};
 pub use scrgb::ScrgbEngine;
+pub use shown::{PreviewSurface, ShownRows, SurfaceContent};
 pub use source_filter::{
     filter_output_bind_flags, BackdropParams, ChromaKeyParams, ColorFilterParams, MaskParams,
     SourceFilterEngine,

@@ -142,6 +142,16 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "a log line, never shown",
     ),
     (
+        "preview_picture.rs",
+        "the window shows no surface: previews are read back",
+        "a log line, never shown",
+    ),
+    (
+        "preview_picture.rs",
+        "a preview is shown from the graphics card",
+        "a log line, never shown",
+    ),
+    (
         "views/settings/audio_devices.rs",
         "{:.1} ms",
         "a duration in milliseconds: a number and the unit's symbol",

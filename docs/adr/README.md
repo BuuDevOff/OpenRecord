@@ -381,6 +381,7 @@ supersede an earlier one; we never edit history.
 | [0471](0471-one-track-by-default-and-where-the-sound-ends.md) | One track by default, and the recording and the channels as boxes of the patchbay | Proposed |
 | [0472](0472-a-copy-for-the-microsoft-store.md) | A copy for the Microsoft Store: the same program in a package Microsoft signs, without the virtual camera | Proposed |
 | [0473](0473-a-scene-of-one-layer-has-no-canvas.md) | A scene of one layer has no canvas | Proposed |
+| [0474](0474-the-preview-is-shown-from-the-graphics-card.md) | The preview is shown from the graphics card: a swap chain under the window's content, nothing read back | Proposed |
 
 ## Writing a new ADR
 

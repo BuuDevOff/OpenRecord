@@ -25,6 +25,7 @@ mod keep_up;
 mod locale;
 pub mod media;
 mod native;
+pub mod preview_picture;
 mod preview_quality;
 pub mod preview_rows;
 pub mod probe;

@@ -70,8 +70,8 @@ use crate::ports::network_video::NetworkVideoReader;
 use crate::ports::plugin_pictures::PluginPictures;
 use crate::ports::program::{
     CaptureTargets, DrawnFrame, FrameSubscription, ImageFolderReader, NotDrawn, PreviewFrame,
-    PreviewRenderer, PreviewRows, PreviewStatus, ProgramPreview, RowsKeeper, StillImageLoader,
-    VideoFileReader,
+    PreviewRenderer, PreviewRows, PreviewStatus, ProgramPreview, Rendered, RowsKeeper,
+    StillImageLoader, VideoFileReader,
 };
 use crate::ports::resources::RenderMetrics;
 use crate::ports::text::TextRasterizer;
@@ -264,6 +264,9 @@ struct Inner {
     rates: Option<RateSource>,
     /// Makes what holds the rows of each frame; the buffer itself without.
     keeper: Option<RowsKeeper>,
+    /// Whether a window shows the frames from the surface they are
+    /// presented on: the renderer is then asked to keep them there.
+    on_surface: AtomicBool,
     config: PreviewConfig,
     shared: Mutex<Shared>,
 }
@@ -318,6 +321,7 @@ impl ProgramPreviewService {
                 timings: PreviewTimings::default(),
                 rates: None,
                 keeper: None,
+                on_surface: AtomicBool::new(false),
                 config,
                 shared: Mutex::new(Shared {
                     status: PreviewStatus::Stopped,
@@ -687,6 +691,10 @@ impl ProgramPreview for ProgramPreviewService {
         self.inner.shared().other_formats.clone()
     }
 
+    fn shown_from_surface(&self, shown: bool) {
+        self.inner.on_surface.store(shown, Ordering::Relaxed);
+    }
+
     fn subscribe(&self) -> FrameSubscription {
         let (sender, subscription) = FrameSubscription::channel();
         self.inner.shared().subscribers.push(sender);
@@ -974,6 +982,40 @@ impl Inner {
     }
 
     /// The rows of a frame, held by the keeper the preview was given.
+    /// The rows of a frame: those of a mix, or `scene` drawn, kept where
+    /// the renderer presents it when the views show it from there, so
+    /// that nothing is read back. `None`, and `problem` says so, when the
+    /// scene could not be drawn.
+    fn rows_of(
+        &self,
+        mixed: Option<Vec<u8>>,
+        scene: &Scene,
+        frames: &[VideoFrame],
+        size: Size,
+        problem: &mut Option<String>,
+    ) -> Option<PreviewRows> {
+        let drawn = match mixed {
+            Some(bgra) => Ok(Rendered::Rows(bgra)),
+            None if self.on_surface.load(Ordering::Relaxed) => {
+                self.renderer
+                    .render_kept(scene, frames, size.width, size.height)
+            }
+            None => self
+                .renderer
+                .render(scene, frames, size.width, size.height)
+                .map(Rendered::Rows),
+        };
+        match drawn {
+            Ok(Rendered::Rows(bgra)) => Some(self.keep(bgra, size.width, size.height)),
+            Ok(Rendered::Kept(rows)) => Some(rows),
+            Err(error) => {
+                warn!(%error, "the preview could not be drawn");
+                *problem = Some("The preview could not be drawn.".to_owned());
+                None
+            }
+        }
+    }
+
     fn keep(&self, bgra: Vec<u8>, width: u32, height: u32) -> PreviewRows {
         match &self.keeper {
             Some(keeper) => keeper(bgra, width, height),
@@ -1247,20 +1289,7 @@ impl Inner {
                 &mut problem,
             )
         });
-        let drawn = match mixed {
-            Some(bgra) => Ok(bgra),
-            None => self
-                .renderer
-                .render(&scene, &frames, size.width, size.height),
-        };
-        let bgra = match drawn {
-            Ok(bgra) => Some(bgra),
-            Err(error) => {
-                warn!(%error, "the preview could not be drawn");
-                problem = Some("The preview could not be drawn.".to_owned());
-                None
-            }
-        };
+        let bgra = self.rows_of(mixed, &scene, &frames, size, &mut problem);
         let mut shared = self.shared();
         let published = bgra.is_some();
         if let Some(bgra) = bgra {
@@ -1270,7 +1299,7 @@ impl Inner {
                 frame: Arc::new(PreviewFrame {
                     width: size.width,
                     height: size.height,
-                    bgra: self.keep(bgra, size.width, size.height),
+                    bgra,
                     sequence: shared.sequence,
                 }),
                 collection: Arc::clone(&on_air.scenes),

@@ -38,13 +38,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::frame_wait::FrameWait;
+use crate::preview_picture::{surfaces_wanted, Drawing, Picture, StillShown};
 use gpui::{
-    container_query, div, img, linear_color_stop, linear_gradient, prelude::*, App, Context, Div,
-    Entity, EventEmitter, FocusHandle, Hsla, ImageSource, RenderImage, Role, SharedString,
-    Subscription, Task, Window,
+    container_query, div, linear_color_stop, linear_gradient, prelude::*, App, Context, Div,
+    Entity, EventEmitter, FocusHandle, Hsla, Role, SharedString, Subscription, Task, Window,
 };
 use openrecord_application::ports::preferences::PreferencesStore;
-use openrecord_application::ports::program::{PreviewFrame, PreviewStatus, ProgramPreview};
+use openrecord_application::ports::program::{PreviewStatus, ProgramPreview};
 use openrecord_application::services::studio::StudioService;
 use openrecord_domain::canvas::CanvasSet;
 use openrecord_domain::studio::StudioCanvas;
@@ -79,14 +79,20 @@ pub(in crate::views::production) const HIDDEN_AFTER: Duration = Duration::from_m
 /// A Program frame on screen.
 struct Shown {
     sequence: u64,
-    image: Arc<RenderImage>,
+    picture: Picture,
+}
+
+/// A frame the view does not show yet, as a poll read it.
+struct Fresh {
+    sequence: u64,
+    polled: crate::preview_picture::Polled,
 }
 
 /// What one poll read.
 struct Polled {
     started: Option<(u32, u32)>,
     status: PreviewStatus,
-    frame: Option<Shown>,
+    frame: Option<Fresh>,
     /// What that frame was drawn from, when the view keeps it.
     drawn: Option<Drawn>,
 }
@@ -115,6 +121,8 @@ pub(in crate::views::production) struct ProgramView {
     running: bool,
     /// When the oldest redraw request no render answered was made.
     unanswered_since: Option<Instant>,
+    /// Spaces the redraws asked for while the picture is on a surface.
+    still_shown: StillShown,
     poller: Option<Task<()>>,
     /// The stop of the preview, which the next start waits for.
     stopping: Option<Task<()>>,
@@ -152,6 +160,7 @@ impl ProgramView {
             on: false,
             running: false,
             unanswered_since: None,
+            still_shown: StillShown::default(),
             poller: None,
             stopping: None,
             well: Rc::new(Cell::new(None)),
@@ -334,6 +343,7 @@ impl ProgramView {
                         }
                         preview.shown_at(refresh);
                         preview.presented_at(presented);
+                        preview.shown_from_surface(surfaces_wanted());
                         poll(&*preview, wanted, started, shown, arranged)
                     }
                 };
@@ -356,17 +366,32 @@ impl ProgramView {
     fn apply(&mut self, polled: Polled, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.started = polled.started;
         let mut changed = false;
-        if let Some(frame) = polled.frame {
-            if let Some(old) = self.shown.replace(frame) {
-                let _ = window.drop_image(old.image);
+        if let Some(fresh) = polled.frame {
+            match &mut self.shown {
+                // On the surface the view shows already: it is on screen,
+                // and only a change of what it was drawn from redraws.
+                Some(shown) if shown.picture.shows(&fresh.polled) => {
+                    shown.sequence = fresh.sequence;
+                    // Unless the view left the screen, which only a
+                    // redraw request that goes unanswered tells.
+                    changed = self.still_shown.due(Instant::now());
+                }
+                _ => {
+                    let old = self.shown.take().map(|shown| shown.picture);
+                    self.shown =
+                        Picture::adopt(fresh.polled, old, window, cx).map(|picture| Shown {
+                            sequence: fresh.sequence,
+                            picture,
+                        });
+                    changed = true;
+                }
             }
             self.draw_from(polled.drawn, cx);
-            changed = true;
         }
         if self.started.is_none() && self.canvases.is_some() {
             // Turned off in Settings: no old picture stays.
             if let Some(old) = self.shown.take() {
-                let _ = window.drop_image(old.image);
+                old.picture.forget(window);
                 self.draw_from(None, cx);
                 changed = true;
             }
@@ -393,7 +418,7 @@ impl ProgramView {
         );
         self.status = None;
         if let Some(old) = self.shown.take() {
-            let _ = window.drop_image(old.image);
+            old.picture.forget(window);
         }
         self.draw_from(None, cx);
         // Redraws only if the view is still shown, which starts it again.
@@ -451,9 +476,9 @@ fn poll(
     let frame = newest
         .filter(|frame| Some(frame.sequence) != shown)
         .and_then(|frame| {
-            Some(Shown {
+            Some(Fresh {
                 sequence: frame.sequence,
-                image: render_image(&frame)?,
+                polled: crate::preview_picture::Polled::of(&frame)?,
             })
         });
     Polled {
@@ -464,11 +489,6 @@ fn poll(
             .map(|drawn| Drawn::of(&drawn, StudioCanvas::Mobile)),
         frame,
     }
-}
-
-/// `frame` as a GPUI image: the one its rows are kept as.
-fn render_image(frame: &PreviewFrame) -> Option<Arc<RenderImage>> {
-    crate::preview_rows::image(frame)
 }
 
 /// The Program beside the Preview, in one panel laid out as the Preview
@@ -575,7 +595,7 @@ impl Render for ProgramView {
         }
         let off = (!self.studio.is_preview_on(canvas)).then(|| say(Key::StudioPreviewOff));
         let well = Rc::clone(&self.well);
-        let image = self.shown.as_ref().map(|shown| Arc::clone(&shown.image));
+        let image = self.shown.as_ref().map(|shown| shown.picture.drawing());
         let quality = PreviewQuality::drawn(cx);
         div()
             .size_full()
@@ -611,7 +631,7 @@ impl ProgramView {
         let off = !self.studio.is_preview_on(self.canvas);
         let well = Rc::clone(&self.well);
         let quality = PreviewQuality::drawn(cx);
-        let image = self.shown.as_ref().map(|shown| Arc::clone(&shown.image));
+        let image = self.shown.as_ref().map(|shown| shown.picture.drawing());
         div()
             .absolute()
             .top_0()
@@ -628,11 +648,7 @@ impl ProgramView {
                     ));
                     let inside = div().size_full().flex().items_center().justify_center();
                     match &image {
-                        Some(image) => inside.child(
-                            img(ImageSource::Render(Arc::clone(image)))
-                                .size_full()
-                                .rounded(px(radius::MD - 1.0)),
-                        ),
+                        Some(image) => inside.child(image.element(px(radius::MD - 1.0))),
                         None if off => inside
                             .text_size(px(font_size::CAPTION))
                             .text_color(muted)
@@ -662,7 +678,7 @@ fn physical(width: f32, height: f32, scale: f32) -> Option<(u32, u32)> {
 fn program_well(
     canvas: StudioCanvas,
     height: f32,
-    image: Option<Arc<RenderImage>>,
+    image: Option<Drawing>,
     off: Option<&'static str>,
     palette: &Palette,
 ) -> Div {
@@ -697,14 +713,7 @@ fn program_well(
         );
     }
     if let Some(image) = image {
-        well = well.child(
-            img(ImageSource::Render(image))
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .rounded(px(radius::MD - 1.0)),
-        );
+        well = well.child(image.over(px(radius::MD - 1.0)));
     }
     let width = height * aspect_of(canvas);
     let well = well.children(canvas_chip(canvas, width, palette));

@@ -29,7 +29,7 @@ use std::time::Duration;
 use openrecord_application::ports::compositor::{
     CompositorError, PreviewTransition, PreviewTransitionRenderer, Scene,
 };
-use openrecord_application::ports::program::PreviewRenderer;
+use openrecord_application::ports::program::{PreviewRenderer, Rendered};
 use openrecord_gpu::{
     DeviceEvent, DeviceFactory, DeviceLossStats, DeviceSupervisor, RecoveryPolicy,
 };
@@ -162,10 +162,10 @@ fn report(events: Vec<DeviceEvent>) {
 impl<F: DeviceFactory> RecoveringPreviewRenderer<F> {
     /// What `draw` draws on the device; `None` when there is none or it
     /// fails, and the fallback draws.
-    fn on_the_device(
+    fn on_the_device<R>(
         &self,
-        draw: impl FnOnce(&F::Device) -> Result<Vec<u8>, CompositorError>,
-    ) -> Option<Vec<u8>> {
+        draw: impl FnOnce(&F::Device) -> Result<R, CompositorError>,
+    ) -> Option<R> {
         let now = self.now();
         let mut supervisor = self.supervisor();
         let drawn = match supervisor.device(now) {
@@ -206,6 +206,22 @@ where
         match self.on_the_device(|gpu| gpu.render(scene, sources, width, height)) {
             Some(rows) => Ok(rows),
             None => self.fallback.render(scene, sources, width, height),
+        }
+    }
+
+    fn render_kept(
+        &self,
+        scene: &Scene,
+        sources: &[VideoFrame],
+        width: u32,
+        height: u32,
+    ) -> Result<Rendered, CompositorError> {
+        match self.on_the_device(|gpu| gpu.render_kept(scene, sources, width, height)) {
+            Some(drawn) => Ok(drawn),
+            None => self
+                .fallback
+                .render(scene, sources, width, height)
+                .map(Rendered::Rows),
         }
     }
 
