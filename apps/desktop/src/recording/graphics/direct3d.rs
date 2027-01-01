@@ -41,6 +41,23 @@ pub(in crate::recording) fn listed(backend: &SystemEncoder) -> Vec<BackendDescri
     }
 }
 
+/// The device of `adapter` an output composes and encodes on: the one the
+/// process shares on that card, which the previews and their captures use
+/// too, so that one capture of a display serves both and the card holds one
+/// device for them (ADR-0475). WARP, which the tests use, is never shared.
+///
+/// # Errors
+///
+/// Why Direct3D 11 makes no device there.
+pub(in crate::recording) fn card_device(
+    adapter: AdapterPreference,
+) -> Result<Arc<Device>, openrecord_gpu::GpuError> {
+    match adapter {
+        AdapterPreference::Warp => Device::create(adapter),
+        _ => Device::shared(adapter),
+    }
+}
+
 /// NVENC on `device`.
 pub(in crate::recording) fn nvenc(device: &Arc<Device>) -> Box<dyn EncodingPort> {
     Box::new(NvencBackend::new(Arc::clone(device)))
@@ -55,7 +72,7 @@ pub(in crate::recording) fn nvenc(device: &Arc<Device>) -> Box<dyn EncodingPort>
 pub(in crate::recording) fn nvenc_h264_device(
     adapter: AdapterPreference,
 ) -> Result<(Arc<Device>, EncoderControls), PassedOver> {
-    let device = match Device::create(adapter) {
+    let device = match card_device(adapter) {
         Ok(device) => device,
         Err(error) => {
             info!(%error, "no NVIDIA device: NVENC does not encode the recordings");

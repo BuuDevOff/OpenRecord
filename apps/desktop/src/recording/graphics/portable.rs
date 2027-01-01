@@ -399,6 +399,18 @@ impl TransitionComposer for Compositor {
     }
 }
 
+/// The device of `adapter` an output composes and encodes on: one of its
+/// own here.
+///
+/// # Errors
+///
+/// As [`Device::create`].
+pub(in crate::recording) fn card_device(
+    adapter: AdapterPreference,
+) -> Result<Arc<Device>, GpuError> {
+    Device::create(adapter)
+}
+
 /// NVENC on the card `device` was made for; without one, the port of the
 /// system's encoder, which does not know NVENC and says so.
 pub(in crate::recording) fn nvenc(device: &Arc<Device>) -> Box<dyn EncodingPort> {

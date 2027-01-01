@@ -19,7 +19,7 @@ use tracing::{error, info, warn};
 
 use super::encoder_retry::{Asked, Refusals};
 use super::Prepared;
-use crate::recording::graphics::{AdapterPreference, Device};
+use crate::recording::graphics::{self, AdapterPreference, Device};
 
 /// A device what is prepared runs on. An empty one takes about 8 MiB of the
 /// card's memory and is made in some 25 ms, so it is kept while an output
@@ -51,7 +51,7 @@ struct Now {
 /// A device on `adapter`, or WARP's where it makes none; `None` when
 /// Direct3D 11 makes none at all.
 pub(super) fn device_or_warp(adapter: AdapterPreference) -> Option<Arc<Device>> {
-    Device::create(adapter)
+    graphics::card_device(adapter)
         .or_else(|error| {
             info!(%error, "no Direct3D 11 adapter: scenes are composed by WARP");
             Device::create(AdapterPreference::Warp)
@@ -113,7 +113,7 @@ impl KeptDevice {
             let made = if self.0.or_warp {
                 device_or_warp(self.0.adapter)
             } else {
-                Device::create(self.0.adapter)
+                graphics::card_device(self.0.adapter)
                     .inspect_err(|error| warn!(%error, "the encoder's card makes no device"))
                     .ok()
             };
