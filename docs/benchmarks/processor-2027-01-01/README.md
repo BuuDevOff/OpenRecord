@@ -114,3 +114,28 @@ each, a debug build):
 
 Three threads wait this way while recording: the program canvas and the
 two previews.
+
+A recording of 15 s with no window (`gpu_nvenc_h264_motion` of
+`tests/tests/gpu_recording_live.rs`: frames of noise, the Direct3D 11
+compositor, NVENC H.264 at 1920x1080, 60 a second, 12000 kb/s, fragmented
+MP4; 900 frames encoded, none lost), one reading of 8 s by thread:
+
+| Thread | Processor, % of a core | Wake-ups a second |
+| --- | --- | --- |
+| Encode | 1.18 | 120 |
+| Mux | 0.24 | 65 |
+| Canvas | 3.29 | 122 |
+| Threads with no name (drivers, pools) | 0.72 | 162 |
+
+The canvas line is not the application's: this test hands it frames held
+by the processor, and 41 % of its samples are their upload to the card,
+16 % a checksum, where the application gets textures from the capture.
+The encode thread waits for the encoder inside the driver for nearly all
+of its samples. This is the recording service of the tests, not the
+program canvas the application records through: the application's own
+threads while recording, beside OBS Studio's, are still to be read, and
+need its window.
+
+Two other ways to present were tried on the loop above and change
+nothing: the swap effect that discards, and a present that waits for the
+display (2.8 to 3.1 % of a core for the three).
