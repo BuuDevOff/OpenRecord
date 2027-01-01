@@ -1,5 +1,7 @@
 [workspace]
 resolver = "2"
+# Copies of published crates the app patches: see vendor/README.md.
+exclude = ["vendor"]
 members = [
     "apps/cli",
     "apps/desktop",
@@ -228,3 +230,10 @@ panic = "abort"
 inherits = "release"
 debug = true
 strip = "none"
+
+# GPUI 0.3.0 as published, kept in the repository so that the changes the
+# app needs in it can be made and read: vendor/README.md lists them.
+[patch.crates-io]
+gpui = { path = "vendor/gpui" }
+gpui_platform_windows = { path = "vendor/gpui_platform_windows" }
+gpui_renderer_d3d11 = { path = "vendor/gpui_renderer_d3d11" }
