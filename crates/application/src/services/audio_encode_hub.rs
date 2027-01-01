@@ -336,10 +336,13 @@ impl AudioEncodeHub {
             .map_err(|error| {
                 EncoderError::InitializationFailed(format!("audio encoder thread: {error}"))
             })?;
-        self.streams
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(key, Arc::downgrade(&state));
+        let mut streams = self.streams.lock().unwrap_or_else(PoisonError::into_inner);
+        // A recording names its streams after itself, so the names never
+        // come back: those whose stream has ended are forgotten here, or
+        // the list grows by every track of every recording.
+        streams.retain(|_, stream| stream.strong_count() > 0);
+        streams.insert(key, Arc::downgrade(&state));
+        drop(streams);
         Ok(subscription)
     }
 }
@@ -617,6 +620,39 @@ mod tests {
         assert_eq!(report.frames_encoded, 5);
         assert_eq!(first.handle.stream_packets(), 5);
         assert_eq!(hub.active_streams(), 0);
+    }
+
+    #[test]
+    fn the_streams_that_ended_are_forgotten() {
+        let port: Arc<dyn EncodingPort> = Arc::new(EchoPort::default());
+        let hub = AudioEncodeHub::new(port);
+        // A recording names its streams after itself: each is new.
+        for recording in 0..20 {
+            let (input, frames) = bounded(4);
+            let source = format!("program-{recording}-track-1");
+            let stream =
+                block_on(hub.subscribe(key(&source, 160), Delivery::Reliable, 4, || Ok(frames)))
+                    .unwrap();
+            drop(input);
+            // The encoder's thread ends with its input, and with it the
+            // stream.
+            assert_eq!(stream.packets.iter().count(), 0);
+            let ended = std::time::Instant::now();
+            while stream.handle.encode_report().is_none() {
+                assert!(ended.elapsed() < Duration::from_secs(10));
+                std::thread::yield_now();
+            }
+            drop(stream);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        let (_input, frames) = bounded(4);
+        let _last = block_on(hub.subscribe(key("last", 160), Delivery::Reliable, 4, || Ok(frames)))
+            .unwrap();
+        let known = hub.streams.lock().unwrap().len();
+        assert!(
+            known <= 2,
+            "{known} streams are remembered after twenty have ended"
+        );
     }
 
     #[test]
