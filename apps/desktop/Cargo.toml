@@ -48,6 +48,12 @@ tracing-subscriber.workspace = true
 # which run on background threads.
 futures.workspace = true
 
+[features]
+# Counts the heap by call site and writes the list when a file asks
+# (`openrecord_telemetry::heap_sites`, ADR-0478), for
+# `tools/memory/heap_sites.py`. Off by default: never in the shipped app.
+heap-sites = ["openrecord-telemetry/heap-sites"]
+
 [dev-dependencies]
 # Builds the example component plugin from its text (ADR-0311).
 wat = "1"

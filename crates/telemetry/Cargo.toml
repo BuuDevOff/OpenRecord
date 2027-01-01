@@ -36,6 +36,14 @@ windows-sys = { version = "0.101", features = [
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[features]
+# An allocator that counts each block under the code that asked for it
+# (`heap_sites`, ADR-0478). Off by default: only a build made to be
+# measured turns it on, never the shipped app.
+# On Windows it walks the process heap too, which needs the bindings of one
+# more part of the system.
+heap-sites = ["windows-sys/Win32_System_Memory"]
+
 [dev-dependencies]
 openrecord-domain.workspace = true
 

@@ -13,6 +13,12 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- A start says where its time goes when `OPENRECORD_STARTUP_TRACE` is set,
+  and `tools/memory/` reads what holds the memory of the running program:
+  its regions by kind, its stacks, and, in a build made with
+  `--features heap-sites`, the code each block of the heap was asked by
+  (ADR-0478). It also starts and stops a recording many times, or holds one
+  for hours, and says whether the memory stays flat.
 - What a copy for the Microsoft Store needs (ADR-0472): the same program in a
   package, without the virtual camera, updated by the Store, with reports and
   statistics as a choice. It is not in the Store yet.

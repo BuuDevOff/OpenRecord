@@ -17,13 +17,19 @@
 //! See `TASK.md` section 13.
 
 // `unsafe` only in the handlers of native crashes and in the reading of
-// the system's event log (ADR-0470).
+// the system's event log (ADR-0470), and in the allocator of the builds
+// made to be measured, which no shipped build holds (ADR-0478).
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 
 pub mod crash_log;
 pub mod distribution;
 pub mod hang_watch;
+// Off in every build that ships: the allocator of a build made to be
+// measured (ADR-0478).
+#[cfg(feature = "heap-sites")]
+#[allow(unsafe_code)]
+pub mod heap_sites;
 pub mod last_runs;
 pub mod log_lines;
 pub mod media;

@@ -383,6 +383,7 @@ supersede an earlier one; we never edit history.
 | [0473](0473-a-scene-of-one-layer-has-no-canvas.md) | A scene of one layer has no canvas | Proposed |
 | [0474](0474-the-preview-is-shown-from-the-graphics-card.md) | The preview is shown from the graphics card: a swap chain under the window's content, nothing read back | Proposed |
 | [0475](0475-one-device-and-one-capture-for-what-is-shown-and-recorded.md) | One device and one capture for what is shown and recorded | Proposed |
+| [0478](0478-a-start-and-the-heap-say-what-they-take.md) | A start says its times, and a build to measure with says what holds the heap | Proposed |
 
 ## Writing a new ADR
 
