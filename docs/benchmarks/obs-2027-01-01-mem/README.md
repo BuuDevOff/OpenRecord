@@ -15,6 +15,7 @@ What is here is what could be read without one:
 | Folder | What | How far it can be trusted |
 |---|---|---|
 | `attribution/` | the committed regions of Open Record 6f49e8a5 at rest, while recording 1080p60 and after the stop (`tools/memory/inside.py snap`) | one run, made beside the owner's Open Record with the gate lifted by hand for that run: good for what the memory *is*, not a figure to compare or publish. The window took 1042 ms that time |
+| `nvenc-buffers/` | the regions of a test process holding one 1920×1080 NVENC encoder open, with two spare output buffers then one (`an_open_encoder_is_held_for_its_memory_to_be_read`, read by `tools/memory/regions.py`) | one run each, no window, nothing else in the process: the difference is three buffers against two, to the byte |
 | `headless-stops/` | a hundred recordings with sound stopped in one process, no window, WARP and Microsoft's software H.264 (`many_recordings_with_sound_stop_whole_and_leave_the_memory_flat`) | two runs of the **same** code gave medians of 96.2 and 111.9 ms with the owner at the computer: the run-to-run difference is larger than the change under test, so these say nothing on the gain. They do show that each of the 200 files read back whole |
 
 ## What to run once the computer is free

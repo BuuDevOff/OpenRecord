@@ -44,7 +44,14 @@ What it says:
 - **Three buffers of exactly 3 194 880 bytes, all of it in RAM, appear
   with a recording**: the output buffers of the NVENC encoder, which the
   driver commits whole and writes. The encoder asked for `1 + B-frames +
-  2`; see the change below.
+  2`; see the change below, where the count is shown to follow that
+  number.
+- **One Direct3D device with one encoder is 135 MiB of private bytes by
+  itself**, in a process that does nothing else (`nvenc-buffers/`): 91 MiB
+  of driver regions (31.7, 24.0, 18.9 MiB and smaller), 16 MiB of them in
+  RAM, and the driver's libraries. The private bytes of Open Record follow
+  the number of devices and sessions it holds far more than anything the
+  program allocates.
 - **The rest of what a recording puts in RAM is not named yet**: about
   18 MiB in three allocations that grow (6.7 → 15.1, 5.9 → 12.9, 11.1 →
   13.4 MiB). Their shape (a hundred small regions each) is that of the
@@ -64,7 +71,7 @@ What it says:
 | e90ecac4 | the stop looks every 1 ms, not 5 ms twice (10 ms on a pipeline of its own) | a finished stage was seen up to 5 ms late, twice in a row | stop: about 5 ms less on average (half a period, twice) | the stopping thread wakes every millisecond for some tens of milliseconds |
 | 6fc29398 | the mixer wakes the thread of the taps after each block | a mixed block waited up to 10 ms for that thread's next look; the stop waits for the last block | stop: about 5 ms less on average; blocks reach the encoders sooner all the time | one wake-up a block from the mixer thread (an unpark: no lock, no allocation); the taps thread woke itself as often before |
 | 827e6280, be853541 | the encoder probe for streams waits for the window's first picture, 10 s at most | it made a second Direct3D device and opened the driver's encoder while the interface made its own | launch to window: unknown; the probe may only move behind the window, so `answers_ms` and the first recording's start must be read with it | a stream profile edited in the first second is checked against the catalog a little longer |
-| 8f0bd7dc | an NVENC encoder keeps one spare output buffer, not two | the loop reads after every picture: a second spare was never used | 3.05 MiB of working set and private bytes for each open encoder at 1080p, and one NV12 copy texture of video memory | `skipped_busy` must stay 0 in the passes |
+| 8f0bd7dc | an NVENC encoder keeps one spare output buffer, not two | every caller of `feed` reads right after it (the encode loop, the slate, the tests): a second spare was never used | **measured alone, without a window** (`nvenc-buffers/`): one process holding one 1920×1080 H.264 encoder open, private bytes 138.2 → 135.1 MiB, working set 61.8 → 58.6 MiB; three regions of 3 194 880 bytes become two. Also one NV12 copy texture less of video memory, not measured | `skipped_busy` must stay 0 in the passes. `crates/nvenc` was not touched by the `vram` or `perf` branches when this was written |
 
 Tests: `a_block_reaches_its_tap_without_waiting_for_the_pumps_period`
 fails on the old engine (30 s, "block 0 did not reach the tap") and passes

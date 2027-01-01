@@ -87,10 +87,10 @@ def heap_regions(path):
     return {int(p[1], 16) for p in (line.split() for line in open(path)) if len(p) >= 2 and p[0] == "region"}
 
 
-def snapshot(pid, heap=()):
+def snapshot(pid, known=()):
     """Every committed region of `pid`, each with its kind and what of it is in RAM.
 
-    `heap`: addresses known to be in the process heap (see `heap_regions`), for the heaps
+    `known`: addresses known to be in the process heap (see `heap_regions`), for the heaps
     whose own lists this cannot follow from outside."""
     h = C.c_void_p(K.OpenProcess(0x0410, False, pid))
     if not h:
@@ -165,7 +165,7 @@ def snapshot(pid, heap=()):
                     seen += 1
     abases = {r["abase"] for r in regions}
     for r in regions:
-        if any(r["base"] <= a < r["base"] + r["size"] for a in heap):
+        if any(r["base"] <= a < r["base"] + r["size"] for a in known):
             heap_of.setdefault(r["abase"], 0)
     heap_of = {a: n for a, n in heap_of.items() if a in abases}
     # A large block starts 0x40 into its allocation: find those by the page.
