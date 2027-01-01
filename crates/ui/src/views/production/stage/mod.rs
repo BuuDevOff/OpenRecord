@@ -67,10 +67,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::frame_wait::FrameWait;
 use gpui::{
     container_query, div, img, linear_color_stop, linear_gradient, prelude::*, AnyElement, App,
-    BoxShadow, Context, Div, Entity, FocusHandle, FutureExt as _, ImageSource, KeyUpEvent, Pixels,
-    RenderImage, SharedString, Size, Subscription, Task, Window,
+    BoxShadow, Context, Div, Entity, FocusHandle, ImageSource, KeyUpEvent, Pixels, RenderImage,
+    SharedString, Size, Subscription, Task, Window,
 };
 use openrecord_application::ports::program::{PreviewFrame, PreviewStatus, ProgramPreview};
 use openrecord_application::services::scene::SceneService;
@@ -353,7 +354,7 @@ impl PreviewStage {
 
     fn spawn_poller(&mut self, window: &Window, cx: &mut Context<'_, Self>) -> Task<()> {
         let preview = Arc::clone(&cx.global::<UiServices>().preview);
-        let mut frames = preview.subscribe();
+        let mut frames = FrameWait::new(preview.subscribe(), POLL_PERIOD);
         let well = Rc::clone(&self.well);
         let stopping = self.stopping.take();
         cx.spawn_in(window, async move |this, cx| {
@@ -388,15 +389,24 @@ impl PreviewStage {
                     break;
                 };
                 let wanted = well.get();
-                let preview = Arc::clone(&preview);
-                let polled = cx
-                    .background_executor()
-                    .spawn(async move {
-                        preview.shown_at(refresh);
-                        preview.presented_at(presented);
-                        poll(&*preview, wanted, started, shown)
-                    })
-                    .await;
+                // Starting the preview may wait for one that stops: off
+                // the UI thread. Any other poll reads what the preview
+                // keeps, which a thread of the pool woken for each frame
+                // cost more than.
+                let polled = if wanted.is_some_and(|size| Some(size) != started) {
+                    let preview = Arc::clone(&preview);
+                    cx.background_executor()
+                        .spawn(async move {
+                            preview.shown_at(refresh);
+                            preview.presented_at(presented);
+                            poll(&*preview, wanted, started, shown)
+                        })
+                        .await
+                } else {
+                    preview.shown_at(refresh);
+                    preview.presented_at(presented);
+                    poll(&*preview, wanted, started, shown)
+                };
                 let applied = cx.update(|window, cx| {
                     this.update(cx, |stage, cx| stage.apply(polled, window, cx))
                 });
@@ -404,11 +414,7 @@ impl PreviewStage {
                     break;
                 }
                 // The next frame or the next poll, whichever comes first.
-                let executor = cx.background_executor().clone();
-                if let Ok(false) = frames.next().with_timeout(POLL_PERIOD, &executor).await {
-                    // No frame will wake the stage any more.
-                    executor.timer(POLL_PERIOD).await;
-                }
+                frames.next(cx.background_executor()).await;
             }
         })
     }
@@ -456,8 +462,8 @@ impl PreviewStage {
     }
 }
 
-/// One poll, on the background executor: start or resize the preview when
-/// the well's size changed, then read its status and any newer frame.
+/// One poll: start or resize the preview when the well's size changed, on
+/// the background executor, then read its status and any newer frame.
 fn poll(
     preview: &dyn ProgramPreview,
     wanted: Option<(u32, u32)>,

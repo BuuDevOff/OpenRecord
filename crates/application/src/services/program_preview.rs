@@ -923,7 +923,11 @@ impl Inner {
         while now < pace.tick {
             let until = pace.tick.min(pace.read + rate::READ_EVERY);
             let mut left = until.saturating_duration_since(now);
-            if left <= LATE_WAKE {
+            // A tick is kept to the millisecond, with a sleep of its own
+            // at the end; a look at the rates may come late, and one
+            // wake-up is enough for it.
+            let exact = until == pace.tick;
+            if exact && left <= LATE_WAKE {
                 std::thread::sleep(left);
                 left = Duration::ZERO;
             }
@@ -936,7 +940,7 @@ impl Inner {
                     pace.tick = next_tick(Instant::now(), pace.interval);
                     false
                 }
-                default(left.saturating_sub(LATE_WAKE)) => false,
+                default(if exact { left.saturating_sub(LATE_WAKE) } else { left }) => false,
             };
             now = Instant::now();
             if now.saturating_duration_since(pace.read) >= rate::READ_EVERY {
@@ -953,6 +957,20 @@ impl Inner {
             }
         }
         true
+    }
+
+    /// Wake the views that wait for a frame, once it can be read: a view
+    /// that wakes while this thread still holds what it reads waits for
+    /// it, and is woken twice for one frame.
+    fn wake_views(&self, inputs: &mut Inputs) {
+        let mut subscribers = std::mem::take(&mut self.shared().subscribers);
+        wake_subscribers(&mut subscribers);
+        // Those who subscribed meanwhile come after.
+        let mut shared = self.shared();
+        subscribers.append(&mut shared.subscribers);
+        shared.subscribers = subscribers;
+        drop(shared);
+        self.timings.published(inputs);
     }
 
     /// The rows of a frame, held by the keeper the preview was given.
@@ -1263,9 +1281,9 @@ impl Inner {
         }
         shared.status = PreviewStatus::Running { not_drawn, problem };
         shared.other_formats = inputs.other_formats();
+        drop(shared);
         if published {
-            wake_subscribers(&mut shared.subscribers);
-            self.timings.published(inputs);
+            self.wake_views(inputs);
         }
         true
     }

@@ -45,9 +45,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::frame_wait::FrameWait;
 use gpui::{
-    div, img, prelude::*, App, Context, Entity, FocusHandle, FutureExt as _, Global, ImageSource,
-    KeyDownEvent, RenderImage, Rgba, Subscription, Task, WeakEntity, Window, WindowHandle,
+    div, img, prelude::*, App, Context, Entity, FocusHandle, Global, ImageSource, KeyDownEvent,
+    RenderImage, Rgba, Subscription, Task, WeakEntity, Window, WindowHandle,
 };
 use openrecord_application::ports::capture::PlacedDisplay;
 use openrecord_application::ports::program::{PreviewFrame, ProgramPreview};
@@ -206,7 +207,7 @@ impl ProjectorView {
     /// The polling loop, which ends once the feed is stopped because
     /// nobody can see the window.
     fn poll(feed: &Arc<dyn ProgramPreview>, window: &Window, cx: &Context<'_, Self>) -> Task<()> {
-        let mut frames = feed.subscribe();
+        let mut frames = FrameWait::new(feed.subscribe(), POLL_PERIOD);
         cx.spawn_in(window, async move |this, cx| loop {
             let Ok(Some(request)) = this.update_in(cx, |view, window, cx| view.request(window, cx))
             else {
@@ -224,10 +225,7 @@ impl ProjectorView {
             }
             // A frame wakes the window, however many a second the canvas
             // has (ADR-0372).
-            let executor = cx.background_executor().clone();
-            if let Ok(false) = frames.next().with_timeout(POLL_PERIOD, &executor).await {
-                executor.timer(POLL_PERIOD).await;
-            }
+            frames.next(cx.background_executor()).await;
         })
     }
 

@@ -37,10 +37,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::frame_wait::FrameWait;
 use gpui::{
     container_query, div, img, linear_color_stop, linear_gradient, prelude::*, App, Context, Div,
-    Entity, EventEmitter, FocusHandle, FutureExt as _, Hsla, ImageSource, RenderImage, Role,
-    SharedString, Subscription, Task, Window,
+    Entity, EventEmitter, FocusHandle, Hsla, ImageSource, RenderImage, Role, SharedString,
+    Subscription, Task, Window,
 };
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::program::{PreviewFrame, PreviewStatus, ProgramPreview};
@@ -279,7 +280,7 @@ impl ProgramView {
 
     fn spawn_poller(&mut self, window: &Window, cx: &mut Context<'_, Self>) -> Task<()> {
         let preview = Arc::clone(&self.preview);
-        let mut frames = preview.subscribe();
+        let mut frames = FrameWait::new(preview.subscribe(), POLL_PERIOD);
         let well = Rc::clone(&self.well);
         let canvases = self.canvases.clone();
         let stopping = self.stopping.take();
@@ -313,30 +314,41 @@ impl ProgramView {
                     break;
                 };
                 let wanted = well.get();
-                let preview = Arc::clone(&preview);
-                let canvases = canvases.clone();
                 let arranged = canvases.is_some();
-                let polled = cx
-                    .background_executor()
-                    .spawn(async move {
-                        if canvases.is_some_and(|canvases| !has_mobile(&*canvases)) {
+                let unused = canvases
+                    .as_ref()
+                    .is_some_and(|canvases| !has_mobile(&**canvases));
+                // Stopping the preview, or starting it, may wait for its
+                // thread: off the UI thread. Any other poll reads what the
+                // preview keeps (see the stage's).
+                let waits = if unused {
+                    started.is_some()
+                } else {
+                    wanted.is_some_and(|size| Some(size) != started)
+                };
+                let one = {
+                    let preview = Arc::clone(&preview);
+                    move || {
+                        if unused {
                             return rest(&*preview, started);
                         }
                         preview.shown_at(refresh);
                         preview.presented_at(presented);
                         poll(&*preview, wanted, started, shown, arranged)
-                    })
-                    .await;
+                    }
+                };
+                let polled = if waits {
+                    cx.background_executor().spawn(async move { one() }).await
+                } else {
+                    one()
+                };
                 let applied = cx.update(|window, cx| {
                     this.update(cx, |view, cx| view.apply(polled, window, cx))
                 });
                 if !matches!(applied, Ok(Ok(()))) {
                     break;
                 }
-                let executor = cx.background_executor().clone();
-                if let Ok(false) = frames.next().with_timeout(POLL_PERIOD, &executor).await {
-                    executor.timer(POLL_PERIOD).await;
-                }
+                frames.next(cx.background_executor()).await;
             }
         })
     }
@@ -390,7 +402,7 @@ impl ProgramView {
 }
 
 /// Whether a canvas in use is a Mobile one: the standard canvases when
-/// none are kept. Read from memory (`PreferencesStore`), off the UI thread.
+/// none are kept. Read from memory (`PreferencesStore`).
 fn has_mobile(canvases: &dyn PreferencesStore) -> bool {
     let set = canvases.canvas_set().ok().flatten();
     set.unwrap_or_else(CanvasSet::standard)
@@ -411,8 +423,8 @@ fn rest(preview: &dyn ProgramPreview, started: Option<(u32, u32)>) -> Polled {
     }
 }
 
-/// One poll, on the background executor: start or resize the preview
-/// when the well's size changed, then read its status and any newer
+/// One poll: start or resize the preview when the well's size changed,
+/// on the background executor, then read its status and any newer
 /// frame, with what it was drawn from for a canvas that is `arranged`.
 fn poll(
     preview: &dyn ProgramPreview,

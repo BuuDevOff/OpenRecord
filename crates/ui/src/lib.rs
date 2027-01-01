@@ -20,6 +20,7 @@ mod assets;
 mod backdrop;
 mod components;
 mod exposure;
+mod frame_wait;
 mod keep_up;
 mod locale;
 pub mod media;
