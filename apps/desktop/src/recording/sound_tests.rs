@@ -108,6 +108,8 @@ mod shared_program;
 mod slept;
 /// An encoder that does not keep up (ADR-0349).
 mod slow_encoder;
+/// Many recordings, each stop timed and read back (ADR-0479).
+mod stops;
 
 // ---------------------------------------------------------------------------
 // Synthetic devices

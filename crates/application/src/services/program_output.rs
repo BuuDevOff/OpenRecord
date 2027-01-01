@@ -1614,18 +1614,21 @@ impl ProgramPipeline {
     /// thread.
     #[must_use]
     pub fn stop(mut self) -> PipelineReport {
+        let began = Instant::now();
         let stopped = self.capture.stop();
         let capture = self.capture.metrics();
         drop(self.capture);
+        let mut ends = StageEnds::after_capture(began);
         let deadline = Instant::now() + self.drain_timeout;
         let mut cancelled = false;
         let audio_finished =
             |audio: &Option<AudioRuntime>| audio.as_ref().is_none_or(AudioRuntime::is_finished);
-        while !(self.canvas.is_finished()
-            && self.encode.is_finished()
-            && self.fanout.is_finished()
-            && audio_finished(&self.audio))
-        {
+        while !ends.all([
+            self.canvas.is_finished(),
+            self.encode.is_finished(),
+            self.fanout.is_finished(),
+            audio_finished(&self.audio),
+        ]) {
             if Instant::now() >= deadline {
                 error!("the program pipeline did not drain in time, cancelling");
                 self.canceller.cancel();
@@ -1684,7 +1687,65 @@ impl ProgramPipeline {
             audio,
         };
         report.log_counts();
+        ends.log();
         report
+    }
+}
+
+/// When each stage of a stopping pipeline was first seen finished, counted
+/// from the stop: what a stop waited for is read in the log, not guessed.
+#[derive(Debug)]
+struct StageEnds {
+    began: Instant,
+    capture: Duration,
+    canvas: Option<Duration>,
+    encode: Option<Duration>,
+    fanout: Option<Duration>,
+    audio: Option<Duration>,
+}
+
+impl StageEnds {
+    /// The capture has just stopped, `began` being when it was asked to.
+    fn after_capture(began: Instant) -> Self {
+        Self {
+            began,
+            capture: began.elapsed(),
+            canvas: None,
+            encode: None,
+            fanout: None,
+            audio: None,
+        }
+    }
+
+    /// Note the stages that are finished now, given in the order canvas,
+    /// encoder, fan-out, sound; whether all four are.
+    fn all(&mut self, finished: [bool; 4]) -> bool {
+        let now = self.began.elapsed();
+        let ends = [
+            &mut self.canvas,
+            &mut self.encode,
+            &mut self.fanout,
+            &mut self.audio,
+        ];
+        for (end, finished) in ends.into_iter().zip(finished) {
+            if finished && end.is_none() {
+                *end = Some(now);
+            }
+        }
+        finished.iter().all(|finished| *finished)
+    }
+
+    fn log(&self) {
+        let ms = |at: Option<Duration>| at.map_or(-1.0, |at| at.as_secs_f64() * 1000.0);
+        info!(
+            capture_ms = ms(Some(self.capture)),
+            canvas_ms = ms(self.canvas),
+            encode_ms = ms(self.encode),
+            fanout_ms = ms(self.fanout),
+            audio_ms = ms(self.audio),
+            total_ms = ms(Some(self.began.elapsed())),
+            "the program pipeline's stop, when each stage was seen finished"
+        );
     }
 }
 
@@ -2732,6 +2793,7 @@ impl ProgramOutputs {
     ///
     /// [`OutputError::NotRecording`], or a muxer thread that panicked.
     pub fn stop_recording(&self) -> Result<ProgramRecordingReport, OutputError> {
+        let began = Instant::now();
         let mut outputs = lock(&self.outputs);
         let mut recording = outputs.recording.take().ok_or(OutputError::NotRecording)?;
         let ended_on_its_own = outputs
@@ -2763,7 +2825,9 @@ impl ProgramOutputs {
         // The file may wait for a slow disk: the stream, which lost this
         // recording above, is ended or retried meanwhile.
         drop(outputs);
+        let drained = began.elapsed();
         let report = recording.finish(dropped_now, pipeline)?;
+        let ms = |span: Duration| span.as_secs_f64() * 1000.0;
         info!(
             state = ?report.state,
             sent = report.sent,
@@ -2771,6 +2835,8 @@ impl ProgramOutputs {
             audio_lost_at_start = report.audio_lost_at_start,
             audio_cut_short = report.audio_cut_short,
             timestamps_rejected = report.timestamps.rejected(),
+            drained_ms = ms(drained),
+            file_ms = ms(began.elapsed().saturating_sub(drained)),
             "recording stopped"
         );
         Ok(report)

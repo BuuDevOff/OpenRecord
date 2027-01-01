@@ -1,0 +1,192 @@
+//! Many recordings with sound, one after the other, on the program Go
+//! Live streams from: how long each stop takes, whether each file reads
+//! back whole, and whether the memory, the handles and the working set of
+//! the process stay where they were (ADR-0479).
+//!
+//! The picture is a colour composed by WARP and encoded by Microsoft's
+//! software encoder, the devices are simulated: no window, no screen, no
+//! graphics card. The engine waits as the app's does before it mixes a
+//! block, not the longer wait of the other tests here, so a stop is timed
+//! as the app stops. Run it alone, it is a measure:
+//!
+//! ```text
+//! cargo test -p openrecord-desktop --release -- --ignored --nocapture --test-threads=1 many_recordings
+//! ```
+//!
+//! `OPENRECORD_STOP_RUNS` is how many recordings, 100 when unset.
+
+use openrecord_application::ports::resources::ResourceMonitor;
+use openrecord_application::services::program_output::ProgramOutputs;
+use openrecord_platform::resources::SystemResourceMonitor;
+
+use super::super::program_record::ProgramRecorder;
+use super::super::stamp::stamped_muxer;
+use super::super::system::system_encoder_tests::{program_with, wait_for, Never};
+use super::*;
+
+/// What the process holds after a recording.
+#[derive(Debug, Clone, Copy)]
+struct Held {
+    private: u64,
+    resident: u64,
+    handles: u64,
+}
+
+fn held(monitor: &SystemResourceMonitor) -> Held {
+    Held {
+        private: monitor.sample().process_memory_bytes.unwrap_or(0),
+        resident: monitor.working_set_bytes().unwrap_or(0),
+        handles: monitor.open_handles().unwrap_or(0),
+    }
+}
+
+/// The middle value of `values`.
+fn median(values: &[f64]) -> f64 {
+    let mut sorted = values.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    sorted[sorted.len() / 2]
+}
+
+/// The value 95 in 100 of `values` stay under.
+fn p95(values: &[f64]) -> f64 {
+    let mut sorted = values.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    sorted[(sorted.len() * 95 / 100).min(sorted.len() - 1)]
+}
+
+#[allow(clippy::cast_precision_loss)] // bytes shown in MiB
+fn mib(bytes: u64) -> f64 {
+    bytes as f64 / (1024.0 * 1024.0)
+}
+
+/// The engine the app starts, with the wait the app gives it, on the fake
+/// devices.
+fn app_engine(backend: &FakeDeviceBackend, clock: &Arc<dyn MediaClock>) -> EngineParts {
+    EngineParts {
+        config: AudioEngineConfig::default(),
+        ..engine_parts(backend, clock)
+    }
+}
+
+#[test]
+#[ignore = "records a hundred times with sound, about two minutes; a measure, run alone (see the module)"]
+#[allow(clippy::too_many_lines)] // one run: record, stop, read back, count
+fn many_recordings_with_sound_stop_whole_and_leave_the_memory_flat() {
+    if !mf_available() {
+        return;
+    }
+    let test = "many_recordings_with_sound_stop_whole_and_leave_the_memory_flat";
+    let runs: usize = std::env::var("OPENRECORD_STOP_RUNS")
+        .ok()
+        .and_then(|runs| runs.parse().ok())
+        .unwrap_or(100);
+    let scratch = Scratch::new("stops");
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let backend = devices();
+    let feeder = Feeder::start(backend.clone(), Arc::clone(&clock));
+    let audio = Arc::new(AppAudio::start(
+        app_engine(&backend, &clock),
+        Some(saved_routing(&scratch.0)),
+        AudioEncoders::platform(),
+    ));
+    let Some(program) = program_with(test, Some(Arc::clone(&audio)), &clock) else {
+        return;
+    };
+    wait_for_streams(&backend, 2);
+    std::thread::sleep(Duration::from_millis(200));
+    let outputs = Arc::new(ProgramOutputs::new(
+        Arc::clone(&program) as _,
+        Arc::new(stamped_muxer()),
+    ));
+    let recorder = ProgramRecorder::new(program, outputs, Arc::new(Never) as _);
+    let monitor = SystemResourceMonitor::new();
+
+    let mut stops = Vec::with_capacity(runs);
+    let mut after = Vec::with_capacity(runs);
+    for index in 0..runs {
+        let path = scratch.0.join(format!("stop-{index}.mp4"));
+        let run = recorder
+            .launch(&path)
+            .expect("the recording starts on the program");
+        wait_for("the recording", || {
+            run.recorded() >= Duration::from_millis(700)
+        });
+        let asked = Instant::now();
+        let file = run.stop().expect("the recording stops");
+        let stop = asked.elapsed().as_secs_f64() * 1000.0;
+        assert!(file.complete, "recording {index}: {file:?}");
+        assert_eq!(file.dropped, 0, "recording {index} lost frames");
+
+        // The file is whole, closed, and holds the sound up to the last
+        // picture: no less than the picture but for the encoder's own
+        // frame, and no more than its end.
+        let data = std::fs::read(&path).expect("the file is closed and readable");
+        let movie = fmp4::read(&data).expect("a readable file");
+        assert_eq!(movie.tracks.len(), 7, "the picture and the recorded tracks");
+        let video = &movie.tracks[0];
+        assert_eq!(video.samples.len() as u64, file.frames);
+        let ticks: u64 = video.samples.iter().map(|s| u64::from(s.duration)).sum();
+        let span = ticks * u64::from(RATE) / u64::from(video.timescale);
+        for track in &movie.tracks[1..] {
+            let samples: u64 = track.samples.iter().map(|s| u64::from(s.duration)).sum();
+            assert!(
+                samples + 4 * 1024 >= span && samples <= span + 4 * 1024,
+                "recording {index}: {samples} samples of sound for {span} of picture"
+            );
+        }
+        drop(data);
+        std::fs::remove_file(&path).expect("nothing holds the file open");
+        let _ = std::fs::remove_file(journal_path_for(&path));
+
+        let now = held(&monitor);
+        println!(
+            "{index:3}  stop {stop:6.1} ms  {} frames  private {:7.2} MiB  in RAM {:7.2} MiB  {} handles",
+            file.frames,
+            mib(now.private),
+            mib(now.resident),
+            now.handles
+        );
+        stops.push(stop);
+        after.push(now);
+    }
+    assert!(audio.stop(), "the engine stops");
+    drop(feeder);
+
+    let low = stops.iter().copied().fold(f64::INFINITY, f64::min);
+    let high = stops.iter().copied().fold(0.0, f64::max);
+    println!(
+        "\n== {runs} stops ({} build) ==\nmedian {:.1} ms, P95 {:.1} ms, {low:.1} to {high:.1} ms",
+        if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        },
+        median(&stops),
+        p95(&stops),
+    );
+    if runs >= 40 {
+        // The first recordings warm what is made once; what matters is
+        // whether the rest grows. A tenth of the runs early, a tenth late.
+        let part = runs / 10;
+        let early = &after[runs / 5..runs / 5 + part];
+        let late = &after[runs - part..];
+        let of = |part: &[Held], field: fn(&Held) -> u64| {
+            median(&part.iter().map(|held| mib(field(held))).collect::<Vec<_>>())
+        };
+        let private = of(late, |held| held.private) - of(early, |held| held.private);
+        let resident = of(late, |held| held.resident) - of(early, |held| held.resident);
+        let handles = late.iter().map(|held| held.handles).min().unwrap_or(0);
+        let handles_early = early.iter().map(|held| held.handles).min().unwrap_or(0);
+        println!(
+            "from recordings {}-{} to the last {part}: private {private:+.2} MiB, in RAM {resident:+.2} MiB, \
+             handles {handles_early} -> {handles}",
+            runs / 5,
+            runs / 5 + part - 1,
+        );
+        assert!(private < 2.0, "the memory grows: {private:+.2} MiB");
+        assert!(
+            handles <= handles_early + 4,
+            "handles grow: {handles_early} -> {handles}"
+        );
+    }
+}
