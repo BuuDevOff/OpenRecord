@@ -147,7 +147,7 @@ impl FakePreview {
 
     /// Publish a 16 x 9 frame numbered `sequence`.
     fn publish(&self, sequence: u64) {
-        let bgra = Arc::new(vec![0x40; 16 * 9 * 4]);
+        let bgra = vec![0x40; 16 * 9 * 4].into();
         self.state().frame = Some(Arc::new(PreviewFrame {
             width: 16,
             height: 9,
