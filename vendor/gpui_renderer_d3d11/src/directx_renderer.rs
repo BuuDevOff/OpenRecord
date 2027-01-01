@@ -1850,7 +1850,9 @@ fn report_live_objects(device: &ID3D11Device) -> Result<()> {
     Ok(())
 }
 
-const BUFFER_COUNT: usize = 3;
+// Open Record: the least a flip-model swap chain takes, one buffer of the
+// window fewer than upstream keeps (vendor/README.md).
+const BUFFER_COUNT: usize = 2;
 
 pub(crate) mod shader_resources {
     use anyhow::Result;
