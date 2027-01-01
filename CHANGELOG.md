@@ -26,6 +26,11 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   between, to the same bytes (ADR-0473). The preview of such a scene does
   the same.
 
+### Fixed
+
+- A source recording stopped by hand at the very moment the main recording
+  started could be given up and never record with it. It now starts.
+
 ## [1.0.0-beta.1.1] - 2026-12-31
 
 An addition to Beta 1, under the same name. All of it was checked by automated
