@@ -233,6 +233,8 @@ pub struct D3d11Device {
     feature_level: D3D_FEATURE_LEVEL,
     transfers: TransferCounters,
     spare: Spare,
+    /// Whether it was made with video support ([`AdapterPreference::Video`]).
+    video: bool,
 }
 
 impl Drop for D3d11Device {
@@ -307,13 +309,53 @@ static SHARED: Mutex<Vec<Shared>> = Mutex::new(Vec::new());
 type Shared = (AdapterPreference, Weak<D3d11Device>);
 
 /// The device of `shared` on the adapter `preference` selects, when it is
-/// held and was not lost.
+/// held and was not lost: the one shared under `preference`, else one shared
+/// under another name of the same card ([`same_card`]).
 fn held(shared: &[Shared], preference: AdapterPreference) -> Option<Arc<D3d11Device>> {
-    shared
+    let works = |device: &Arc<D3d11Device>| device.removed_reason().is_ok();
+    let named = shared
         .iter()
         .filter(|(on, _)| *on == preference)
         .filter_map(|(_, device)| device.upgrade())
-        .find(|device| device.removed_reason().is_ok())
+        .find(works);
+    if named.is_some() {
+        return named;
+    }
+    let (luid, video) = card_of(preference)?;
+    shared
+        .iter()
+        .filter(|(on, _)| *on != AdapterPreference::Warp)
+        .filter_map(|(_, device)| device.upgrade())
+        .find(|device| works(device) && same_card((luid, video), device.adapter.luid, device.video))
+}
+
+/// The card `preference` names and whether its device is made with video
+/// support; `None` for WARP, which is shared under its own name only, and
+/// when the card cannot be found.
+fn card_of(preference: AdapterPreference) -> Option<(i64, bool)> {
+    match preference {
+        AdapterPreference::Warp => None,
+        // What Direct3D opens when it is given no adapter: the first listed.
+        AdapterPreference::Default => {
+            let first = dxgi_adapters().ok()?.into_iter().next()?;
+            Some((AdapterInfo::from_adapter(&first).ok()?.luid, false))
+        }
+        AdapterPreference::Vendor(vendor) => {
+            let adapter: IDXGIAdapter1 = find_vendor_adapter(vendor).ok()?.cast().ok()?;
+            Some((AdapterInfo::from_adapter(&adapter).ok()?.luid, false))
+        }
+        AdapterPreference::Adapter(luid) => Some((luid, false)),
+        AdapterPreference::Video(luid) => Some((luid, true)),
+    }
+}
+
+/// Whether a device on the card `luid`, made with video support or not
+/// (`video`), is the one `asked` would make: the same card, made the same
+/// way. "The default card", "the first NVIDIA card" and "the card with this
+/// identifier" are often one card, and a device costs video memory before
+/// its first texture (ADR-0475).
+fn same_card(asked: (i64, bool), luid: i64, video: bool) -> bool {
+    asked == (luid, video)
 }
 
 impl D3d11Device {
@@ -385,6 +427,7 @@ impl D3d11Device {
             feature_level,
             transfers: TransferCounters::new(),
             spare: Spare::new(),
+            video: matches!(preference, AdapterPreference::Video(_)),
         });
         super::inventory::note_device(created.id, maker);
         tracing::info!(device = ?created, "Direct3D 11 device created");
@@ -395,10 +438,11 @@ impl D3d11Device {
     /// made when nothing holds one or when the one held was lost.
     ///
     /// A device costs memory and a pool of driver threads whatever is done
-    /// with it, and textures cannot be drawn on another one: the previews
-    /// and their captures use this one (ADR-0355). Nothing is kept once its
-    /// last user drops it. A pipeline that must not wait for the previews'
-    /// work makes its own with [`create`](Self::create).
+    /// with it, and textures cannot be drawn on another one: the previews,
+    /// their captures and what is recorded use this one (ADR-0355,
+    /// ADR-0475). Two preferences that name the same card, made the same
+    /// way, give the same device. Nothing is kept once its last user drops
+    /// it. [`create`](Self::create) makes a device of one's own.
     #[track_caller]
     pub fn shared(preference: AdapterPreference) -> Result<Arc<Self>, GpuError> {
         // Held while a device is made: two users starting together share it.
@@ -682,6 +726,34 @@ mod tests {
         spare.change();
         spare.since -= SETTLED_AFTER / 2;
         assert!(!spare.take_settled(), "it changed again meanwhile");
+    }
+
+    #[test]
+    fn a_card_asked_for_under_two_names_is_shared_once() {
+        assert!(same_card((7, false), 7, false));
+        assert!(!same_card((7, false), 8, false), "another card");
+        assert!(!same_card((7, true), 7, false), "made another way");
+        assert_eq!(card_of(AdapterPreference::Adapter(7)), Some((7, false)));
+        assert_eq!(card_of(AdapterPreference::Video(7)), Some((7, true)));
+        assert_eq!(card_of(AdapterPreference::Warp), None);
+
+        // On a computer with a graphics card: the default one, by its name.
+        let Ok(default) = D3d11Device::shared(AdapterPreference::Default) else {
+            println!("SKIPPED: no default Direct3D 11 device");
+            return;
+        };
+        let luid = default.adapter().luid;
+        if card_of(AdapterPreference::Default) != Some((luid, false)) {
+            println!("SKIPPED: the default device is not on the first adapter listed");
+            return;
+        }
+        let named = D3d11Device::shared(AdapterPreference::Adapter(luid)).expect("the same card");
+        assert_eq!(named.id(), default.id());
+        let video = D3d11Device::shared(AdapterPreference::Video(luid));
+        assert!(video.is_ok_and(|video| video.id() != default.id()));
+        drop(default);
+        let again = D3d11Device::shared(AdapterPreference::Default).expect("still held");
+        assert_eq!(again.id(), named.id());
     }
 
     #[test]
