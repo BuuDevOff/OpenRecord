@@ -35,6 +35,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   in the audio encoders' list of streams.
 - A source recording stopped by hand at the very moment the main recording
   started could be given up and never record with it. It now starts.
+- **Settings > Virtual camera** says in the language of the interface that the
+  camera is not installed, or why it cannot be. It said it in English.
 
 ## [1.0.0-beta.1.1] - 2026-12-31
 
