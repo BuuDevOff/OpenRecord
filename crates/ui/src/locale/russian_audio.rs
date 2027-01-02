@@ -469,7 +469,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AudioSourceApplication, "Программа {name}"),
     (
         Key::AudioSourceNetwork,
-        "Живой звук по адресу {address}, пока он передаётся",
+        "Звук с адреса {address}, пока он передаётся",
     ),
     (Key::AudioSourceNetworkName, "Сеть"),
     (Key::AudioSourcePluginUnread, "Звук плагина"),
@@ -500,7 +500,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AudioNetworkClose, "Закрыть звук из сети"),
     (
         Key::AudioNetworkCaption,
-        "Живой звук WAV по HTTP, как его могут передавать VLC и ffmpeg. По сети он идёт без \
+        "Потоковый звук WAV по HTTP, как его могут передавать VLC и ffmpeg. По сети он идёт без \
          шифрования.",
     ),
     (Key::AudioNetworkAddress, "Адрес звука"),
@@ -527,7 +527,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Нет звука: источник такого типа пока не захватывается",
     ),
     (Key::AudioSourceUnnamed, "Устройство без имени"),
-    (Key::AudioDelayShown, "на {ms}\u{a0}мс позже"),
+    (Key::AudioDelayShown, "Позже на {ms}\u{a0}мс"),
     (
         Key::AudioDelayLess,
         "Микшировать {source} на 10\u{a0}мс раньше",

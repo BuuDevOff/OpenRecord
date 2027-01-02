@@ -313,7 +313,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::RefusedLinkMissingNode,
-        "{link} ссылается на {node}, которого нет",
+        "{link} ссылается на несуществующий узел: {node}",
     ),
     (
         Key::RefusedLinkTwice,
@@ -339,7 +339,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::RefusedTrackTwice, "дорожка {id} записывается дважды"),
     (
         Key::RefusedRouteNoBus,
-        "маршрут «{route}» ссылается на {bus}, которой нет",
+        "маршрут «{route}» ссылается на несуществующую шину: {bus}",
     ),
     (Key::RefusedNotMonitorBus, "{bus} — не шина прослушивания"),
     (
@@ -349,7 +349,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::RefusedTwoMasters, "шин Master больше одной"),
     (
         Key::RefusedMixNoInput,
-        "микс площадки {id} ссылается на {node}, которого нет",
+        "микс площадки {id} ссылается на несуществующий узел: {node}",
     ),
     (Key::RefusedTwoMixes, "у площадки {id} больше одного микса"),
     (
@@ -358,11 +358,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::RefusedLayoutNoNode,
-        "раскладка редактора ссылается на {node}, которого нет",
+        "раскладка редактора ссылается на несуществующий узел: {node}",
     ),
     (
         Key::RefusedChainNoNode,
-        "цепочка эффектов относится к {node}, которого нет",
+        "цепочка эффектов относится к несуществующему узлу: {node}",
     ),
     (
         Key::RefusedEffectAt,

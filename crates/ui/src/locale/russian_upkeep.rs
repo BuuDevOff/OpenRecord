@@ -131,7 +131,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::SearchWordsCrash,
-        "Отчёты о сбоях, файлы журнала, ошибки",
+        "Отчёты о сбоях, файлы журнала, неполадки",
     ),
     (
         Key::SearchWordsKeep,

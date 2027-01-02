@@ -1071,7 +1071,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceRecoveryFileFailed,
-        "не удалось прочитать, записать или удалить «{name}» ({reason})",
+        "«{name}» не удалось прочитать, записать или удалить ({reason})",
     ),
     (
         Key::ServiceRecoveryFileHeld,
@@ -1126,7 +1126,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceRecoveryMoreJumps,
-        "Шкала времени прыгает ещё {count} {count:раз|раза|раз}.",
+        "На шкале времени ещё {count} {count:скачок|скачка|скачков}.",
     ),
     (Key::ServiceRecoveryBoxSize, "у блока невозможный размер"),
     (

@@ -48,7 +48,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::IndicatorUnmeasured, "{label}: не измерено."),
     (
         Key::IndicatorMemoryInUse,
-        "занято {used} из {total} на этом компьютере",
+        "{used} из {total} занято на этом компьютере",
     ),
     (
         Key::IndicatorMemoryFull,

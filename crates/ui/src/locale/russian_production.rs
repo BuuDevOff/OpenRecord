@@ -149,10 +149,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::StreamLiveForAt, "В эфире {time} · {bitrate}"),
     (Key::StreamLive, "В эфире"),
     (Key::StreamLiveAt, "В эфире · {bitrate}"),
-    (Key::StreamDroppedOne, "потерян {count}"),
+    (Key::StreamDroppedOne, "{count} потерян"),
     (
         Key::StreamDroppedMany,
-        "{count:потерян|потеряно|потеряно} {count}",
+        "{count} {count:потерян|потеряно|потеряно}",
     ),
     (
         Key::StreamDroppedSentenceOne,
@@ -206,11 +206,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::StreamJumpedOne,
-        "время трансляции прыгнуло {count} раз",
+        "время трансляции сбивалось {count} раз",
     ),
     (
         Key::StreamJumpedMany,
-        "время трансляции прыгнуло {count} {count:раз|раза|раз}",
+        "время трансляции сбивалось {count} {count:раз|раза|раз}",
     ),
     (
         Key::StreamDriftedOne,

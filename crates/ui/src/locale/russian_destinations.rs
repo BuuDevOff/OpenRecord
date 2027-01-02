@@ -331,8 +331,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::DestTermsInstagram,
-        "Instagram сообщает, что программы для трансляций могут отправлять поток и ему, и на \
-         другие платформы.",
+        "Instagram сообщает, что программы для трансляций могут отправлять поток и в Instagram, и \
+         на другие платформы.",
     ),
     (
         Key::DestTermsFacebook,
@@ -355,7 +355,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::DestTermsVimeo,
-        "В справке Vimeo объясняется, как отправлять мероприятие одновременно на другие платформы.",
+        "В справке Vimeo объясняется, как вести трансляцию мероприятия одновременно и на других \
+         платформах.",
     ),
     (
         Key::DestTermsDailymotion,
@@ -525,7 +526,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::DestWhyChannel, "такое имя канала недопустимо"),
     (
         Key::DestWhyProtocol,
-        "в документации {platform} нет приёма по {protocol}",
+        "{platform}: в документации нет приёма по {protocol}",
     ),
     (Key::DestWhyUrl, "адрес сервера недействителен"),
     (
