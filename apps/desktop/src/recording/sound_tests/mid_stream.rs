@@ -9,6 +9,7 @@
 use std::sync::Mutex;
 
 use openrecord_application::ports::audio_engine::AudioEnginePort as _;
+use openrecord_application::ports::encoding::AudioCodec;
 use openrecord_application::ports::streaming::{
     AbortSignal, PublishConnection, PublishError, PublishTransport, StreamLayout, StreamPacket,
     Track, TransportCaps,
@@ -156,8 +157,12 @@ fn a_stream_started_during_a_recording_has_its_sound_whole_and_in_step() {
 
     // The recording is whole: its sound is as long as its picture.
     let movie = fmp4::read(&std::fs::read(&path).unwrap()).expect("a readable file");
-    let recorded = &movie.tracks[1];
-    let samples: u64 = recorded.samples.iter().map(|s| u64::from(s.duration)).sum();
+    let filed_sound = &movie.tracks[1];
+    let samples: u64 = filed_sound
+        .samples
+        .iter()
+        .map(|s| u64::from(s.duration))
+        .sum();
     let pictures = movie.tracks[0].samples.len() as u64;
     assert!(samples + 4 * 1_024 >= pictures * 1_600, "{samples} samples");
 
@@ -194,7 +199,7 @@ fn a_stream_started_during_a_recording_has_its_sound_whole_and_in_step() {
     let (from, len) = (9_600, 48_000);
     let window = &streamed[from..from + len];
     assert!(goertzel_amplitude(window, SPEAKERS.1, RATE) > TONE_LEVEL * 0.8);
-    let filed = decode(recorded, from + len);
+    let filed = decode(filed_sound, from + len);
     let from = i64::try_from(from).unwrap();
     let apart = phase(window, first - picture + from) - phase(&filed[filed.len() - len..], from);
     let thirds = apart * 3.0;
