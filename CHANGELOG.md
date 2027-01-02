@@ -58,6 +58,12 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - The server of a destination may have an underscore in its name, as a local or
   a container network gives one (`rtmp://my_server/live`).
 
+### Security
+
+- On Linux, the D-Bus libraries are at versions without two known faults: a
+  service that could stop answering, and data that could use up memory or end
+  the program (RUSTSEC-2026-0752, RUSTSEC-2026-0751).
+
 ## [1.0.0-beta.1.1] - 2026-12-31
 
 An addition to Beta 1, under the same name. All of it was checked by automated

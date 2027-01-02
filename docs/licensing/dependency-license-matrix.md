@@ -32,7 +32,7 @@ The per-crate data is also in [`dependencies.csv`](dependencies.csv).
 
 <!-- generated:summary -->
 
-- Made from the `Cargo.lock` whose SHA-256 is `1ce0dc697f3ef401…` (line ends as LF).
+- Made from the `Cargo.lock` whose SHA-256 is `d2a12d0b011cfed5…` (line ends as LF).
 - It holds 963 packages: 32 workspace crates and 931 third-party crates, 792 of them built for at least one of the six targets.
 - **654 third-party crates are linked** into what ships on at least one target: 449 on win-x64, 449 on win-arm64, 573 on linux-x64, 570 on linux-arm64, 495 on mac-x64, 492 on mac-arm64.
 - Crates whose only licence is a GPL, LGPL or AGPL one: none. Crates of the six targets that offer one beside another licence: `self_cell` 1.3.0.
@@ -892,7 +892,7 @@ tool that requires strict SPDX expressions may reject them.
 | windows-native-keyring-store | 1.1.0 | `MIT OR Apache-2.0` | `openrecord-storage` | Windows | 8 | 1 |
 | windows-sys | 0.101.0 | `MIT OR Apache-2.0` | `openrecord-telemetry` | Windows | 2 | 0 |
 | x11rb | 0.13.2 | `MIT OR Apache-2.0` | `openrecord-capture`, `openrecord-platform` | Linux | 9 | 0 |
-| zbus | 6.11.0 | `MIT` | `openrecord-platform` | Linux | 28 | 0 |
+| zbus | 6.12.0 | `MIT` | `openrecord-platform` | Linux | 28 | 0 |
 | zbus-secret-service-keyring-store | 1.0.1 | `MIT OR Apache-2.0` | `openrecord-storage` | Linux | 89 | 2 |
 
 <!-- end:direct -->
@@ -1735,15 +1735,15 @@ dependency (the tables say "direct"). `in_cargo_deny_graph` says whether
 | yeslogic-fontconfig-sys | 6.0.2 | `MIT` | linked | Linux | gpui_platform |
 | yoke | 0.8.4 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, oxc_codegen, oxc_diagnostics, +4 |
 | yoke-derive | 0.8.4 | `Unicode-3.0` | proc-macro | all six | gpui, gpui_platform, oxc_codegen, oxc_diagnostics, +4 |
-| zbus | 5.19.2 | `MIT` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
-| zbus | 6.11.0 | `MIT` | linked | Linux | direct, ashpd, gpui_platform |
+| zbus | 5.19.3 | `MIT` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
+| zbus | 6.12.0 | `MIT` | linked | Linux | direct, ashpd, gpui_platform |
 | zbus-lockstep | 0.5.2 | `MIT` | linked | Linux | gpui_platform |
 | zbus-lockstep-macros | 0.5.2 | `MIT` | proc-macro | Linux | gpui_platform |
 | zbus-secret-service-keyring-store | 1.0.1 | `MIT OR Apache-2.0` | linked | Linux | direct |
-| zbus_macros | 5.19.2 | `MIT` | proc-macro | Linux | gpui_platform, zbus-secret-service-keyring-store |
-| zbus_macros | 6.11.0 | `MIT` | proc-macro | Linux | ashpd, gpui_platform, zbus |
+| zbus_macros | 5.19.3 | `MIT` | proc-macro | Linux | gpui_platform, zbus-secret-service-keyring-store |
+| zbus_macros | 6.12.0 | `MIT` | proc-macro | Linux | ashpd, gpui_platform, zbus |
 | zbus_names | 4.3.5 | `MIT` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
-| zbus_utils | 6.2.1 | `MIT` | linked | Linux | ashpd, gpui_platform, zbus |
+| zbus_utils | 6.3.0 | `MIT` | linked | Linux | ashpd, gpui_platform, zbus |
 | zbus_xml | 5.2.1 | `MIT` | linked | Linux | gpui_platform |
 | zcheapstr | 1.4.0 | `MIT` | linked | Linux | ashpd, gpui_platform, zbus, zbus-secret-service-keyring-store |
 | zed-font-kit | 0.3.0 | `MIT OR Apache-2.0` | linked | Linux, macOS | gpui_platform |
@@ -1762,8 +1762,8 @@ dependency (the tables say "direct"). `in_cargo_deny_graph` says whether
 | zerotrie | 0.2.5 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, oxc_codegen, oxc_diagnostics, +4 |
 | zerovec | 0.11.9 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, oxc_codegen, oxc_diagnostics, +4 |
 | zerovec-derive | 0.11.7 | `Unicode-3.0` | proc-macro | all six | gpui, gpui_platform, oxc_codegen, oxc_diagnostics, +4 |
-| zgvariant | 2.0.0 | `MIT` | linked | Linux | gpui_platform |
-| zgvariant_derive | 2.0.0 | `MIT` | proc-macro | Linux | gpui_platform |
+| zgvariant | 2.1.0 | `MIT` | linked | Linux | gpui_platform |
+| zgvariant_derive | 2.1.0 | `MIT` | proc-macro | Linux | gpui_platform |
 | zmij | 1.0.23 | `MIT` | linked | all six | gpui, gpui_platform, oxc_codegen, oxc_parser, +5 |
 | zmij_ecma | 1.0.23 | `MIT` | linked | all six | oxc_codegen, oxc_parser, oxc_semantic, oxc_transformer |
 | zocket | 0.3.0 | `MIT` | linked | Linux | ashpd, gpui_platform, zbus |
