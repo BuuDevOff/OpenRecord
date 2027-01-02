@@ -18,6 +18,9 @@
 //! with `--features heap-sites` and `OPENRECORD_HEAP_SITES=PREFIX`, it
 //! also writes what holds the heap to `PREFIX.rest.txt`,
 //! `PREFIX.recording.txt`, `PREFIX.stopped.txt` and `PREFIX.end.txt`.
+//! `OPENRECORD_STOP_ROUTING=starting` records with the routing a new
+//! profile starts with, one recorded track and the mix a stream would
+//! carry, instead of the saved one with its six tracks.
 
 use openrecord_application::ports::resources::ResourceMonitor;
 use openrecord_application::services::program_output::ProgramOutputs;
@@ -131,19 +134,21 @@ fn many_recordings_with_sound_stop_whole_and_leave_the_memory_flat() {
             .and_then(|length| length.parse().ok())
             .unwrap_or(700),
     );
+    // The routing a new profile starts with, or the saved one.
+    let starting = std::env::var("OPENRECORD_STOP_ROUTING").is_ok_and(|name| name == "starting");
     let scratch = Scratch::new("stops");
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
     let backend = devices();
     let feeder = Feeder::start(backend.clone(), Arc::clone(&clock));
     let audio = Arc::new(AppAudio::start(
         app_engine(&backend, &clock),
-        Some(saved_routing(&scratch.0)),
+        (!starting).then(|| saved_routing(&scratch.0)),
         AudioEncoders::platform(),
     ));
     let Some(program) = program_with(test, Some(Arc::clone(&audio)), &clock) else {
         return;
     };
-    wait_for_streams(&backend, 2);
+    wait_for_streams(&backend, if starting { 1 } else { 2 });
     std::thread::sleep(Duration::from_millis(200));
     let outputs = Arc::new(ProgramOutputs::new(
         Arc::clone(&program) as _,
@@ -192,7 +197,8 @@ fn many_recordings_with_sound_stop_whole_and_leave_the_memory_flat() {
         // frame, and no more than its end.
         let data = std::fs::read(&path).expect("the file is closed and readable");
         let movie = fmp4::read(&data).expect("a readable file");
-        assert_eq!(movie.tracks.len(), 7, "the picture and the recorded tracks");
+        let tracks = if starting { 2 } else { 7 };
+        assert_eq!(movie.tracks.len(), tracks, "the picture and the recorded tracks");
         let video = &movie.tracks[0];
         assert_eq!(video.samples.len() as u64, file.frames);
         let ticks: u64 = video.samples.iter().map(|s| u64::from(s.duration)).sum();
