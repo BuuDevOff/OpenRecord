@@ -66,8 +66,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::MarketplaceDownloading, "{name} wird heruntergeladen…"),
     (
         Key::MarketplaceWhyOffline,
-        "Das Verzeichnis ist nicht erreichbar. Prüfen Sie Ihre Verbindung und versuchen \
-         Sie es erneut.",
+        "Verzeichnis nicht erreichbar. Prüfen Sie die Verbindung und versuchen Sie es \
+         erneut.",
     ),
     (
         Key::MarketplaceWhyNotSetUp,

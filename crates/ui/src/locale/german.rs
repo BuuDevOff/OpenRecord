@@ -126,6 +126,7 @@ pub(super) const SAME_AS_ENGLISH: &[Key] = &[
     Key::FxQ,
     Key::FxGain,
     Key::FxRatio,
+    Key::FxKnee,
     Key::FxAttack,
     Key::FxRelease,
     Key::FxFeedback,

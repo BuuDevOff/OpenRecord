@@ -47,7 +47,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::OutputEncoderReading,
         "Encoder-Einstellungen werden gelesen…",
     ),
-    (Key::OutputEncoderBackend, "Einstellungen für {name}."),
+    (Key::OutputEncoderBackend, "Gilt für {name}."),
     (
         Key::EncoderWhyNvenc,
         "Videos werden von der NVIDIA-Grafikkarte mit NVENC in H.264 encodiert.",

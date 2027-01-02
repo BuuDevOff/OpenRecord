@@ -369,10 +369,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::PatchMakePostMany,
         "{count}\u{a0}Verbindungen nach den Fader legen",
     ),
-    (
-        Key::PatchMuteLinks,
-        "{count}\u{a0}Verbindungen stummschalten",
-    ),
+    (Key::PatchMuteLinks, "{count}\u{a0}Verbindungen stumm"),
     (
         Key::PatchUnmuteLinks,
         "Ton für {count}\u{a0}Verbindungen an",
@@ -382,7 +379,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PatchAtUnity, "Schon bei 0\u{a0}dB"),
     (Key::PatchNodeActions, "Aktionen der Box"),
     (Key::PatchGroupActions, "Aktionen der Gruppe"),
-    (Key::PatchLinkActions, "Aktionen der Verbindung"),
+    (Key::PatchLinkActions, "Verbindungsaktionen"),
     (Key::PatchActions, "Aktionen der Patchbay"),
     (Key::PatchFind, "Box suchen"),
     (Key::PatchFindTip, "Nach Namen suchen (Strg+F)"),
@@ -417,7 +414,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Datei mit {count}\u{a0}Audiospuren",
     ),
     (Key::PatchWillReplace, "{from} statt {old} an {to} senden"),
-    (Key::PatchSinkWires, "Überträgt"),
+    (Key::PatchSinkWires, "Sendet"),
     (Key::PatchSinkNoWire, "Nichts verbunden"),
     (Key::PatchUnwire, "{name} entfernen"),
     (Key::PatchSinkActions, "Aktionen für Aufnahme und Kanäle"),
@@ -563,11 +560,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AudioMixStream, "Stream-Mix"),
     (Key::AudioMixOwn, "Eigener Mix"),
     (Key::AudioMixName, "Mix von {channel}"),
-    (Key::AudioMixCarries, "Überträgt {mix}."),
+    (Key::AudioMixCarries, "Sendet {mix}."),
     (
         Key::AudioMixCarriesOwn,
-        "Überträgt einen eigenen Mix: jeder Eingang mit seinem Fader, dann mit dem hier \
-         eingestellten Pegel.",
+        "Sendet einen eigenen Mix: jeder Eingang mit seinem Fader, dann mit dem Pegel \
+         hier.",
     ),
     (
         Key::AudioMixTooWide,

@@ -236,7 +236,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::PluginsWhyRevoked,
-        "das Verzeichnis hat diese Version zurückgezogen.",
+        "das Verzeichnis zog diese Version zurück.",
     ),
     (
         Key::PluginsWhyNewerFormat,
@@ -270,7 +270,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PluginsOpenFolder, "Plugin-Ordner öffnen"),
     (Key::PluginsInstallPick, "Prüfen"),
     (Key::PluginsInstallChecking, "Plugin wird geprüft…"),
-    (Key::PluginsInstalling, "Wird installiert…"),
+    (Key::PluginsInstalling, "Installation…"),
     (
         Key::PluginsInstallNoDialog,
         "Es wurde nichts installiert: Das Auswahlfenster ging nicht auf.",
@@ -291,7 +291,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PluginsReviewIdentifier, "Kennung: {id}"),
     (
         Key::PluginsReviewSignedByPublisher,
-        "Mit einem Schlüssel signiert, dem Sie vertrauen, geführt als {signer}.",
+        "Signiert mit vertrautem Schlüssel, geführt als {signer}.",
     ),
     (
         Key::PluginsReviewSignedRegistry,

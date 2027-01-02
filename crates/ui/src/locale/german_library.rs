@@ -130,7 +130,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::LibraryConverted, "In {name} umgewandelt."),
     (
         Key::LibraryCancelled,
-        "Die Umwandlung wurde abgebrochen; es ist nichts zurückgeblieben.",
+        "Umwandlung abgebrochen; nichts blieb zurück.",
     ),
     (
         Key::LibraryNotConverted,
@@ -152,11 +152,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::LibraryStemSkipped, "{track} ausgelassen: {reason}"),
     (
         Key::LibraryStemsCancelled,
-        "Der Export wurde abgebrochen; es ist nichts zurückgeblieben.",
+        "Export abgebrochen; nichts blieb zurück.",
     ),
     (
         Key::LibraryStemsNotExported,
-        "Die Einzelspuren von {name} konnten nicht exportiert werden: {reason}",
+        "Einzelspuren von {name} nicht exportiert: {reason}",
     ),
     (Key::LibraryMissing, "{name} ist nicht mehr im Ordner."),
     (Key::LibraryNoMatch, "Keine Aufnahme hier passt zum Filter."),
@@ -208,8 +208,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::LibraryNotMarked,
         "Die Favoriten für {name} konnten nicht gespeichert werden.",
     ),
-    (Key::LibraryTrimStart, "Hier beginnen"),
-    (Key::LibraryTrimEnd, "Hier enden"),
+    (Key::LibraryTrimStart, "Anfang hier"),
+    (Key::LibraryTrimEnd, "Ende hier"),
     (Key::LibraryTrimPart, "Von {start} bis {end}"),
     (Key::LibraryTrimSave, "Diesen Teil speichern"),
     (
@@ -360,7 +360,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "{count} Unterordner ließen sich nicht öffnen: Prüfen Sie die Berechtigungen. Die \
          Aufnahmen darin sind nicht aufgelistet.",
     ),
-    (Key::LibraryConverting, "Wird in MP4 umgewandelt…"),
+    (Key::LibraryConverting, "Umwandlung in MP4…"),
     (
         Key::LibraryStemsExportedBody,
         "Der Ordner der Einzelspuren liegt neben der Aufnahme, die unverändert bleibt.",

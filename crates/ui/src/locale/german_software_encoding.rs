@@ -25,21 +25,21 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::SoftwareBehindFasterPreset,
-        "Der Ton ist vollständig, und eine Aufnahme läuft normal. Wählen Sie für den \
-         nächsten Start ein schnelleres Preset unter Einstellungen > Ausgabe oder eine \
-         kleinere Leinwand oder niedrigere Bildrate unter Einstellungen > Video.",
+        "Der Ton ist vollständig, und eine Aufnahme lässt sich normal abspielen. Wählen \
+         Sie für den nächsten Start ein schnelleres Preset unter Einstellungen > Ausgabe \
+         oder eine kleinere Leinwand oder niedrigere Bildrate unter Einstellungen > Video.",
     ),
     (
         Key::SoftwareBehindSmallerPicture,
-        "Der Ton ist vollständig, und eine Aufnahme läuft normal. Wählen Sie für den \
-         nächsten Start eine kleinere Leinwand oder niedrigere Bildrate unter \
+        "Der Ton ist vollständig, und eine Aufnahme lässt sich normal abspielen. Wählen \
+         Sie für den nächsten Start eine kleinere Leinwand oder niedrigere Bildrate unter \
          Einstellungen > Video.",
     ),
     (
         Key::SoftwareBehindLessWork,
-        "Der Ton ist vollständig, und eine Aufnahme läuft normal. Wählen Sie für den \
-         nächsten Start unter Einstellungen > Video eine niedrigere Bildrate, schalten Sie \
-         eine Leinwand aus oder schließen Sie andere Programme. Warum kein schnellerer \
-         Encoder genutzt wird, steht unter Einstellungen > Ausgabe.",
+        "Der Ton ist vollständig, und eine Aufnahme lässt sich normal abspielen. Wählen \
+         Sie für den nächsten Start unter Einstellungen > Video eine niedrigere Bildrate, \
+         schalten Sie eine Leinwand aus oder schließen Sie andere Programme. Warum kein \
+         schnellerer Encoder genutzt wird, steht unter Einstellungen > Ausgabe.",
     ),
 ];

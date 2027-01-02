@@ -283,7 +283,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::DelayPolicyNotRead,
-        "Die Einstellungen zur Speicherung konnten nicht gelesen werden: {reason}.",
+        "Speichereinstellungen nicht lesbar: {reason}.",
     ),
     (
         Key::DelayPolicyNotSaved,

@@ -23,13 +23,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::SafeModeLeaveAsked,
-        "Um den abgesicherten Modus zu verlassen, schließen Sie Open Record und starten \
-         Sie es ohne --safe-mode neu.",
+        "Zum Verlassen des abgesicherten Modus Open Record schließen und ohne --safe-mode \
+         neu starten.",
     ),
     (
         Key::SafeModeLeaveAgain,
-        "Um den abgesicherten Modus zu verlassen, schließen Sie Open Record und starten \
-         Sie es neu.",
+        "Zum Verlassen des abgesicherten Modus Open Record schließen und neu starten.",
     ),
     (Key::SafeModeAlreadyOpen, "Open Record ist schon geöffnet"),
     (

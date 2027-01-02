@@ -14,8 +14,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::DestYours, "Ihre Ziele"),
     (
         Key::DestNone,
-        "Noch keine Ziele. Fügen Sie eines für jede Plattform oder jeden Server hinzu, auf \
-         dem Sie streamen; es erscheint hier und als Kanal unter „Produktion“.",
+        "Noch keine Ziele. Fügen Sie für jede Plattform und jeden Server, auf denen Sie \
+         streamen, eines hinzu; es erscheint hier und als Kanal unter „Produktion“.",
     ),
     (
         Key::DestCount,
@@ -28,8 +28,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::DestKeep, "Behalten"),
     (
         Key::DestRemoveQuestion,
-        "{channel} von {platform} entfernen? Ein gespeicherter Schlüssel wird mit \
-         gelöscht.",
+        "{channel} von {platform} entfernen? Ein gespeicherter Schlüssel wird mitgelöscht.",
     ),
     (Key::DestUnknownPlatform, "Unbekannte Plattform"),
     (
@@ -199,11 +198,13 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::DestKeyToken, "Token"),
     (
         Key::DestKeyCleared,
-        "Der Schlüssel wurde nicht gespeichert und gelöscht. Fügen Sie ihn erneut ein.",
+        "Der Schlüssel wurde nicht gespeichert, das Feld ist wieder leer. Fügen Sie ihn \
+         erneut ein.",
     ),
     (
         Key::DestPassphraseCleared,
-        "Die Passphrase wurde nicht gespeichert und gelöscht. Fügen Sie sie erneut ein.",
+        "Die Passphrase wurde nicht gespeichert, das Feld ist wieder leer. Fügen Sie sie \
+         erneut ein.",
     ),
     (Key::DestChannelEmpty, "Geben Sie einen Kanalnamen ein."),
     (Key::DestChannelTooLong, "Höchstens {max}\u{a0}Zeichen."),
@@ -493,16 +494,16 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::DestCanvasGone, "Entfernte Leinwand"),
     (
         Key::DestBitrateHelpLimit,
-        "kbit/s. Leer gilt das dokumentierte Maximum von {platform}, {max}\u{a0}kbit/s, \
-         oder weniger: Ziele mit derselben Leinwand teilen sich deren Encoder, mit der \
-         niedrigsten Bitrate, die alle nehmen. Eine Wahl hier kann diesen Computer einen \
-         weiteren Encoder kosten.",
+        "kbit/s. Ohne Angabe gilt das dokumentierte Maximum von {platform}, \
+         {max}\u{a0}kbit/s, oder weniger: Ziele mit derselben Leinwand teilen sich deren \
+         Encoder, mit der niedrigsten Bitrate, die alle nehmen. Eine Wahl hier kann diesen \
+         Computer einen weiteren Encoder kosten.",
     ),
     (
         Key::DestBitrateHelp,
-        "kbit/s. Leer wählt Open Record: Ziele mit derselben Leinwand teilen sich deren \
-         Encoder, mit der niedrigsten Bitrate, die alle nehmen. Eine Wahl hier kann diesen \
-         Computer einen weiteren Encoder kosten.",
+        "kbit/s. Ohne Angabe wählt Open Record: Ziele mit derselben Leinwand teilen sich \
+         deren Encoder, mit der niedrigsten Bitrate, die alle nehmen. Eine Wahl hier kann \
+         diesen Computer einen weiteren Encoder kosten.",
     ),
     (
         Key::DestBitrateWhole,

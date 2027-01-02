@@ -5,10 +5,7 @@ use super::Key;
 /// The keys of the reasons a service gives for a failure with their German text.
 pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::CauseDiskFull, "der Datenträger ist voll"),
-    (
-        Key::CauseAccessDenied,
-        "das System hat den Zugriff verweigert",
-    ),
+    (Key::CauseAccessDenied, "das System verweigert den Zugriff"),
     (Key::CauseReadOnly, "der Datenträger ist schreibgeschützt"),
     (Key::CauseInUse, "ein anderes Programm nutzt die Datei"),
     (
@@ -41,7 +38,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (Key::CauseTooLarge, "die Datei ist zu groß"),
     (Key::CauseNotValid, "ein Wert ist nicht erlaubt"),
-    (Key::CauseOffline, "das Netzwerk hat nicht geantwortet"),
+    (Key::CauseOffline, "das Netzwerk antwortet nicht"),
     (Key::CauseCancelled, "der Vorgang wurde abgebrochen"),
     (Key::CauseNotAvailable, "diese Version kann das nicht"),
     (

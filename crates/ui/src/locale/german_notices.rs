@@ -77,8 +77,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::SystemNoticeTitleUnreachableBody,
-        "Der Stream läuft weiter. Die Plattform hat nicht geantwortet: Setzen Sie den \
-         Titel auf der Plattform.",
+        "Der Stream läuft weiter. Keine Antwort der Plattform: Setzen Sie den Titel dort.",
     ),
     (
         Key::SystemNoticeChannelDropped,

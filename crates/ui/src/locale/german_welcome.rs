@@ -61,8 +61,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::WelcomeAskReports,
-        "Der Fehler und wo er im Programm auftrat: dazu die letzten Zeilen des Protokolls \
-         und Ihre Versionen von App und System.",
+        "Der Fehler und wo er im Programm auftrat, die letzten Zeilen des Protokolls, Ihre \
+         Versionen von App und System.",
     ),
     (
         Key::WelcomeAskStatistics,
@@ -71,12 +71,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::WelcomeAskUsage,
-        "Wie oft und wie lange Sie die App nutzen, während Sie sie nutzen, mit Sprache und \
+        "Wie oft und wie lange Sie die App nutzen, laufend erfasst, mit Sprache und \
          Design.",
     ),
     (
         Key::WelcomeAskChange,
-        "Unter Einstellungen > Datenschutz können Sie jedes einzeln wählen und Ihre \
+        "Unter Einstellungen > Datenschutz können Sie alles einzeln wählen und Ihre \
          Meinung ändern.",
     ),
     (
@@ -104,8 +104,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PrivacyMore, "Mehr auf der Website"),
     (Key::WelcomeAskYes, "Ja, senden"),
     (Key::WelcomeAskNo, "Nein, nichts senden"),
-    (Key::WelcomeSkip, "Auslassen"),
-    (Key::WelcomePassTour, "Rundgang auslassen"),
+    (Key::WelcomeSkip, "Überspringen"),
+    (Key::WelcomePassTour, "Rundgang überspringen"),
     (Key::WelcomeBack, "Zurück"),
     (Key::WelcomeNext, "Weiter"),
     (Key::WelcomeFinish, "Studio öffnen"),

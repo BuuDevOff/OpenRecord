@@ -57,7 +57,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::SetupRunning,
-        "Open Record ist geöffnet. Schließen Sie es zuerst.",
+        "Open Record ist geöffnet. Schließen Sie es, dann erneut versuchen.",
     ),
     (
         Key::SetupCameraInUse,
@@ -118,8 +118,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::SetupTermsDataTitle, "Ihre Daten"),
     (
         Key::SetupTermsData,
-        "Nie Ihr Name, Ihre Schlüssel, Ihre Dateien oder was Sie aufnehmen. Ihre \
-         IP-Adresse wird nicht gespeichert. Berichte werden nach 90 Tagen gelöscht, \
+        "Nie gesendet werden Ihr Name, Ihre Schlüssel, Ihre Dateien oder Ihre Aufnahmen. \
+         Ihre IP-Adresse wird nicht gespeichert. Berichte werden nach 90 Tagen gelöscht, \
          Statistiken nach 25 Monaten.",
     ),
     (Key::SetupTermsMore, "Alles ansehen, was gesendet wird"),
@@ -157,7 +157,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::SetupPlaceHint, "Ein Ordner, etwa D:\\Apps"),
     (Key::SetupPlaceBrowse, "Durchsuchen…"),
     (Key::SetupPlaceChoose, "Auswählen"),
-    (Key::SetupPlaceFinal, "Open Record kommt in {folder}"),
+    (Key::SetupPlaceFinal, "Open Record kommt nach {folder}"),
     (
         Key::SetupPlaceRoom,
         "Braucht {needs}. Auf {disk} sind {free} frei",
@@ -169,13 +169,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::SetupPlaceNoWindow,
-        "Windows hat sein Ordnerfenster nicht geöffnet. Schreiben Sie den Ordner in das \
-         Feld.",
+        "Windows hat sein Ordnerfenster nicht geöffnet. Geben Sie den Ordner im Feld an.",
     ),
     (
         Key::SetupPlaceWritten,
-        "Schreiben Sie einen vollständigen Ordner auf einem Datenträger dieses Computers, \
-         etwa D:\\Apps.",
+        "Geben Sie den vollständigen Pfad eines Ordners auf diesem Computer an, etwa \
+         D:\\Apps.",
     ),
     (
         Key::SetupPlaceTooLong,
@@ -183,8 +182,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::SetupPlaceDisk,
-        "Das ist kein fest eingebauter Datenträger dieses Computers. Netzlaufwerke, \
-         Wechseldatenträger und umgeleitete Laufwerke sind nicht erlaubt.",
+        "Das ist kein fest eingebauter Datenträger. Netzwerk-, Wechsel- und umgeleitete \
+         Laufwerke sind nicht erlaubt.",
     ),
     (
         Key::SetupPlaceFileSystem,
@@ -198,8 +197,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::SetupPlaceLink,
-        "Dieser Pfad führt über eine Verknüpfung oder einen verkürzten Namen. Schreiben \
-         Sie den echten Pfad des Ordners.",
+        "Dieser Pfad enthält eine Verknüpfung oder einen verkürzten Namen. Geben Sie den \
+         echten Pfad an.",
     ),
     (
         Key::SetupPlaceOpen,

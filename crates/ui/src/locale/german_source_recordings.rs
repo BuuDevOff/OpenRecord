@@ -59,7 +59,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::SourceRecTargetHelp,
         "Ein Bildschirm, ein Fenster, ein Spiel oder eine Kamera wird aufgenommen, sobald \
-         sie Quelle einer Szene sind, auf Sendung oder nicht.",
+         eine Szene die Quelle enthält, auf Sendung oder nicht.",
     ),
     (Key::SourceRecSize, "Größe"),
     (Key::SourceRecFrameRate, "Bilder pro Sekunde"),
@@ -127,10 +127,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::ServiceRecordingsOfSourcesNotSaved,
         "Die Aufnahmen von Quellen konnten nicht gespeichert werden: {reason}",
     ),
-    (
-        Key::ServiceOpenRecordIsClosing,
-        "Open Record wird geschlossen.",
-    ),
+    (Key::ServiceOpenRecordIsClosing, "Open Record schließt."),
     (
         Key::ServiceCannotComposeASource,
         "Dieser Computer kann das Bild einer Quelle nicht zusammensetzen.",
