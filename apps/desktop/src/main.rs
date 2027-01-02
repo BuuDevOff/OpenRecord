@@ -134,6 +134,8 @@ mod clip_shelf;
 mod delay_clips;
 #[cfg(not(windows))]
 mod display_capture;
+#[cfg(windows)]
+mod early_device;
 mod instant_delay;
 mod kept_live;
 mod lifecycle;
@@ -277,6 +279,11 @@ fn main() {
     // Before anything saved is opened: this run may end where the one
     // before it did, and what that one left is sent first (ADR-0470).
     mark("alone");
+    // The driver of the graphics card loads meanwhile (ADR-0487).
+    #[cfg(windows)]
+    if !run.mode().is_safe() && !background::started_by_system() {
+        early_device::make(preview::CARD);
+    }
     send_reports(&run, &first);
     mark("reports sent");
     let (services, routing) = saved_services(run.mode());

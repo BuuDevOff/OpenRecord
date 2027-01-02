@@ -388,6 +388,7 @@ supersede an earlier one; we never edit history.
 | [0484](0484-a-tap-keeps-its-two-seconds-in-a-ring-it-rarely-writes.md) | A tap keeps its two seconds in a ring it rarely writes | Proposed |
 | [0485](0485-the-mix-of-a-stream-opens-with-the-stream.md) | The mix of a stream opens with the stream | Proposed |
 | [0486](0486-nothing-wakes-for-a-picture-that-says-nothing-new.md) | Nothing wakes for a picture that says nothing new | Proposed |
+| [0487](0487-the-graphics-driver-loads-beside-the-start.md) | The graphics driver loads beside the start | Proposed |
 
 ## Writing a new ADR
 
