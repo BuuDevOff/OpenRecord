@@ -190,11 +190,12 @@ fn the_store_keeps_the_stream_s_audio_then_the_recording_s_beside_the_video() {
     }));
     fixture.record();
     let _hold = fixture.hook.hold(Holder::Replay).expect("the store wakes");
-    let mut fed = 0;
-    while fed < 60 {
-        engine.feed_until((fed + 10) * SAMPLES_PER_FRAME);
-        assert_eq!(fixture.launcher.capture.feed(10), 10);
-        fed += 10;
+    let feed = |frames: i64| {
+        engine.feed_until((fixture.launcher.capture.next_index() + frames) * SAMPLES_PER_FRAME);
+        assert_eq!(fixture.launcher.capture.feed(frames), frames);
+    };
+    for _ in 0..6 {
+        feed(10);
     }
     wait_until("60 recorded packets", || fixture.muxing.len(0) == 60);
     let store = fixture.hook.store().expect("awake");
@@ -209,11 +210,19 @@ fn the_store_keeps_the_stream_s_audio_then_the_recording_s_beside_the_video() {
         .iter()
         .all(|track| matches!(track, TrackConfig::Audio(_))));
     // The recorded tracks are stored because the replay holds the store.
-    for wanted in 1..=3 {
-        wait_until("the audio in the store", || {
-            held(&store).iter().any(|packet| packet.track == wanted)
-        });
+    let has = |wanted| held(&store).iter().any(|packet| packet.track == wanted);
+    for wanted in 2..=3 {
+        wait_until("the audio in the store", || has(wanted));
     }
+    // The mix of the stream is for a delay: it is not open before one.
+    assert!(!has(1));
+    assert_eq!(engine.taps(), 2);
+    let _delay = fixture.hook.hold(Holder::Delay).expect("awake already");
+    wait_until("the stream's mix in the store", || {
+        feed(1);
+        has(1)
+    });
+    assert_eq!(engine.taps(), 3);
     drop(store);
     fixture
         .outputs

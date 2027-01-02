@@ -196,11 +196,14 @@ fn a_stream_started_during_a_recording_has_its_sound_whole_and_in_step() {
     assert!(goertzel_amplitude(window, SPEAKERS.1, RATE) > TONE_LEVEL * 0.8);
     let filed = decode(recorded, from + len);
     let from = i64::try_from(from).unwrap();
-    let apart = phase(window, first - picture + from)
-        - phase(&filed[filed.len() - len..], from);
+    let apart = phase(window, first - picture + from) - phase(&filed[filed.len() - len..], from);
     let thirds = apart * 3.0;
     let samples = (thirds - thirds.round()) / 3.0 * f64::from(RATE) / SPEAKERS.1;
     println!("the stream's sound is {samples:.2} samples from the file's");
     assert!(samples.abs() < 1.5, "{samples} samples apart");
-    assert_eq!(PICTURE * 440 * 3 % i64::from(RATE), 0, "whole thirds a picture");
+    assert_eq!(
+        PICTURE * 440 * 3 % i64::from(RATE),
+        0,
+        "whole thirds a picture"
+    );
 }

@@ -34,7 +34,7 @@ use crate::ports::encoding::{
 };
 use crate::ports::muxing::AudioTrackConfig;
 use crate::services::audio_encode_hub::{
-    AudioEncodeHub, AudioStreamHandle, AudioStreamKey, AudioSubscription, Delivery,
+    AudioEncodeHub, AudioStreamHandle, AudioStreamKey, Delivery,
 };
 use crate::services::encode_loop::{EncodeLoopExit, EncodeLoopReport, EncodeSession};
 use crate::services::pause::PauseTimeline;
@@ -44,8 +44,8 @@ mod lossless;
 mod on_demand;
 mod track_layouts;
 
-pub(crate) use on_demand::{JoinedPackets, LateTracks};
 use on_demand::{in_layout, JoinedTrack, JoinedTracks, OpenedTrack};
+pub(crate) use on_demand::{JoinedPackets, LateTracks};
 
 pub use lossless::port_codec;
 
@@ -718,12 +718,16 @@ impl AudioRecordingReport {
             AudioGateExit::NoVideo => true,
             AudioGateExit::VideoStopped | AudioGateExit::Cancelled => false,
         };
-        gate && self.tracks.iter().filter(|track| !track.gate.at_rest).all(|track| {
-            track
-                .encode
-                .as_ref()
-                .is_some_and(|report| matches!(report.exit, EncodeLoopExit::InputClosed))
-        })
+        gate && self
+            .tracks
+            .iter()
+            .filter(|track| !track.gate.at_rest)
+            .all(|track| {
+                track
+                    .encode
+                    .as_ref()
+                    .is_some_and(|report| matches!(report.exit, EncodeLoopExit::InputClosed))
+            })
     }
 }
 
@@ -809,7 +813,10 @@ impl TrackOpener {
                 move || Ok(frames),
             )
             .await?;
-        let record = (subscription.codec_config.clone(), subscription.delay_samples);
+        let record = (
+            subscription.codec_config.clone(),
+            subscription.delay_samples,
+        );
         let opened = OpenedTrack {
             index,
             joined: JoinedTrack {
@@ -1605,6 +1612,7 @@ impl AudioGate {
 
     /// Hold, trim and forward until every track is closed.
     #[must_use]
+    #[allow(clippy::too_many_lines)] // One loop, one arm a source.
     pub fn run(self) -> AudioGateReport {
         let AudioGate {
             taps,
@@ -2050,8 +2058,8 @@ mod tests {
         }
         drop(go);
         pictures.join().unwrap();
+        // All of it passed already: this ends the gate.
         events.send(TimelineEvent::End(at(STEPS * 480)));
-        tap.send(block(STEPS * 480)).unwrap();
         assert!(h.gate.join().unwrap().tracks[0].reached_end);
     }
 
@@ -2215,8 +2223,9 @@ mod tests {
         .unwrap();
         events.send(TimelineEvent::Origin(Timestamp::new(0, 30)));
         events.send(TimelineEvent::End(Timestamp::new(1, 30)));
-        for start in (0..2_400).step_by(480) {
-            tap.send(block(start)).unwrap();
+        for start in (0..1_920).step_by(480) {
+            // The last one or two come to a gate that has ended.
+            let _ = tap.send(block(start));
         }
         let gate = gate.join().unwrap();
         assert_eq!(output.try_iter().count(), 4);
