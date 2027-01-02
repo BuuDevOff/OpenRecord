@@ -141,7 +141,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::RailNoDisplay, "Kein Bildschirm gefunden."),
     (
         Key::RailDisplayMissing,
-        "Der gewählte Bildschirm ist nicht angeschlossen.",
+        "Gewählter Bildschirm nicht angeschlossen.",
     ),
     (Key::RailLookingForWindows, "Suche nach Fenstern…"),
     (Key::RailNoWindow, "Kein Fenster gefunden."),
@@ -306,7 +306,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PickerClose, "Schließen"),
     (Key::PickerTitle, "Bildschirm und Bereich"),
     (Key::PickerDisplays, "Bildschirme"),
-    (Key::PickerChoose, "Wählen Sie einen Bildschirm."),
+    (Key::PickerChoose, "Bildschirm wählen."),
     (
         Key::PickerDisplay,
         "Bildschirm {number}, {width} × {height}",

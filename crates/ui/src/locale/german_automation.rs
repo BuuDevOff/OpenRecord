@@ -38,7 +38,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::AutomationEmpty,
-        "Noch keine Regel. Eine Regel sagt: WENN das passiert, DANN tu dies, SONST etwas \
+        "Noch keine Regel. Eine Regel sagt: WENN das passiert, DANN dies tun, SONST etwas \
          anderes.",
     ),
     (Key::AutomationNew, "Neue Regel"),
@@ -157,10 +157,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::AutomationRunLine,
         "{time} · {name} · {branch} · {cause}",
     ),
-    (
-        Key::AutomationCauseConditions,
-        "ihre Bedingungen haben sich geändert",
-    ),
+    (Key::AutomationCauseConditions, "geänderte Bedingungen"),
     (Key::AutomationCauseEvent, "ein Ereignis ist eingetreten"),
     (Key::AutomationCauseHand, "von Ihnen ausgeführt"),
     (
@@ -171,7 +168,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AutomationDone, "Alle Schritte sind erledigt."),
     (
         Key::AutomationReplaced,
-        "Die Regel lief vor dem Ende erneut an, und das hat sie ersetzt.",
+        "Die Regel lief vor dem Ende erneut an; der neue Lauf hat diesen ersetzt.",
     ),
     (
         Key::AutomationStopped,
@@ -303,7 +300,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::AutomationWrongEvent,
-        "Ein Ereignis lässt sich nicht umkehren und dauert keine Zeit an.",
+        "Ein Ereignis lässt sich nicht umkehren und hat keine Dauer.",
     ),
     (
         Key::AutomationWrongFilter,
@@ -352,7 +349,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AutomationCheckRecording, "Aufnahme"),
     (Key::AutomationCheckItemOnAir, "Quelle auf Sendung"),
     (Key::AutomationCheckShown, "Quelle in ihrer Szene sichtbar"),
-    (Key::AutomationCheckSound, "Lautstärkepegel"),
+    (Key::AutomationCheckSound, "Tonpegel"),
     (Key::AutomationCheckInFront, "Fenster im Vordergrund"),
     (Key::AutomationCheckRuns, "Programm läuft"),
     (Key::AutomationCheckStarts, "Programm startet"),
@@ -365,8 +362,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AutomationStepShow, "Quelle anzeigen oder ausblenden"),
     (Key::AutomationStepFilter, "Filter ein- oder ausschalten"),
     (Key::AutomationStepFilterSettings, "Filter einstellen"),
-    (Key::AutomationStepVolume, "Lautstärke einstellen"),
-    (Key::AutomationStepMute, "Ton aus- oder anschalten"),
+    (Key::AutomationStepVolume, "Lautstärke setzen"),
+    (Key::AutomationStepMute, "Ton aus- oder einschalten"),
     (Key::AutomationStepAnimate, "Animation starten"),
     (Key::AutomationStepStartRecording, "Aufnahme starten"),
     (Key::AutomationStepStopRecording, "Aufnahme beenden"),
@@ -409,8 +406,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AutomationMobile, "Mobil"),
     (Key::AutomationState, "Status"),
     (Key::AutomationLive, "Ist live"),
-    (Key::AutomationReconnecting, "Ein Kanal verbindet neu"),
-    (Key::AutomationChannelFailed, "Ein Kanal wurde beendet"),
+    (Key::AutomationReconnecting, "Ein Kanal verbindet sich neu"),
+    (Key::AutomationChannelFailed, "Ein Kanal ist ausgefallen"),
     (Key::AutomationRecordingRuns, "Läuft"),
     (Key::AutomationRecordingPaused, "Ist pausiert"),
     (Key::AutomationItem, "Quelle"),
@@ -443,8 +440,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Die Regel behält die Einstellungen, die der Filter bei Ihrer Wahl hatte.",
     ),
     (Key::AutomationAnimation, "Animation"),
-    (Key::AutomationWholeClip, "Alles Behaltene"),
+    (Key::AutomationWholeClip, "Alles Vorhandene"),
     (Key::AutomationShortClip, "Die letzten {seconds} Sekunden"),
     (Key::AutomationClipLength, "Länge des Clips"),
-    (Key::AutomationAdded, "Zu addierende Zahl"),
+    (Key::AutomationAdded, "Zahl zum Addieren"),
 ];

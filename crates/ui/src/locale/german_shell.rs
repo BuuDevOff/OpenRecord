@@ -345,7 +345,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::AudioDevicesRefusedTitle,
         "Was Sie hier nicht mithören können",
     ),
-    (Key::AudioDevicesMeansOpening, "Wird geöffnet…"),
+    (Key::AudioDevicesMeansOpening, "Öffnet…"),
     (Key::AudioDevicesBufferLabel, "Puffer"),
     (Key::AudioDevicesBufferName, "Puffer von {name}"),
     (

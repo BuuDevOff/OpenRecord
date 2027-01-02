@@ -319,8 +319,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::HotkeysSwitchNotSaved,
-        "Der Schalter konnte nicht gespeichert werden: {error}. Es hat sich nichts \
-         geändert.",
+        "Schalter nicht gespeichert: {error}. Nichts geändert.",
     ),
     (Key::HotkeysOr, "oder"),
     (Key::HotkeysSpoken, "{keys}: {action}"),
@@ -366,7 +365,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::HotkeysNotSaved,
-        "Die Tastenkürzel konnten nicht gespeichert werden: {error}. Es hat sich nichts \
-         geändert.",
+        "Tastenkürzel nicht gespeichert: {error}. Nichts geändert.",
     ),
 ];

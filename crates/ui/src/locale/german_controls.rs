@@ -90,7 +90,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PanelClipsOn, "Clips sind an"),
     (
         Key::PanelClipsWaiting,
-        "Keine Clips werden gehalten: {reason}",
+        "Clips werden nicht bereitgehalten: {reason}",
     ),
     (
         Key::PanelScreenshotReady,
@@ -147,7 +147,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::PanelCameraStopping,
         "Die virtuelle Kamera wird beendet…",
     ),
-    (Key::PanelInstalling, "Wird installiert…"),
+    (Key::PanelInstalling, "Installation…"),
     (Key::PanelCamera, "Virtuelle Kamera"),
     (
         Key::PanelCameraChecking,

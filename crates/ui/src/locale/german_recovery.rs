@@ -135,7 +135,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::RecoveryAtLeastEnd, "mindestens {duration} am Ende"),
     (Key::RecoveryRepair, "In Kopie reparieren"),
     (Key::RecoveryTryAgain, "Wiederholen"),
-    (Key::RecoveryRepairing, "Wird repariert…"),
+    (Key::RecoveryRepairing, "Reparatur…"),
     (Key::RecoveryRemoving, "Wird entfernt…"),
     (Key::RecoveryKeeping, "Wird behalten…"),
     (Key::RecoveryDismissing, "Wird aussortiert…"),

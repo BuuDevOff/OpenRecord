@@ -59,11 +59,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ImportWhySound,
-        "Töne werden im Audiomixer eingestellt. Fügen Sie ihn dort hinzu.",
+        "Töne werden im Audiomixer eingestellt. Fügen Sie diesen dort hinzu.",
     ),
     (
         Key::ImportWhySoundEffect,
-        "Toneffekte werden im Audiomixer eingestellt. Fügen Sie ihn dort hinzu.",
+        "Toneffekte werden im Audiomixer eingestellt. Fügen Sie diesen dort hinzu.",
     ),
     (
         Key::ImportWhyVolume,

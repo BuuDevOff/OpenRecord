@@ -88,8 +88,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceThisBuildRecordsEveryAudioTrack,
-        "Diese Version nimmt alle Audiospuren auf; wählen Sie auf der Seite „Aufnahme“ \
-         „Alle Spuren“.",
+        "Diese Version nimmt alle Audiospuren auf; wählen Sie „Alle Spuren“ auf der Seite \
+         „Aufnahme“.",
     ),
     (
         Key::ServiceThisEncoderRecordsThePcCanvas,
@@ -339,7 +339,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceEveryNameIsTakenTryAgain,
-        "Alle Namen sind vergeben; versuchen Sie es erneut.",
+        "Alle Namen sind vergeben; erneut versuchen.",
     ),
     (
         Key::ServiceTheCanvasIsNotRecorded,
@@ -439,12 +439,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::ServiceNoStreamIsRunning, "es läuft kein Stream"),
     (
         Key::ServiceTurnOnAChannelFirst,
-        "Schalten Sie zuerst einen Kanal ein.",
+        "Zuerst einen Kanal einschalten.",
     ),
-    (
-        Key::ServiceAddASceneFirst,
-        "Fügen Sie zuerst eine Szene hinzu.",
-    ),
+    (Key::ServiceAddASceneFirst, "Zuerst eine Szene hinzufügen."),
     (
         Key::ServiceThatChannelHasNotFailed,
         "Dieser Kanal ist nicht ausgefallen.",
@@ -493,11 +490,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceTheProgramPipelineHasEnded,
-        "Das Programm wurde beendet.",
+        "Die Programmausgabe wurde beendet.",
     ),
     (
         Key::ServiceTheProgramPipelineEnded,
-        "das Programm wurde beendet",
+        "die Programmausgabe wurde beendet",
     ),
     (
         Key::ServiceARecordingIsAlreadyRunning,
@@ -553,7 +550,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceTheStorageSettingsOfTheDelay,
-        "Die Einstellungen zur Speicherung des Delays konnten nicht gelesen werden.",
+        "Die Speichereinstellungen des Delays waren nicht lesbar.",
     ),
     (
         Key::ServiceTheStreamEndedBecauseEveryChannel,
@@ -588,7 +585,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceTheFolderForTheDelayCould,
-        "Der Ordner für das Delay konnte nicht gelesen werden.",
+        "Der Ordner des Delays war nicht lesbar.",
     ),
     (
         Key::ServiceTheDelayNeedsGbOnDisk,
@@ -727,7 +724,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceTheRecordingChangedTryAgain,
-        "Die Aufnahme hat sich geändert; versuchen Sie es erneut.",
+        "Die Aufnahme hat sich geändert; erneut versuchen.",
     ),
     (
         Key::ServiceTheConvertedFileCouldNotBe,
@@ -865,11 +862,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::ServiceTheFileIsEmpty, "die Datei ist leer"),
     (
         Key::ServiceTheFileEndsBeforeItsHeader,
-        "die Datei endet, bevor ihr Kopf vollständig geschrieben war",
+        "die Datei endet, bevor ihr Header vollständig geschrieben war",
     ),
     (
         Key::ServiceTheFileHeaderIsDamaged,
-        "der Kopf der Datei ist beschädigt",
+        "der Header der Datei ist beschädigt",
     ),
     (
         Key::ServiceTheFileIsNotAFragmented,
@@ -922,9 +919,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceTheFolderCouldNotBeReadNamed,
-        "der Ordner konnte nicht gelesen werden",
+        "der Ordner war nicht lesbar",
     ),
-    (Key::ServicePermissionDenied, "Zugriff verweigert"),
+    (Key::ServicePermissionDenied, "kein Zugriff"),
     (
         Key::ServiceThisRecordingIsNoLongerListed,
         "diese Aufnahme ist nicht mehr aufgelistet; prüfen Sie die Liste erneut",
@@ -1083,8 +1080,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceThisRecordingShowsTheDisplay,
-        "Diese Aufnahme zeigt den Bildschirm, nicht die Szene: Beenden Sie sie und nehmen \
-         Sie erneut auf.",
+        "Diese Aufnahme zeigt den Bildschirm statt der Szene: beenden und neu aufnehmen.",
     ),
     (
         Key::ServiceRecoveryNotRepairable,
@@ -1151,8 +1147,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceRecoveryFileHeld,
-        "„{name}“ ist in einem anderen Programm geöffnet; schließen Sie die Datei dort und \
-         versuchen Sie es erneut",
+        "„{name}“ ist in einem anderen Programm geöffnet; dort schließen und erneut \
+         versuchen",
     ),
     (
         Key::ServiceRecoveryFileGone,
@@ -1221,7 +1217,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceRecoveryHeaderTooLarge,
-        "sein Kopf ist viel größer, als eine Aufnahme ihn schreibt",
+        "sein Header ist viel größer, als eine Aufnahme ihn schreibt",
     ),
     (
         Key::ServiceRecoveryOutOfSequence,
@@ -1233,11 +1229,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceRecoveryMalformedHeader,
-        "sein Kopf ist falsch aufgebaut",
+        "sein Header ist falsch aufgebaut",
     ),
     (
         Key::ServiceRecoveryDataLayout,
-        "seine Daten passen nicht zu seinem Kopf",
+        "seine Daten passen nicht zu seinem Header",
     ),
     (
         Key::ServiceRecoveryChecksum,
@@ -1592,7 +1588,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::ServiceTheDeviceOffersNoModeAt,
         "Das Gerät bietet keinen passenden Modus mit {rate} Bildern pro Sekunde.",
     ),
-    (Key::ServiceEnterAName, "Geben Sie einen Namen ein."),
+    (Key::ServiceEnterAName, "Namen eingeben."),
     (
         Key::ServiceUseAtMost64Characters,
         "Höchstens 64\u{a0}Zeichen.",
@@ -1603,7 +1599,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceWindowsDidNotGetPermissionSo,
-        "Windows hat keine Erlaubnis erhalten, daher hat sich nichts geändert.",
+        "Ohne Erlaubnis für Windows wurde nichts geändert.",
     ),
     (
         Key::ServiceThisBuildOfOpenRecordHas,
@@ -1690,8 +1686,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceAlreadyJoinsTheseNodes,
-        "{link} verbindet diese Knoten schon; duplizieren Sie die Verbindung, um die \
-         Quelle an einem anderen Punkt abzugreifen",
+        "{link} verbindet diese Knoten schon; duplizieren Sie das, um anderswo abzugreifen",
     ),
     (
         Key::ServiceAlreadyReadsThatPoint,
@@ -1704,7 +1699,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceThisLinkWouldMakeAFeedback,
-        "diese Verbindung ergäbe eine Rückkopplung",
+        "das ergäbe eine Rückkopplung",
     ),
     (
         Key::ServiceARecordingTakesTracksOnly,
@@ -1813,7 +1808,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceTheSignInListenerCouldNot,
-        "der Empfänger für die Anmeldung ließ sich auf diesem Computer nicht öffnen",
+        "die lokale Verbindung für die Anmeldung ließ sich nicht öffnen",
     ),
     (
         Key::ServiceTheSignInTimedOut,
@@ -1979,7 +1974,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceThePermissionRequestFailed,
-        "Die Anfrage nach der Berechtigung blieb ohne Ergebnis.",
+        "Die Berechtigung ließ sich nicht anfordern.",
     ),
     (
         Key::ServiceTooManyAlertsAreWaitingTo,
@@ -2020,7 +2015,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceConnectingToTheAddress,
-        "Verbindung zur Adresse wird hergestellt.",
+        "Verbindet mit der Adresse.",
     ),
     (
         Key::ServiceTheAddressCouldNotBeOpened,
@@ -2029,7 +2024,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::ServiceTheStreamEnded, "Der Stream ist zu Ende."),
     (
         Key::ServiceTypeTheAddressOfTheStream,
-        "Geben Sie die Adresse des Streams ein.",
+        "Streamadresse eingeben.",
     ),
     (
         Key::ServiceNetworkStreamsAreNotPlayedIn,
@@ -2234,7 +2229,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceTheSoundOfThisVideoStopped,
-        "Der Ton dieses Videos ist weg.",
+        "Der Ton dieses Videos ist verstummt.",
     ),
     (
         Key::ServiceOpenRecordCannotPlaySoundOn,
@@ -2254,7 +2249,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceClipsNeedMobile,
-        "Für Clips der Mobil-Leinwand muss sie unter Einstellungen > Video an sein.",
+        "Für Clips der Mobil-Leinwand muss diese unter Einstellungen > Video an sein.",
     ),
     (
         Key::ServiceClipOneCanvas,

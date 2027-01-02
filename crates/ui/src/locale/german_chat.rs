@@ -107,7 +107,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::ChatEmojiEmotes, "In diesem Chat gesehene Emotes"),
     (Key::ChatEmojiSmileys, "Smileys"),
     (Key::ChatEmojiGestures, "Gesten und Herzen"),
-    (Key::ChatEmojiGaming, "Spiele und Feiern"),
+    (Key::ChatEmojiGaming, "Spiele und Feste"),
     (Key::ChatEmojiNature, "Tiere und Natur"),
     (Key::ChatEmojiFood, "Essen und Trinken"),
     (Key::ChatEmojiObjects, "Objekte und Reisen"),

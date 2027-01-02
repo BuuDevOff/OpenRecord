@@ -41,7 +41,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (Key::BackupNoDialog, "Das Auswahlfenster ging nicht auf."),
     (Key::BackupListLast, "{first} und {last}"),
-    (Key::BackupPreferences, "Vorlieben"),
+    (Key::BackupPreferences, "allgemeine Einstellungen"),
     (Key::BackupWorkspace, "Anordnung der Produktion"),
     (Key::BackupScenes, "Szenen"),
     (Key::BackupCollections, "Szenensammlungen"),

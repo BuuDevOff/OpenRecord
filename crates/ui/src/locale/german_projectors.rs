@@ -18,21 +18,20 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::ProjectorEscape, "Esc schließt einen Projektor."),
     (
         Key::ProjectorClosedDisplay,
-        "Der Projektor wurde geschlossen: Sein Bildschirm ist nicht mehr angeschlossen.",
+        "Projektor geschlossen: Sein Bildschirm ist nicht mehr angeschlossen.",
     ),
     (
         Key::ProjectorClosedCanvas,
-        "Der Projektor wurde geschlossen: Seine Leinwand wurde ausgeschaltet.",
+        "Projektor geschlossen: Seine Leinwand wurde ausgeschaltet.",
     ),
     (
         Key::ProjectorClosedScene,
-        "Der Projektor wurde geschlossen: Seine Szene ist nicht mehr in der offenen \
-         Sammlung.",
+        "Projektor geschlossen: Seine Szene ist nicht mehr in der offenen Sammlung.",
     ),
     (
         Key::ProjectorNotOpened,
-        "Das Fenster des Projektors ließ sich nicht öffnen. Versuchen Sie es erneut oder \
-         wählen Sie einen anderen Bildschirm.",
+        "Das Projektorfenster ging nicht auf. Erneut versuchen oder anderen Bildschirm \
+         wählen.",
     ),
     (
         Key::ProjectorNoDisplay,

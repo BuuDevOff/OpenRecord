@@ -133,22 +133,19 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::AlertPhraseFollowAndOne,
         "{name} und 1\u{a0}anderer folgen jetzt",
     ),
-    (Key::AlertPhraseSubscription, "{name} hat abonniert"),
+    (Key::AlertPhraseSubscription, "{name} abonniert"),
     (
         Key::AlertPhraseResubscription,
         "{name} ist seit {months}\u{a0}{months:Monat|Monaten} Abonnent",
     ),
-    (
-        Key::AlertPhraseGiftedSubscription,
-        "{name} hat ein Abo erhalten",
-    ),
+    (Key::AlertPhraseGiftedSubscription, "{name} erhält ein Abo"),
     (
         Key::AlertPhraseGiftedSubscriptions,
-        "{name} hat {count}\u{a0}{count:Abo|Abos} verschenkt",
+        "{name} verschenkt {count}\u{a0}{count:Abo|Abos}",
     ),
     (
         Key::AlertPhraseOneSubscriptionGiven,
-        "{name} hat 1\u{a0}Abo verschenkt",
+        "{name} verschenkt 1\u{a0}Abo",
     ),
     (
         Key::AlertPhraseRaid,
@@ -158,12 +155,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::AlertPhraseRaidOfOne,
         "{name} startet einen Raid mit 1\u{a0}Zuschauer",
     ),
-    (Key::AlertPhraseCheerOfOne, "{name} hat 1\u{a0}Bit gecheert"),
+    (Key::AlertPhraseCheerOfOne, "{name} cheert 1\u{a0}Bit"),
     (
         Key::AlertPhraseCheer,
-        "{name} hat {bits}\u{a0}{bits:Bit|Bits} gecheert",
+        "{name} cheert {bits}\u{a0}{bits:Bit|Bits}",
     ),
-    (Key::AlertPhraseDonation, "{name} hat {amount} gespendet"),
+    (Key::AlertPhraseDonation, "{name} spendet {amount}"),
     (Key::AlertTestName, "Testzuschauer"),
     (Key::AlertTestMessage, "Das ist ein Test-Alert."),
 ];

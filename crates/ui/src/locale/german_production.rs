@@ -64,10 +64,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::StreamWhyCertificate,
         "das Zertifikat des Servers konnte nicht geprüft werden",
     ),
-    (
-        Key::StreamWhyTls,
-        "die sichere Verbindung kam nicht zustande",
-    ),
+    (Key::StreamWhyTls, "keine sichere Verbindung möglich"),
     (
         Key::StreamWhyHandshake,
         "der Server hat den Handshake des Protokolls nicht abgeschlossen",

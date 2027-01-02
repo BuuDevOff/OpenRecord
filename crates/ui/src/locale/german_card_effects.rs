@@ -47,7 +47,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::EffectWhyOff,
         "Sein Plugin ist aus. Schalten Sie es unter Einstellungen > Plugins ein.",
     ),
-    (Key::EffectWhyPreparing, "Er wird vorbereitet."),
+    (Key::EffectWhyPreparing, "Wird vorbereitet."),
     (Key::EffectWhyNoFile, "Es ist keine Shader-Datei gewählt."),
     (
         Key::EffectWhyFile,
