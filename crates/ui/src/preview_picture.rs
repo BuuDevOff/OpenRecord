@@ -108,6 +108,12 @@ impl Picture {
         )
     }
 
+    /// Whether the preview shows the picture by itself, on a surface.
+    #[must_use]
+    pub const fn is_on_surface(&self) -> bool {
+        matches!(self, Self::Surface(_))
+    }
+
     /// What shows `polled` in `window`, in place of `old`, whose image the
     /// window lets go. `None` when `polled` is a surface the window cannot
     /// show: no view asks for one from then on, and the next frames come

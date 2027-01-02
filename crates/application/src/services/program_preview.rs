@@ -150,7 +150,8 @@ struct Shared {
     /// Pictures a second its window presents for now, when fewer.
     presented: Option<FrameRate>,
     sequence: u64,
-    /// Woken with every frame published.
+    /// Woken with every frame published, but for those a surface shows that
+    /// say nothing new ([`Shared::says_something`]).
     subscribers: Vec<mpsc::Sender<()>>,
     /// Who waits for a picture at the size of the canvas
     /// ([`ProgramPreview::picture`]).
@@ -158,6 +159,28 @@ struct Shared {
 }
 
 impl Shared {
+    /// Whether `next`, published with `status` and `other_formats`, tells a
+    /// view anything: always for rows, which the view draws. A frame on the
+    /// surface of the one before, drawn from the same scenes at the same
+    /// sizes, is on screen already, and the view draws nothing for it.
+    fn says_something(
+        &self,
+        next: &DrawnFrame,
+        status: &PreviewStatus,
+        other_formats: &HashMap<SourceId, VideoModeChoice>,
+    ) -> bool {
+        let (Some(before), Some(surface)) = (&self.drawn, next.frame.bgra.surface()) else {
+            return true;
+        };
+        let size = |frame: &PreviewFrame| (frame.width, frame.height);
+        before.frame.bgra.surface().map(|on| on.id) != Some(surface.id)
+            || size(&before.frame) != size(&next.frame)
+            || (before.scene, before.revision) != (next.scene, next.revision)
+            || !Arc::ptr_eq(&before.sizes, &next.sizes)
+            || self.status != *status
+            || self.other_formats != *other_formats
+    }
+
     /// `sizes`, in the allocation of the frame before when they are the
     /// same.
     fn kept_sizes(&self, sizes: HashMap<SourceId, Size>) -> Arc<HashMap<SourceId, Size>> {
@@ -970,15 +993,13 @@ impl Inner {
     /// Wake the views that wait for a frame, once it can be read: a view
     /// that wakes while this thread still holds what it reads waits for
     /// it, and is woken twice for one frame.
-    fn wake_views(&self, inputs: &mut Inputs) {
+    fn wake_views(&self) {
         let mut subscribers = std::mem::take(&mut self.shared().subscribers);
         wake_subscribers(&mut subscribers);
         // Those who subscribed meanwhile come after.
         let mut shared = self.shared();
         subscribers.append(&mut shared.subscribers);
         shared.subscribers = subscribers;
-        drop(shared);
-        self.timings.published(inputs);
     }
 
     /// The rows of a frame, held by the keeper the preview was given.
@@ -1234,6 +1255,7 @@ impl Inner {
             over,
         } = *frame;
         let mut problem = None;
+        let moving = shot.moving;
         let scale = scale_of(size, self.config.canvas);
         let mut scene = Scene {
             background: self.config.background,
@@ -1290,12 +1312,16 @@ impl Inner {
             )
         });
         let bgra = self.rows_of(mixed, &scene, &frames, size, &mut problem);
+        let status = PreviewStatus::Running { not_drawn, problem };
+        let other_formats = inputs.other_formats();
         let mut shared = self.shared();
         let published = bgra.is_some();
+        // An item that moves is outlined where it is: each frame tells.
+        let mut tells = moving;
         if let Some(bgra) = bgra {
             let sizes = shared.kept_sizes(sizes);
             shared.sequence += 1;
-            shared.drawn = Some(DrawnFrame {
+            let next = DrawnFrame {
                 frame: Arc::new(PreviewFrame {
                     width: size.width,
                     height: size.height,
@@ -1306,13 +1332,18 @@ impl Inner {
                 scene: shot.scene,
                 sizes,
                 revision,
-            });
+            };
+            tells |= shared.says_something(&next, &status, &other_formats);
+            shared.drawn = Some(next);
         }
-        shared.status = PreviewStatus::Running { not_drawn, problem };
-        shared.other_formats = inputs.other_formats();
+        shared.status = status;
+        shared.other_formats = other_formats;
         drop(shared);
+        if published && tells {
+            self.wake_views();
+        }
         if published {
-            self.wake_views(inputs);
+            self.timings.published(inputs);
         }
         true
     }

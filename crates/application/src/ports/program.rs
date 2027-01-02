@@ -253,7 +253,7 @@ pub struct DrawnFrame {
     pub revision: u64,
 }
 
-/// Wakes when the preview publishes a frame (see
+/// Wakes when the preview publishes a frame that tells something (see
 /// [`ProgramPreview::subscribe`]). Frames published while nobody waits
 /// wake once.
 #[derive(Debug)]
@@ -409,7 +409,10 @@ pub trait ProgramPreview: Send + Sync {
     }
 
     /// Wakes whenever a frame is published, so that it can be shown at
-    /// once. By default it never wakes.
+    /// once, but for a frame on the surface of the one before
+    /// ([`PreviewRows::surface`]) that was drawn from the same scenes at the
+    /// same sizes: it is on screen already (ADR-0486). By default it never
+    /// wakes.
     fn subscribe(&self) -> FrameSubscription {
         FrameSubscription::never()
     }

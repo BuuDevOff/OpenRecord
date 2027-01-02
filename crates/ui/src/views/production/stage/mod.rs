@@ -67,7 +67,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
-use crate::frame_wait::FrameWait;
+use crate::frame_wait::{FrameWait, Room};
 use crate::preview_picture::{surfaces_wanted, Drawing, Picture, StillShown};
 use gpui::{
     container_query, div, linear_color_stop, linear_gradient, prelude::*, AnyElement, App,
@@ -150,7 +150,7 @@ pub struct PreviewStage {
     /// app draws one.
     mobile: Option<Entity<ProgramView>>,
     /// Inside of the PC canvas in physical pixels, written at layout.
-    well: Rc<Cell<Option<(u32, u32)>>>,
+    well: Rc<Room>,
     /// Size the preview was last started with.
     started: Option<(u32, u32)>,
     /// The frame on screen.
@@ -278,7 +278,7 @@ impl PreviewStage {
             poller: None,
             stopping: None,
             mobile,
-            well: Rc::new(Cell::new(None)),
+            well: Rc::default(),
             started: None,
             shown: None,
             status: None,
@@ -421,13 +421,19 @@ impl PreviewStage {
                     poll(&*preview, wanted, started, shown)
                 };
                 let applied = cx.update(|window, cx| {
-                    this.update(cx, |stage, cx| stage.apply(polled, window, cx))
+                    this.update(cx, |stage, cx| {
+                        stage.apply(polled, window, cx);
+                        let shown = stage.shown.as_ref();
+                        shown.is_some_and(|shown| shown.picture.is_on_surface())
+                    })
                 });
-                if !matches!(applied, Ok(Ok(()))) {
+                let Ok(Ok(on_surface)) = applied else {
                     break;
-                }
+                };
                 // The next frame or the next poll, whichever comes first.
-                frames.next(cx.background_executor()).await;
+                frames
+                    .next_in(cx.background_executor(), &well, on_surface)
+                    .await;
             }
         })
     }
@@ -786,7 +792,7 @@ impl PreviewStage {
 fn canvases(
     size: Size<Pixels>,
     scale: f32,
-    well: &Cell<Option<(u32, u32)>>,
+    well: &Room,
     exposed: &Entity<Exposed>,
     (image, mobile): (Option<Drawing>, Option<Entity<ProgramView>>),
     palette: &Palette,

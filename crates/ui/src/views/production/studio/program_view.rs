@@ -32,12 +32,11 @@
 //! canvas's switch; the PC canvas's is in the stage's header. The frames
 //! are read through the status lines of the studio strip by assistive technology, and the well is labelled.
 
-use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::frame_wait::FrameWait;
+use crate::frame_wait::{FrameWait, Room};
 use crate::preview_picture::{surfaces_wanted, Drawing, Picture, StillShown};
 use gpui::{
     container_query, div, linear_color_stop, linear_gradient, prelude::*, App, Context, Div,
@@ -127,7 +126,7 @@ pub(in crate::views::production) struct ProgramView {
     /// The stop of the preview, which the next start waits for.
     stopping: Option<Task<()>>,
     /// The well's inside in frame pixels, as last laid out.
-    well: Rc<Cell<Option<(u32, u32)>>>,
+    well: Rc<Room>,
     /// The size the preview was started at.
     started: Option<(u32, u32)>,
     shown: Option<Shown>,
@@ -163,7 +162,7 @@ impl ProgramView {
             still_shown: StillShown::default(),
             poller: None,
             stopping: None,
-            well: Rc::new(Cell::new(None)),
+            well: Rc::default(),
             started: None,
             shown: None,
             drawn: None,
@@ -353,12 +352,18 @@ impl ProgramView {
                     one()
                 };
                 let applied = cx.update(|window, cx| {
-                    this.update(cx, |view, cx| view.apply(polled, window, cx))
+                    this.update(cx, |view, cx| {
+                        view.apply(polled, window, cx);
+                        let shown = view.shown.as_ref();
+                        shown.is_some_and(|shown| shown.picture.is_on_surface())
+                    })
                 });
-                if !matches!(applied, Ok(Ok(()))) {
+                let Ok(Ok(on_surface)) = applied else {
                     break;
-                }
-                frames.next(cx.background_executor()).await;
+                };
+                frames
+                    .next_in(cx.background_executor(), &well, on_surface)
+                    .await;
             }
         })
     }
