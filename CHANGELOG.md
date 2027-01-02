@@ -45,6 +45,9 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   window, on recordings of 20 s: 1.3 MiB less working set with the one
   track a profile starts with (78.4 to 77.1 MiB), 4.8 MiB less with six
   tracks (96.3 to 91.5 MiB); private bytes and processor time unchanged.
+- The thread that hands the mixed sound to the tracks allocates once for
+  each block instead of twice. Measured with no window on a recording of
+  one track: 0.17 to 0.19 % of a core before, 0.14 to 0.15 % after.
 - Recording or streaming a scene that is one source at its own size or
   larger, such as a display that fills the picture, takes less video
   memory: 191 MiB against 227 MiB at 1080p60 in ten runs on a GeForce RTX

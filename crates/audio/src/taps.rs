@@ -35,6 +35,8 @@ pub struct TapReader {
     backlog: VecDeque<CapturedAudioFrame>,
     next_pts: Option<i64>,
     scratch: Vec<f32>,
+    /// The bytes of the block in `scratch`, which a frame copies once.
+    bytes: Vec<u8>,
     source: CaptureSourceId,
     counters: Arc<TapCounters>,
 }
@@ -60,6 +62,7 @@ impl TapReader {
             backlog: VecDeque::with_capacity(4),
             next_pts: None,
             scratch: vec![0.0; BLOCK_FRAMES * channels],
+            bytes: vec![0; BLOCK_FRAMES * channels * 4],
             source: CaptureSourceId::new(format!("openrecord.audio.tap:{tap}")),
             counters,
         }
@@ -128,17 +131,20 @@ impl TapReader {
     }
 
     /// Build one frame from the scratch buffer (`Some(len)`) or silence.
-    fn frame(&self, pts: i64, samples: Option<usize>, dropped: u32) -> CapturedAudioFrame {
+    fn frame(&mut self, pts: i64, samples: Option<usize>, dropped: u32) -> CapturedAudioFrame {
         let frames = samples.map_or(BLOCK_FRAMES, |len| len / self.channels);
-        let mut bytes = Vec::with_capacity(frames * self.channels * 4);
-        match samples {
+        // One allocation a frame, the one it keeps.
+        let data: Arc<[u8]> = match samples {
             Some(len) => {
-                for sample in &self.scratch[..len] {
-                    bytes.extend_from_slice(&sample.to_le_bytes());
+                let bytes = &mut self.bytes[..len * 4];
+                let words = bytes.as_chunks_mut::<4>().0.iter_mut();
+                for (out, sample) in words.zip(&self.scratch[..len]) {
+                    *out = sample.to_le_bytes();
                 }
+                Arc::from(&*bytes)
             }
-            None => bytes.resize(frames * self.channels * 4, 0),
-        }
+            None => std::iter::repeat_n(0, frames * self.channels * 4).collect(),
+        };
         let pts = Timestamp::new(pts, SAMPLE_RATE);
         CapturedAudioFrame {
             frame: AudioFrame {
@@ -146,7 +152,7 @@ impl TapReader {
                 layout: self.layout,
                 sample_rate: SAMPLE_RATE,
                 samples_per_channel: u32::try_from(frames).unwrap_or(u32::MAX),
-                data: Arc::from(bytes.into_boxed_slice()),
+                data,
                 pts,
             },
             source: self.source.clone(),
