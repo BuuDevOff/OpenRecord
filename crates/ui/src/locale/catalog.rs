@@ -7306,7 +7306,8 @@ const SERVICE_SLOTS: [&str; 6] = ["error", "reason", "problem", "cause", "setup"
 /// drawing, but a view held to drawing without building text (the
 /// transport bar) must make the sentence once, when its value changes.
 pub(crate) fn fill(key: Key, language: Language, slots: &[(&str, &str)]) -> String {
-    let mut out = text(key, language).to_owned();
+    // The plural groups first: a value may hold anything.
+    let mut out = super::plural::worded(text(key, language), language, slots).into_owned();
     for (name, value) in slots {
         let said = (language != Language::English && SERVICE_SLOTS.contains(name))
             .then(|| super::service::cause_words(value, language))
@@ -7342,7 +7343,8 @@ mod tests {
     }
 
     #[test]
-    fn every_key_is_in_every_language_once_and_nothing_else_is() {
+    fn every_key_is_in_every_language_once() {
+        let mut missing = Vec::new();
         for language in Language::ALL {
             let mut seen = HashSet::new();
             for (key, text) in tables(language).iter().copied().flatten() {
@@ -7351,12 +7353,17 @@ mod tests {
                 assert_eq!(text.trim(), *text, "{key:?} padded in {language:?}");
                 assert!(!text.contains("  "), "{key:?} spaced twice in {language:?}");
             }
-            for key in Key::ALL {
-                assert!(seen.contains(key), "{key:?} missing in {language:?}");
-                assert_ne!(text(*key, language), key.id(), "{key:?} in {language:?}");
+            for key in Key::ALL.iter().filter(|key| !seen.contains(key)) {
+                let english = text(*key, Language::English);
+                missing.push(format!("{language:?}: {key:?}: {english}"));
             }
-            assert_eq!(seen.len(), Key::ALL.len(), "{language:?}");
         }
+        assert!(
+            missing.is_empty(),
+            "{} texts are missing:\n{}",
+            missing.len(),
+            missing.join("\n")
+        );
     }
 
     #[test]
@@ -7422,107 +7429,137 @@ mod tests {
         Key::UpdateProblemOther,
     ];
 
+    /// Whether `text` starts as its English does: with a capital, a
+    /// number, a slot or an opening mark, or small for a clause.
+    fn starts_well(text: &str, fragment: bool, language: Language) -> bool {
+        if fragment {
+            return text.starts_with(char::is_lowercase) || nouns_have_capitals(language);
+        }
+        // The rule is about words: a number may have a "less than" sign
+        // before it, as "< 1 MiB" does.
+        text.starts_with(char::is_uppercase)
+            || text.starts_with(char::is_numeric)
+            || text.starts_with(['{', '«', '"', '“', '„', '¿', '¡'])
+            || text
+                .strip_prefix('<')
+                .is_some_and(|rest| rest.trim_start().starts_with(char::is_numeric))
+    }
+
+    /// Whether a noun starts with a capital in `language`, a clause that
+    /// starts with one included.
+    fn nouns_have_capitals(language: Language) -> bool {
+        match language {
+            Language::English | Language::French | Language::Portuguese => false,
+        }
+    }
+
     #[test]
     fn translations_keep_the_slots_and_the_closing_punctuation() {
         for key in Key::ALL {
             let english = text(*key, Language::English);
-            let french = text(*key, Language::French);
-            assert_eq!(slots(english), slots(french), "{key:?}");
-            for end in ['.', '…', ':'] {
-                assert_eq!(
-                    english.ends_with(end),
-                    french.ends_with(end),
-                    "{key:?}: {english} / {french}"
-                );
-            }
-            // Sentence case: a capital first letter in both, or a slot;
-            // a clause joined into a sentence starts small in both. The
-            // rule is about words: a number may have a "less than" sign
-            // before it, as "< 1 MiB" does.
             let fragment = FRAGMENTS.contains(key)
                 || super::super::english_audio::FRAGMENTS.contains(key)
                 || super::super::english::MORE_FRAGMENTS
                     .iter()
                     .any(|list| list.contains(key));
-            for text in [english, french] {
-                let first_ok = if fragment {
-                    text.starts_with(char::is_lowercase)
-                } else {
-                    text.starts_with(char::is_uppercase)
-                        || text.starts_with(char::is_numeric)
-                        || text.starts_with(['{', '«', '"'])
-                        || text
-                            .strip_prefix('<')
-                            .is_some_and(|rest| rest.trim_start().starts_with(char::is_numeric))
-                };
-                assert!(first_ok, "{key:?}: {text}");
+            for language in Language::ALL {
+                let said = text(*key, language);
+                assert_eq!(slots(english), slots(said), "{key:?} in {language:?}");
+                for end in ['.', '…', ':'] {
+                    assert_eq!(
+                        english.ends_with(end),
+                        said.ends_with(end),
+                        "{key:?}: {english} / {said}"
+                    );
+                }
+                assert!(starts_well(said, fragment, language), "{key:?}: {said}");
             }
         }
     }
 
     #[test]
-    fn french_text_is_translated_and_spaced_the_french_way() {
+    fn a_plural_group_has_every_form_and_a_slot_of_the_sentence() {
         for key in Key::ALL {
-            let english = text(*key, Language::English);
-            let french = text(*key, Language::French);
-            // A word French spells as English does is listed as such, so
-            // a forgotten translation still fails.
-            assert_eq!(
-                english == french,
-                french::SAME_AS_ENGLISH.contains(key)
-                    || super::super::french_audio::SAME_AS_ENGLISH.contains(key)
+            let known = slots(text(*key, Language::English));
+            for language in Language::ALL {
+                let said = text(*key, language);
+                for (slot, forms) in super::super::plural::groups(said) {
+                    assert!(known.contains(&slot), "{key:?}: {said}");
+                    assert_eq!(
+                        forms.len(),
+                        language.plural_rule().forms(),
+                        "{key:?}: {said}"
+                    );
+                    assert!(forms.iter().all(|form| !form.is_empty()), "{key:?}: {said}");
+                }
+            }
+        }
+    }
+
+    /// Whether `key` is listed as spelled in `language` as in English.
+    fn same_as_english(key: Key, language: Language) -> bool {
+        match language {
+            Language::English => true,
+            Language::French => {
+                french::SAME_AS_ENGLISH.contains(&key)
+                    || super::super::french_audio::SAME_AS_ENGLISH.contains(&key)
                     || super::super::french::MORE_SAME_AS_ENGLISH
                         .iter()
-                        .any(|list| list.contains(key)),
-                "{key:?} is not translated, or is listed as the same: {french}"
-            );
-            // A no-break space before the high punctuation, never a plain
-            // one, and typographic apostrophes. The forbidden characters
-            // of a file name are listed as themselves, not as punctuation.
-            if *key != Key::TemplateForbiddenCharacter {
-                for mark in [" :", " ;", " ?", " !"] {
-                    assert!(!french.contains(mark), "{key:?}: {french}");
-                }
+                        .any(|list| list.contains(&key))
             }
-            assert!(!french.contains('\''), "{key:?}: {french}");
+            Language::Portuguese => portuguese::SAME_AS_ENGLISH.contains(&key),
         }
     }
 
     #[test]
-    fn portuguese_text_is_translated_and_keeps_the_slots_and_the_punctuation() {
+    fn a_translation_differs_from_the_english_unless_it_is_listed() {
         for key in Key::ALL {
             let english = text(*key, Language::English);
-            let portuguese = text(*key, Language::Portuguese);
-            assert_eq!(slots(english), slots(portuguese), "{key:?}");
-            for end in ['.', '…', ':'] {
+            for language in Language::ALL {
+                let said = text(*key, language);
                 assert_eq!(
-                    english.ends_with(end),
-                    portuguese.ends_with(end),
-                    "{key:?}: {english} / {portuguese}"
+                    english == said,
+                    same_as_english(*key, language),
+                    "{key:?} is not translated in {language:?}, or is listed as the same: {said}"
                 );
             }
-            // A clause joined into a sentence starts small in both.
-            if english.starts_with(char::is_lowercase) {
-                assert!(
-                    !portuguese.starts_with(char::is_uppercase),
-                    "{key:?}: {portuguese}"
-                );
-            }
-            // A word Portuguese spells as English does is listed as such, so
-            // a forgotten translation still fails.
-            assert_eq!(
-                english == portuguese,
-                portuguese::SAME_AS_ENGLISH.contains(key),
-                "{key:?} is not translated, or is listed as the same: {portuguese}"
-            );
-            // No space before the punctuation, unlike French. The forbidden
-            // characters of a file name are listed as themselves.
-            if *key != Key::TemplateForbiddenCharacter {
-                for mark in [" :", " ;", " ?", " !", "\u{a0}:", "\u{a0}?", "\u{a0}!"] {
-                    assert!(!portuguese.contains(mark), "{key:?}: {portuguese}");
+        }
+    }
+
+    #[test]
+    fn the_punctuation_is_spaced_as_the_language_does() {
+        // The forbidden characters of a file name are listed as
+        // themselves, not as punctuation.
+        for key in Key::ALL
+            .iter()
+            .filter(|key| **key != Key::TemplateForbiddenCharacter)
+        {
+            for language in Language::ALL {
+                let said = text(*key, language);
+                if language == Language::English {
+                    continue;
+                }
+                for mark in [':', ';', '?', '!'] {
+                    // French has a no-break space before these marks, never
+                    // a plain one; the others have none.
+                    assert!(!said.contains(&format!(" {mark}")), "{key:?}: {said}");
+                    assert!(
+                        language == Language::French
+                            || !said.contains(&format!("\u{a0}{mark}")),
+                        "{key:?}: {said}"
+                    );
                 }
             }
-            assert!(!portuguese.contains('\''), "{key:?}: {portuguese}");
+        }
+        for key in Key::ALL {
+            for language in Language::ALL {
+                // Typographic apostrophes.
+                let said = text(*key, language);
+                assert!(
+                    language == Language::English || !said.contains('\''),
+                    "{key:?}: {said}"
+                );
+            }
         }
     }
 

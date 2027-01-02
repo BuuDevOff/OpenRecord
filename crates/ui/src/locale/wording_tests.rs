@@ -7,7 +7,8 @@
 //! words (the rule of `coverage_tests`), outside the catalog's own
 //! tables, tests, comments and `Debug` implementations. A string that
 //! names a failure ("error", "failed", "invalid", "went wrong", and the
-//! French "erreur", "échec", "invalide") must also carry its cause: a
+//! French "erreur", "échec", "invalide", or their like in the other
+//! languages) must also carry its cause: a
 //! `{reason}`, `{error}` or `{problem}` slot filled from the port, or
 //! words after a colon. The allowlists below name the few that stand
 //! without one, each with the reason.
@@ -35,10 +36,20 @@ const VAGUE_WORDS: &[&str] = &[
     "échouée",
     "invalide",
     "invalides",
+    // Portuguese. "Falha" is left out: it is also the word for a crash, as
+    // in "relatórios de falhas".
+    "erro",
+    "erros",
+    "falhou",
+    "falharam",
+    "inválido",
+    "inválida",
+    "inválidos",
+    "inválidas",
 ];
 
 /// Phrases that name a failure without saying what it was.
-const VAGUE_PHRASES: &[&str] = &["went wrong", "s’est mal passé", "s'est mal passé"];
+const VAGUE_PHRASES: &[&str] = &["went wrong", "s’est mal passé", "s'est mal passé", "deu errado"];
 
 /// Words that apologize instead of saying what to do. Never allowed.
 const APOLOGIES: &[&str] = &[
@@ -47,6 +58,8 @@ const APOLOGIES: &[&str] = &[
     "unfortunately",
     "désolé",
     "malheureusement",
+    "desculpe",
+    "infelizmente",
 ];
 
 /// Slots that the caller fills with the cause.

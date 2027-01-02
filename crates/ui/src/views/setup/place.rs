@@ -41,11 +41,7 @@ pub(super) fn reason(problem: PlaceProblem) -> Key {
 pub(super) fn size(bytes: u64, language: Language) -> String {
     if bytes >= GIB {
         let tenths = bytes / (GIB / 10);
-        let mark = if language == Language::French {
-            ","
-        } else {
-            "."
-        };
+        let mark = language.decimal_mark();
         let count = format!("{}{mark}{}", tenths / 10, tenths % 10);
         fill(Key::PluginsSizeGib, language, &[("count", &count)])
     } else {

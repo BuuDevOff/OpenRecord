@@ -127,11 +127,7 @@ pub(super) fn state_words(state: InputDeviceState, language: Language) -> Option
 /// A duration in milliseconds, to a tenth, with the decimal mark of
 /// `language`.
 pub(super) fn millis(duration: Duration, language: Language) -> String {
-    let said = format!("{:.1} ms", duration.as_secs_f64() * 1_000.0);
-    match language {
-        Language::English => said,
-        Language::French | Language::Portuguese => said.replace('.', ","),
-    }
+    language.number(format!("{:.1} ms", duration.as_secs_f64() * 1_000.0))
 }
 
 /// A buffer size as an option of the choice: its frames and how long

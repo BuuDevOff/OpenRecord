@@ -1,10 +1,11 @@
-//! The interface speaks French everywhere, at once (ADR-0294): the shell
-//! the app opens, over in-memory services, whose kept preference or a
-//! choice made while pages are open asks for French.
+//! The interface speaks the user's language everywhere, at once
+//! (ADR-0294): the shell the app opens, over in-memory services, whose kept
+//! preference or a choice made while pages are open asks for French, and
+//! for each other translation where the whole interface is walked.
 //!
 //! Two things are held on every page. No name, description or value of the
 //! accessibility tree is a text the catalog has in English and says
-//! otherwise in French. And no page asks the catalog for an English text
+//! otherwise in that language. And no page asks the catalog for an English text
 //! while it is drawn, which also covers the texts screen readers skip.
 //! Nothing is on screen.
 
@@ -47,26 +48,32 @@ fn speak(cx: &mut VisualTestContext, language: Language) {
     draw(cx);
 }
 
-/// The catalog's English texts that French says otherwise, those without a
-/// slot: what no page may show in French.
-fn english_only() -> HashSet<&'static str> {
-    let french: HashSet<&str> = Key::ALL
-        .iter()
-        .map(|key| text(*key, Language::French))
-        .collect();
+/// Every language the interface is translated into.
+fn translations() -> impl Iterator<Item = Language> {
+    Language::ALL
+        .into_iter()
+        .filter(|language| *language != Language::English)
+}
+
+/// The catalog's English texts that `language` says otherwise, those
+/// without a slot: what no page may show in it.
+fn english_only(language: Language) -> HashSet<&'static str> {
+    let translated: HashSet<&str> = Key::ALL.iter().map(|key| text(*key, language)).collect();
     Key::ALL
         .iter()
         .map(|key| text(*key, Language::English))
-        .filter(|english| !french.contains(english) && !english.contains('{'))
+        .filter(|english| !translated.contains(english) && !english.contains('{'))
         // The names the routing of the tests gives its inputs, which are
         // the user's to change, not texts of a page.
         .filter(|english| !["Microphone", "Desktop Audio"].contains(english))
         .collect()
 }
 
-/// What `place` still says in English while the interface speaks French.
+/// What `place` still says in English while the interface speaks another
+/// language.
 fn english_left(cx: &mut VisualTestContext, place: &str) -> Vec<String> {
-    let english = english_only();
+    let language = cx.update(|_, cx| crate::locale::language(cx));
+    let english = english_only(language);
     asked::start();
     draw(cx);
     let mut left: Vec<String> = asked::english()
@@ -113,17 +120,19 @@ fn every_settings_page(cx: &mut VisualTestContext) -> Vec<String> {
 }
 
 #[test]
-fn a_kept_french_reaches_every_page_the_app_opens() {
-    let services = populated();
-    services
-        .preferences
-        .save_interface_language(Some("fr"))
-        .expect("kept in memory");
-    let mut cx = open(services);
-    let mut left = english_left(&mut cx, "Production");
-    left.extend(every_settings_page(&mut cx));
-    assert!(left.is_empty(), "{}", left.join("\n"));
-    speak(&mut cx, Language::English);
+fn a_kept_language_reaches_every_page_the_app_opens() {
+    for language in translations() {
+        let services = populated();
+        services
+            .preferences
+            .save_interface_language(Some(language.code()))
+            .expect("kept in memory");
+        let mut cx = open(services);
+        let mut left = english_left(&mut cx, "Production");
+        left.extend(every_settings_page(&mut cx));
+        speak(&mut cx, Language::English);
+        assert!(left.is_empty(), "{language:?}:\n{}", left.join("\n"));
+    }
 }
 
 #[test]

@@ -16,7 +16,7 @@ use openrecord_domain::scene::{
 
 use super::plugin_effects::EffectRow;
 use super::plugin_filters::{self, FilterPlugin};
-use crate::locale::{current, fill, text, Key};
+use crate::locale::{current, fill, measured, text, Key};
 
 /// The filters the inspector adds, in the order its Add buttons show
 /// them.
@@ -357,14 +357,12 @@ impl Knob {
             Unit::Signed => {
                 let hundredths = (value * 100.0).round();
                 if hundredths == 0.0 {
-                    SharedString::new_static("0.00")
-                } else if hundredths > 0.0 {
-                    format!("+{:.2}", hundredths / 100.0).into()
+                    measured("0.00".to_owned()).into()
                 } else {
-                    format!("{:.2}", hundredths / 100.0).into()
+                    measured(format!("{:+.2}", hundredths / 100.0)).into()
                 }
             }
-            Unit::Plain => format!("{value:.2}").into(),
+            Unit::Plain => measured(format!("{value:.2}")).into(),
             Unit::Degrees => {
                 let degrees = value.round();
                 if degrees > 0.0 {

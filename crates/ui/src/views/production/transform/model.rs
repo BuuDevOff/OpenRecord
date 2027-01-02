@@ -140,10 +140,7 @@ pub(super) fn format(value: f64, field: Field, language: Language) -> String {
     if written.ends_with('.') {
         written.pop();
     }
-    match language {
-        Language::English => written,
-        Language::French | Language::Portuguese => written.replace('.', ","),
-    }
+    language.number(written)
 }
 
 /// The number `typed` in `language`, if it is one.
@@ -162,10 +159,10 @@ pub(super) fn parse(typed: &str, language: Language) -> Option<f64> {
         number = rest.trim_end();
     }
     let number = number.replace('\u{2212}', "-");
-    let number = match language {
-        Language::English if number.contains(',') => return None,
-        Language::English => number,
-        Language::French | Language::Portuguese => number.replace(',', "."),
+    let number = match language.decimal_mark() {
+        '.' if number.contains(',') => return None,
+        '.' => number,
+        mark => number.replace(mark, "."),
     };
     if number.is_empty() || number.contains(char::is_whitespace) {
         return None;

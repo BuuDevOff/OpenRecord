@@ -209,11 +209,7 @@ pub(super) fn bitrates(chosen: SourceRate, language: Language) -> Offer<SourceRa
             let (whole, tenth) = (kbps / 1_000, kbps % 1_000 / 100);
             let mut count = whole.to_string();
             if tenth > 0 {
-                count.push(if language == Language::English {
-                    '.'
-                } else {
-                    ','
-                });
+                count.push(language.decimal_mark());
                 count.push_str(&tenth.to_string());
             }
             fill(Key::SourceRecBitrateMbps, language, &[("count", &count)])

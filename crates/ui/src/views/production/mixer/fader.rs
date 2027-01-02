@@ -10,6 +10,8 @@
 use gpui::SharedString;
 use openrecord_domain::audio_routing::limits::MAX_GAIN;
 
+use crate::locale::measured;
+
 /// Lowest level of the travel above silence.
 pub const FLOOR_DB: f32 = -60.0;
 
@@ -113,17 +115,18 @@ pub fn step_for_key(gain: f32, key: &str) -> Option<f32> {
 /// formats, so a view builds it when the gain changes, not per frame.
 #[must_use]
 pub fn label(gain: f32) -> SharedString {
-    match gain_to_db(gain) {
-        None => SharedString::new_static("-inf dB"),
+    let written = match gain_to_db(gain) {
+        None => "-inf dB".to_owned(),
         Some(db) => {
             let tenths = (db * 10.0).round();
             if tenths == 0.0 {
-                SharedString::new_static("0.0 dB")
+                "0.0 dB".to_owned()
             } else {
-                SharedString::from(format!("{:+.1} dB", tenths / 10.0))
+                format!("{:+.1} dB", tenths / 10.0)
             }
         }
-    }
+    };
+    measured(written).into()
 }
 
 #[cfg(test)]

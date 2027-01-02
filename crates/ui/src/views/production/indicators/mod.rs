@@ -568,16 +568,16 @@ pub fn short_count(count: u64) -> String {
 
 /// `lost` of `frames` as a percentage with one decimal, "< 0.1 %" for
 /// less; `None` without frames.
-pub fn lost_share(lost: u64, frames: u64) -> Option<String> {
+pub fn lost_share(lost: u64, frames: u64, language: Language) -> Option<String> {
     if frames == 0 {
         return None;
     }
     let tenths = (u128::from(lost) * 1000 + u128::from(frames) / 2) / u128::from(frames);
-    Some(if lost > 0 && tenths == 0 {
+    Some(language.number(if lost > 0 && tenths == 0 {
         "< 0.1 %".to_owned()
     } else {
         format!("{}.{} %", tenths / 10, tenths % 10)
-    })
+    }))
 }
 
 /// The level of dropped frames from the previous read to `now`.
@@ -620,7 +620,7 @@ fn dropped(now: DroppedFrames, before: Option<DroppedFrames>, language: Language
             &[("count", &lost.to_string())],
         ),
     };
-    let share = lost_share(now.lost, now.frames)
+    let share = lost_share(now.lost, now.frames, language)
         .filter(|_| now.lost > 0)
         .map_or_else(String::new, |share| format!(" ({share})"));
     let key = match level {

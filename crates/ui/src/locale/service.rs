@@ -45,8 +45,8 @@ const CAUSES: [&str; 3] = ["error", "reason", "what"];
 /// "stereo" keeps its name.
 const NAMES: [&str; 5] = ["name", "names", "copy", "folder", "backend"];
 
-/// The slots that hold a quantity, whose decimals French and Portuguese
-/// write after a comma.
+/// The slots that hold a quantity, whose decimals most languages write
+/// after a comma.
 const QUANTITIES: [&str; 11] = [
     "count",
     "needed",
@@ -252,8 +252,8 @@ fn value_words(name: &str, value: &str, language: Language, depth: usize) -> Str
             return words;
         }
     }
-    if language != Language::English && QUANTITIES.contains(&name) {
-        return decimal_comma(value);
+    if QUANTITIES.contains(&name) {
+        return language.number(value.to_owned());
     }
     value.to_owned()
 }

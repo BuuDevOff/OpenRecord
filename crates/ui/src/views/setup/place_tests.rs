@@ -273,4 +273,5 @@ fn sizes_are_said_as_a_disk_shows_them() {
         assert_eq!(size(bytes, Language::English), english);
         assert_eq!(size(bytes, Language::French), french);
     }
+    assert_eq!(size(1536 * MIB, Language::Portuguese), "1,5 GiB");
 }

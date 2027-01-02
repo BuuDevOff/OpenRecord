@@ -13,6 +13,7 @@ use openrecord_domain::audio_routing::{InputId, Rgb, RoutingDocument};
 use openrecord_domain::ids::AudioTrackId;
 
 use super::separation::{leaks, Leak};
+use crate::locale::{current, measured, Language};
 
 /// Width of the column of source names.
 pub const ROW_HEADER: f32 = 168.0;
@@ -320,11 +321,16 @@ pub fn step_gain(gain: f32, step: f32) -> f32 {
 /// `gain` as the grid writes it: "0.0 dB", "-6.0 dB", "-inf dB".
 #[must_use]
 pub fn gain_text(gain: f32) -> String {
-    match gain_to_db(gain) {
+    gain_text_in(gain, current())
+}
+
+/// [`gain_text`] in `language`.
+pub(super) fn gain_text_in(gain: f32, language: Language) -> String {
+    language.number(match gain_to_db(gain) {
         Some(db) if db.abs() < 0.05 => "0.0 dB".to_owned(),
         Some(db) => format!("{db:+.1} dB"),
         None => "-inf dB".to_owned(),
-    }
+    })
 }
 
 /// The short gain a crosspoint shows when it is not at unity: "-6",
@@ -335,7 +341,7 @@ pub fn cell_gain_text(gain: f32) -> Option<SharedString> {
     match db {
         Some(db) if db.abs() < 0.05 => None,
         Some(db) if (db - db.round()).abs() < 0.05 => Some(format!("{:+}", db.round()).into()),
-        Some(db) => Some(format!("{db:+.1}").into()),
+        Some(db) => Some(measured(format!("{db:+.1}")).into()),
         None => Some("-inf".into()),
     }
 }

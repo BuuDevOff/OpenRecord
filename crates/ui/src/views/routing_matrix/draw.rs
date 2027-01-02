@@ -570,7 +570,7 @@ impl RoutingMatrixView {
 
 /// What a crosspoint does, in words of `language`.
 pub(super) fn cell_state(cell: &Crosspoint, language: Language) -> String {
-    let gain = grid::gain_text(cell.gain);
+    let gain = grid::gain_text_in(cell.gain, language);
     match (cell.on, cell.muted, cell.via.is_empty()) {
         (true, false, _) => fill(Key::MatrixConnected, language, &[("gain", gain.as_str())]),
         (true, true, _) => fill(

@@ -132,6 +132,7 @@ mod french_upload;
 mod french_welcome;
 mod french_widgets;
 mod key_names;
+mod plural;
 mod portuguese;
 mod portuguese_adaptive;
 mod portuguese_audio;
@@ -274,10 +275,39 @@ impl Language {
         }
     }
 
+    /// How words follow a number in the language.
+    const fn plural_rule(self) -> plural::PluralRule {
+        match self {
+            Self::English | Self::Portuguese => plural::PluralRule::OneOrMore,
+            Self::French => plural::PluralRule::UnderTwo,
+        }
+    }
+
+    /// What the language writes before the decimals of a number.
+    pub(crate) const fn decimal_mark(self) -> char {
+        match self {
+            Self::English => '.',
+            Self::French | Self::Portuguese => ',',
+        }
+    }
+
+    /// `written`, a number with a point before its decimals, its unit
+    /// after it if it has one, with the language's own mark: "1.5 ms" is
+    /// "1,5 ms" in French.
+    pub(crate) fn number(self, written: String) -> String {
+        if self.decimal_mark() == '.' {
+            written
+        } else {
+            service::decimal_comma(&written)
+        }
+    }
+
     /// The language a locale `tag` asks for, if the interface has it.
     /// Reads BCP 47 tags (`fr-FR`, `fr-Latn-CA`) and POSIX locale names
     /// (`fr_FR.UTF-8`, `fr_BE@euro`) by their language subtag, in any
-    /// case. `C` and `POSIX` name no language.
+    /// case. `C` and `POSIX` name no language. The region is not read: a
+    /// system in the Portuguese of Portugal gets the one of Brazil, which
+    /// its reader follows better than English.
     pub fn from_tag(tag: &str) -> Option<Self> {
         let primary = tag
             .trim()
@@ -495,14 +525,16 @@ pub fn choose(choice: LanguageChoice, cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// `written`, a number and the symbol of its unit as English writes them,
+/// in the language of the moment: "-6.0 dB" is "-6,0 dB" in French.
+pub(crate) fn measured(written: String) -> String {
+    current().number(written)
+}
+
 /// `value` with three decimals, as `language` writes them: "12.345", or
-/// "12,345" in French and in Portuguese.
+/// "12,345" where the decimals come after a comma.
 pub fn thousandths(value: f64, language: Language) -> String {
-    let written = format!("{value:.3}");
-    match language {
-        Language::English => written,
-        Language::French | Language::Portuguese => service::decimal_comma(&written),
-    }
+    language.number(format!("{value:.3}"))
 }
 
 #[cfg(test)]
@@ -525,7 +557,7 @@ mod tests {
         ] {
             assert_eq!(Language::from_tag(tag), Some(Language::French), "{tag}");
         }
-        for tag in ["pt", "pt-BR", "pt_BR.UTF-8", "PT-br"] {
+        for tag in ["pt", "pt-BR", "pt_BR.UTF-8", "PT-br", "pt-PT", "pt_PT.UTF-8"] {
             assert_eq!(Language::from_tag(tag), Some(Language::Portuguese), "{tag}");
         }
         for tag in ["en", "en-US", "en_GB.UTF-8", "EN"] {

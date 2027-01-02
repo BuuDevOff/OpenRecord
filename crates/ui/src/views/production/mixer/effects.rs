@@ -29,7 +29,7 @@ use openrecord_domain::audio_routing::{
 };
 
 use super::plugin_effects;
-use crate::locale::{say, say_with, Key};
+use crate::locale::{measured, say, say_with, Key};
 
 /// The title of `effect`: its kind, or Key::FxExpander for a gate in expander
 /// mode.
@@ -81,27 +81,26 @@ fn parameter_key(id: ParameterId) -> Key {
 /// The readout of `value` in `unit`: "-18.0 dB", "+2.5 dB", "5.0 ms",
 /// "250 ms", "1.20 s", "80 Hz", "3.15 kHz", "4.0:1", "0.71", "35 %".
 pub(super) fn readout(unit: Unit, value: f32) -> SharedString {
-    match unit {
+    let written = match unit {
         Unit::Decibels => {
             let tenths = (value * 10.0).round();
             if tenths == 0.0 {
-                SharedString::new_static("0.0 dB")
-            } else if tenths > 0.0 {
-                format!("+{:.1} dB", tenths / 10.0).into()
+                "0.0 dB".to_owned()
             } else {
-                format!("{:.1} dB", tenths / 10.0).into()
+                format!("{:+.1} dB", tenths / 10.0)
             }
         }
-        Unit::Milliseconds if value < 10.0 => format!("{value:.1} ms").into(),
-        Unit::Milliseconds if value < 1000.0 => format!("{value:.0} ms").into(),
-        Unit::Milliseconds => format!("{:.2} s", value / 1000.0).into(),
-        Unit::Hertz if value < 1000.0 => format!("{value:.0} Hz").into(),
-        Unit::Hertz if value < 10_000.0 => format!("{:.2} kHz", value / 1000.0).into(),
-        Unit::Hertz => format!("{:.1} kHz", value / 1000.0).into(),
-        Unit::Ratio => format!("{value:.1}:1").into(),
-        Unit::Q => format!("{value:.2}").into(),
-        Unit::Share => format!("{:.0} %", value * 100.0).into(),
-    }
+        Unit::Milliseconds if value < 10.0 => format!("{value:.1} ms"),
+        Unit::Milliseconds if value < 1000.0 => format!("{value:.0} ms"),
+        Unit::Milliseconds => format!("{:.2} s", value / 1000.0),
+        Unit::Hertz if value < 1000.0 => format!("{value:.0} Hz"),
+        Unit::Hertz if value < 10_000.0 => format!("{:.2} kHz", value / 1000.0),
+        Unit::Hertz => format!("{:.1} kHz", value / 1000.0),
+        Unit::Ratio => format!("{value:.1}:1"),
+        Unit::Q => format!("{value:.2}"),
+        Unit::Share => format!("{:.0} %", value * 100.0),
+    };
+    measured(written).into()
 }
 
 /// The value a key moves `parameter` to, or `None` for keys its control

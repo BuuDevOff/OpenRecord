@@ -1,5 +1,5 @@
 //! Every control of every Settings page stays inside its column, from
-//! the smallest window to an ultra-wide one, in English and in French,
+//! the smallest window to an ultra-wide one, in English and in the others,
 //! with device names as long as drivers give. The pages are walked with
 //! Tab: the focus ring says where each control is drawn.
 
@@ -150,6 +150,11 @@ fn nothing_leaves_its_column_in_the_smallest_window() {
 #[test]
 fn nothing_leaves_its_column_in_the_smallest_window_in_french() {
     check(Language::French, 960.0, 600.0);
+}
+
+#[test]
+fn nothing_leaves_its_column_in_the_smallest_window_in_portuguese() {
+    check(Language::Portuguese, 960.0, 600.0);
 }
 
 #[test]

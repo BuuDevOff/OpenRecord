@@ -58,7 +58,7 @@ pub(super) fn count_label(count: usize, one: Key, many: Key) -> String {
 pub(super) fn plain_error(text: &str, language: Language) -> &str {
     match language {
         Language::English => text.strip_prefix("adapter failure: ").unwrap_or(text),
-        Language::French | Language::Portuguese => text,
+        _ => text,
     }
 }
 

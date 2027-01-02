@@ -609,13 +609,13 @@ fn a_crosspoint_and_a_pending_change_are_said_in_english_and_in_french() {
         via: "".into(),
     };
     assert_eq!(cell_state(&on, English), "connected at 0.0 dB");
-    assert_eq!(cell_state(&on, French), "connecté à 0.0 dB");
+    assert_eq!(cell_state(&on, French), "connecté à 0,0 dB");
     let muted = grid::Crosspoint {
         muted: true,
         ..on.clone()
     };
     assert_eq!(cell_state(&muted, English), "connected at 0.0 dB, muted");
-    assert_eq!(cell_state(&muted, French), "connecté à 0.0 dB, coupé");
+    assert_eq!(cell_state(&muted, French), "connecté à 0,0 dB, coupé");
     let off = grid::Crosspoint {
         on: false,
         ..on.clone()

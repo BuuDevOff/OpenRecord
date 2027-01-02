@@ -374,7 +374,7 @@ pub(super) fn gain_label(gain: f32, language: Language) -> String {
         return text(Key::PatchSilent, language).to_owned();
     }
     let db = 20.0 * gain.log10();
-    format!("{db:+.1} dB")
+    language.number(format!("{db:+.1} dB"))
 }
 
 /// Whether a box's node carries a signal: its output port is filled.
@@ -776,7 +776,7 @@ mod tests {
         let french = Language::French;
         assert_eq!(
             link_label(0.5, TapPoint::PreFader, french).as_deref(),
-            Some("Pré -6.0 dB")
+            Some("Pré -6,0 dB")
         );
         assert_eq!(
             link_label(0.0, TapPoint::PreFader, french).as_deref(),
@@ -784,7 +784,7 @@ mod tests {
         );
         for (language, alone, lowered) in [
             (english, "Pre-FX", "Pre-FX -6.0 dB"),
-            (french, "Pré-FX", "Pré-FX -6.0 dB"),
+            (french, "Pré-FX", "Pré-FX -6,0 dB"),
         ] {
             let label = |gain| link_label(gain, TapPoint::PreEffects, language);
             assert_eq!(label(1.0).as_deref(), Some(alone));
