@@ -1008,6 +1008,7 @@ mod tests {
         );
         for (url, protocol) in [
             ("rtmp://my_server/live", Protocol::Rtmp),
+            ("rtmps://my_server/live", Protocol::Rtmps),
             ("srt://my_server:9000", Protocol::Srt),
             ("https://my_server/whip", Protocol::Whip),
         ] {
