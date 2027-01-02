@@ -22,7 +22,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::RailGroupItems,
         "Сгруппировать {count} {count:элемент|элемента|элементов}",
     ),
-    (Key::RailGroup, "Сгруппировать"),
+    (Key::RailGroup, "В группу"),
     (Key::RailAlreadyInFront, "Уже на переднем плане"),
     (Key::RailAlreadyAtTheBack, "Уже на заднем плане"),
     (
@@ -55,8 +55,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "В предпросмотре видны экран, окно, видеоустройство, изображение, цвет, текст, слайд-шоу, \
          видеофайл и браузер.",
     ),
-    (Key::RailImport, "Импортировать сцены…"),
-    (Key::RailExport, "Экспортировать сцены…"),
+    (Key::RailImport, "Импорт сцен…"),
+    (Key::RailExport, "Экспорт сцен…"),
     (Key::RailHideSafeAreas, "Скрыть безопасные зоны"),
     (Key::RailShowSafeAreas, "Показать безопасные зоны"),
     (Key::RailUndo, "Отменить"),
@@ -244,7 +244,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::RailAddEverywhere, "Добавить везде"),
     (Key::RailAddOnBoth, "Добавить на ПК и мобильный"),
     (Key::RailAddOnOne, "Добавить только на {canvas}"),
-    (Key::RailAlreadyOnPc, "Уже на холсте ПК"),
+    (Key::RailAlreadyOnPc, "Уже на ПК"),
     (Key::RailAlreadyOnMobile, "Уже на мобильном"),
     (Key::RailOnBoth, "ПК и мобильный"),
     (Key::RailOnPcOnly, "Только ПК"),

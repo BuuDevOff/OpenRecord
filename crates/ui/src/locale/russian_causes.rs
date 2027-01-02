@@ -7,7 +7,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::CauseDiskFull, "диск заполнен"),
     (Key::CauseAccessDenied, "система отказала в доступе"),
     (Key::CauseReadOnly, "диск доступен только для чтения"),
-    (Key::CauseInUse, "файл занят другой программой"),
+    (Key::CauseInUse, "файл занят другим приложением"),
     (Key::CauseMissing, "файл или папка больше не существует"),
     (
         Key::CauseCredentialsLocked,

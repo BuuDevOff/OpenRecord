@@ -5,10 +5,7 @@ use super::Key;
 /// The keys of the Hotkeys page and the shortcuts it lists with their Russian text.
 pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::HotkeysProduction, "Студия"),
-    (
-        Key::HotkeysProductionScope,
-        "В любом месте вкладки «Студия»",
-    ),
+    (Key::HotkeysProductionScope, "В любом месте вкладки «Пульт»"),
     (Key::HotkeysScenes, "Сцены и источники"),
     (Key::HotkeysScenesScope, "Когда фокус на панели сцен"),
     (Key::HotkeysPreview, "Предпросмотр"),
@@ -19,7 +16,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::HotkeysChat, "Открыть или закрыть чат"),
     (
         Key::HotkeysPerformance,
-        "Открыть или закрыть панель производительности",
+        "Открыть или закрыть панель нагрузки",
     ),
     (Key::HotkeysMixer, "Свернуть или развернуть микшер"),
     (
@@ -37,11 +34,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::HotkeysTransition,
-        "Отправить предпросмотр в программу в режиме студии",
+        "Отправить «Предпросмотр» в «Программу» в режиме студии",
     ),
     (
         Key::HotkeysSwap,
-        "Поменять местами предпросмотр и программу в режиме студии",
+        "Поменять местами «Предпросмотр» и «Программу» в режиме студии",
     ),
     (
         Key::HotkeysCanvas,
@@ -282,9 +279,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::HotkeysHeldByOther,
-        "{keys} использует другая программа, поэтому, пока она запущена, Open Record не получает \
-         эти клавиши ни на переднем плане, ни в фоне. Выберите другие клавиши или закройте ту \
-         программу.",
+        "{keys} использует другое приложение, поэтому, пока оно запущено, Open Record не получает \
+         эти клавиши ни на переднем плане, ни в фоне. Выберите другие клавиши или закройте то \
+         приложение.",
     ),
     (
         Key::HotkeysRefused,
@@ -325,7 +322,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::HotkeysResetAll, "Сбросить все"),
     (
         Key::HotkeysResetAllName,
-        "Вернуть всем сочетаниям вкладки «Студия» клавиши по умолчанию",
+        "Вернуть всем сочетаниям вкладки «Пульт» клавиши по умолчанию",
     ),
     (Key::HotkeysCancelRecording, "Отмена"),
     (Key::HotkeysChange, "Изменить"),

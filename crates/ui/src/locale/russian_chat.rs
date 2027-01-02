@@ -89,7 +89,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::ChatAll, "Все"),
     (Key::ChatSearchOpen, "Поиск и фильтр"),
     (Key::ChatSearchActive, "Поиск и фильтр: фильтр включён"),
-    (Key::ChatOptions, "Изображения"),
+    (Key::ChatOptions, "Картинки"),
     (Key::ChatLinks, "Ссылки"),
     (Key::ChatClearFilters, "Сбросить фильтры"),
     (Key::ChatOpenDestinations, "Открыть площадки"),

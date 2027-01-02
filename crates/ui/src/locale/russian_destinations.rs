@@ -15,7 +15,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::DestNone,
         "Площадок пока нет. Добавьте по одной для каждой платформы или сервера, куда вы ведёте \
-         трансляцию; она появится здесь и как канал на вкладке «Студия».",
+         трансляцию; она появится здесь и как канал на вкладке «Пульт».",
     ),
     (Key::DestCount, "Всего: {count} · Включено: {enabled}"),
     (Key::DestEdit, "Изменить"),
@@ -58,7 +58,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::DestPasteStreamId, "Вставьте ID потока или ключ"),
     (Key::DestPasteToken, "Вставьте токен"),
     (Key::DestSearch, "Поиск платформ"),
-    (Key::DestChannelPlaceholder, "Имя на вкладке «Студия»"),
+    (Key::DestChannelPlaceholder, "Имя на вкладке «Пульт»"),
     (Key::DestChannel, "Канал"),
     (Key::DestAddress, "Адрес сервера"),
     (Key::DestPastePassphrase, "Вставьте парольную фразу"),
@@ -135,7 +135,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::DestForm, "Площадка"),
     (
         Key::DestChannelHelp,
-        "Имя, которое видно на вкладке «Студия».",
+        "Имя, которое видно на вкладке «Пульт».",
     ),
     (Key::DestProtocol, "Протокол"),
     (Key::DestServer, "Сервер"),
@@ -331,12 +331,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::DestTermsInstagram,
-        "Instagram сообщает, что программы для трансляций могут отправлять поток и в Instagram, и \
-         на другие платформы.",
+        "Instagram сообщает, что приложения для трансляций могут отправлять поток и в Instagram, \
+         и на другие платформы.",
     ),
     (
         Key::DestTermsFacebook,
-        "Правила Facebook Live, справка Facebook о программах для трансляций и правила для \
+        "Правила Facebook Live, справка Facebook о приложениях для трансляций и правила для \
          разработчиков об этом не говорят.",
     ),
     (
@@ -346,7 +346,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::DestTermsLinkedin,
-        "В справке LinkedIn сказано, что некоторые программы ведут трансляцию одновременно в \
+        "В справке LinkedIn сказано, что некоторые приложения ведут трансляцию одновременно в \
          LinkedIn и на другую платформу.",
     ),
     (
@@ -389,7 +389,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::DestTermsNiconico,
-        "Собственная программа платформы, N Air, отправляет трансляцию сразу в несколько сервисов.",
+        "Собственное приложение платформы, N Air, отправляет трансляцию сразу в несколько \
+         сервисов.",
     ),
     (
         Key::DestTermsOk,
@@ -483,9 +484,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Введите битрейт целым числом кбит/с или оставьте поле пустым.",
     ),
     (Key::DestBitrateTooLarge, "Битрейт слишком большой."),
-    (Key::DestProgramBitrate, "битрейт программы"),
+    (Key::DestProgramBitrate, "битрейт «Программы»"),
     (Key::DestAtMost, "не больше {kbps}\u{a0}кбит/с"),
-    (Key::DestProgramCodec, "кодек программы"),
+    (Key::DestProgramCodec, "кодек «Программы»"),
     (
         Key::DestStreamsDisplay,
         "Передаёт основной экран, видео: {video}, {codec}. Программный кодировщик этого \

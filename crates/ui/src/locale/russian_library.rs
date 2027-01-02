@@ -56,7 +56,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::LibraryBeingRecorded, "Идёт запись"),
     (Key::LibraryNewerVersion, "Создано более новой версией"),
     (Key::LibraryRepairedCopy, "Восстановленная копия"),
-    (Key::LibraryBrought, "Из другой программы"),
+    (Key::LibraryBrought, "Из другого приложения"),
     (Key::LibraryRefresh, "Обновить"),
     (Key::LibraryRefreshName, "Обновить список записей"),
     (Key::LibraryRefreshHint, "Заново читает папку записей."),
@@ -157,17 +157,17 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::LibraryNoRecordings,
         "Open Record ещё не сохранил в эту папку ни одной записи. Нажмите «Запись» на вкладке \
-         «Студия», и она появится здесь.",
+         «Пульт», и она появится здесь.",
     ),
     (
         Key::LibraryNoReplays,
-        "В этой папке пока нет повторов. Сохраните повтор кнопкой «Повтор» на вкладке «Студия», и \
+        "В этой папке пока нет повторов. Сохраните повтор кнопкой «Повтор» на вкладке «Пульт», и \
          он появится здесь.",
     ),
     (
         Key::LibraryNoScreenshots,
         "В этой папке пока нет снимков экрана. Сделайте снимок кнопкой «Снимок экрана» на вкладке \
-         «Студия», и он появится здесь.",
+         «Пульт», и он появится здесь.",
     ),
     (Key::LibraryReplays, "Повторы"),
     (Key::LibraryScreenshots, "Снимки экрана"),
@@ -180,7 +180,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Под поиск и фильтры ничего не подходит.",
     ),
     (Key::LibrarySearch, "Поиск по имени"),
-    (Key::LibrarySort, "Сортировка"),
+    (Key::LibrarySort, "Порядок"),
     (Key::LibraryShow, "Показать"),
     (Key::LibraryPeriod, "Создано"),
     (Key::LibraryPeriodAny, "За всё время"),
@@ -285,7 +285,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::LibraryPlayerUnavailable,
         "В этой системе Open Record пока не воспроизводит видео. «Показать в папке» позволит \
-         открыть его в другой программе.",
+         открыть его в другом приложении.",
     ),
     (Key::LibraryOpening, "Открытие видео…"),
     (Key::LibraryPlay, "Пуск"),

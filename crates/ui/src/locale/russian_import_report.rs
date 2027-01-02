@@ -28,7 +28,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::ImportReportGroup, "Группа"),
     (Key::ImportReportSource, "Источник"),
     (Key::ImportReportFilter, "Фильтр"),
-    (Key::ImportReportFilterOf, "Фильтр источника {name}"),
+    (Key::ImportReportFilterOf, "Фильтр: {name}"),
     (Key::ImportReportShortcuts, "Сочетания клавиш"),
     (Key::ImportReportTransition, "Переход"),
     (Key::ImportReportScript, "Скрипт"),

@@ -32,7 +32,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::PanelScreenshotUnwired,
-        "Сохранение снимка программы пока не готово.",
+        "Сохранение снимка «Программы» пока не готово.",
     ),
     (
         Key::PanelReplayReady,
@@ -82,13 +82,13 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PanelClipsWaiting, "Клипы не сохраняются: {reason}"),
     (
         Key::PanelScreenshotReady,
-        "Сохранить изображение программы в папку записей.",
+        "Сохранить изображение «Программы» в папку записей.",
     ),
     (Key::PanelReplaySaving, "Сохранение повтора…"),
     (Key::PanelScreenshotSaving, "Сохранение снимка экрана…"),
     (
         Key::PanelCameraStart,
-        "Запустить веб-камеру для других программ.",
+        "Запустить веб-камеру для других приложений.",
     ),
     (Key::PanelCameraInstalling, "Установка виртуальной камеры…"),
     (Key::PanelShowInFolder, "Показать в папке"),
@@ -158,7 +158,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::PanelSetupNameHelp,
-        "Под этим именем камеру видят другие программы.",
+        "Под этим именем камеру видят другие приложения.",
     ),
     (Key::PanelSetupName, "Имя камеры"),
     (Key::PanelInstall, "Установить"),
@@ -224,8 +224,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::PanelUpdated,
         "Обновляется каждую секунду. Прочерк — не измерено.",
     ),
-    (Key::PanelPerformance, "Производительность"),
-    (Key::PanelClosePerformance, "Закрыть производительность"),
+    (Key::PanelPerformance, "Нагрузка"),
+    (Key::PanelClosePerformance, "Закрыть панель нагрузки"),
     (Key::PanelUnderMib, "< 1\u{a0}МиБ"),
     (Key::PanelMib, "{count}\u{a0}МиБ"),
     (Key::PanelGibTenths, "{whole},{tenth}\u{a0}ГиБ"),
