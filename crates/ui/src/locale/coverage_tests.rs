@@ -613,11 +613,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     ),
     (
         "views/production/mixer/effects.rs",
-        "{:.1} dB",
-        "a level, a time or a frequency: a number and the unit's symbol",
-    ),
-    (
-        "views/production/mixer/effects.rs",
         "{value:.1} ms",
         "a level, a time or a frequency: a number and the unit's symbol",
     ),
