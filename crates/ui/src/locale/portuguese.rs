@@ -483,8 +483,7 @@ const TABLE: &[(Key, &str)] = &[
     (Key::ClipGame, "Mostrar o jogo em tela cheia"),
     (
         Key::ClipGameHelp,
-        "Os clipes mostram o jogo ou aplicativo que ocupa a tela cheia. Enquanto você \
-         grava ou transmite, mostram sua cena.",
+        "Os clipes mostram o jogo ou aplicativo que ocupa a tela inteira. Enquanto você grava ou transmite, mostram sua cena.",
     ),
     (Key::ClipNotice, "Mostrar um aviso sobre o jogo"),
     (
@@ -505,8 +504,7 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ClipWithGamesHelp,
-        "Os clipes começam quando um jogo ocupa a tela cheia e param quando ele fecha. \
-         Desativá-los na Produção vale até esse jogo fechar.",
+        "Os clipes começam quando um jogo ocupa a tela inteira e param quando ele fecha. Desativá-los na Produção vale até esse jogo fechar.",
     ),
     (Key::ClipGameFolders, "Uma pasta por jogo"),
     (
@@ -532,10 +530,7 @@ const TABLE: &[(Key, &str)] = &[
     (Key::ClipOnDisk, "Guardar clipes longos no disco"),
     (
         Key::ClipOnDiskHelp,
-        "Os últimos momentos ficam em um arquivo na pasta do Atraso instantâneo em vez \
-         da memória, então uma duração de vários minutos é guardada inteira. O disco é \
-         gravado o tempo todo enquanto os clipes estão ativados. O arquivo é removido \
-         quando o Open Record é encerrado.",
+        "Os últimos momentos ficam em um arquivo na pasta do Atraso instantâneo em vez da memória, então uma duração de vários minutos é guardada inteira. Há gravação no disco o tempo todo enquanto os clipes estão ativados. O arquivo é removido quando o Open Record é encerrado.",
     ),
     (Key::ClipOnDiskNow, "O arquivo ocupa {size}\u{a0}GB agora."),
     (
@@ -565,9 +560,7 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ClipInBackgroundHelp,
-        "Enquanto os clipes ficam prontos, fechar a janela só a oculta, a menos que \
-         você esteja gravando ou transmitindo. O ícone perto do relógio a traz de \
-         volta ou encerra o programa.",
+        "Enquanto os clipes ficam prontos, fechar a janela só a oculta, a menos que você esteja gravando ou transmitindo. O ícone perto do relógio a traz de volta ou encerra o Open Record.",
     ),
     (Key::ClipWithSystem, "Iniciar com o Windows"),
     (

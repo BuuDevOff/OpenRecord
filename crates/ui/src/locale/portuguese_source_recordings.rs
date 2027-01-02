@@ -96,12 +96,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::SourceRecShortcutClear, "Sem atalho"),
     (
         Key::SourceRecKeysHeld,
-        "{keys} já inicia e para sua gravação {name}.",
+        "{keys} já serve para iniciar e parar sua gravação {name}.",
     ),
     (
         Key::SourceRecShortcutHelp,
-        "Inicia e para esta gravação, mesmo com o Open Record em segundo plano quando \
-         as teclas permitem.",
+        "Serve para iniciar e parar esta gravação, mesmo com o Open Record em segundo plano quando as teclas permitem.",
     ),
     (
         Key::SourceRecWithMain,

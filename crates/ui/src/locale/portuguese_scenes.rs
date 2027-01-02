@@ -405,14 +405,14 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          WMA.",
     ),
     (Key::MediaChooseAudio, "Escolher arquivo de áudio…"),
-    (Key::SourceKindNetwork, "Stream de rede"),
+    (Key::SourceKindNetwork, "Transmissão de rede"),
     (Key::NetworkNoAddress, "Nenhum endereço digitado."),
     (
         Key::NetworkHow,
         "As imagens de um endereço http ou https, sem o som.",
     ),
     (Key::NetworkType, "Digitar o endereço…"),
-    (Key::NetworkField, "Endereço do stream"),
+    (Key::NetworkField, "Endereço da transmissão"),
     (
         Key::NetworkRefused,
         "Digite um endereço que comece com http:// ou https://, sem nome nem senha.",

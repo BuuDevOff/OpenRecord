@@ -16,7 +16,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::StatsLostCanvas, "Tela"),
     (Key::StatsLostEncoder, "Codificador"),
     (Key::StatsLostNetwork, "Rede"),
-    (Key::StatsAudioUnderruns, "Falhas de áudio (underruns)"),
+    (Key::StatsAudioUnderruns, "Interrupções de áudio"),
     (Key::StatsUpload, "Upload"),
     (Key::StatsQuantiles, "{p50} / {p95} / {p99} ms"),
     (Key::StatsMegabits, "{rate} Mbit/s"),

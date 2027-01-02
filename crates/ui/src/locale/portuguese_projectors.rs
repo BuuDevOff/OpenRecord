@@ -22,7 +22,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ProjectorClosedCanvas,
-        "O projetor fechou: a tela dele foi desligada.",
+        "O projetor fechou: a tela dele foi desativada.",
     ),
     (
         Key::ProjectorClosedScene,
@@ -39,7 +39,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ProjectorNoCanvas,
-        "O projetor não abriu: essa tela está desligada.",
+        "O projetor não abriu: essa tela está desativada.",
     ),
     (
         Key::ProjectorNoScene,

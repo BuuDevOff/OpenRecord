@@ -155,8 +155,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::DelayPresetKeysIdle,
-        "Este atalho não faz nada: outro usa as teclas dele agora. Defina outras \
-         teclas.",
+        "Este atalho não faz nada: outro atalho usa estas teclas agora. Defina outras teclas.",
     ),
     (
         Key::DelayPresetKeysInvalid,

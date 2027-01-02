@@ -487,7 +487,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::DestAutomatic, "Automático"),
     (Key::DestCanvasNumber, "Tela {number}"),
     (Key::DestAutomaticCanvas, "Automático: {canvas}"),
-    (Key::DestCanvasOff, "{canvas} (desligada)"),
+    (Key::DestCanvasOff, "{canvas} (desativada)"),
     (Key::DestCanvasGone, "Tela removida"),
     (
         Key::DestBitrateHelpLimit,
@@ -601,8 +601,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::DestWhyCanvasOff,
-        "a tela {name} está desligada; ligue-a em Configurações > Vídeo ou escolha \
-         outra",
+        "a tela {name} está desativada; ative-a em Configurações > Vídeo ou escolha outra",
     ),
     (
         Key::DestWhyCodec,

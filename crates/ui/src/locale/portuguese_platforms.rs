@@ -11,9 +11,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::PlatformYoutube,
-        "A URL do servidor aparece em cada transmissão no Live Control Room, a \
-         primeira ativação pode levar até 24 horas, e o vídeo vertical não está \
-         documentado.",
+        "A URL do servidor aparece em cada transmissão na Sala de controle ao vivo, a primeira ativação pode levar até 24 horas, e o vídeo vertical não está documentado.",
     ),
     (
         Key::PlatformTiktok,

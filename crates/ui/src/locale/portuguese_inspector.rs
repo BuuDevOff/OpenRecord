@@ -25,7 +25,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::InspectorOpacity, "Opacidade"),
     (Key::InspectorSimilarity, "Similaridade"),
     (Key::InspectorSmoothness, "Suavidade"),
-    (Key::InspectorSpill, "Redução de vazamento de cor"),
+    (Key::InspectorSpill, "Redução de vazamento"),
     (Key::InspectorKeyRed, "Vermelho do chroma"),
     (Key::InspectorKeyGreen, "Verde do chroma"),
     (Key::InspectorKeyBlue, "Azul do chroma"),
@@ -35,7 +35,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::InspectorFilterName, "{filter} {place} de {count}"),
     (
         Key::InspectorFilterNameOff,
-        "{filter} {place} de {count}, desativado",
+        "{filter} {place} de {count}, filtro desativado",
     ),
     (Key::InspectPluginFilters, "Filtros feitos por plugins"),
     (Key::InspectPluginAdd, "Adicionar {name}"),

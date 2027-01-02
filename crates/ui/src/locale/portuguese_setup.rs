@@ -178,8 +178,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::SetupPlaceDisk,
-        "Este não é um disco fixo deste computador. Unidades de rede, removíveis e \
-         substituídas são recusadas.",
+        "Este não é um disco fixo deste computador. Unidades de rede, removíveis ou criadas com subst são recusadas.",
     ),
     (
         Key::SetupPlaceFileSystem,

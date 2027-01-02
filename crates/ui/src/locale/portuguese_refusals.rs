@@ -188,14 +188,14 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::RefusedNodeInput, "entrada {id}"),
     (Key::RefusedNodeTrack, "faixa {id}"),
     (Key::RefusedNodeProcessor, "processador {id}"),
-    (Key::RefusedNodeConnection, "conexão {id}"),
+    (Key::RefusedNodeConnection, "ligação {id}"),
     (Key::RefusedNodeGroup, "grupo {id}"),
     (Key::RefusedNodePreset, "predefinição {id}"),
     (Key::RefusedNodeEffectPreset, "predefinição de efeitos {id}"),
     (Key::RefusedWhatTracks, "faixas"),
     (Key::RefusedWhatInputs, "entradas"),
     (Key::RefusedWhatNodes, "nós"),
-    (Key::RefusedWhatConnections, "conexões"),
+    (Key::RefusedWhatConnections, "ligações"),
     (Key::RefusedWhatMixes, "mixagens de destino"),
     (Key::RefusedWhatGroups, "grupos"),
     (Key::RefusedWhatMetadata, "entradas de metadados"),
@@ -256,9 +256,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::RefusedLinkGainRange,
-        "o ganho da conexão de {from} para {to} deve ir do silêncio a +24 dB",
+        "o ganho da ligação de {from} para {to} deve ir do silêncio a +24 dB",
     ),
-    (Key::RefusedNoLink, "nenhuma conexão de {from} para {to}"),
+    (Key::RefusedNoLink, "nenhuma ligação de {from} para {to}"),
     (Key::RefusedNothingToUndo, "nada para desfazer"),
     (Key::RefusedNothingToRedo, "nada para refazer"),
     (
@@ -314,7 +314,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::RefusedLinkIntoInput,
-        "{link}: uma entrada não pode receber conexão",
+        "{link}: uma entrada não pode receber ligação",
     ),
     (
         Key::RefusedLinkFromKey,

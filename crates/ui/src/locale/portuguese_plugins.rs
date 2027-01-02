@@ -249,7 +249,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::MarketplaceTrustUnreadable,
-        "Não foi possível ler a lista de quem você confia",
+        "Não foi possível ler sua lista de confiança",
     ),
     (Key::PluginsInstallButton, "Instalar de um arquivo…"),
     (Key::PluginsOpenFolder, "Abrir pasta de plugins"),

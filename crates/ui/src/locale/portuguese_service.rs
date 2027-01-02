@@ -696,7 +696,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceTheRecordingHasAGapAnd,
-        "A gravação tem uma falha no meio e não pode ser convertida.",
+        "A gravação tem uma lacuna e não pode ser convertida.",
     ),
     (
         Key::ServiceTheRecordingCouldNotBeRead,
@@ -824,7 +824,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceTheSystemRemovedTheFileFor,
-        "O sistema excluiu o arquivo de vez em vez de movê-lo para a Lixeira.",
+        "O sistema excluiu o arquivo definitivamente em vez de movê-lo para a Lixeira.",
     ),
     (
         Key::ServiceTheSystemDidNotMoveThe,
@@ -933,8 +933,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceOnlyARecordingNothingCanBe,
-        "somente uma gravação da qual nada pode ser recuperado pode ser descartada da \
-         lista",
+        "somente uma gravação da qual nada pode ser recuperado pode ser dispensada",
     ),
     (
         Key::ServiceNoShorterPartOfItIs,
@@ -1035,17 +1034,15 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceThisFileChangedAFewSeconds,
-        "Este arquivo mudou há alguns segundos e ainda pode estar gravando.",
+        "Este arquivo mudou há alguns segundos e ainda pode estar sendo gravado.",
     ),
     (
         Key::ServiceItWasDismissedEarlierButIt,
-        "Ela tinha sido descartada da lista, mas mudou desde então ou agora pode ser \
-         recuperada, por isso voltou à lista.",
+        "Ela tinha sido dispensada, mas mudou desde então ou agora pode ser recuperada, por isso voltou à lista.",
     ),
     (
         Key::ServiceANoteThatItWasDismissed,
-        "Não foi possível ler a anotação de que ela tinha sido descartada, por isso \
-         ela voltou à lista.",
+        "Não foi possível ler a anotação de que ela tinha sido dispensada, por isso ela voltou à lista.",
     ),
     (
         Key::ServiceTheFileEndsInTheMiddle,
@@ -1106,16 +1103,15 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceRecoveryMayStillRecord,
-        "“{name}” mudou há alguns segundos e ainda pode estar gravando; nada foi \
-         removido",
+        "“{name}” mudou há alguns segundos e ainda pode estar sendo gravado; nada foi removido",
     ),
     (
         Key::ServiceRecoveryNotDismissable,
-        "“{name}” não pode ser descartado da lista: {reason}",
+        "“{name}” não pode ser dispensado: {reason}",
     ),
     (
         Key::ServiceRecoveryDismissUnsupported,
-        "não é possível descartar gravações da lista aqui",
+        "não é possível dispensar gravações aqui",
     ),
     (
         Key::ServiceRecoveryFileFailed,
@@ -1814,8 +1810,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceSigningInToThisPlatformIs,
-        "entrar nesta plataforma não está disponível no momento; tente de novo mais \
-         tarde",
+        "o login nesta plataforma não está disponível no momento; tente de novo mais tarde",
     ),
     (
         Key::ServiceNoAccountIsLinkedToThis,
@@ -2247,5 +2242,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::ServiceClipsCouldNotStart,
         "Não foi possível iniciar os clipes.",
+    ),
+    (
+        Key::ServiceTheStoreCopyHasNoCamera,
+        "A versão da Microsoft Store não tem câmera virtual: o Windows só aceita uma que venha de um instalador. A versão de openrecord.studio tem.",
     ),
 ];

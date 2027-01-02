@@ -77,7 +77,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::LibraryConvert, "Converter para MP4"),
     (
         Key::LibraryConvertHint,
-        "Copia a gravação para um MP4 comum ao lado dela; a gravação permanece.",
+        "Copia a gravação para um MP4 clássico ao lado dela; a gravação permanece.",
     ),
     (Key::LibraryCancel, "Cancelar"),
     (Key::LibraryCancelName, "Cancelar a conversão"),
@@ -283,7 +283,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::LibraryTallSaved, "Versão vertical salva como {name}."),
     (
         Key::LibraryTallCancelled,
-        "A versão vertical não foi salva: cancelado.",
+        "A versão vertical não foi salva: cancelada.",
     ),
     (
         Key::LibraryTallNotSaved,

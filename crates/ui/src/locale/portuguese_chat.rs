@@ -17,8 +17,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::ChatNotConnected, "Nenhum chat conectado"),
     (
         Key::ChatNotConnectedBody,
-        "Ative um destino da Twitch, do YouTube ou da Kick nas configurações e abra o \
-         chat de novo.",
+        "Ative um destino da Twitch, do YouTube ou do Kick nas configurações e abra o chat de novo.",
     ),
     (Key::ChatNoMessages, "Nenhuma mensagem ainda"),
     (
@@ -49,9 +48,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ChatSignedOut,
-        "{channel}: o login desta conta não funciona mais, então dá para ler este \
-         chat, mas não escrever nele. Entre de novo em Configurações > Contas e clique \
-         em Tentar de novo.",
+        "{channel}: o login desta conta não funciona mais, então dá para ler este chat, mas não escrever nele. Faça login de novo em Configurações > Contas e clique em Tentar de novo.",
     ),
     (Key::ChatTryAgain, "Tentar de novo"),
     (
@@ -60,8 +57,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ChatSignInToUse,
-        "{channel}: entre em Configurações > Contas para usar este chat e clique em \
-         Tentar de novo.",
+        "{channel}: faça login em Configurações > Contas para usar este chat e clique em Tentar de novo.",
     ),
     (
         Key::ChatNotSent,

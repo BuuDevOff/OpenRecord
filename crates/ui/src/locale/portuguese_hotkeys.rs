@@ -124,7 +124,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::HotkeysFit, "Ajustar a fonte em foco à tela"),
     (
         Key::HotkeysResetTransform,
-        "Redefinir posição, tamanho, rotação e corte da fonte em foco",
+        "Redefinir posição, tamanho, rotação e recorte da fonte em foco",
     ),
     (
         Key::HotkeysStopDrag,
@@ -145,7 +145,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::HotkeysItemFit, "Ajustar o item selecionado à tela"),
     (
         Key::HotkeysItemReset,
-        "Redefinir posição, tamanho, rotação e corte do item selecionado",
+        "Redefinir posição, tamanho, rotação e recorte do item selecionado",
     ),
     (
         Key::HotkeysItemRemove,

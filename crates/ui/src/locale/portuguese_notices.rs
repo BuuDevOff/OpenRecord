@@ -53,8 +53,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::SystemNoticeTitleNoBroadcastBody,
-        "A transmissão continua. A conta não tem uma única transmissão aberta: defina \
-         o título na plataforma.",
+        "A transmissão continua. A conta não tem exatamente uma transmissão aberta: defina o título na plataforma.",
     ),
     (
         Key::NotifyBroadcastNotOpened,
@@ -119,7 +118,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::SystemNoticeSettingsAsideBody,
-        "Valem os padrões. Escolha a pasta das gravações em Configurações. O arquivo antigo foi guardado.",
+        "Valem os padrões. Escolha de novo a pasta das gravações em Configurações. O arquivo antigo foi guardado.",
     ),
     (
         Key::SystemNoticeChannelsAside,
@@ -154,7 +153,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::SystemNoticeAudioAsideBody,
-        "As faixas padrão estão valendo. Refaça em Configurações, Áudio. O arquivo antigo foi guardado.",
+        "Valem as faixas e entradas padrão. Refaça as suas em Configurações, Áudio. O arquivo antigo foi guardado.",
     ),
     (
         Key::SettingsNewsNewer,

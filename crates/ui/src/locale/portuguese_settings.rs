@@ -132,7 +132,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AccountsConnected, "Conectada"),
     (Key::AccountsConnectedName, "Conta {platform} conectada"),
     (Key::AccountsNotYet, "Login ainda não disponível"),
-    (Key::AccountsUseKeyButton, "Usar uma chave de transmissão"),
+    (Key::AccountsUseKeyButton, "Usar uma chave"),
     (
         Key::AccountsUseKeyName,
         "Adicionar {platform} com uma chave de transmissão",
@@ -258,7 +258,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PlatformProfessional, "Profissional"),
     (Key::PlatformSelfHosted, "Servidor próprio"),
     (Key::AuthKeyOnly, "Chave de transmissão"),
-    (Key::AuthEither, "Login ou chave de transmissão"),
+    (Key::AuthEither, "Login ou chave"),
     (Key::AuthOAuth, "Somente login: ainda não disponível"),
     (
         Key::StatusNotWired,
@@ -489,10 +489,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::UpdateInstallName,
         if cfg!(target_os = "macos") {
-            "Télécharger et vérifier l’image disque, puis l’ouvrir"
+            "Baixar e verificar a imagem de disco e depois abri-la"
         } else {
-            "Télécharger et vérifier le programme d’installation\u{a0}; Open Record se ferme \
-         puis se rouvre"
+            "Baixar e verificar o instalador; o Open Record fecha e abre de novo"
         },
     ),
     (

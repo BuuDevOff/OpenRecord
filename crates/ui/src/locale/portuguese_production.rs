@@ -8,7 +8,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::StreamNoProtocol, "Protocolo não compatível"),
     (Key::StreamNoCodec, "Codec não aceito"),
     (Key::StreamNoAac, "Sem codificador AAC"),
-    (Key::StreamBadUrl, "URL do servidor inválida"),
+    (Key::StreamBadUrl, "URL inutilizável"),
     (Key::StreamNoHost, "Servidor não encontrado"),
     (Key::StreamRefused, "Conexão recusada"),
     (Key::StreamTimedOut, "Tempo esgotado"),
@@ -18,7 +18,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::StreamTls, "Sem conexão segura"),
     (Key::StreamHandshake, "Negociação não concluída"),
     (Key::StreamRejected, "Chave recusada"),
-    (Key::StreamProtocolError, "Servidor com erro"),
+    (Key::StreamProtocolError, "Dados ruins do servidor"),
     (Key::StreamPluginOff, "Plugin parado"),
     (Key::StreamPluginBehind, "Plugin lento demais"),
     (Key::StreamPluginRefused, "Plugin indisponível"),
@@ -245,7 +245,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "{count} canais pararam de transmitir: {reason}.",
     ),
     (Key::GoLiveLabel, "Entrar ao vivo"),
-    (Key::GoLiveEnd, "Encerrar ao vivo"),
+    (Key::GoLiveEnd, "Encerrar live"),
     (Key::GoLiveStartingLabel, "Iniciando…"),
     (Key::GoLiveEndingLabel, "Encerrando…"),
     (Key::GoLiveChecking, "Verificando a transmissão…"),
@@ -255,8 +255,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::GoLiveAskPlain, "Ela para em todos os canais."),
     (
         Key::GoLiveAskDelayed,
-        "Os espectadores estão {left} atrasados. Eles veem o restante e então a \
-         transmissão termina.",
+        "Os espectadores estão com {left} de atraso. Eles veem o restante e então a transmissão termina.",
     ),
     (Key::GoLiveCutTitle, "Cortar a transmissão agora?"),
     (
