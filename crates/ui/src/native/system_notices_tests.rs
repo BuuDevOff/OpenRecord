@@ -116,7 +116,7 @@ fn what_the_system_shows_is_short_fixed_text_in_each_language() {
             assert_eq!(notice.topic, event.topic());
             for line in [&notice.title, &notice.body] {
                 assert!(!line.is_empty(), "{event:?} in {language:?}");
-                assert!(line.len() <= 120, "{line}");
+                assert!(line.chars().count() <= 120, "{line}");
                 // No placeholder left, no path.
                 assert!(!line.contains(['{', '}', '\\', '/']), "{line}");
             }

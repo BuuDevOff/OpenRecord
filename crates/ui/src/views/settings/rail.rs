@@ -18,7 +18,7 @@ use crate::theme::Palette;
 use crate::tokens::{font_size, icon_size, motion, px, radius, spacing};
 
 /// Width of the rail.
-pub(super) const WIDTH: f32 = 208.0;
+pub(super) const WIDTH: f32 = 224.0;
 /// What the window holds above and below the rows.
 const AROUND: f32 = 122.0;
 

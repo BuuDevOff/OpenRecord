@@ -13,7 +13,7 @@ use openrecord_domain::platform;
 use openrecord_domain::stream::profile::{automatic_canvas, CanvasChoice};
 use openrecord_domain::stream::Destination;
 
-use crate::locale::{fill, Key, Language};
+use crate::locale::{canvas_name, current, fill, Key, Language};
 
 /// A channel whose own canvas is not the program's.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,7 +64,8 @@ pub(super) fn moved(
             // One that is turned off is not streamed at all.
             let own = set.get(own).filter(|canvas| canvas.enabled())?;
             (own.id() != program.id()).then(|| {
-                let name = |canvas: &ConfiguredCanvas| canvas.name().to_owned();
+                let name =
+                    |canvas: &ConfiguredCanvas| canvas_name(canvas.name(), current()).to_owned();
                 let moved = Moved {
                     canvas: name(own),
                     program: name(program),

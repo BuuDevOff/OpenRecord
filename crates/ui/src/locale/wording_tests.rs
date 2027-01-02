@@ -72,7 +72,10 @@ const VAGUE_WORDS: &[&str] = &[
 ];
 
 /// Phrases that name a failure without saying what it was.
-const VAGUE_PHRASES: &[&str] = &["went wrong", "s’est mal passé", "s'est mal passé",
+const VAGUE_PHRASES: &[&str] = &[
+    "went wrong",
+    "s’est mal passé",
+    "s'est mal passé",
     "deu errado",
     "salió mal",
     "schiefgegangen",

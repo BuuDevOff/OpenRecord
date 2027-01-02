@@ -7535,9 +7535,8 @@ mod tests {
         }
         // The rule is about words: a number may have a "less than" sign
         // before it, as "< 1 MiB" does.
-        text.starts_with(char::is_uppercase)
-            || text.starts_with(char::is_numeric)
-            || text.starts_with(['{', '«', '"', '“', '„', '¿', '¡'])
+        super::super::starts_a_sentence(text)
+            || text.starts_with('{')
             || text
                 .strip_prefix('<')
                 .is_some_and(|rest| rest.trim_start().starts_with(char::is_numeric))
@@ -7637,8 +7636,7 @@ mod tests {
                     // a plain one; the others have none.
                     assert!(!said.contains(&format!(" {mark}")), "{key:?}: {said}");
                     assert!(
-                        language == Language::French
-                            || !said.contains(&format!("\u{a0}{mark}")),
+                        language == Language::French || !said.contains(&format!("\u{a0}{mark}")),
                         "{key:?}: {said}"
                     );
                 }

@@ -27,7 +27,7 @@ use super::video::{
     REMOVE_FOCUS, SETUPS, SETUP_FOCUS, SHAPE_FOCUS, SIZE_HELP, SWITCH_FOCUS, TOO_LARGE,
     TOO_MANY_PIXELS, TOO_SMALL,
 };
-use crate::locale::{text, Key, Language};
+use crate::locale::{starts_a_sentence, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 use crate::views::settings::{SettingsCategory, SettingsView};
@@ -68,7 +68,7 @@ fn the_messages_state_the_domain_limits() {
     ] {
         for language in Language::ALL {
             let line = text(line, language);
-            assert!(line.starts_with(char::is_uppercase), "{line}");
+            assert!(starts_a_sentence(line), "{line}");
             assert!(line.ends_with('.') || line.ends_with('…'), "{line}");
         }
     }

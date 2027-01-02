@@ -142,6 +142,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "a log line, never shown",
     ),
     (
+        "views/production/mixer/effects.rs",
+        "{:+.1} dB",
+        "a level: a number and the unit's symbol, which the language writes its own way",
+    ),
+    (
         "views/settings/audio_devices.rs",
         "{:.1} ms",
         "a duration in milliseconds: a number and the unit's symbol",

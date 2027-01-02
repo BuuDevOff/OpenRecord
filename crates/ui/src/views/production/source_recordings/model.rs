@@ -10,7 +10,7 @@ use openrecord_domain::scene::{ItemContent, Scene, SceneCollection, SceneItem};
 use openrecord_domain::source_recording::{EncoderPlace, SourceRate, SourceTarget};
 use openrecord_domain::stream::profile::StreamCodec;
 
-use crate::locale::{fill, text, Key, Language};
+use crate::locale::{canvas_name, fill, text, Key, Language};
 
 /// The sizes offered, besides those of the canvases.
 const SIZES: [(u32, u32); 7] = [
@@ -62,7 +62,7 @@ pub(super) fn targets(
     let mut offers: Vec<(SourceTarget, String)> = Vec::new();
     let say = |key, slots: &[(&str, &str)]| fill(key, language, slots);
     for canvas in canvases.enabled() {
-        let name = [("name", canvas.name())];
+        let name = [("name", canvas_name(canvas.name(), language))];
         let target = SourceTarget::Canvas(canvas.id());
         offers.push((target, say(Key::SourceRecTargetCanvas, &name)));
     }

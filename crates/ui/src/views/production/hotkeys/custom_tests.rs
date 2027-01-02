@@ -16,7 +16,7 @@ use openrecord_application::ports::preferences::{HotkeyOverrides, PreferencesSto
 
 use super::custom::{canonical, captured, changeable, Captured, Refusal, ShortcutTable};
 use super::keymap;
-use crate::locale::{Key, Language};
+use crate::locale::{shortcut_label_in, Key, Language};
 use crate::services::UiServices;
 use crate::views::production::actions::{self, CloseDrawer, ToggleChat, ToggleRecord};
 
@@ -284,12 +284,6 @@ fn a_binding_of_the_users_is_kept_when_the_lower_delay_default_moves_onto_it() {
 
 #[test]
 fn every_refusal_reads_as_sentences() {
-    // macOS calls the Alt key Option.
-    let keys = if cfg!(target_os = "macos") {
-        "Ctrl+Option+R"
-    } else {
-        "Ctrl+Alt+R"
-    };
     for refusal in [
         Refusal::Unreadable,
         Refusal::ControlKey,
@@ -300,6 +294,7 @@ fn every_refusal_reads_as_sentences() {
         Refusal::Notifications,
     ] {
         for language in Language::ALL {
+            let keys = shortcut_label_in("ctrl-alt-r", language);
             let sentence = refusal.sentence("ctrl-alt-r").said_in(language);
             assert!(sentence.starts_with(&format!("{keys} ")), "{sentence}");
             assert!(sentence.ends_with('.'), "{sentence}");

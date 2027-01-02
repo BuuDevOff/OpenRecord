@@ -127,7 +127,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::MonitorMenuName, "Escucha"),
     (Key::ListenTo, "Escuchar {name}"),
     (Key::ListenToStop, "Dejar de escuchar {name}"),
-    (Key::ListenOff, "La escucha está desactivada"),
+    (Key::ListenOff, "Sin escucha"),
     (Key::ListenWho, "Oyes {names}"),
     (Key::ListenWhere, "en {device}"),
     (Key::ListenGoneShort, "Sin conexión"),

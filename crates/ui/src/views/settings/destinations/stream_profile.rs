@@ -26,7 +26,7 @@ use openrecord_domain::stream::profile::{
 use openrecord_domain::stream::Protocol;
 
 use crate::components::{choice, field, FieldMessage, OnChange, TextInput};
-use crate::locale::{say, say_with, Key};
+use crate::locale::{canvas_name, current, say, say_with, Key};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, spacing};
 use crate::views::settings::page::{error_note, note};
@@ -101,11 +101,21 @@ impl StreamChoices {
                 .get(automatic_canvas(platform, canvases))
                 .map_or_else(
                     || say(Key::DestAutomatic).to_owned(),
-                    |canvas| say_with(Key::DestAutomaticCanvas, &[("canvas", canvas.name())]),
+                    |canvas| {
+                        say_with(
+                            Key::DestAutomaticCanvas,
+                            &[("canvas", canvas_name(canvas.name(), current()))],
+                        )
+                    },
                 ),
             CanvasChoice::Canvas(id) => match canvases.get(id) {
-                Some(canvas) if canvas.enabled() => canvas.name().to_owned(),
-                Some(canvas) => say_with(Key::DestCanvasOff, &[("canvas", canvas.name())]),
+                Some(canvas) if canvas.enabled() => {
+                    canvas_name(canvas.name(), current()).to_owned()
+                }
+                Some(canvas) => say_with(
+                    Key::DestCanvasOff,
+                    &[("canvas", canvas_name(canvas.name(), current()))],
+                ),
                 None => say(Key::DestCanvasGone).to_owned(),
             },
         }

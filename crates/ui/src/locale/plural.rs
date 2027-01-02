@@ -144,13 +144,11 @@ pub(super) fn worded<'a>(
         let place = rule.place(rule.form(value));
         out.push_str(group.before);
         out.push_str(group.forms.split('|').nth(place).unwrap_or_default());
-        match first_group(group.after) {
-            Some(next) => group = next,
-            None => {
-                out.push_str(group.after);
-                return Cow::Owned(out);
-            }
-        }
+        let Some(next) = first_group(group.after) else {
+            out.push_str(group.after);
+            return Cow::Owned(out);
+        };
+        group = next;
     }
 }
 
@@ -179,7 +177,9 @@ mod tests {
         for few in ["2", "3", "4", "22", "104", "1.5", "1,5", "21,5"] {
             assert_eq!(form(few), Form::Few, "{few}");
         }
-        for many in ["0", "5", "11", "12", "14", "20", "25", "111", "112", "x", ""] {
+        for many in [
+            "0", "5", "11", "12", "14", "20", "25", "111", "112", "x", "",
+        ] {
             assert_eq!(form(many), Form::Many, "{many}");
         }
     }

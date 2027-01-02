@@ -216,7 +216,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::RefusedSendLevel,
-        "{link}: der Pegel muss zwischen Stille und +24\u{a0}dB liegen",
+        "der Pegel von {link} muss zwischen Stille und +24\u{a0}dB liegen",
     ),
     (
         Key::RefusedLimitReached,

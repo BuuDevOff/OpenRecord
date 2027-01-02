@@ -21,7 +21,7 @@ use crate::components::{
     focus_ring, icon_button, menu_caption, menu_item, menu_panel, menu_section, menu_separator,
     tooltip, IconName, MenuItemLook,
 };
-use crate::locale::{self, fill, text, Key};
+use crate::locale::{self, canvas_name, fill, text, Key};
 use crate::theme::{Appearance, Palette};
 use crate::tokens::{px, radius};
 
@@ -112,7 +112,7 @@ fn lines(cx: &App) -> Vec<Line> {
             fill(
                 Key::ProjectorProgram,
                 language,
-                &[("canvas", canvas.name())],
+                &[("canvas", canvas_name(canvas.name(), language))],
             ),
             ProjectorSource::Canvas(canvas.id()),
         );

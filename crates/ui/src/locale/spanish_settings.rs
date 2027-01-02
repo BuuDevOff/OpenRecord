@@ -77,7 +77,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AccountsConnected, "Conectada"),
     (Key::AccountsConnectedName, "{platform} conectada"),
     (Key::AccountsNotYet, "Inicio de sesión aún no disponible"),
-    (Key::AccountsUseKeyButton, "Usar clave de transmisión"),
+    (Key::AccountsUseKeyButton, "Usar una clave"),
     (Key::AccountsUseKeyName, "Añadir {platform} con una clave de transmisión"),
     (Key::AccountsSignInOnly, "Solo inicio de sesión"),
     (Key::AccountsKind, "{category} · {auth}"),
@@ -148,7 +148,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PlatformProfessional, "Profesional"),
     (Key::PlatformSelfHosted, "Alojada por ti"),
     (Key::AuthKeyOnly, "Clave de transmisión"),
-    (Key::AuthEither, "Inicio de sesión o clave"),
+    (Key::AuthEither, "Cuenta o clave"),
     (Key::AuthOAuth, "Solo inicio de sesión: aún no disponible"),
     (
         Key::StatusNotWired,

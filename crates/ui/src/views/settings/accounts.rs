@@ -289,13 +289,17 @@ mod tests {
     }
 
     /// The line under a platform's name gives way to its buttons and is
-    /// cut: the two are held, together, to the length of the French.
+    /// cut: the two are held, together, to a length seen whole in the
+    /// narrowest column.
     #[test]
     fn what_a_platform_says_leaves_room_for_its_button() {
-        const MOST: usize = 70;
+        const MOST: usize = 56;
         for language in Language::ALL {
             let button = text(Key::AccountsUseKeyButton, language).chars().count();
-            for platform in PLATFORMS.iter().filter(|platform| platform.offers_sign_in()) {
+            for platform in PLATFORMS
+                .iter()
+                .filter(|platform| platform.offers_sign_in())
+            {
                 let line = kind_text(platform, language);
                 let length = line.chars().count() + button;
                 assert!(length <= MOST, "{language:?}, {length}: {line}");

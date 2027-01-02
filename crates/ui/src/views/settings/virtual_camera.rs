@@ -722,7 +722,7 @@ mod tests {
                 REMOVED,
             ] {
                 let text = text(key, language);
-                assert!(text.starts_with(char::is_uppercase), "{text}");
+                assert!(crate::locale::starts_a_sentence(text), "{text}");
                 assert!(!text.contains("ps1") && !text.contains("script"), "{text}");
             }
         }

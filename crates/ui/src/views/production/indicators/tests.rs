@@ -335,10 +335,22 @@ fn counts_and_shares_fit_their_slots() {
     assert_eq!(short_count(999_999), "999k");
     assert_eq!(short_count(1_000_000), "1M");
     assert_eq!(lost_share(0, 0, Language::English), None);
-    assert_eq!(lost_share(0, 3_000, Language::English).as_deref(), Some("0.0 %"));
-    assert_eq!(lost_share(1, 3_000, Language::English).as_deref(), Some("< 0.1 %"));
-    assert_eq!(lost_share(12, 3_000, Language::English).as_deref(), Some("0.4 %"));
-    assert_eq!(lost_share(3_000, 3_000).as_deref(), Some("100.0 %"));
+    assert_eq!(
+        lost_share(0, 3_000, Language::English).as_deref(),
+        Some("0.0 %")
+    );
+    assert_eq!(
+        lost_share(1, 3_000, Language::English).as_deref(),
+        Some("< 0.1 %")
+    );
+    assert_eq!(
+        lost_share(12, 3_000, Language::English).as_deref(),
+        Some("0.4 %")
+    );
+    assert_eq!(
+        lost_share(3_000, 3_000, Language::English).as_deref(),
+        Some("100.0 %")
+    );
 }
 
 #[test]

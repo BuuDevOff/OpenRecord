@@ -30,7 +30,7 @@ use super::output::{
     ReplayField, ReplayProblem, CLIPS_FOCUS, CONTAINER_FOCUS, REMUX_CHOICES, REMUX_FOCUS,
     REPLAY_DEFAULTS, REPLAY_SAVE,
 };
-use crate::locale::{text, Key, Language, Locale};
+use crate::locale::{starts_a_sentence, text, Key, Language, Locale};
 use crate::media::MediaServices;
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
@@ -199,7 +199,7 @@ fn the_section_says_true_short_sentences() {
             Key::OutputCodecNoVp9,
         ] {
             let line = text(key, language);
-            assert!(line.starts_with(char::is_uppercase), "{line}");
+            assert!(starts_a_sentence(line), "{line}");
             assert!(line.ends_with('.') || line.ends_with('…'), "{line}");
         }
     }

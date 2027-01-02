@@ -133,7 +133,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AccountsConnected, "Connecté"),
     (Key::AccountsConnectedName, "{platform} connecté"),
     (Key::AccountsNotYet, "Connexion pas encore disponible"),
-    (Key::AccountsUseKeyButton, "Utiliser une clé de stream"),
+    (Key::AccountsUseKeyButton, "Utiliser une clé"),
     (
         Key::AccountsUseKeyName,
         "Ajouter {platform} avec une clé de stream",
@@ -278,7 +278,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PlatformProfessional, "Professionnel"),
     (Key::PlatformSelfHosted, "Auto-hébergé"),
     (Key::AuthKeyOnly, "Clé de stream"),
-    (Key::AuthEither, "Connexion ou clé de stream"),
+    (Key::AuthEither, "Connexion ou clé"),
     (
         Key::AuthOAuth,
         "Connexion uniquement\u{a0}: pas encore disponible",

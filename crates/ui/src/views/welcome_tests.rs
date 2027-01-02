@@ -333,14 +333,14 @@ fn the_consent_names_the_stage_of_this_version() {
         let Some(badge) = title_bar::stage_badge(env!("CARGO_PKG_VERSION")) else {
             return;
         };
-        let stage = text(badge, language);
+        let stage = text(badge, language).to_lowercase();
         for key in [
             Key::WelcomeAskNeeded,
             Key::WelcomeAskNeededChange,
             Key::ClosedHelp,
         ] {
             let said = text(key, language).to_lowercase();
-            assert!(said.contains(stage), "{language:?}: {said}");
+            assert!(said.contains(&stage), "{language:?}: {said}");
         }
     }
 }

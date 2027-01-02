@@ -283,7 +283,16 @@ fn translated_within(said: &str, language: Language, depth: usize) -> Option<Str
         let values = values(pieces, said)?;
         let values: Vec<(&str, String)> = values
             .into_iter()
-            .map(|(name, value)| (name, value_words(name, value, language, depth)))
+            .map(|(name, value)| {
+                // "The {name} canvas cannot stream": a name of the app's own.
+                let of_canvas = name == "name" && catalog::english(*key).contains("{name} canvas");
+                let words = if of_canvas {
+                    super::canvas_name(value, language).to_owned()
+                } else {
+                    value_words(name, value, language, depth)
+                };
+                (name, words)
+            })
             .collect();
         let slots: Vec<(&str, &str)> = values
             .iter()

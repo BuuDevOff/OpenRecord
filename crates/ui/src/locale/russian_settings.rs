@@ -242,7 +242,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PlatformProfessional, "Для бизнеса"),
     (Key::PlatformSelfHosted, "Свой сервер"),
     (Key::AuthKeyOnly, "Ключ потока"),
-    (Key::AuthEither, "Вход или ключ потока"),
+    (Key::AuthEither, "Вход или ключ"),
     (Key::AuthOAuth, "Только вход: пока недоступно"),
     (
         Key::StatusNotWired,

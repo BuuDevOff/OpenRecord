@@ -131,7 +131,6 @@ mod french_upkeep;
 mod french_upload;
 mod french_welcome;
 mod french_widgets;
-mod key_names;
 mod german;
 mod german_adaptive;
 mod german_audio;
@@ -188,118 +187,7 @@ mod german_upkeep;
 mod german_upload;
 mod german_welcome;
 mod german_widgets;
-mod russian;
-mod russian_adaptive;
-mod russian_audio;
-mod russian_automation;
-mod russian_backup;
-mod russian_browser;
-mod russian_card_effects;
-mod russian_causes;
-mod russian_chat;
-mod russian_controls;
-mod russian_delay;
-mod russian_delay_control;
-mod russian_destinations;
-mod russian_effects;
-mod russian_hotkeys;
-mod russian_import_report;
-mod russian_indicators;
-mod russian_inputs;
-mod russian_inspect;
-mod russian_inspector;
-mod russian_keys;
-mod russian_layers;
-mod russian_library;
-mod russian_marketplace;
-mod russian_motion;
-mod russian_notices;
-mod russian_other_programs;
-mod russian_output;
-mod russian_panels;
-mod russian_platforms;
-mod russian_plugin_actions;
-mod russian_plugins;
-mod russian_processing;
-mod russian_production;
-mod russian_projectors;
-mod russian_rail;
-mod russian_recovery;
-mod russian_refusals;
-mod russian_scenes;
-mod russian_search;
-mod russian_service;
-mod russian_setting_controls;
-mod russian_settings;
-mod russian_setup;
-mod russian_shell;
-mod russian_software_encoding;
-mod russian_source_recordings;
-mod russian_startup;
-mod russian_stats;
-mod russian_studio;
-mod russian_transform;
-mod russian_transports;
-mod russian_upkeep;
-mod russian_upload;
-mod russian_welcome;
-mod russian_widgets;
-mod spanish;
-mod spanish_adaptive;
-mod spanish_audio;
-mod spanish_automation;
-mod spanish_backup;
-mod spanish_browser;
-mod spanish_card_effects;
-mod spanish_causes;
-mod spanish_chat;
-mod spanish_controls;
-mod spanish_delay;
-mod spanish_delay_control;
-mod spanish_destinations;
-mod spanish_effects;
-mod spanish_hotkeys;
-mod spanish_import_report;
-mod spanish_indicators;
-mod spanish_inputs;
-mod spanish_inspect;
-mod spanish_inspector;
-mod spanish_keys;
-mod spanish_layers;
-mod spanish_library;
-mod spanish_marketplace;
-mod spanish_motion;
-mod spanish_notices;
-mod spanish_other_programs;
-mod spanish_output;
-mod spanish_panels;
-mod spanish_platforms;
-mod spanish_plugin_actions;
-mod spanish_plugins;
-mod spanish_processing;
-mod spanish_production;
-mod spanish_projectors;
-mod spanish_rail;
-mod spanish_recovery;
-mod spanish_refusals;
-mod spanish_scenes;
-mod spanish_search;
-mod spanish_service;
-mod spanish_setting_controls;
-mod spanish_settings;
-mod spanish_setup;
-mod spanish_shell;
-mod spanish_software_encoding;
-mod spanish_source_recordings;
-mod spanish_startup;
-mod spanish_stats;
-mod spanish_studio;
-mod spanish_transform;
-mod spanish_transports;
-mod spanish_upkeep;
-mod spanish_upload;
-mod spanish_welcome;
-mod spanish_widgets;
+mod key_names;
 mod plural;
 mod portuguese;
 mod portuguese_adaptive;
@@ -358,10 +246,122 @@ mod portuguese_upload;
 mod portuguese_welcome;
 mod portuguese_widgets;
 mod reason;
+mod russian;
+mod russian_adaptive;
+mod russian_audio;
+mod russian_automation;
+mod russian_backup;
+mod russian_browser;
+mod russian_card_effects;
+mod russian_causes;
+mod russian_chat;
+mod russian_controls;
+mod russian_delay;
+mod russian_delay_control;
+mod russian_destinations;
+mod russian_effects;
+mod russian_hotkeys;
+mod russian_import_report;
+mod russian_indicators;
+mod russian_inputs;
+mod russian_inspect;
+mod russian_inspector;
+mod russian_keys;
+mod russian_layers;
+mod russian_library;
+mod russian_marketplace;
+mod russian_motion;
+mod russian_notices;
+mod russian_other_programs;
+mod russian_output;
+mod russian_panels;
+mod russian_platforms;
+mod russian_plugin_actions;
+mod russian_plugins;
+mod russian_processing;
+mod russian_production;
+mod russian_projectors;
+mod russian_rail;
+mod russian_recovery;
+mod russian_refusals;
+mod russian_scenes;
+mod russian_search;
+mod russian_service;
+mod russian_setting_controls;
+mod russian_settings;
+mod russian_setup;
+mod russian_shell;
+mod russian_software_encoding;
+mod russian_source_recordings;
+mod russian_startup;
+mod russian_stats;
+mod russian_studio;
+mod russian_transform;
+mod russian_transports;
+mod russian_upkeep;
+mod russian_upload;
+mod russian_welcome;
+mod russian_widgets;
 mod sentence;
 mod service;
 #[cfg(test)]
 mod service_tests;
+mod spanish;
+mod spanish_adaptive;
+mod spanish_audio;
+mod spanish_automation;
+mod spanish_backup;
+mod spanish_browser;
+mod spanish_card_effects;
+mod spanish_causes;
+mod spanish_chat;
+mod spanish_controls;
+mod spanish_delay;
+mod spanish_delay_control;
+mod spanish_destinations;
+mod spanish_effects;
+mod spanish_hotkeys;
+mod spanish_import_report;
+mod spanish_indicators;
+mod spanish_inputs;
+mod spanish_inspect;
+mod spanish_inspector;
+mod spanish_keys;
+mod spanish_layers;
+mod spanish_library;
+mod spanish_marketplace;
+mod spanish_motion;
+mod spanish_notices;
+mod spanish_other_programs;
+mod spanish_output;
+mod spanish_panels;
+mod spanish_platforms;
+mod spanish_plugin_actions;
+mod spanish_plugins;
+mod spanish_processing;
+mod spanish_production;
+mod spanish_projectors;
+mod spanish_rail;
+mod spanish_recovery;
+mod spanish_refusals;
+mod spanish_scenes;
+mod spanish_search;
+mod spanish_service;
+mod spanish_setting_controls;
+mod spanish_settings;
+mod spanish_setup;
+mod spanish_shell;
+mod spanish_software_encoding;
+mod spanish_source_recordings;
+mod spanish_startup;
+mod spanish_stats;
+mod spanish_studio;
+mod spanish_transform;
+mod spanish_transports;
+mod spanish_upkeep;
+mod spanish_upload;
+mod spanish_welcome;
+mod spanish_widgets;
 mod stream_advice;
 #[cfg(test)]
 mod wording_tests;
@@ -749,6 +749,24 @@ pub(crate) fn measured(written: String) -> String {
     current().number(written)
 }
 
+/// Whether `text` starts as a sentence does in every language: with a
+/// capital or a number, after an opening mark if it has one.
+#[cfg(test)]
+pub(crate) fn starts_a_sentence(text: &str) -> bool {
+    text.trim_start_matches(['¿', '¡', '«', '„', '“', '"'])
+        .starts_with(|c: char| c.is_uppercase() || c.is_numeric() || c == '{')
+}
+
+/// The name of a canvas as `language` says it: the two the app names itself
+/// have a word of the catalog, one the user named keeps its name.
+pub(crate) fn canvas_name(name: &str, language: Language) -> &str {
+    match name {
+        "PC" => text(Key::SelectionPc, language),
+        "Mobile" => text(Key::SelectionMobile, language),
+        other => other,
+    }
+}
+
 /// `value` with three decimals, as `language` writes them: "12.345", or
 /// "12,345" where the decimals come after a comma.
 pub fn thousandths(value: f64, language: Language) -> String {
@@ -775,7 +793,14 @@ mod tests {
         ] {
             assert_eq!(Language::from_tag(tag), Some(Language::French), "{tag}");
         }
-        for tag in ["pt", "pt-BR", "pt_BR.UTF-8", "PT-br", "pt-PT", "pt_PT.UTF-8"] {
+        for tag in [
+            "pt",
+            "pt-BR",
+            "pt_BR.UTF-8",
+            "PT-br",
+            "pt-PT",
+            "pt_PT.UTF-8",
+        ] {
             assert_eq!(Language::from_tag(tag), Some(Language::Portuguese), "{tag}");
         }
         for (language, tags) in [

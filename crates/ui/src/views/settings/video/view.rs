@@ -29,7 +29,7 @@ use crate::components::{
     button, choice, field, toggle, ButtonKind, FieldMessage, FieldState, OnChange, TextInput,
     TextInputEvent, SWITCH_RADIUS,
 };
-use crate::locale::{self, fill, text, Key, Language};
+use crate::locale::{self, canvas_name, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{font_size, line_height, px, radius, spacing};
@@ -156,7 +156,8 @@ impl SettingsView {
             cx.new(|cx| TextInput::plain("", label, FIELD_BYTES, cx).with_text(&value))
         };
         let language = locale::language(cx);
-        let [width_name, height_name, rate_name] = field_names(canvas.name(), language);
+        let [width_name, height_name, rate_name] =
+            field_names(canvas_name(canvas.name(), language), language);
         let width = make(settings.size.width.to_string(), width_name, cx);
         let height = make(settings.size.height.to_string(), height_name, cx);
         let rate = make(rate_text(settings.frame_rate), rate_name, cx);
@@ -466,7 +467,9 @@ impl SettingsView {
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(SharedString::from(canvas.name().to_owned())),
+                    .child(SharedString::from(
+                        canvas_name(canvas.name(), language).to_owned(),
+                    )),
             )
             .child(
                 div()
@@ -500,7 +503,7 @@ impl SettingsView {
             &on_shape,
         )
         // The shapes say what they are ("16:9"); the group is the canvas.
-        .aria_label(SharedString::from(canvas.name().to_owned()));
+        .aria_label(SharedString::from(canvas_name(canvas.name(), language).to_owned()));
         let mut card = div()
             .id((
                 "video-canvas",
@@ -570,7 +573,7 @@ impl SettingsView {
         .aria_label(fill(
             Key::VideoColourName,
             language,
-            &[("name", canvas.name())],
+            &[("name", canvas_name(canvas.name(), language))],
         ));
         div()
             .flex()
@@ -598,7 +601,10 @@ impl SettingsView {
         if fields.language != language {
             // The language changed since the fields were made: rename them.
             fields.language = language;
-            for (input, name) in inputs.iter().zip(field_names(canvas.name(), language)) {
+            for (input, name) in inputs
+                .iter()
+                .zip(field_names(canvas_name(canvas.name(), language), language))
+            {
                 input.update(cx, |input, cx| input.set_labels("", name, cx));
             }
         }
@@ -708,7 +714,7 @@ impl SettingsView {
             .aria_label(fill(
                 Key::VideoOnName,
                 locale::language(cx),
-                &[("name", canvas.name())],
+                &[("name", canvas_name(canvas.name(), locale::language(cx)))],
             ))
             .aria_toggled(if on { Toggled::True } else { Toggled::False }),
             &focus,
