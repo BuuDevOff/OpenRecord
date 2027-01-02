@@ -1,0 +1,348 @@
+//! The Spanish texts of `english_controls.rs`.
+
+use super::Key;
+
+/// The keys of Production's panels, transport bar, studio mode and layouts with their Spanish text.
+pub(super) const TABLE: &[(Key, &str)] = &[
+    (
+        Key::PanelIdleNone,
+        "La repetición y las capturas de pantalla aún no están disponibles.",
+    ),
+    (
+        Key::PanelIdleBoth,
+        "Las repeticiones y las capturas de pantalla van a la carpeta de grabaciones.",
+    ),
+    (
+        Key::PanelIdleReplay,
+        "Las repeticiones van a la carpeta de grabaciones.",
+    ),
+    (
+        Key::PanelIdleScreenshot,
+        "Las capturas de pantalla van a la carpeta de grabaciones.",
+    ),
+    (
+        Key::PanelReadoutHint,
+        "Uso de recursos. Haz clic para ver los detalles ({shortcut}).",
+    ),
+    (
+        Key::PanelChatHint,
+        "Mostrar u ocultar el chat ({shortcut}).",
+    ),
+    (
+        Key::PanelLibraryHint,
+        "Mostrar u ocultar las grabaciones ({shortcut}).",
+    ),
+    (
+        Key::PanelReplayUnwired,
+        "La repetición necesita el búfer de repetición, que aún no existe.",
+    ),
+    (
+        Key::PanelScreenshotUnwired,
+        "La captura de pantalla del programa aún no existe.",
+    ),
+    (
+        Key::PanelReplayReady,
+        "Guardar el búfer de repetición en la carpeta de grabaciones.",
+    ),
+    (
+        Key::PanelReplayHint,
+        "Guardar un clip ({shortcut}). Clic derecho: su duración.",
+    ),
+    (Key::PanelClips, "Clips"),
+    (Key::PanelClipsName, "Tener clips listos"),
+    (
+        Key::PanelClipsTurnOn,
+        "Tener listos los últimos momentos para un clip, sin grabar.",
+    ),
+    (
+        Key::PanelClipsTurnOff,
+        "Clips activos. Desactívalos para detener la captura.",
+    ),
+    (
+        Key::PanelClipsNotSaved,
+        "No se pudo guardar el interruptor de los clips.",
+    ),
+    (Key::PanelClipsAreOn, "Activos"),
+    (Key::PanelClipsAreOff, "Inactivos"),
+    (Key::AreaOpen, "Abrir Open Record"),
+    (Key::AreaSaveClip, "Guardar un clip"),
+    (Key::AreaKeepClips, "Clips activos"),
+    (Key::AreaQuit, "Salir"),
+    (Key::PanelClipLength, "Duración de los clips"),
+    (Key::PanelClipSeconds, "{n}\u{a0}s"),
+    (Key::PanelClipMinutes, "{n}\u{a0}min"),
+    (Key::PanelClipMemory, "Hasta {size}\u{a0}MB"),
+    (Key::PanelClipMore, "Más ajustes"),
+    (
+        Key::PanelClipLengthKept,
+        "Ahora los clips duran hasta {length}.",
+    ),
+    (
+        Key::PanelClipLengthNotKept,
+        "No se pudo guardar la duración de los clips.",
+    ),
+    (Key::PanelClipSaved, "Clip guardado"),
+    (Key::PanelClipNotSaved, "Clip no guardado"),
+    (
+        Key::PanelClipsOnHint,
+        "Clips activos: {shortcut} guarda uno. Clic derecho: duración.",
+    ),
+    (Key::PanelClipsOn, "Clips activos"),
+    (
+        Key::PanelClipsWaiting,
+        "No se está guardando ningún clip: {reason}",
+    ),
+    (
+        Key::PanelScreenshotReady,
+        "Guardar la imagen del programa en la carpeta de grabaciones.",
+    ),
+    (Key::PanelReplaySaving, "Guardando la repetición…"),
+    (
+        Key::PanelScreenshotSaving,
+        "Guardando la captura de pantalla…",
+    ),
+    (
+        Key::PanelCameraStart,
+        "Iniciar una cámara web que otras aplicaciones pueden usar.",
+    ),
+    (Key::PanelCameraInstalling, "Instalando la cámara virtual…"),
+    (Key::PanelShowInFolder, "Mostrar en la carpeta"),
+    (Key::PanelSettings, "Ajustes"),
+    (
+        Key::PanelShowRecording,
+        "Abre la carpeta de la grabación con el archivo seleccionado.",
+    ),
+    (
+        Key::PanelShowSaved,
+        "Abre la carpeta del archivo guardado con el archivo seleccionado.",
+    ),
+    (
+        Key::PanelOpenSettings,
+        "Abre los ajustes de grabación para elegir otra carpeta.",
+    ),
+    (
+        Key::PanelSavedMissing,
+        "El archivo guardado se movió o se eliminó.",
+    ),
+    (Key::PanelReplaySaved, "Repetición guardada como {file}."),
+    (
+        Key::PanelScreenshotSaved,
+        "Captura de pantalla guardada como {file}.",
+    ),
+    (
+        Key::PanelReplayFailed,
+        "No se pudo guardar la repetición: {reason}.",
+    ),
+    (
+        Key::PanelScreenshotFailed,
+        "No se pudo guardar la captura de pantalla: {reason}.",
+    ),
+    (Key::PanelStarting, "Iniciando…"),
+    (Key::PanelCameraStarting, "Iniciando la cámara virtual…"),
+    (Key::PanelStopping, "Deteniendo…"),
+    (Key::PanelCameraStopping, "Deteniendo la cámara virtual…"),
+    (Key::PanelInstalling, "Instalando…"),
+    (Key::PanelCamera, "Cámara virtual"),
+    (Key::PanelCameraChecking, "Comprobando la cámara virtual…"),
+    (Key::PanelCameraOn, "Cámara virtual activa"),
+    (Key::PanelCameraStop, "Detener la cámara virtual."),
+    (Key::PanelReplayBody, "Está en la carpeta de grabaciones."),
+    (
+        Key::PanelCameraNotStarted,
+        "No se pudo iniciar la cámara virtual: {error}",
+    ),
+    (
+        Key::PanelCameraNotStopped,
+        "No se pudo detener la cámara virtual: {error}",
+    ),
+    (
+        Key::PanelCameraNoPicture,
+        "La cámara virtual no muestra imagen: {error}",
+    ),
+    (Key::PanelRetryAll, "Reintentar los canales con problemas"),
+    (Key::PanelReplay, "Repetición"),
+    (Key::PanelScreenshot, "Captura"),
+    (Key::PanelLibraryName, "Biblioteca de grabaciones"),
+    (Key::PanelLibrary, "Biblioteca"),
+    (Key::PanelChat, "Chat"),
+    (Key::PanelSetupTitle, "Instalar la cámara virtual"),
+    (Key::PanelSetupPermission, "Windows pedirá permiso una vez."),
+    (
+        Key::PanelSetupNoComponent,
+        "Esta versión no tiene el componente de cámara.",
+    ),
+    (
+        Key::PanelSetupNameHelp,
+        "Las demás aplicaciones muestran la cámara con este nombre.",
+    ),
+    (Key::PanelSetupName, "Nombre de la cámara"),
+    (Key::PanelInstall, "Instalar"),
+    (Key::PanelCancel, "Cancelar"),
+    (Key::PanelRetry, "Reintentar"),
+    (Key::PanelRetrying, "Reconectando…"),
+    (
+        Key::PanelChannelsUnread,
+        "No se pudieron cargar los canales: {error}",
+    ),
+    (
+        Key::PanelSwitchNotSaved,
+        "No se guardó el interruptor del canal: {error}. Volvió a como estaba.",
+    ),
+    (
+        Key::PanelNotRetried,
+        "Al reintentar, el canal no se conectó. {error}",
+    ),
+    (Key::DestRemovedNotFollowed, "El destino se quitó. {error}"),
+    (
+        Key::DestEditedOnAir,
+        "El destino está guardado. La transmisión aún llega a él con su clave y su servidor \
+         anteriores: desactívalo y vuelve a activarlo para usar los nuevos. Su lienzo y su calidad \
+         cambiarán la próxima vez que transmitas en vivo.",
+    ),
+    (
+        Key::DestJoinsNextStream,
+        "El destino está guardado. Se unirá la próxima vez que transmitas en vivo: la transmisión \
+         actual empezó sin él.",
+    ),
+    (
+        Key::PanelSwitchNotFollowed,
+        "El interruptor del canal está guardado. {error}",
+    ),
+    (Key::PanelChannelsOn, "{on} de {count} {on:activo|activos}"),
+    (Key::PanelChannels, "Canales"),
+    (Key::PanelManageName, "Gestionar los canales en Ajustes"),
+    (Key::PanelManage, "Gestionar"),
+    (Key::PanelLoadingChannels, "Cargando canales…"),
+    (
+        Key::PanelChannelsNote,
+        "Los canales activos salen en vivo con la transmisión.",
+    ),
+    (Key::PanelNoChannels, "Aún no hay canales"),
+    (
+        Key::PanelNoChannelsBody,
+        "Cada destino que añadas en Ajustes aparece aquí como un canal.",
+    ),
+    (Key::PanelAddDestination, "Añadir un destino en Ajustes"),
+    (Key::PanelSaving, "Guardando…"),
+    (Key::PanelRecordings, "Grabaciones"),
+    (Key::PanelCloseRecordings, "Cerrar las grabaciones"),
+    (Key::PanelGpu, "GPU, motor más ocupado"),
+    (Key::PanelGpuDrawing, "GPU, dibujo"),
+    (Key::PanelGpuCopy, "GPU, copias"),
+    (Key::PanelGpuEncoder, "GPU, codificador de video"),
+    (Key::PanelGpuDecoder, "GPU, decodificador de video"),
+    (Key::PanelMemoryReserved, "Memoria reservada"),
+    (Key::PanelVideoMemory, "Memoria de video"),
+    (Key::PanelSystem, "Sistema"),
+    (Key::PanelMemoryInUse, "Memoria en uso"),
+    (
+        Key::PanelUpdated,
+        "Se actualiza cada segundo. Un guion: sin medir.",
+    ),
+    (Key::PanelPerformance, "Rendimiento"),
+    (Key::PanelClosePerformance, "Cerrar el rendimiento"),
+    (Key::PanelUnderMib, "< 1\u{a0}MiB"),
+    (Key::PanelMib, "{count}\u{a0}MiB"),
+    (Key::PanelGibTenths, "{whole},{tenth}\u{a0}GiB"),
+    (Key::PanelGib, "{count}\u{a0}GiB"),
+    (Key::PanelMemoryOf, "{used} de {total}"),
+    (
+        Key::PanelReadoutName,
+        "Open Record usa CPU {cpu}, GPU {gpu}, memoria {memory}, memoria de video {vram}. Muestra \
+         los detalles.",
+    ),
+    (Key::PanelPreview, "Vista previa"),
+    (Key::PanelNotDrawnOne, "{source}: {reason}"),
+    (
+        Key::PanelNotDrawnMany,
+        "{count}\u{a0}fuentes no se muestran",
+    ),
+    (Key::PanelPcCanvas, "PC · 16:9"),
+    (Key::PanelMobileCanvas, "Móvil · 9:16"),
+    (Key::PanelBothCanvases, "Ambos lienzos"),
+    (
+        Key::PanelHintPick,
+        "Haz clic en una fuente, en PC o en Móvil.",
+    ),
+    (Key::PanelHintPickShort, "Haz clic en una fuente."),
+    (
+        Key::PanelHintOne,
+        "{name} en {canvas}: arrastra para mover, tira de una esquina para cambiar el tamaño o de \
+         un lado con Alt para recortar.",
+    ),
+    (
+        Key::PanelHintGroup,
+        "{name} en {canvas}: arrastra para mover, tira de una esquina para cambiar el tamaño.",
+    ),
+    (Key::PanelHintLocked, "{name} está bloqueada en {canvas}."),
+    (
+        Key::PanelHintSeveral,
+        "{count} seleccionadas en {canvas}: arrastra para moverlas juntas.",
+    ),
+    (
+        Key::PanelHintSeveralShort,
+        "{count} seleccionadas en {canvas}",
+    ),
+    (Key::PanelNoScene, "ninguna"),
+    (
+        Key::PanelCanvasLine,
+        "{canvas}: vista previa {preview}, programa {program}",
+    ),
+    (Key::PanelStudioMode, "Modo estudio"),
+    (
+        Key::PanelStudioCanvases,
+        "Lienzos sobre los que actúa una transición",
+    ),
+    (Key::PanelSwap, "Intercambiar"),
+    (Key::PanelTransition, "Transición"),
+    (Key::PanelNotDrawn, "1\u{a0}fuente no se muestra"),
+    (Key::PanelProgram, "Programa"),
+    (Key::PanelProgramPc, "Programa, lienzo PC"),
+    (Key::PanelLayoutLeft, "Panel de escenas y fuentes"),
+    (Key::PanelLayoutRight, "Panel de canales"),
+    (Key::PanelPreviewOnly, "Solo vista previa"),
+    (Key::PanelLayout, "Disposición"),
+    (Key::PanelLayoutsSaved, "Disposiciones guardadas"),
+    (Key::PanelLayoutDeleteAsk, "¿Eliminar «{name}»?"),
+    (Key::PanelLayoutReset, "Restablecer disposición"),
+    (Key::PanelLayoutSave, "Guardar disposición"),
+    (Key::PanelLayoutReplaces, "Reemplaza la más antigua"),
+    (Key::PanelHideScenes, "Ocultar el panel de escenas"),
+    (Key::PanelShowScenes, "Mostrar el panel de escenas"),
+    (Key::PanelHideChannels, "Ocultar el panel de canales"),
+    (Key::PanelShowChannels, "Mostrar el panel de canales"),
+    (Key::PanelDockRight, "Acoplar el mezclador a la derecha"),
+    (
+        Key::PanelDockBottom,
+        "Acoplar el mezclador bajo la vista previa",
+    ),
+    (Key::PanelDelete, "Eliminar"),
+    (Key::PanelDeleteName, "Eliminar {name}"),
+    (Key::PanelKeep, "Conservar"),
+    (Key::PanelKeepName, "Conservar {name}"),
+    (Key::PanelRename, "Cambiar nombre"),
+    (Key::PanelRenameName, "Cambiar el nombre de {name}"),
+    (Key::PanelName, "Nombre"),
+    (Key::PanelLayoutName, "Nombre de la disposición"),
+    (
+        Key::PanelResizeLeft,
+        "Cambiar el tamaño del panel de escenas y fuentes",
+    ),
+    (
+        Key::PanelResizeRight,
+        "Cambiar el tamaño del panel de canales",
+    ),
+    (Key::PanelResizeMixer, "Cambiar el tamaño del mezclador"),
+    (Key::PanelNameBlank, "Escribe un nombre."),
+    (Key::PanelNameTooLong, "Usa 64\u{a0}caracteres como máximo."),
+    (
+        Key::PanelNameControl,
+        "Quita la tabulación o el salto de línea.",
+    ),
+    (
+        Key::PanelNameTaken,
+        "Otra disposición guardada tiene este nombre.",
+    ),
+    (Key::PanelNameGone, "Esta disposición ya no está guardada."),
+    (Key::PanelLayoutNumber, "Disposición {number}"),
+];
