@@ -382,6 +382,85 @@ GPU: nothing here touches a graphics device; no figure of it can move.
   the resamplers. None belongs to a feature that is off. What the
   interface allocates at launch cannot be read without a window.
 
+## Fourth round: branch `w-final-3`, on `w-final-2` f9dfd2bd
+
+Without a window, on 2027-01-02, other builds running on the computer now
+and then; the runs of the builds compared alternate. Ten passes each.
+Medians (lowest to highest); raw output in `third-branch/`.
+
+### The mix a stream would carry opens with the stream (ADR-0485)
+
+One recording of 20 s with the routing a profile starts with, as in the
+third round:
+
+| | Before | The late mix | The late mix and the gate (below) |
+|---|---|---|---|
+| Working set, MiB | 74.6 (72.2–77.2) | 72.3 (71.9–73.0) | 72.7 (71.4–76.5) |
+| Private bytes, MiB | 69.1 (68.5–70.0) | 68.2 (67.5–68.9) | 67.7 (66.4–68.6) |
+| Our threads, % of a core | 2.50 (2.14–3.46) | 2.29 (2.05–3.48) | 2.34 (2.03–3.20) |
+
+Pass against pass, the late mix is 2.3 MiB of working set less (nine of ten
+passes; −5.1 to +0.2) and 0.95 MiB of private bytes less (nine of ten). The
+probe of the third round said 4.2 and 1.3 before the two rings, which had
+already given 0.7 back; the rest of the difference is not explained. The
+processor does not tell them apart.
+
+A stream started 0.7 s into a recording, with the app's engine, its AAC
+encoder and a receiver in the process: the first sound is 0.14 s before the
+first picture, every packet follows the one before, and the sound is 0.01
+sample from the recording's own, compared by the phase of a tone (known to
+a third of its cycle, 36 samples).
+
+### The gate is woken by a picture only while sound waits for it
+
+Same runs: the gate's thread wakes 100 times a second instead of 130 (the
+picture is at 30 a second here; 60 fewer are expected at 60) and takes 0.129
+instead of 0.153 % of a core. Nothing else moves.
+
+### A device without the driver's own threads
+
+`OPENRECORD_GPU_NO_DRIVER_THREADS=1`, GeForce RTX 3090 Ti, ten passes each
+way:
+
+| | With | Without |
+|---|---|---|
+| Two previews presented at 60 a second: processor, % of a core | 2.39 (2.21–3.43) | 1.73 (1.68–2.88) |
+| the same: working set, private bytes, MiB | 62.0, 93.8 | 58.3, 88.9 |
+| the same: switches a second, threads | 426, 32 | 263, 16 |
+| the same: one draw and present of the PC preview, median, P95, µs | 58, 194 | 175, 296 |
+| NVENC recording 1080p60: processor, % of a core | 4.21 (4.09–4.72) | 4.33 (4.19–9.40) |
+| the same: working set, private bytes, MiB | 152.6, 245.5 | 146.0, 238.8 |
+| the same: feed to packet, mean, P95, ms | 6.79, 10.66 | 6.72, 10.17 |
+
+The driver's work moves to the thread that draws: three times as long a
+draw, 1 % of the time of a picture, and less processor in all for the
+previews. The slowest draw of one pass was 16 ms, against 3 ms at most with
+the threads. It stays off until the application was measured with it: the
+previews and the recording share one context, and no AMD or Intel card was
+tried. GPU engines were not read.
+
+### To be measured with the window
+
+The window at rest (ADR-0486) and the driver loaded beside the start
+(ADR-0487): nothing of them can be read without one.
+
+### What grows while recording: candidates, from the code
+
+Read, not measured; the `heap-sites` build has to confirm each. 12 Mb/s, a
+keyframe every 2 s:
+
+1. The packets of one fragment, kept until it is written (2 s: 2.9 MiB),
+   in buffers of 1 MiB (`Arenas` in `crates/nvenc/src/encoder.rs`): 4 to 5
+   MiB in use. Buffers of 256 KiB would pin about 1 MiB less.
+2. Fragments of one second: about 1.5 MiB less, and half as much lost in a
+   cut; but every other fragment would not start at a keyframe, and there
+   would be twice as many writes to disk.
+3. The tap and the AAC encoder of the recorded track, about 2 MiB by the
+   difference above for one of them: needed.
+4. The output buffers of NVENC, two of 3.0 MiB: the least for its calls.
+
+Together 1 and 2 are 2.5 of the 18 MiB. The rest is not named.
+
 ## Not verified
 
 - Every figure against the targets and against OBS: ten passes of
