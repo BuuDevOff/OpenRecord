@@ -36,15 +36,21 @@ mod tests {
     fn every_failure_says_what_to_do_in_each_language() {
         for failure in StreamFailure::ALL {
             let english = stream_advice(failure, Language::English);
-            let french = stream_advice(failure, Language::French);
             assert!(english.ends_with('.'), "{english}");
-            assert!(french.ends_with('.'), "{french}");
-            assert_ne!(english, french);
+            for language in [Language::French, Language::Portuguese] {
+                let said = stream_advice(failure, language);
+                assert!(said.ends_with('.'), "{said}");
+                assert_ne!(english, said);
+            }
         }
         // Some platforms close the connection of a wrong key without a word.
-        for language in Language::ALL {
+        for (language, key) in [
+            (Language::English, "stream"),
+            (Language::French, "stream"),
+            (Language::Portuguese, "chave de transmissão"),
+        ] {
             let lost = stream_advice(StreamFailure::ConnectionLost, language);
-            assert!(lost.contains("stream"), "{lost}");
+            assert!(lost.contains(key), "{lost}");
         }
         assert!(stream_advice(StreamFailure::ConnectionLost, Language::English).contains("key"));
         // A channel whose canvas is off, and a WHIP one turned on during a

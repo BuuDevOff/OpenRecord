@@ -1,0 +1,156 @@
+//! The Portuguese texts of `english_widgets.rs`.
+
+use super::Key;
+
+/// The keys of the widget editors and the alerts with their Portuguese text.
+pub(super) const TABLE: &[(Key, &str)] = &[
+    (Key::SourceKindAlertWidget, "Widget de alertas"),
+    (Key::WidgetFont, "Fonte do texto"),
+    (Key::WidgetFontSans, "Sem serifa"),
+    (Key::WidgetFontSerif, "Com serifa"),
+    (Key::WidgetFontMonospace, "Monoespaçada"),
+    (Key::WidgetTextSize, "Tamanho do texto: {size} px"),
+    (Key::WidgetLarger, "Aumentar texto"),
+    (Key::WidgetSmaller, "Diminuir texto"),
+    (Key::WidgetLargest, "É o maior tamanho disponível."),
+    (Key::WidgetSmallest, "É o menor tamanho disponível."),
+    (Key::WidgetTextColor, "Cor do texto"),
+    (Key::WidgetBackground, "Fundo"),
+    (Key::WidgetOpacityValue, "Opacidade: {percent}%"),
+    (Key::WidgetMarginValue, "Margem interna: {px} px"),
+    (Key::WidgetColorWhite, "Branco"),
+    (Key::WidgetColorBlack, "Preto"),
+    (Key::WidgetColorViolet, "Violeta"),
+    (Key::WidgetColorYellow, "Amarelo"),
+    (Key::WidgetColorGrey, "Cinza"),
+    (Key::WidgetColorOther, "Outra"),
+    (Key::WidgetBackgroundNone, "Nenhum"),
+    (Key::WidgetBackgroundDim, "Escuro translúcido"),
+    (Key::WidgetBackgroundDark, "Escuro"),
+    (Key::WidgetOn, "Ativado"),
+    (Key::WidgetOff, "Desativado"),
+    (Key::WidgetShown, "Visível"),
+    (Key::WidgetHidden, "Oculto"),
+    (Key::WidgetSizeCaption, "Tamanho: {width} × {height}"),
+    (
+        Key::WidgetLayoutLandscape,
+        "Tamanho para uma tela horizontal",
+    ),
+    (Key::WidgetLayoutPortrait, "Tamanho para uma tela vertical"),
+    (
+        Key::WidgetNeedsChat,
+        "Alimentado pelos seus chats: abra o chat antes de entrar ao vivo, ou este \
+         widget fica vazio.",
+    ),
+    (Key::ChatWidgetAuthorColors, "Nomes nas cores da plataforma"),
+    (Key::ChatWidgetSpacingValue, "Espaçamento: {px} px"),
+    (Key::ChatWidgetBadges, "Selos da plataforma"),
+    (Key::ChatWidgetLifetimeValue, "As mensagens ficam: {secs} s"),
+    (
+        Key::ChatWidgetLifetimeForever,
+        "As mensagens ficam até que outras mais novas tomem o lugar",
+    ),
+    (Key::ChatWidgetCountValue, "Mensagens exibidas: {count}"),
+    (Key::ChatWidgetLinks, "Links"),
+    (Key::ChatWidgetPortrait, "Em uma tela Mobile"),
+    (Key::ChatWidgetPortraitItem, "Onde o item está"),
+    (Key::ChatWidgetPortraitTop, "Em cima"),
+    (Key::ChatWidgetPortraitMiddle, "No meio"),
+    (Key::ChatWidgetPortraitBottom, "Embaixo"),
+    (Key::AlertWidgetAccent, "Cor de destaque"),
+    (Key::AlertWidgetAnimation, "Animação"),
+    (Key::AlertAnimationNone, "Nenhuma"),
+    (Key::AlertAnimationFade, "Fade"),
+    (Key::AlertAnimationSlide, "Deslizar"),
+    (Key::AlertAnimationPop, "Saltar"),
+    (Key::AlertWidgetShownValue, "Cada alerta fica: {secs} s"),
+    (
+        Key::AlertWidgetGapValue,
+        "Intervalo entre alertas: {secs} s",
+    ),
+    (
+        Key::AlertWidgetPerMinuteValue,
+        "No máximo {count} alertas por minuto",
+    ),
+    (Key::AlertWidgetMessages, "Mensagens dos espectadores"),
+    (Key::AlertWidgetKinds, "Alertas exibidos:"),
+    (
+        Key::AlertWidgetFrom,
+        "A Twitch informa inscrições, presentes, raids e bits. O YouTube informa \
+         assinaturas de membros, presentes e mensagens pagas.",
+    ),
+    (
+        Key::AlertWidgetNotFrom,
+        "O Open Record ainda não recebe avisos de novos seguidores de nenhuma \
+         plataforma, nem alertas do Kick.",
+    ),
+    (Key::AlertKindFollow, "Novos seguidores"),
+    (Key::AlertKindSubscription, "Inscrições"),
+    (Key::AlertKindGifted, "Inscrições de presente"),
+    (Key::AlertKindRaid, "Raids"),
+    (Key::AlertKindCheer, "Bits"),
+    (Key::AlertKindDonation, "Doações"),
+    (Key::AlertWidgetTestSection, "Alertas de teste"),
+    (
+        Key::AlertWidgetTestCaption,
+        "Só neste widget. Uma gravação ou transmissão mostra o teste.",
+    ),
+    (Key::AlertWidgetTest, "Testar: {kind}"),
+    (Key::AlertWidgetSkip, "Pular o alerta exibido"),
+    (Key::AlertWidgetClear, "Limpar os alertas em espera"),
+    (
+        Key::AlertTestQueued,
+        "Alerta de teste adicionado à fila deste widget.",
+    ),
+    (
+        Key::AlertTestQueueFull,
+        "Há alertas demais em espera. Pule ou limpe-os primeiro.",
+    ),
+    (
+        Key::AlertTestNoWidget,
+        "Este widget de alertas não está nas cenas.",
+    ),
+    (
+        Key::AlertTestNotDrawn,
+        "Nada mostra este widget agora. Mostre-o na prévia e depois teste.",
+    ),
+    (Key::AlertPhraseFollow, "{name} começou a seguir"),
+    (
+        Key::AlertPhraseFollows,
+        "{name} e mais {count} começaram a seguir",
+    ),
+    (
+        Key::AlertPhraseFollowAndOne,
+        "{name} e mais 1 começaram a seguir",
+    ),
+    (Key::AlertPhraseSubscription, "{name} fez uma inscrição"),
+    (
+        Key::AlertPhraseResubscription,
+        "{name}, {months} meses de inscrição",
+    ),
+    (
+        Key::AlertPhraseGiftedSubscription,
+        "{name} ganhou uma inscrição",
+    ),
+    (
+        Key::AlertPhraseGiftedSubscriptions,
+        "{name} deu {count} inscrições de presente",
+    ),
+    (
+        Key::AlertPhraseOneSubscriptionGiven,
+        "{name} deu 1 inscrição de presente",
+    ),
+    (
+        Key::AlertPhraseRaid,
+        "{name} está fazendo uma raid com {viewers} espectadores",
+    ),
+    (
+        Key::AlertPhraseRaidOfOne,
+        "{name} está fazendo uma raid com 1 espectador",
+    ),
+    (Key::AlertPhraseCheerOfOne, "{name} enviou 1 bit"),
+    (Key::AlertPhraseCheer, "{name} enviou {bits} bits"),
+    (Key::AlertPhraseDonation, "{name} doou {amount}"),
+    (Key::AlertTestName, "Espectador de teste"),
+    (Key::AlertTestMessage, "Este é um alerta de teste."),
+];

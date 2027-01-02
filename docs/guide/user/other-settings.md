@@ -11,10 +11,10 @@ the system's credential store.
 
 ## General
 
-- **Language**: **Interface language** offers **System**, English and
-  Français. System follows the display language of Windows, and uses
-  English when that language is not offered. Your choice applies at once
-  and is saved for the next start.
+- **Language**: **Interface language** offers **System**, English,
+  Français and Português (Brasil). System follows the display language of
+  Windows, and uses English when that language is not offered. Your choice
+  applies at once and is saved for the next start.
 - **At startup**: the switch that looks for a newer version when Open
   Record starts (not shown in a build that never looks). Whether it also
   looks for recordings cut short is on the [Recovery](recovery.md) page.

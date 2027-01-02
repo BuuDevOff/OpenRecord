@@ -45,8 +45,8 @@ const CAUSES: [&str; 3] = ["error", "reason", "what"];
 /// "stereo" keeps its name.
 const NAMES: [&str; 5] = ["name", "names", "copy", "folder", "backend"];
 
-/// The slots that hold a quantity, whose decimals French writes after a
-/// comma.
+/// The slots that hold a quantity, whose decimals French and Portuguese
+/// write after a comma.
 const QUANTITIES: [&str; 11] = [
     "count",
     "needed",
@@ -252,7 +252,7 @@ fn value_words(name: &str, value: &str, language: Language, depth: usize) -> Str
             return words;
         }
     }
-    if language == Language::French && QUANTITIES.contains(&name) {
+    if language != Language::English && QUANTITIES.contains(&name) {
         return decimal_comma(value);
     }
     value.to_owned()
@@ -489,6 +489,14 @@ mod tests {
             french("track 2 is 5.1, which Opus cannot encode").as_deref(),
             Some("la piste 2 est en 5.1, ce que Opus ne peut pas encoder")
         );
+    }
+
+    #[test]
+    fn portuguese_says_the_services_with_its_own_comma() {
+        let portuguese = |said| translated(said, Language::Portuguese);
+        let said = portuguese("The file lasts 8.5 s, but its journal recorded 14 s.");
+        assert!(said.is_some_and(|said| said.contains("8,5\u{a0}s") || said.contains("8,5 s")));
+        assert_eq!(portuguese("Something nobody wrote."), None);
     }
 
     #[test]

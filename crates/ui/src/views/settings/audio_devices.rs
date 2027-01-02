@@ -130,7 +130,7 @@ pub(super) fn millis(duration: Duration, language: Language) -> String {
     let said = format!("{:.1} ms", duration.as_secs_f64() * 1_000.0);
     match language {
         Language::English => said,
-        Language::French => said.replace('.', ","),
+        Language::French | Language::Portuguese => said.replace('.', ","),
     }
 }
 

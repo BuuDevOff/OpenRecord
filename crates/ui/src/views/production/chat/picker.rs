@@ -96,12 +96,12 @@ fn folded(text: &str) -> String {
         String::with_capacity(text.len()),
         |mut out, c| {
             match c {
-                'à' | 'â' | 'ä' => out.push('a'),
+                'à' | 'á' | 'â' | 'ã' | 'ä' => out.push('a'),
                 'ç' => out.push('c'),
                 'é' | 'è' | 'ê' | 'ë' => out.push('e'),
-                'î' | 'ï' => out.push('i'),
-                'ô' | 'ö' => out.push('o'),
-                'ù' | 'û' | 'ü' => out.push('u'),
+                'í' | 'î' | 'ï' => out.push('i'),
+                'ó' | 'ô' | 'õ' | 'ö' => out.push('o'),
+                'ù' | 'ú' | 'û' | 'ü' => out.push('u'),
                 'œ' => out.push_str("oe"),
                 '’' => out.push('\''),
                 other => out.push(other),
@@ -610,7 +610,7 @@ mod tests {
     }
 
     #[test]
-    fn an_emoji_is_found_by_its_words_in_both_languages() {
+    fn an_emoji_is_found_by_its_words_in_every_language() {
         assert_eq!(names("feu", Language::French)[0], "🔥");
         assert_eq!(names("fire", Language::French)[0], "🔥");
         assert_eq!(names("rocket", Language::English)[0], "🚀");
@@ -619,6 +619,9 @@ mod tests {
         assert!(names("EPEES", Language::French).contains(&"⚔️".into()));
         assert!(names("coeur bleu", Language::French).contains(&"💙".into()));
         assert!(names("clin d'oeil", Language::French).contains(&"😉".into()));
+        assert!(names("coracao azul", Language::Portuguese).contains(&"💙".into()));
+        assert!(names("aviao", Language::Portuguese).contains(&"✈️".into()));
+        assert!(names("lampada", Language::Portuguese).contains(&"💡".into()));
         assert_eq!(names("kap", Language::English)[0], "Kappa");
         assert_eq!(names("zzzzzz", Language::English), [""; 0]);
     }
@@ -641,9 +644,11 @@ mod tests {
     #[test]
     fn no_emoji_is_listed_twice() {
         let mut seen = std::collections::HashSet::new();
-        for (glyph, english, french) in CATEGORIES.iter().flat_map(|(_, _, list)| *list) {
-            assert!(seen.insert(*glyph), "{glyph}");
-            assert!(!english.is_empty() && !french.is_empty(), "{glyph}");
+        for emoji in CATEGORIES.iter().flat_map(|(_, _, list)| *list) {
+            assert!(seen.insert(emoji.0), "{}", emoji.0);
+            for language in Language::ALL {
+                assert!(!emoji::words(emoji, language).is_empty(), "{}", emoji.0);
+            }
         }
     }
 }

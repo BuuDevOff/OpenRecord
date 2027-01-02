@@ -83,7 +83,9 @@ impl ShownKeys {
         Self {
             label: match language {
                 Language::English => SharedString::new_static(shortcut.label),
-                Language::French => shortcut_label_in(shortcut.keys, language).into(),
+                Language::French | Language::Portuguese => {
+                    shortcut_label_in(shortcut.keys, language).into()
+                }
             },
             aria: SharedString::new_static(shortcut.aria),
         }

@@ -11,7 +11,7 @@
 
 use std::sync::LazyLock;
 
-use super::{english, french, Language};
+use super::{english, french, portuguese, Language};
 
 /// Declares [`Key`], [`Key::ALL`] and [`Key::id`] from one list, so a key
 /// and its identifier cannot drift apart.
@@ -7249,6 +7249,7 @@ pub(super) fn tables(language: Language) -> &'static [&'static [(Key, &'static s
     match language {
         Language::English => english::TABLES,
         Language::French => french::TABLES,
+        Language::Portuguese => portuguese::TABLES,
     }
 }
 
@@ -7274,6 +7275,9 @@ static ENGLISH: LazyLock<Box<[&'static str]>> =
 static FRENCH: LazyLock<Box<[&'static str]>> =
     LazyLock::new(|| build(tables(Language::French), |key| ENGLISH[key.index()]));
 
+static PORTUGUESE: LazyLock<Box<[&'static str]>> =
+    LazyLock::new(|| build(tables(Language::Portuguese), |key| ENGLISH[key.index()]));
+
 /// The text of `key` in `language`.
 pub(crate) fn text(key: Key, language: Language) -> &'static str {
     #[cfg(test)]
@@ -7281,6 +7285,7 @@ pub(crate) fn text(key: Key, language: Language) -> &'static str {
     let table = match language {
         Language::English => &ENGLISH,
         Language::French => &FRENCH,
+        Language::Portuguese => &PORTUGUESE,
     };
     table[key.index()]
 }
@@ -7484,9 +7489,48 @@ mod tests {
     }
 
     #[test]
+    fn portuguese_text_is_translated_and_keeps_the_slots_and_the_punctuation() {
+        for key in Key::ALL {
+            let english = text(*key, Language::English);
+            let portuguese = text(*key, Language::Portuguese);
+            assert_eq!(slots(english), slots(portuguese), "{key:?}");
+            for end in ['.', '…', ':'] {
+                assert_eq!(
+                    english.ends_with(end),
+                    portuguese.ends_with(end),
+                    "{key:?}: {english} / {portuguese}"
+                );
+            }
+            // A clause joined into a sentence starts small in both.
+            if english.starts_with(char::is_lowercase) {
+                assert!(
+                    !portuguese.starts_with(char::is_uppercase),
+                    "{key:?}: {portuguese}"
+                );
+            }
+            // A word Portuguese spells as English does is listed as such, so
+            // a forgotten translation still fails.
+            assert_eq!(
+                english == portuguese,
+                portuguese::SAME_AS_ENGLISH.contains(key),
+                "{key:?} is not translated, or is listed as the same: {portuguese}"
+            );
+            // No space before the punctuation, unlike French. The forbidden
+            // characters of a file name are listed as themselves.
+            if *key != Key::TemplateForbiddenCharacter {
+                for mark in [" :", " ;", " ?", " !", "\u{a0}:", "\u{a0}?", "\u{a0}!"] {
+                    assert!(!portuguese.contains(mark), "{key:?}: {portuguese}");
+                }
+            }
+            assert!(!portuguese.contains('\''), "{key:?}: {portuguese}");
+        }
+    }
+
+    #[test]
     fn a_lookup_reads_the_table_and_slots_are_filled() {
         assert_eq!(text(Key::CommonSave, Language::English), "Save");
         assert_eq!(text(Key::CommonSave, Language::French), "Enregistrer");
+        assert_eq!(text(Key::CommonSave, Language::Portuguese), "Salvar");
         assert_eq!(
             fill(
                 Key::NamesExample,

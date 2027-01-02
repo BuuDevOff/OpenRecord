@@ -1,0 +1,87 @@
+//! The Portuguese texts of `english_layers.rs`.
+
+use super::Key;
+
+/// The keys of the layers with their Portuguese text.
+pub(super) const TABLE: &[(Key, &str)] = &[
+    (Key::LayersTitle, "Camadas sobre todas as cenas"),
+    (
+        Key::LayersNone,
+        "Um logo, uma webcam ou alertas que ficam quando a cena muda.",
+    ),
+    (Key::LayersShowOverAll, "Mostrar sobre todas as cenas"),
+    (
+        Key::LayersAddName,
+        "Adicionar uma camada sobre todas as cenas",
+    ),
+    (Key::LayersAddScene, "Adicionar {name} como camada"),
+    (Key::LayersNewScene, "Nova cena vazia"),
+    (Key::LayersNewName, "Camada"),
+    (Key::LayersShow, "Mostrar a camada {name}"),
+    (Key::LayersSettings, "Configurações da camada {name}"),
+    (Key::LayersTransition, "Entrada e saída"),
+    (Key::LayersSlide, "Deslizar"),
+    (Key::LayersFrom, "Desliza pela borda"),
+    (Key::LayersFromLeft, "Esquerda"),
+    (Key::LayersFromRight, "Direita"),
+    (Key::LayersFromTop, "Superior"),
+    (Key::LayersFromBottom, "Inferior"),
+    (Key::LayersDuration150, "0,15 s"),
+    (Key::LayersDuration300, "0,3 s"),
+    (Key::LayersDuration600, "0,6 s"),
+    (Key::LayersDuration1000, "1 s"),
+    (Key::LayersShownOn, "Exibida em"),
+    (Key::LayersOnPc, "Tela PC"),
+    (Key::LayersOnMobile, "Tela Mobile"),
+    (Key::LayersShownIn, "Aparece em"),
+    (Key::LayersInRecording, "Gravação"),
+    (Key::LayersInStream, "Transmissão, prévias e clipes"),
+    (
+        Key::LayersCost,
+        "A gravação passa a ter uma imagem própria. Enquanto você grava e transmite ao \
+         mesmo tempo, ou mantém clipes, ela é composta e codificada uma segunda vez. \
+         Isso vale a partir da próxima gravação.",
+    ),
+    (Key::LayersOver, "Desenhada sobre estas cenas"),
+    (Key::LayersOverScene, "Desenhar esta camada sobre {name}"),
+    (Key::LayersForward, "Para a frente"),
+    (
+        Key::LayersForwardName,
+        "Trazer a camada {name} para a frente",
+    ),
+    (Key::LayersBack, "Para trás"),
+    (Key::LayersBackName, "Enviar a camada {name} para trás"),
+    (Key::LayersOpenScene, "Abrir a cena dela"),
+    (Key::LayersOpenSceneName, "Abrir a cena da camada {name}"),
+    (Key::LayersRemove, "Remover a camada"),
+    (
+        Key::LayersRemoveName,
+        "Remover a camada {name}; a cena dela fica",
+    ),
+    (Key::LayersRecordingOnly, "Só na gravação"),
+    (Key::LayersStreamOnly, "Só na transmissão"),
+    (Key::LayersPcOnly, "Só PC"),
+    (Key::LayersMobileOnly, "Só Mobile"),
+    (Key::LayersLimited, "Não em todo lugar"),
+    (Key::LayersNowhere, "Não aparece em lugar nenhum"),
+    (
+        Key::LayersRefused,
+        "Esta camada não pode ser adicionada nem alterada: o máximo é 16, e uma cena \
+         só pode ser camada uma vez.",
+    ),
+    (Key::RailEditAddLayer, "adicionar camada"),
+    (Key::RailEditRemoveLayer, "remover camada"),
+    (Key::RailEditMoveLayer, "mover camada"),
+    (Key::RailEditShowLayer, "mostrar camada"),
+    (Key::RailEditHideLayer, "ocultar camada"),
+    (Key::RailEditEditLayer, "editar camada"),
+    (Key::HotkeysLayer1, "Mostrar ou ocultar a camada 1 da lista"),
+    (Key::HotkeysLayer2, "Mostrar ou ocultar a camada 2 da lista"),
+    (Key::HotkeysLayer3, "Mostrar ou ocultar a camada 3 da lista"),
+    (Key::HotkeysLayer4, "Mostrar ou ocultar a camada 4 da lista"),
+    (Key::HotkeysLayer5, "Mostrar ou ocultar a camada 5 da lista"),
+    (Key::HotkeysLayer6, "Mostrar ou ocultar a camada 6 da lista"),
+    (Key::HotkeysLayer7, "Mostrar ou ocultar a camada 7 da lista"),
+    (Key::HotkeysLayer8, "Mostrar ou ocultar a camada 8 da lista"),
+    (Key::HotkeysLayer9, "Mostrar ou ocultar a camada 9 da lista"),
+];

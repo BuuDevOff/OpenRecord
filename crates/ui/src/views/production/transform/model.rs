@@ -142,7 +142,7 @@ pub(super) fn format(value: f64, field: Field, language: Language) -> String {
     }
     match language {
         Language::English => written,
-        Language::French => written.replace('.', ","),
+        Language::French | Language::Portuguese => written.replace('.', ","),
     }
 }
 
@@ -165,7 +165,7 @@ pub(super) fn parse(typed: &str, language: Language) -> Option<f64> {
     let number = match language {
         Language::English if number.contains(',') => return None,
         Language::English => number,
-        Language::French => number.replace(',', "."),
+        Language::French | Language::Portuguese => number.replace(',', "."),
     };
     if number.is_empty() || number.contains(char::is_whitespace) {
         return None;

@@ -421,6 +421,9 @@ fn the_panel_says_where_the_delay_of_a_running_stream_is() {
             "Protégé, 1\u{a0}min. Délai actuel 1\u{a0}min, cible 1\u{a0}min.",
             "Mise en place. Délai actuel 12\u{a0}s, cible 1\u{a0}min.",
             "Urgence\u{a0}: tout est retenu. Délai actuel 1\u{a0}min, cible 1\u{a0}min.",
+            "Protegido, 1 min. Atraso atual 1 min, meta 1 min.",
+            "Preparando. Atraso atual 12 s, meta 1 min.",
+            "Emergência: tudo retido. Atraso atual 1 min, meta 1 min.",
         ]
     );
 }

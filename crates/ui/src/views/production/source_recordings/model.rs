@@ -209,10 +209,10 @@ pub(super) fn bitrates(chosen: SourceRate, language: Language) -> Offer<SourceRa
             let (whole, tenth) = (kbps / 1_000, kbps % 1_000 / 100);
             let mut count = whole.to_string();
             if tenth > 0 {
-                count.push(if language == Language::French {
-                    ','
-                } else {
+                count.push(if language == Language::English {
                     '.'
+                } else {
+                    ','
                 });
                 count.push_str(&tenth.to_string());
             }

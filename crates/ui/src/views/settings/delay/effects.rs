@@ -137,6 +137,7 @@ pub(super) fn speed_text(speed: u16, language: Language) -> String {
     match language {
         Language::English => format!("{written}x"),
         Language::French => format!("{}\u{a0}×", written.replace('.', ",")),
+        Language::Portuguese => format!("{}x", written.replace('.', ",")),
     }
 }
 

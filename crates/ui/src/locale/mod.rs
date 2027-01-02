@@ -132,6 +132,62 @@ mod french_upload;
 mod french_welcome;
 mod french_widgets;
 mod key_names;
+mod portuguese;
+mod portuguese_adaptive;
+mod portuguese_audio;
+mod portuguese_automation;
+mod portuguese_backup;
+mod portuguese_browser;
+mod portuguese_card_effects;
+mod portuguese_causes;
+mod portuguese_chat;
+mod portuguese_controls;
+mod portuguese_delay;
+mod portuguese_delay_control;
+mod portuguese_destinations;
+mod portuguese_effects;
+mod portuguese_hotkeys;
+mod portuguese_import_report;
+mod portuguese_indicators;
+mod portuguese_inputs;
+mod portuguese_inspect;
+mod portuguese_inspector;
+mod portuguese_keys;
+mod portuguese_layers;
+mod portuguese_library;
+mod portuguese_marketplace;
+mod portuguese_motion;
+mod portuguese_notices;
+mod portuguese_other_programs;
+mod portuguese_output;
+mod portuguese_panels;
+mod portuguese_platforms;
+mod portuguese_plugin_actions;
+mod portuguese_plugins;
+mod portuguese_processing;
+mod portuguese_production;
+mod portuguese_projectors;
+mod portuguese_rail;
+mod portuguese_recovery;
+mod portuguese_refusals;
+mod portuguese_scenes;
+mod portuguese_search;
+mod portuguese_service;
+mod portuguese_setting_controls;
+mod portuguese_settings;
+mod portuguese_setup;
+mod portuguese_shell;
+mod portuguese_software_encoding;
+mod portuguese_source_recordings;
+mod portuguese_startup;
+mod portuguese_stats;
+mod portuguese_studio;
+mod portuguese_transform;
+mod portuguese_transports;
+mod portuguese_upkeep;
+mod portuguese_upload;
+mod portuguese_welcome;
+mod portuguese_widgets;
 mod reason;
 mod sentence;
 mod service;
@@ -192,17 +248,20 @@ pub enum Language {
     English,
     /// French.
     French,
+    /// Portuguese, as Brazil writes it.
+    Portuguese,
 }
 
 impl Language {
     /// Every language, in the order Settings offers them.
-    pub const ALL: [Self; 2] = [Self::English, Self::French];
+    pub const ALL: [Self; 3] = [Self::English, Self::French, Self::Portuguese];
 
     /// The language's name in itself, as a language menu shows it.
     pub fn native_name(self) -> &'static str {
         match self {
             Self::English => "English",
             Self::French => "Français",
+            Self::Portuguese => "Português (Brasil)",
         }
     }
 
@@ -211,6 +270,7 @@ impl Language {
         match self {
             Self::English => "en",
             Self::French => "fr",
+            Self::Portuguese => "pt",
         }
     }
 
@@ -253,10 +313,11 @@ pub enum LanguageChoice {
 
 impl LanguageChoice {
     /// Every choice, in the order Settings offers them.
-    pub const ALL: [Self; 3] = [
+    pub const ALL: [Self; 4] = [
         Self::System,
         Self::Fixed(Language::English),
         Self::Fixed(Language::French),
+        Self::Fixed(Language::Portuguese),
     ];
 }
 
@@ -435,12 +496,12 @@ pub fn choose(choice: LanguageChoice, cx: &mut App) {
 }
 
 /// `value` with three decimals, as `language` writes them: "12.345", or
-/// "12,345" in French.
+/// "12,345" in French and in Portuguese.
 pub fn thousandths(value: f64, language: Language) -> String {
     let written = format!("{value:.3}");
     match language {
         Language::English => written,
-        Language::French => service::decimal_comma(&written),
+        Language::French | Language::Portuguese => service::decimal_comma(&written),
     }
 }
 
@@ -463,6 +524,9 @@ mod tests {
             " fr_CA ",
         ] {
             assert_eq!(Language::from_tag(tag), Some(Language::French), "{tag}");
+        }
+        for tag in ["pt", "pt-BR", "pt_BR.UTF-8", "PT-br"] {
+            assert_eq!(Language::from_tag(tag), Some(Language::Portuguese), "{tag}");
         }
         for tag in ["en", "en-US", "en_GB.UTF-8", "EN"] {
             assert_eq!(Language::from_tag(tag), Some(Language::English), "{tag}");

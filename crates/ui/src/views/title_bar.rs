@@ -541,12 +541,15 @@ mod tests {
                 .map(|language| text(key, language))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(said(Key::TitleBarAlpha), ["alpha", "alpha"]);
-        assert_eq!(said(Key::TitleBarBeta), ["beta", "bêta"]);
+        assert_eq!(said(Key::TitleBarAlpha), ["alpha", "alpha", "alfa"]);
+        assert_eq!(said(Key::TitleBarBeta), ["beta", "bêta", "beta"]);
         assert_eq!(
             said(Key::TitleBarDeveloperMode),
-            ["developer-mode", "mode-développeur"]
+            ["developer-mode", "mode-développeur", "modo-desenvolvedor"]
         );
-        assert_eq!(said(Key::TitleBarRestore), ["Restore", "Restaurer"]);
+        assert_eq!(
+            said(Key::TitleBarRestore),
+            ["Restore", "Restaurer", "Restaurar"]
+        );
     }
 }

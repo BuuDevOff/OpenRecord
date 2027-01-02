@@ -106,7 +106,7 @@ fn gigabytes(bytes: u64, language: Language) -> String {
     let written = format!("{:.1}", bytes as f64 / f64::from(1_u32 << 30));
     match language {
         Language::English => written,
-        Language::French => written.replace('.', ","),
+        Language::French | Language::Portuguese => written.replace('.', ","),
     }
 }
 

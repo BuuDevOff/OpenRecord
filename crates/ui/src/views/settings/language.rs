@@ -166,8 +166,14 @@ mod tests {
                 .map(|choice| choice_label(*choice, language))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(labels(EN), ["System", "English", "Français"]);
-        assert_eq!(labels(FR), ["Système", "English", "Français"]);
+        assert_eq!(
+            labels(EN),
+            ["System", "English", "Français", "Português (Brasil)"]
+        );
+        assert_eq!(
+            labels(FR),
+            ["Système", "English", "Français", "Português (Brasil)"]
+        );
     }
 
     #[test]
