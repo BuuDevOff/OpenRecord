@@ -58,7 +58,7 @@ const TAP_RING_BLOCKS: usize = 200;
 
 /// Those of them in the ring every block goes to while the pump keeps up
 /// (160 ms), the others in the one that is only written while it is late
-/// (ADR-0480).
+/// (ADR-0484).
 const TAP_RING_NEAR_BLOCKS: usize = 16;
 
 struct ActiveStream {

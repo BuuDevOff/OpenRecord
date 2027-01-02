@@ -1,6 +1,6 @@
 //! Mixer-thread side of a tap: copies each block into a wait-free ring.
 //!
-//! A tap the pump reads has two rings of samples (ADR-0480): a short one
+//! A tap the pump reads has two rings of samples (ADR-0484): a short one
 //! that takes every block while the reader keeps up, and a long one that
 //! takes the blocks the short one has no room for. Each header says which
 //! ring holds its block, so the reader finds them in the order they were

@@ -274,7 +274,9 @@ Median of three runs (`tap-rings/threads-starting-routing.txt`):
 | `openrecord-audio-encode-…-track-2` | 0 | 0 | rests |
 | `openrecord-canvas` (two), `openrecord-encode` | 94, 60 | 0.22, 0.27 | the picture: the `perf` job's |
 
-The sound is 1.7 % of a core here, of the 9.6 % the application takes.
+The sound is 1.7 % of a core here; the decision runs give the whole
+application 9.6 % (cycles against a counter timed the same way, but
+another session and the real picture: the two are not one measure).
 The other threads of the process are the test's: four of `mfh264enc.dll`
 (4.2 %), nineteen pool threads (1.5 %, not named: WARP and the software encoder
 use the pool),
@@ -294,7 +296,7 @@ and the unnamed one that feeds the simulated devices (479 wakes).
 
 | Commit | Change | Measured alone |
 |---|---|---|
-| ad6eb9a6 | a tap keeps its 2 s of room in a ring it writes only while its reader is late (ADR-0480) | working set 78.4 → 77.1 MiB with one track (two taps), 96.3 → 91.5 MiB with six (seven taps): 0.67 MiB a tap. Private bytes unchanged (70.0, 87.0): the room is still asked for. Cycles unchanged. While a build took every core: 9 blocks at most went to the long ring in sixty recordings, none lost |
+| ad6eb9a6 | a tap keeps its 2 s of room in a ring it writes only while its reader is late (ADR-0484) | working set 78.4 → 77.1 MiB with one track (two taps), 96.3 → 91.5 MiB with six (seven taps): 0.67 MiB a tap. Private bytes unchanged (70.0, 87.0): the room is still asked for. Cycles unchanged. While a build took every core: 9 blocks at most went to the long ring in sixty recordings, none lost |
 | a5f81d9c | the taps thread makes a frame with one allocation, not two | that thread: 0.188 and 0.171 % of a core before, 0.147 and 0.137 % after (three runs each, twice); wakes unchanged. Tip against the start of the branch (`tip-against-start.txt`): 0.163 and 0.162 %, then 0.155 and 0.147 %; the other sound threads move by more than that from one run to the next (gate 0.15 to 0.21 %), so 0.01 to 0.04 % of a core is all that can be said |
 
 Together, tip against start, one track: working set 78.4 and 78.1 MiB,
@@ -314,9 +316,15 @@ GPU: nothing here touches a graphics device; no figure of it can move.
   ring, now given back; the rest is a second AAC encoder and its thread.
   Opening them only when a stream starts changes ADR-0358 and ADR-0090:
   the track's codec record is read when the program starts, and Go Live
-  in the middle of a recording must find its sound at once. It needs a
-  window and a real stream to be checked. The largest thing left that
-  this job can name.
+  in the middle of a recording must find its sound at once. What the
+  first use would cost: a second AAC encoder opens in 1.7 to 2.0 ms once
+  the process has opened one (14.7 ms for the first), and gives its
+  first packet at its seventh block, as now (timed alone, five
+  encoders, not committed). Against the targets: the rings give 1.3 MiB
+  of working set and this would give about 4.2 more, of the 5.4 that
+  are missing; 1.3 MiB of the 3 of private bytes. It is the one lever
+  found that reaches the working-set target, and it is a change of
+  design, to be checked with a real stream started during a recording.
 - **The ring of each sound source** (device to mixer) is 0.73 MiB for a
   stereo device, all in memory two seconds after the engine starts, at
   rest too (`ring_pair`, 1.47 MiB for two devices). The same two rings
@@ -325,7 +333,7 @@ GPU: nothing here touches a graphics device; no figure of it can move.
   in the code that keeps sound and picture together. Not done.
 - **A shorter tap ring**, with the wait of a full track moved to the
   pump's queue, would give 0.55 MiB a tap back to the private bytes too.
-  Refused (ADR-0480): under a build that took every core the pump was up
+  Refused (ADR-0484): under a build that took every core the pump was up
   to 250 ms late; next to a game, half a second is too close.
 - **A graphics device made without the driver's own threads**
   (`D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS`), one
@@ -333,12 +341,16 @@ GPU: nothing here touches a graphics device; no figure of it can move.
   being the `vram` job's: 16 threads → 13, working set with one NVENC
   encoder open 61.6 → 58.0 MiB, private bytes unchanged (137.2 → 137.1),
   wakes unchanged. What it does to the time of a draw is not known.
-- **The 18 MiB that grow while the application records are not in the
-  recording pipeline.** Headless, a recording of seven taps adds 6.3 MiB
-  to our heap, 5.1 of it the rings; everything else our code asks for is
-  under 1.2 MiB (`heap-headless/`). So they are in what only the window
-  has (capture, previews, interface) or in the driver, and the
-  `heap-sites` build has to be read with the window open.
+- **The 18 MiB that grow while the application records are not the
+  sound's.** Headless, a recording of seven taps adds 6.3 MiB to our
+  heap, 5.1 of it the rings; everything else the sound asks for is under
+  1.2 MiB (`heap-headless/`). That test says nothing of what grows with
+  the picture: it records a flat colour at 640×360 and 30 a second
+  through the software encoder. Not excluded: the queues between
+  encoder, fan-out and file at 1080p60 and a real bitrate, the packets
+  kept for clips or a delay, the copies of NVENC's output, capture,
+  previews, the interface, the driver. The `heap-sites` build has to be
+  read with the window open.
 - **At launch**, the sound engine holds 3.4 MiB of heap before any
   recording (two devices): the two source rings above, 0.76 MiB of
   parameter, meter and command tables sized for the largest graph, and

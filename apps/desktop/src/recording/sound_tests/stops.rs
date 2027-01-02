@@ -174,7 +174,7 @@ fn many_recordings_with_sound_stop_whole_and_leave_the_memory_flat() {
     list("rest");
 
     // What the taps of the recordings counted: the blocks that waited in
-    // the long ring (ADR-0480), and those that were lost.
+    // the long ring (ADR-0484), and those that were lost.
     let (mut late, mut dropped) = (0_u64, 0_u64);
     let mut stops = Vec::with_capacity(runs);
     let mut after = Vec::with_capacity(runs);

@@ -1,6 +1,6 @@
 # thread_cost.py EXE [--threads] [--ms N] [--starting] [--runs N]: EXE is the test build of apps/desktop; each run is one headless
-# recording (many_recordings, one run). Context switches and processor cycles of each named thread over 12 s of it, as a share of one core (registry ~MHz).
-import ctypes, ctypes.wintypes as w, subprocess, sys, time, os, psutil, json, re, winreg, statistics
+# recording (many_recordings, one run). Context switches and processor cycles of each named thread over 12 s of it, as a share of one core (the counter is timed on this thread, as tools/bench does).
+import ctypes, ctypes.wintypes as w, subprocess, sys, time, os, psutil, json, re, statistics
 GAMES=('fivem','gta5','valorant','cs2')
 def games():
     return [p.info['name'] for p in psutil.process_iter(['name']) if any(g in (p.info['name'] or '').lower() for g in GAMES)]
@@ -10,7 +10,15 @@ k.GetThreadDescription.argtypes=[w.HANDLE,ctypes.POINTER(ctypes.c_wchar_p)]; k.G
 k.CloseHandle.argtypes=[w.HANDLE]
 k.QueryThreadCycleTime.argtypes=[w.HANDLE,ctypes.POINTER(ctypes.c_uint64)]
 nt.NtQueryInformationThread.argtypes=[w.HANDLE,ctypes.c_ulong,ctypes.c_void_p,ctypes.c_ulong,ctypes.c_void_p]
-HZ=winreg.QueryValueEx(winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,r'HARDWARE\DESCRIPTION\System\CentralProcessor\0'),'~MHz')[0]*1e6
+def counter_rate():
+    """How fast the counter behind the cycle times runs: this thread's own while it does nothing but work (as tools/bench does)."""
+    k.GetCurrentThread.restype=w.HANDLE; best=0
+    for _ in range(5):
+        a,b=ctypes.c_uint64(),ctypes.c_uint64(); t=time.perf_counter(); k.QueryThreadCycleTime(k.GetCurrentThread(),ctypes.byref(a))
+        while time.perf_counter()-t<0.05: pass
+        k.QueryThreadCycleTime(k.GetCurrentThread(),ctypes.byref(b)); best=max(best,(b.value-a.value)/(time.perf_counter()-t))
+    return best
+HZ=counter_rate()
 HANDLES={}
 def handle(tid):
     if tid not in HANDLES: HANDLES[tid]=k.OpenThread(0x0040,False,tid)

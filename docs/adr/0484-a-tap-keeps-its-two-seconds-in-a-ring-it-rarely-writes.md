@@ -1,4 +1,4 @@
-# ADR-0480: A tap keeps its two seconds in a ring it rarely writes
+# ADR-0484: A tap keeps its two seconds in a ring it rarely writes
 
 - **Status:** Proposed
 - **Date:** 2027-01-02
@@ -65,6 +65,10 @@ output, ADR-0199) stays one ring.
   through a further part of the long ring, which then stays in memory.
   A machine that is often that late ends where it was before.
 - One comparison and one counter more a block on the mixer thread.
+- The first block written to a part of the long ring touches memory
+  that was never used: a page fault on the mixer thread, at a moment the
+  machine is already late. The fault is one of a fresh page, with no
+  disk behind it; a block is 3 840 bytes, one page.
 - Measured without a window (`docs/benchmarks/obs-2027-01-01-mem/`).
 
 ## Alternatives considered
