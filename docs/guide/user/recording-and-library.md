@@ -225,7 +225,7 @@ on or off, and quits. Two choices, off at first, use it:
 
 - **Keep clipping when the window closes** hides the window instead of ending
   Open Record, while clips are on. During a recording or a stream, closing the
-  window still ends Open Record.
+  window asks whether to end it, and then ends Open Record.
 - **Start with Windows** opens Open Record with your session, hidden if it keeps
   clipping without its window. If you turned it off in the settings of Windows,
   turn it back on there. Turn it off before you uninstall Open Record.

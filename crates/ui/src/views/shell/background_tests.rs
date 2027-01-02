@@ -112,15 +112,51 @@ fn closing_the_window_ends_open_record_unless_clips_go_on_without_it() {
     assert_eq!(opened.area.hidden(), [true, false]);
     assert!(!opened.is_hidden() && opened.is_active());
 
-    opened.on_air.store(true, Ordering::SeqCst);
-    assert!(opened.cx.simulate_close(), "a recording ends with it");
-    opened.on_air.store(false, Ordering::SeqCst);
     opened.area.shown.store(false, Ordering::SeqCst);
     assert!(opened.cx.simulate_close(), "nothing would bring it back");
     opened.area.shown.store(true, Ordering::SeqCst);
     opened.preferences.save_clipping(false).unwrap();
     assert!(opened.cx.simulate_close(), "no clips to keep");
     assert_eq!(opened.area.hidden(), [true, false]);
+}
+
+#[test]
+fn closing_asks_first_while_something_records_or_streams() {
+    for stays in [false, true] {
+        let mut opened = open(stays, false);
+        opened.on_air.store(true, Ordering::SeqCst);
+        assert!(!opened.cx.simulate_close(), "it asks");
+        let (title, _) = opened.cx.pending_prompt().expect("a question");
+        assert_eq!(title, "Close Open Record?");
+        assert!(!opened.cx.simulate_close(), "still asking");
+        opened.cx.simulate_prompt_answer("Keep running");
+        opened.cx.run_until_parked();
+        assert!(!opened.cx.has_pending_prompt(), "asked once");
+        assert!(opened.area.hidden().is_empty(), "nothing hides on air");
+
+        assert!(!opened.cx.simulate_close(), "it asks again");
+        assert!(opened.cx.has_pending_prompt());
+        opened.cx.simulate_prompt_answer("Keep running");
+        opened.cx.run_until_parked();
+
+        opened.on_air.store(false, Ordering::SeqCst);
+        assert_eq!(opened.cx.simulate_close(), !stays, "as before off air");
+        assert!(!opened.cx.has_pending_prompt());
+    }
+}
+
+#[test]
+fn quitting_from_the_icon_asks_in_front_while_something_records_or_streams() {
+    let mut opened = open(true, false);
+    assert!(!opened.cx.simulate_close(), "it hides");
+    opened.on_air.store(true, Ordering::SeqCst);
+    opened.choose(AreaCommand::Quit);
+    assert!(opened.cx.has_pending_prompt());
+    assert!(!opened.is_hidden() && opened.is_active());
+
+    opened.cx.simulate_prompt_answer("End and close");
+    opened.cx.run_until_parked();
+    assert!(opened.cx.windows().is_empty(), "it closed");
 }
 
 #[test]

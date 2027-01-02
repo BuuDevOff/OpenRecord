@@ -6,13 +6,16 @@
 //! clipping, clips are on, nothing records or streams, and the icon is there
 //! to bring the window back. A start made with the system opens hidden in the
 //! same case.
+//!
+//! Closing it, or quitting from the icon, asks first while something records or
+//! streams: nothing ends until the user says so.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, Entity, Global, Window};
+use gpui::{App, Entity, Global, PromptButton, PromptLevel, Window};
 use openrecord_application::ports::notification_area::{
     AreaCommand, AreaMenu, NativeWindow, NotificationArea,
 };
@@ -63,6 +66,11 @@ impl Global for Hidden {}
 pub(crate) fn is_hidden(cx: &App) -> bool {
     cx.try_global::<Hidden>().is_some_and(|hidden| hidden.0)
 }
+
+/// The question [`ask_to_end`] asks is on the screen.
+struct Asking;
+
+impl Global for Asking {}
 
 fn services(cx: &App) -> Option<&BackgroundServices> {
     cx.try_global::<UiServices>()?.startup.background.as_ref()
@@ -123,7 +131,13 @@ pub(crate) fn watch(production: &Entity<ProductionView>, window: &mut Window, cx
     })
     .detach();
     cx.observe_global::<Locale>(move |cx| say(cx)).detach();
-    window.on_window_should_close(cx, |window, cx| !hide_instead(window, cx));
+    window.on_window_should_close(cx, |window, cx| {
+        if on_air(cx) {
+            ask_to_end(window, cx);
+            return false;
+        }
+        !hide_instead(window, cx)
+    });
     if is_hidden(cx) {
         show_without_icon(Arc::clone(&area), window, cx);
     }
@@ -136,6 +150,10 @@ pub(crate) fn watch(production: &Entity<ProductionView>, window: &mut Window, cx
             while let Some(command) = commands.next().await {
                 let ran = cx.update(|window, cx| match command {
                     AreaCommand::Open => come_forward(window, cx),
+                    AreaCommand::Quit if on_air(cx) => {
+                        come_forward(window, cx);
+                        ask_to_end(window, cx);
+                    }
                     AreaCommand::Quit => cx.quit(),
                     AreaCommand::SaveClip => {
                         let _ = production.update(cx, ProductionView::save_clip_from_area);
@@ -164,6 +182,45 @@ fn menu(clipping: Option<bool>, cx: &App) -> AreaMenu {
         quit: say(Key::AreaQuit),
         clipping,
     }
+}
+
+/// Whether something records or streams.
+fn on_air(cx: &App) -> bool {
+    services(cx).is_some_and(|services| (services.on_air)())
+}
+
+/// Ask whether to end what records or streams, and Open Record with it. One
+/// question at a time: a second press while it is open asks nothing more.
+fn ask_to_end(window: &mut Window, cx: &mut App) {
+    if cx.has_global::<Asking>() {
+        return;
+    }
+    cx.set_global(Asking);
+    let language = language(cx);
+    let say = |key| text(key, language);
+    let answer = window.prompt(
+        PromptLevel::Warning,
+        say(Key::QuitAskTitle),
+        Some(say(Key::QuitAskBody)),
+        &[
+            PromptButton::cancel(say(Key::QuitAskKeep)),
+            PromptButton::new(say(Key::QuitAskEnd)),
+        ],
+        cx,
+    );
+    window
+        .spawn(cx, async move |cx| {
+            // A question that went away without an answer ends nothing.
+            let end = answer.await == Ok(1);
+            let _ = cx.update(|window, cx| {
+                cx.remove_global::<Asking>();
+                if end {
+                    // As the window's own button does off air.
+                    window.remove_window();
+                }
+            });
+        })
+        .detach();
 }
 
 /// Hide the windows instead of closing the main `window`, where the user

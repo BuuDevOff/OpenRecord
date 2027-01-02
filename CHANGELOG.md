@@ -25,6 +25,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   3090 Ti. The picture is converted for the encoder with no canvas in
   between, to the same bytes (ADR-0473). The preview of such a scene does
   the same.
+- On Windows, closing Open Record while it records or streams asks first, from
+  the window and from the icon near the clock. It used to end both at once.
 
 ### Fixed
 
