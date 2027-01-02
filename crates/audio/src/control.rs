@@ -49,12 +49,17 @@ use crate::metrics::{
 use crate::rt::command::{Command, Garbage};
 use crate::rt::params::ParamBank;
 use crate::rt::source::SourceRuntime;
-use crate::rt::tap::{tap_ring, TapRing};
+use crate::rt::tap::{tap_ring, tap_rings, TapRing};
 use crate::taps::TapReader;
 use state::{Action, ControlState, Input, Phase};
 
 /// Blocks a tap ring holds (2 s).
 const TAP_RING_BLOCKS: usize = 200;
+
+/// Those of them in the ring every block goes to while the pump keeps up
+/// (160 ms), the others in the one that is only written while it is late
+/// (ADR-0480).
+const TAP_RING_NEAR_BLOCKS: usize = 16;
 
 struct ActiveStream {
     handle: Box<dyn AudioStreamHandle>,
@@ -921,11 +926,11 @@ impl ControlCore {
             return Err(AudioEngineError::TooManyTaps(self.config.max_taps));
         };
         let counters = Arc::new(TapCounters::default());
-        let (writer, ring) = tap_ring(
+        let (writer, ring) = tap_rings(
             tap,
             channels,
             BLOCK_FRAMES,
-            TAP_RING_BLOCKS,
+            (TAP_RING_NEAR_BLOCKS, TAP_RING_BLOCKS - TAP_RING_NEAR_BLOCKS),
             Arc::clone(&counters),
         );
         let (sender, frames) = crossbeam_channel::bounded(config.queue_blocks.max(1));
@@ -1056,6 +1061,7 @@ impl ControlCore {
                 tap: entry.tap,
                 frames_delivered: read(&entry.counters.frames_delivered),
                 overflow_blocks: read(&entry.counters.overflow_blocks),
+                spilled_blocks: read(&entry.counters.spilled_blocks),
                 filled_blocks: read(&entry.counters.filled_blocks),
             })
             .collect();

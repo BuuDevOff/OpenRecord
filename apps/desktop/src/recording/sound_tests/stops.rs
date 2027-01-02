@@ -22,6 +22,7 @@
 //! profile starts with, one recorded track and the mix a stream would
 //! carry, instead of the saved one with its six tracks.
 
+use openrecord_application::ports::audio_engine::AudioEnginePort as _;
 use openrecord_application::ports::resources::ResourceMonitor;
 use openrecord_application::services::program_output::ProgramOutputs;
 use openrecord_platform::resources::SystemResourceMonitor;
@@ -172,6 +173,9 @@ fn many_recordings_with_sound_stop_whole_and_leave_the_memory_flat() {
     let list = |_: &str| {};
     list("rest");
 
+    // What the taps of the recordings counted: the blocks that waited in
+    // the long ring (ADR-0480), and those that were lost.
+    let (mut late, mut dropped) = (0_u64, 0_u64);
     let mut stops = Vec::with_capacity(runs);
     let mut after = Vec::with_capacity(runs);
     for index in 0..runs {
@@ -186,6 +190,11 @@ fn many_recordings_with_sound_stop_whole_and_leave_the_memory_flat() {
         if index == 10 {
             list("recording");
         }
+        let engine = audio.engine(Duration::ZERO).expect("the engine runs");
+        for tap in engine.metrics().taps {
+            late = late.max(tap.spilled_blocks);
+            dropped += tap.overflow_blocks;
+        }
         let asked = Instant::now();
         let file = run.stop().expect("the recording stops");
         let stop = asked.elapsed().as_secs_f64() * 1000.0;
@@ -198,7 +207,11 @@ fn many_recordings_with_sound_stop_whole_and_leave_the_memory_flat() {
         let data = std::fs::read(&path).expect("the file is closed and readable");
         let movie = fmp4::read(&data).expect("a readable file");
         let tracks = if starting { 2 } else { 7 };
-        assert_eq!(movie.tracks.len(), tracks, "the picture and the recorded tracks");
+        assert_eq!(
+            movie.tracks.len(),
+            tracks,
+            "the picture and the recorded tracks"
+        );
         let video = &movie.tracks[0];
         assert_eq!(video.samples.len() as u64, file.frames);
         let ticks: u64 = video.samples.iter().map(|s| u64::from(s.duration)).sum();
@@ -247,6 +260,8 @@ fn many_recordings_with_sound_stop_whole_and_leave_the_memory_flat() {
         median(&stops),
         p95(&stops),
     );
+    println!("taps: {late} blocks at most waited in the long ring of one, {dropped} lost");
+    assert_eq!(dropped, 0, "a tap lost blocks");
     for (stage, times) in stages.0.lock().unwrap().iter() {
         println!(
             "{stage:12} median {:6.1} ms, P95 {:6.1} ms  ({} read)",

@@ -385,6 +385,7 @@ supersede an earlier one; we never edit history.
 | [0475](0475-one-device-and-one-capture-for-what-is-shown-and-recorded.md) | One device and one capture for what is shown and recorded | Proposed |
 | [0478](0478-a-start-and-the-heap-say-what-they-take.md) | A start says its times, and a build to measure with says what holds the heap | Proposed |
 | [0479](0479-a-stop-waits-for-nothing-it-can-be-told.md) | A stop waits for nothing it can be told | Proposed |
+| [0480](0480-a-tap-keeps-its-two-seconds-in-a-ring-it-rarely-writes.md) | A tap keeps its two seconds in a ring it rarely writes | Proposed |
 
 ## Writing a new ADR
 

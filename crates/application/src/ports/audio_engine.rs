@@ -993,6 +993,9 @@ pub struct TapMetrics {
     pub frames_delivered: u64,
     /// Blocks the mixer could not write because the tap ring was full.
     pub overflow_blocks: u64,
+    /// Blocks the mixer wrote to the part of the ring that is only used
+    /// while the tap's reader is late. None is lost by it.
+    pub spilled_blocks: u64,
     /// Blocks of silence the tap inserted to cover overflows.
     pub filled_blocks: u64,
 }
