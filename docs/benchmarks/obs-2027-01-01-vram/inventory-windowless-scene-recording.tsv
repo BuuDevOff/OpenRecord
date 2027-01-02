@@ -1,0 +1,8 @@
+device	count	size	format	MiB each	where	oldest s	owner
+2	1		device			4	apps/desktop/src/recording/graphics/direct3d.rs:57
+2	1	1920x1080	RGBA32F	31.64	video	3	gpu/src/d3d11/compose.rs:1363
+2	1	3440x1440	BGRA8	18.90	video	3	capture/src/windows/gpu_delivery.rs:184
+2	4	3440x1440	BGRA8	18.90	video	3	lent by its owner (a buffer of a capture)
+2	2	1920x1080	NV12	2.97	video	3	compositor/src/d3d11.rs:363
+2	1	2x2	BGRA8	0.00	video	3	gpu/src/d3d11/upload.rs:26
+total video	9			132.06

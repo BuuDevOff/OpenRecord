@@ -76,6 +76,8 @@ mod prompts;
 
 pub use a11y::A11ySubtreeBuilder;
 use native_view::NativeViewState;
+#[cfg(target_os = "windows")]
+pub use native_view::NativeContent;
 pub use native_view::{NativeView, NativeViewId};
 
 use self::a11y::A11y;
@@ -2229,6 +2231,7 @@ impl Window {
                 // platform events (and thus requests frames) mid-draw.
                 if draw_in_progress() {
                     log::debug!("deferring re-entrant window draw request");
+                    invalidator.wake_platform();
                     deferred_force_render |= request_frame_options.force_render;
                     #[cfg(feature = "profiler")]
                     profiler::journal::record_reentrant_frame_skipped(window_id, Instant::now());
@@ -2419,6 +2422,7 @@ impl Window {
                 if invalidator.is_dirty()
                     || !next_frame_callbacks.borrow().is_empty()
                     || scene_animation_interval.get().is_some()
+                    || high_rate_input
                 {
                     invalidator.wake_platform();
                 }

@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use openrecord_application::ports::compositor::{CompositorError, Scene};
-use openrecord_application::ports::program::PreviewRenderer;
+use openrecord_application::ports::program::{PreviewRenderer, RenderOutput, Rendered};
 use openrecord_application::services::program_output::ProgramOutputs;
 use openrecord_compositor::{GaugeConfig, PressureGauge, PreviewPressure, PreviewPressureSignal};
 use openrecord_media_core::{MediaClock, VideoFrame};
@@ -146,6 +146,20 @@ impl UnderLoad {
     }
 }
 
+impl UnderLoad {
+    /// A frame of either kind ([`RenderOutput`]), drawn the same way.
+    fn drawn<R: RenderOutput>(
+        &self,
+        scene: &Scene,
+        sources: &[VideoFrame],
+        width: u32,
+        height: u32,
+    ) -> Result<R, CompositorError> {
+        self.read_load();
+        R::draw(&*self.inner, scene, sources, width, height)
+    }
+}
+
 impl PreviewRenderer for UnderLoad {
     fn paced_at(&self, interval: Duration) {
         self.inner.paced_at(interval);
@@ -163,8 +177,17 @@ impl PreviewRenderer for UnderLoad {
         width: u32,
         height: u32,
     ) -> Result<Vec<u8>, CompositorError> {
-        self.read_load();
-        self.inner.render(scene, sources, width, height)
+        self.drawn(scene, sources, width, height)
+    }
+
+    fn render_kept(
+        &self,
+        scene: &Scene,
+        sources: &[VideoFrame],
+        width: u32,
+        height: u32,
+    ) -> Result<Rendered, CompositorError> {
+        self.drawn(scene, sources, width, height)
     }
 
     fn rest(&self) {

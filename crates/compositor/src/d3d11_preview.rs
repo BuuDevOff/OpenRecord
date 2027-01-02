@@ -19,18 +19,23 @@
 //! (`MixParams`). A frame whose weight is 0 or 1 everywhere draws one
 //! scene only.
 
+use std::any::Any;
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use openrecord_application::ports::compositor::{
     CompositorError, PreviewTransition, PreviewTransitionRenderer, Scene,
 };
-use openrecord_application::ports::program::PreviewRenderer;
+use openrecord_application::ports::program::{
+    KeptRows, PreviewRenderer, PreviewRows, Rendered, ShownSurface,
+};
 use openrecord_gpu::d3d11::{
-    D3d11Device, GpuPassTimes, PreviewEngine, PreviewStats, PreviewTicket, ReadWait, UploadSlot,
-    DEFAULT_RING_DEPTH, MAX_PREVIEW_SIDE,
+    D3d11Device, GpuPassTimes, PreviewEngine, PreviewStats, PreviewSurface, PreviewTicket,
+    ReadWait, ShownRows, UploadSlot, DEFAULT_RING_DEPTH, MAX_PREVIEW_SIDE,
 };
 use openrecord_media_core::VideoFrame;
+use tracing::{info, warn};
 
 use crate::engine_params::{gpu_error, visible_layers};
 use crate::kept_uploads::KeptUploads;
@@ -72,6 +77,71 @@ pub struct D3d11PreviewStats {
 struct State {
     engine: PreviewEngine,
     uploads: KeptUploads<UploadSlot>,
+    /// Where the frames kept on the card are presented (ADR-0474); made by
+    /// the first of them, with what the views know it by: made once, and
+    /// shared by every frame.
+    surface: Option<(ShownSurface, PreviewSurface)>,
+    /// No surface is shown: the adapter draws in software, or making or
+    /// presenting one failed. The frames are read back from then on.
+    no_surface: bool,
+}
+
+/// The rows of a frame presented to a surface: read from the card by the
+/// first who asks for them, and kept. The card keeps one picture, the
+/// latest: asked at once, as a screenshot does, they are the frame's own;
+/// asked after later frames, they are those of the latest.
+struct OnTheCard {
+    rows: ShownRows,
+    surface: ShownSurface,
+    read: OnceLock<Vec<u8>>,
+}
+
+impl KeptRows for OnTheCard {
+    fn rows(&self) -> &[u8] {
+        self.read.get_or_init(|| {
+            // Rare by design: a screenshot, a view that shows no surface.
+            // One of each frame would be the read-back the surface spares,
+            // and slower; the count says so in the log.
+            let reads = LATE_READS.fetch_add(1, Ordering::Relaxed) + 1;
+            if reads.is_power_of_two() {
+                info!(reads, "a preview frame shown from the card was read back");
+            }
+            self.rows.read().unwrap_or_else(|error| {
+                // The card is gone with the picture: black, at its size.
+                warn!(%error, "a preview frame could not be read from the card");
+                let (width, height) = self.rows.size();
+                vec![0; width as usize * height as usize * 4]
+            })
+        })
+    }
+
+    fn as_any(&self) -> &(dyn Any + Send + Sync) {
+        self
+    }
+
+    fn surface(&self) -> Option<ShownSurface> {
+        Some(self.surface.clone())
+    }
+}
+
+/// The number of the next surface made.
+static SURFACES: AtomicU64 = AtomicU64::new(1);
+/// Frames shown from the card whose rows were read back afterwards.
+static LATE_READS: AtomicU64 = AtomicU64::new(0);
+
+/// Frames shown from the card, in every preview, whose rows someone asked
+/// for afterwards: each was read back then.
+#[must_use]
+pub fn late_reads() -> u64 {
+    LATE_READS.load(Ordering::Relaxed)
+}
+
+/// Frames the previews drew and did not show since the process started:
+/// the system could not take them at once, and a present is never waited
+/// for. None in ordinary use.
+#[must_use]
+pub fn presents_not_taken() -> u64 {
+    openrecord_gpu::d3d11::presents_not_taken()
 }
 
 impl fmt::Debug for D3d11PreviewRenderer {
@@ -94,11 +164,18 @@ impl D3d11PreviewRenderer {
         depth: usize,
     ) -> Result<Self, CompositorError> {
         let engine = PreviewEngine::new(Arc::clone(&device), depth).map_err(gpu_error)?;
+        // A software adapter (WARP, the Basic Render Driver of a virtual
+        // machine or of a remote session) has no card to show a picture
+        // from, and a present on one was seen never to return where
+        // nothing composes the desktop: its frames are read back.
+        let no_surface = device.adapter().software;
         Ok(Self {
             device,
             state: Mutex::new(State {
                 engine,
                 uploads: KeptUploads::default(),
+                surface: None,
+                no_surface,
             }),
         })
     }
@@ -164,7 +241,9 @@ impl D3d11PreviewRenderer {
         check_size(width, height)?;
         let geometries = visible_layers(scene, &[], sources, (width, height))?;
         let mut state = self.state();
-        let State { engine, uploads } = &mut *state;
+        let State {
+            engine, uploads, ..
+        } = &mut *state;
         let guard = self.device.lock_context();
         let slots = uploads.claim(&guard, sources, &[&geometries])?;
         let ticket = {
@@ -204,7 +283,9 @@ impl D3d11PreviewRenderer {
         let outgoing = visible_layers(frame.from, &[], sources, (width, height))?;
         let incoming = visible_layers(frame.to, &[], sources, (width, height))?;
         let mut state = self.state();
-        let State { engine, uploads } = &mut *state;
+        let State {
+            engine, uploads, ..
+        } = &mut *state;
         let guard = self.device.lock_context();
         // One claim for both scenes: a second would give a texture the
         // first scene draws to another frame.
@@ -252,6 +333,80 @@ impl D3d11PreviewRenderer {
     }
 }
 
+impl D3d11PreviewRenderer {
+    /// Make the surface the frames are shown on, unless it is made.
+    fn surface_made(&self) -> Result<(), CompositorError> {
+        let mut state = self.state();
+        if state.surface.is_none() {
+            state.surface = Some(self.new_surface()?);
+        }
+        Ok(())
+    }
+
+    /// A surface, and what the views know it by.
+    fn new_surface(&self) -> Result<(ShownSurface, PreviewSurface), CompositorError> {
+        let surface = PreviewSurface::new(Arc::clone(&self.device)).map_err(gpu_error)?;
+        let content = surface.content();
+        let known = ShownSurface {
+            id: SURFACES.fetch_add(1, Ordering::Relaxed),
+            content: Arc::new(move || Box::new(content.unknown()) as Box<dyn Any>),
+        };
+        Ok((known, surface))
+    }
+
+    /// Draw `scene` as [`submit`](Self::submit) does and present it to the
+    /// renderer's surface, made now if there is none: nothing is read
+    /// back. The frame returned names that surface, and reads its rows
+    /// from the card if someone asks for them.
+    pub fn show(
+        &self,
+        scene: &Scene,
+        sources: &[VideoFrame],
+        width: u32,
+        height: u32,
+    ) -> Result<PreviewRows, CompositorError> {
+        check_size(width, height)?;
+        let geometries = visible_layers(scene, &[], sources, (width, height))?;
+        let mut state = self.state();
+        let State {
+            engine,
+            uploads,
+            surface,
+            ..
+        } = &mut *state;
+        let (known, surface) = match surface {
+            Some(made) => made,
+            empty => empty.insert(self.new_surface()?),
+        };
+        let guard = self.device.lock_context();
+        let slots = uploads.claim(&guard, sources, &[&geometries])?;
+        let rows = {
+            let draws = uploads.draws(&self.device, sources, &slots, &geometries)?;
+            engine
+                .submit_shown(&guard, (width, height), scene.background, &draws, surface)
+                .map_err(gpu_error)?
+        };
+        drop(guard);
+        uploads.release_unclaimed();
+        Ok(PreviewRows::kept(Arc::new(OnTheCard {
+            rows,
+            surface: known.clone(),
+            read: OnceLock::new(),
+        })))
+    }
+}
+
+impl D3d11PreviewRenderer {
+    /// What the frame before the last one shown put on the surface, as
+    /// rows; `None` before the first. Waits for the GPU: for the tests
+    /// that compare the surface with the rows read back.
+    pub fn surface_before_last(&self) -> Option<Result<Vec<u8>, CompositorError>> {
+        let state = self.state();
+        let (_, surface) = state.surface.as_ref()?;
+        Some(surface.before_last().map_err(gpu_error))
+    }
+}
+
 impl PreviewRenderer for D3d11PreviewRenderer {
     fn render(
         &self,
@@ -264,6 +419,40 @@ impl PreviewRenderer for D3d11PreviewRenderer {
         let mut rows = Vec::with_capacity(ticket.len());
         self.read(ticket, &mut rows, ReadWait::Block)?;
         Ok(rows)
+    }
+
+    fn render_kept(
+        &self,
+        scene: &Scene,
+        sources: &[VideoFrame],
+        width: u32,
+        height: u32,
+    ) -> Result<Rendered, CompositorError> {
+        if self.state().no_surface {
+            return self
+                .render(scene, sources, width, height)
+                .map(Rendered::Rows);
+        }
+        let error = match self
+            .surface_made()
+            .and_then(|()| self.show(scene, sources, width, height))
+        {
+            Ok(rows) => return Ok(Rendered::Kept(rows)),
+            // A card that is gone is the caller's to recover from.
+            Err(error) if self.device.removed_reason().is_err() => return Err(error),
+            Err(error) => error,
+        };
+        // A frame that cannot be drawn at all fails here too, and says
+        // nothing of the surface. One that is drawn was refused by the
+        // surface alone: the card still draws, and the frames are read
+        // back from now on, as where there is no surface.
+        let rows = self.render(scene, sources, width, height)?;
+        warn!(%error, "no surface for the preview: its frames are read back");
+        let mut state = self.state();
+        state.no_surface = true;
+        state.surface = None;
+        drop(state);
+        Ok(Rendered::Rows(rows))
     }
 }
 

@@ -35,6 +35,8 @@ pub struct TapReader {
     backlog: VecDeque<CapturedAudioFrame>,
     next_pts: Option<i64>,
     scratch: Vec<f32>,
+    /// The bytes of the block in `scratch`, which a frame copies once.
+    bytes: Vec<u8>,
     source: CaptureSourceId,
     counters: Arc<TapCounters>,
 }
@@ -60,6 +62,7 @@ impl TapReader {
             backlog: VecDeque::with_capacity(4),
             next_pts: None,
             scratch: vec![0.0; BLOCK_FRAMES * channels],
+            bytes: vec![0; BLOCK_FRAMES * channels * 4],
             source: CaptureSourceId::new(format!("openrecord.audio.tap:{tap}")),
             counters,
         }
@@ -90,7 +93,12 @@ impl TapReader {
                 return true;
             };
             let samples = header.frames as usize * self.channels;
-            let Ok(chunk) = self.ring.samples.read_chunk(samples) else {
+            let ring = if header.spilled {
+                &mut self.ring.spill
+            } else {
+                &mut self.ring.samples
+            };
+            let Ok(chunk) = ring.read_chunk(samples) else {
                 // Cannot happen: samples are written before their header.
                 return true;
             };
@@ -123,17 +131,20 @@ impl TapReader {
     }
 
     /// Build one frame from the scratch buffer (`Some(len)`) or silence.
-    fn frame(&self, pts: i64, samples: Option<usize>, dropped: u32) -> CapturedAudioFrame {
+    fn frame(&mut self, pts: i64, samples: Option<usize>, dropped: u32) -> CapturedAudioFrame {
         let frames = samples.map_or(BLOCK_FRAMES, |len| len / self.channels);
-        let mut bytes = Vec::with_capacity(frames * self.channels * 4);
-        match samples {
+        // One allocation a frame, the one it keeps.
+        let data: Arc<[u8]> = match samples {
             Some(len) => {
-                for sample in &self.scratch[..len] {
-                    bytes.extend_from_slice(&sample.to_le_bytes());
+                let bytes = &mut self.bytes[..len * 4];
+                let words = bytes.as_chunks_mut::<4>().0.iter_mut();
+                for (out, sample) in words.zip(&self.scratch[..len]) {
+                    *out = sample.to_le_bytes();
                 }
+                Arc::from(&*bytes)
             }
-            None => bytes.resize(frames * self.channels * 4, 0),
-        }
+            None => std::iter::repeat_n(0, frames * self.channels * 4).collect(),
+        };
         let pts = Timestamp::new(pts, SAMPLE_RATE);
         CapturedAudioFrame {
             frame: AudioFrame {
@@ -141,7 +152,7 @@ impl TapReader {
                 layout: self.layout,
                 sample_rate: SAMPLE_RATE,
                 samples_per_channel: u32::try_from(frames).unwrap_or(u32::MAX),
-                data: Arc::from(bytes.into_boxed_slice()),
+                data,
                 pts,
             },
             source: self.source.clone(),
@@ -223,7 +234,7 @@ mod tests {
 
     use super::*;
     use crate::config::MIX_CHANNELS;
-    use crate::rt::tap::tap_ring;
+    use crate::rt::tap::{tap_ring, tap_rings};
 
     fn block(value: f32) -> Vec<f32> {
         vec![value; BLOCK_FRAMES * MIX_CHANNELS]
@@ -283,6 +294,121 @@ mod tests {
         assert_eq!(crate::metrics::read(&counters.overflow_blocks), 1);
         assert_eq!(crate::metrics::read(&counters.filled_blocks), 1);
         assert_eq!(crate::metrics::read(&counters.frames_delivered), 4);
+    }
+
+    /// A tap of `near` blocks in the short ring and `far` in the long
+    /// one, read into a channel of `queue` frames.
+    fn two_rings(
+        near: usize,
+        far: usize,
+        queue: usize,
+    ) -> (
+        crate::rt::tap::TapWriter,
+        TapPump,
+        Receiver<CapturedAudioFrame>,
+        Arc<TapCounters>,
+    ) {
+        let counters = Arc::new(TapCounters::default());
+        let (writer, ring) = tap_rings(
+            TapId::Master,
+            MIX_CHANNELS,
+            BLOCK_FRAMES,
+            (near, far),
+            Arc::clone(&counters),
+        );
+        let (tx, rx) = bounded(queue);
+        let (pump_tx, pump_rx) = bounded(1);
+        let reader = TapReader::new(
+            TapId::Master,
+            0,
+            ChannelLayout::Stereo,
+            ring,
+            tx,
+            Arc::clone(&counters),
+        );
+        pump_tx.send(reader).unwrap();
+        let mut pump = TapPump::new(pump_rx);
+        pump.run_once();
+        (writer, pump, rx, counters)
+    }
+
+    /// What every sample of block `k` is: which block it is.
+    #[allow(clippy::cast_precision_loss)] // small counts
+    fn value(k: i64) -> f32 {
+        k as f32
+    }
+
+    /// Block `k`: its time and its samples.
+    fn numbered(k: i64) -> (i64, Vec<f32>) {
+        (k * BLOCK_PTS, block(value(k)))
+    }
+
+    #[test]
+    fn a_reader_in_time_leaves_the_long_ring_alone() {
+        let (mut writer, mut pump, rx, counters) = two_rings(4, 12, 4);
+        for k in 0..1_000 {
+            let (pts, samples) = numbered(k);
+            writer.write(pts, &samples);
+            // Late by two blocks now and then, as a busy pump is.
+            if k % 7 != 0 && k % 7 != 1 {
+                pump.run_once();
+                for frame in rx.try_iter() {
+                    assert_eq!(decode(&frame)[0], value(frame.frame.pts.ticks / BLOCK_PTS));
+                }
+                pump.run_once();
+            }
+        }
+        assert_eq!(crate::metrics::read(&counters.spilled_blocks), 0);
+        assert_eq!(crate::metrics::read(&counters.overflow_blocks), 0);
+        assert_eq!(crate::metrics::read(&counters.filled_blocks), 0);
+    }
+
+    #[test]
+    fn a_stalled_reader_loses_no_block_of_the_two_rings_and_reads_them_in_order() {
+        // Nothing takes the frames: two wait in the channel, one in the
+        // pump, four in the short ring and twelve in the long one.
+        let (mut writer, mut pump, rx, counters) = two_rings(4, 12, 2);
+        let held = 2 + 1 + 4 + 12;
+        for k in 0..held {
+            let (pts, samples) = numbered(k);
+            writer.write(pts, &samples);
+            pump.run_once();
+        }
+        assert_eq!(crate::metrics::read(&counters.overflow_blocks), 0);
+        assert_eq!(crate::metrics::read(&counters.spilled_blocks), 12);
+        // One more is the first lost.
+        let (pts, samples) = numbered(held);
+        writer.write(pts, &samples);
+        assert_eq!(crate::metrics::read(&counters.overflow_blocks), 1);
+
+        // The reader comes back while blocks keep coming: the new ones go
+        // to the short ring as soon as it has room, while older ones are
+        // still in the long one.
+        let mut seen = Vec::new();
+        let mut take = |pump: &mut TapPump| {
+            pump.run_once();
+            if let Ok(frame) = rx.try_recv() {
+                seen.push((frame.frame.pts.ticks / BLOCK_PTS, decode(&frame)[0]));
+            }
+            pump.run_once();
+        };
+        for k in held + 1..held + 40 {
+            take(&mut pump);
+            take(&mut pump);
+            let (pts, samples) = numbered(k);
+            writer.write(pts, &samples);
+        }
+        for _ in 0..held {
+            take(&mut pump);
+        }
+        assert_eq!(crate::metrics::read(&counters.overflow_blocks), 1);
+        assert_eq!(crate::metrics::read(&counters.filled_blocks), 1);
+        assert!(crate::metrics::read(&counters.spilled_blocks) < 12 + 40);
+        let wanted: Vec<(i64, f32)> = (0..held + 40)
+            // The lost block is there in time, and silent.
+            .map(|k| (k, if k == held { 0.0 } else { value(k) }))
+            .collect();
+        assert_eq!(seen, wanted);
     }
 
     #[test]

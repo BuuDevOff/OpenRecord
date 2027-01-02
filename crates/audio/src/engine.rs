@@ -231,6 +231,32 @@ impl AudioEngine {
         let inner = Arc::clone(&parts.inner);
         inner.core().set_realtime(Arc::clone(&realtime));
 
+        // Before the mixer, which wakes it after each block.
+        let tap_inner = Arc::clone(&inner);
+        let tap_period = config.tap_period;
+        let mut pump = parts.pump;
+        let (stop_taps, taps_stopped) = crossbeam_channel::bounded(1);
+        let taps = spawn("openrecord-audio-taps", move || {
+            while !tap_inner.stop.load(Ordering::Acquire) {
+                let closed = pump.run_once();
+                if !closed.is_empty() {
+                    tap_inner.core().close_taps(&closed);
+                }
+                if pump.is_empty() {
+                    pump.wait_for_a_tap(&taps_stopped);
+                } else {
+                    // Until the mixer has rendered a block (ADR-0479).
+                    // Two periods are the most a tap waits when no wake
+                    // comes, as for a frame kept back by a full channel:
+                    // at one period the wait ran out just before the
+                    // mixer's wake about every other block, and the thread
+                    // woke 144 times a second for 100 blocks.
+                    std::thread::park_timeout(tap_period * 2);
+                }
+            }
+        })?;
+        let tap_thread = taps.thread().clone();
+
         let mixer_stop = Arc::clone(&inner);
         let mixer_clock = clock;
         let latency_ns = config.latency_ns();
@@ -245,6 +271,7 @@ impl AudioEngine {
                 latency_ns,
                 &counters,
                 &mixer_stop.stop,
+                &tap_thread,
             );
             drop(guard);
             processor
@@ -264,24 +291,6 @@ impl AudioEngine {
                     }
                 };
                 control_inner.core().tick(first);
-            }
-        })?;
-
-        let tap_inner = Arc::clone(&inner);
-        let tap_period = config.tap_period;
-        let mut pump = parts.pump;
-        let (stop_taps, taps_stopped) = crossbeam_channel::bounded(1);
-        let taps = spawn("openrecord-audio-taps", move || {
-            while !tap_inner.stop.load(Ordering::Acquire) {
-                let closed = pump.run_once();
-                if !closed.is_empty() {
-                    tap_inner.core().close_taps(&closed);
-                }
-                if pump.is_empty() {
-                    pump.wait_for_a_tap(&taps_stopped);
-                } else {
-                    std::thread::sleep(tap_period);
-                }
             }
         })?;
 
@@ -339,6 +348,8 @@ impl AudioEngine {
             let processor = threads.mixer.join();
             let _ = threads.control.join();
             drop(threads.stop_taps);
+            // The mixer wakes it no more.
+            threads.taps.thread().unpark();
             let _ = threads.taps.join();
             drop(processor);
             info!("audio engine stopped");
@@ -462,13 +473,16 @@ fn deadline_ns(pts: i64, latency_ns: i64) -> i64 {
 }
 
 /// The mixer loop. Real time: sleeps until each block's deadline, renders
-/// it, and records how late it was. No allocation, lock or logging.
+/// it, wakes `taps`, which moves the block to those who read it, and
+/// records how late it was. No allocation, lock or logging: waking a
+/// parked thread is one atomic swap and, when it sleeps, one system call.
 fn run_mixer(
     processor: &mut Processor,
     clock: &dyn MediaClock,
     latency_ns: i64,
     counters: &MixerCounters,
     stop: &AtomicBool,
+    taps: &std::thread::Thread,
 ) {
     let block_ns = samples_to_ns(BLOCK_PTS);
     let max_catch_up = i64::try_from(MAX_CATCH_UP.as_nanos()).unwrap_or(i64::MAX);
@@ -487,6 +501,7 @@ fn run_mixer(
             continue;
         }
         processor.process_block();
+        taps.unpark();
         if late > block_ns {
             counters.late_blocks.fetch_add(1, Ordering::Relaxed);
         }

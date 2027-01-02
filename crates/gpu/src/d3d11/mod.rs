@@ -20,11 +20,13 @@ mod device;
 mod done;
 mod effect;
 mod hdr;
+mod inventory;
 mod pool;
 mod preview;
 mod readback;
 mod scrgb;
 mod shader;
+mod shown;
 mod source_filter;
 mod timing;
 mod upload;
@@ -43,6 +45,7 @@ pub use effect::{compile_effect, Effect, EffectInputs};
 pub use hdr::{
     create_p010_texture, p010_bind_flags, read_p010, HdrCurve, P010Engine, P010Image, P010Params,
 };
+pub use inventory::{live_devices, live_table, live_textures, live_video_memory, LiveTexture};
 pub use pool::{dxgi_format, PoolStats, PooledTexture, TexturePool, TexturePoolConfig};
 pub use preview::{
     PreviewEngine, PreviewStats, PreviewTicket, ReadWait, DEFAULT_RING_DEPTH, MAX_PREVIEW_SIDE,
@@ -50,6 +53,7 @@ pub use preview::{
 };
 pub use readback::{read_texture, write_texture, CpuImage, TextureReader};
 pub use scrgb::ScrgbEngine;
+pub use shown::{presents_not_taken, PreviewSurface, ShownRows, SurfaceContent};
 pub use source_filter::{
     filter_output_bind_flags, BackdropParams, ChromaKeyParams, ColorFilterParams, MaskParams,
     SourceFilterEngine,

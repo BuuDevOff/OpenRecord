@@ -617,6 +617,7 @@ mod tests {
                 tap: TapId::Master,
                 frames_delivered: 0,
                 overflow_blocks: tap_overflows,
+                spilled_blocks: 0,
                 filled_blocks: 0,
             }],
             ..AudioEngineMetrics::default()

@@ -73,6 +73,7 @@ const TO_NV12_HLSL: &str = include_str!("shaders/to_nv12.hlsl");
 const LAYER_HLSL: &str = include_str!("shaders/layer.hlsl");
 const TO_BGRA_HLSL: &str = include_str!("shaders/to_bgra.hlsl");
 const MIX_HLSL: &str = include_str!("shaders/mix.hlsl");
+const ROWS_SHOWN_HLSL: &str = include_str!("shaders/rows_shown.hlsl");
 /// The layer shader and the conversion in one: a scene of one layer is
 /// converted with no canvas between them (ADR-0473).
 const DIRECT_HLSL: &str = concat!(
@@ -96,7 +97,9 @@ const PS_DIRECT_LUMA: usize = 9;
 const PS_DIRECT_CHROMA: usize = 10;
 /// One layer over the background to the preview's BGRA rows.
 pub(super) const PS_DIRECT_ROWS: usize = 11;
-const SHADER_COUNT: usize = 12;
+/// The preview's BGRA rows to a swap chain buffer (`rows_shown.hlsl`).
+pub(super) const PS_ROWS_SHOWN: usize = 12;
+const SHADER_COUNT: usize = 13;
 
 const SHADERS: [ShaderSource; SHADER_COUNT] = [
     ShaderSource {
@@ -182,6 +185,13 @@ const SHADERS: [ShaderSource; SHADER_COUNT] = [
         entry: c"rows_main",
         target: c"ps_5_0",
         defines: &[(c"DIRECT_CANVAS", c"1"), (c"DIRECT_ROWS", c"1")],
+    },
+    ShaderSource {
+        name: c"rows_shown.hlsl",
+        text: ROWS_SHOWN_HLSL,
+        entry: c"main",
+        target: c"ps_5_0",
+        defines: &[],
     },
 ];
 

@@ -13,6 +13,11 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- A start says where its time goes when `OPENRECORD_STARTUP_TRACE` is set,
+  and `tools/memory/` reads what holds the memory of the running program:
+  its regions by kind, its stacks, and, in a build made with
+  `--features heap-sites`, the code each block of the heap was asked by
+  (ADR-0478).
 - What a copy for the Microsoft Store needs (ADR-0472): the same program in a
   package, without the virtual camera, updated by the Store, with reports and
   statistics as a choice. It is not in the Store yet.
@@ -27,6 +32,40 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Changed
 
+- A display shown in a preview and recorded at 60 frames a second is
+  captured once, and what is recorded composes on the graphics device the
+  previews share, instead of a second capture and a third device; the window
+  keeps two buffers instead of three and a depth buffer of 16 bits
+  (ADR-0475). On a GeForce RTX 3090 Ti a device is 8.4 MiB of video memory
+  and the four buffers of a 1920×1080 capture 31.6 MiB; the figures of the
+  application are in `docs/benchmarks/obs-2027-01-01-vram/`.
+- `OPENRECORD_GPU_INVENTORY=<file>` writes, each second, the table of the
+  textures and graphics devices alive, with the place that asked for each
+  (ADR-0475).
+- Stopping a recording no longer waits for periods it can be told the end
+  of: the sound's last block is handed over when it is mixed, and the stop
+  looks every millisecond whether its stages have ended (ADR-0479).
+- An NVENC encoder keeps one spare output buffer instead of two: 3 MiB
+  less memory for each open encoder at 1080p.
+- A recording keeps less of its sound's waiting room in memory: each
+  track or mix keeps its 2 s of room for a late reader, in a part that is
+  only written while the reader is late (ADR-0484). Measured with no
+  window, on recordings of 20 s: 1.3 MiB less working set with the one
+  track a profile starts with (78.4 to 77.1 MiB), 4.8 MiB less with six
+  tracks (96.3 to 91.5 MiB); private bytes and processor time unchanged.
+- A recording no longer opens the mix only a stream carries (its reader,
+  its AAC encoder and their thread): it opens with Go Live, ahead of the
+  stream's first picture, or with an Instant Delay, and closes after them
+  (ADR-0485).
+- On Windows the window's thread rests while nothing of the window
+  changes: it is no longer woken at each refresh of the display, nor by
+  each picture of a preview the graphics card shows by itself (ADR-0486).
+- On Windows the driver of the graphics card loads while the settings are
+  read at the start, not after (ADR-0487).
+- The thread that hands the mixed sound to the tracks allocates once for
+  each block instead of twice. Measured with no window on a recording of
+  one track, that thread takes 0.01 to 0.04 % of a core less (0.16 to
+  0.19 % before, 0.14 to 0.16 % after).
 - Recording or streaming a scene that is one source at its own size or
   larger, such as a display that fills the picture, takes less video
   memory: 191 MiB against 227 MiB at 1080p60 in ten runs on a GeForce RTX
@@ -39,6 +78,18 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   on screen by a person.
 - On macOS, closing the window ends Open Record, as on the other systems: it
   stayed open with no window.
+- On Windows the program preview is shown straight from the graphics card
+  (ADR-0474): its pictures are no longer copied to the processor and back,
+  and the window is no longer drawn again for each of them. The picture is
+  the same, byte for byte, in automated tests on two graphics adapters.
+  Fades and wipes, projectors, Linux and macOS show the preview as before.
+  Not yet measured in ten runs, and not yet seen on screen by a person.
+- The threads that draw the program and the previews wake once for each
+  picture instead of twice when a picture is drawn in under two thirds of
+  a millisecond at 60 pictures a second: the whole wait to the next
+  picture is slept when the part a stop could interrupt would last under
+  2 ms. Measured on the wait alone, with no window: 124 to 129 wake-ups a
+  second before, 60 to 62 after.
 
 ### Fixed
 

@@ -134,6 +134,8 @@ mod clip_shelf;
 mod delay_clips;
 #[cfg(not(windows))]
 mod display_capture;
+#[cfg(windows)]
+mod early_device;
 mod instant_delay;
 mod kept_live;
 mod lifecycle;
@@ -202,6 +204,7 @@ use openrecord_application::services::recordings_folder::{MediaKind, RecordingsF
 use openrecord_application::services::safe_mode::StartupMode;
 use openrecord_application::services::scene::{SaveState, SceneCollections, SceneService};
 use openrecord_application::services::source_status::SourceReconnects;
+use openrecord_application::services::startup_trace::{self, mark};
 use openrecord_application::services::streaming::{StreamingConfig, StreamingService};
 use openrecord_application::services::studio::shared_capture::SharedCapturePort;
 use openrecord_application::services::studio::stingers::StudioStingers;
@@ -237,13 +240,23 @@ use tracing::{error, info, warn};
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::EnvFilter;
 
+/// In a build made to be measured, every block of the heap is counted
+/// under the code that asked for it (ADR-0478).
+#[cfg(feature = "heap-sites")]
+#[global_allocator]
+static HEAP: openrecord_telemetry::heap_sites::SiteAllocator =
+    openrecord_telemetry::heap_sites::SiteAllocator;
+
 /// How long closing the window waits for a start or stop in flight.
 const EXIT_WAIT: Duration = Duration::from_secs(60);
 
+#[allow(clippy::too_many_lines)] // one start, step by step; each mark of its trace is a line
 fn main() {
     // Before anything of the app: this program may have been started to
     // draw the page of a browser source, in a job of its own (ADR-0313).
     browser_pages::draw_if_asked();
+    // The times of this start are said once, when asked (ADR-0478).
+    trace_startup();
     // Then: a redacted crash log for every panic, then this start
     // counted before anything opens, safe or not (ADR-0219, ADR-0265).
     let first = lifecycle::crash_logs_first();
@@ -253,6 +266,7 @@ fn main() {
         std::process::exit(code);
     }
     start_process(first.recent());
+    mark("log open");
     // After an update of a portable copy, the version it replaced still
     // ends (ADR-0365).
     portable::wait_for_replaced();
@@ -264,8 +278,16 @@ fn main() {
     };
     // Before anything saved is opened: this run may end where the one
     // before it did, and what that one left is sent first (ADR-0470).
+    mark("alone");
+    // The driver of the graphics card loads meanwhile (ADR-0487).
+    #[cfg(windows)]
+    if !run.mode().is_safe() && !background::started_by_system() {
+        early_device::make(preview::CARD);
+    }
     send_reports(&run, &first);
+    mark("reports sent");
     let (services, routing) = saved_services(run.mode());
+    mark("settings and scenes read");
     // One clock for the audio engine, the recordings and the previews: the
     // engine's blocks and the captured frames share one timeline
     // (ADR-0007, ADR-0022), and the sound of a video follows the picture
@@ -273,8 +295,10 @@ fn main() {
     let media_clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
     let (services, studio) = studio_wiring::with_kept_studio(previews_on(services, &media_clock));
     run.flush_at_exit("studio mode", studio);
+    mark("previews composed");
     let mut services = with_video_devices(services);
     let audio = audio_engine(&services, &media_clock, routing.clone(), run.open());
+    mark("audio engine started");
     services.audio = mixer_services(&services, routing, &audio, run.mode());
     // The playback devices the Monitor bus may be given (ADR-0254), and
     // each input's device and buffer size in Settings > Audio (ADR-0285).
@@ -291,6 +315,7 @@ fn main() {
     // (ADR-0090), on a pipeline of its own with rav1e.
     let images: Arc<dyn StillImageLoader> = Arc::new(ImageFileLoader::new());
     let (program, canvases) = program_and_canvases(&services, &media_clock, &audio, &images);
+    mark("program composed");
     // What happens away from the window reaches its notifications, and
     // the system's while it is not in front (ADR-0247): a recording the
     // disk space watch stopped, an automatic remux that wrote its copy.
@@ -318,6 +343,7 @@ fn main() {
     let sources = source_recordings::compose(&mut services, &program, &recordings, &outputs, &run);
     let recorder = sources.followed(recorder);
     hand_recorder(&mut services, &recorder, meters, &remux_jobs);
+    mark("recorder composed");
     // The outputs beside a recording (TASK.md 8.7): the replay save, the
     // screenshot, the recordings library with its remux and delete, in
     // the recordings folder, each keeping the critical disk space level
@@ -333,6 +359,7 @@ fn main() {
         canvases.as_deref(),
     );
     let clips = counted_saves(&mut services, media, replays, &run, &inbox);
+    mark("clips and library composed");
     // A replay length or memory cap saved in Settings reaches the replay
     // buffer within a second, whatever runs (ADR-0149).
     let replay_settings = program.follow_replay_settings(
@@ -347,7 +374,9 @@ fn main() {
         &services.preferences,
     );
     media::hand_folder(&mut services, recordings, &remux_jobs);
+    mark("recovery started");
     let (mut services, plugins) = plugins::at_launch(with_system_ports(services), run.mode());
+    mark("plugins launched");
     run.stop_at_exit("plugins", plugins);
     run.end_at_exit("browser sources", browser_pages::closed_at_exit());
     let camera = fed_camera(&services, images, &media_clock);
@@ -355,6 +384,7 @@ fn main() {
     services.updates = update_services();
     run.end_at_exit("own files", upkeep::compose(&mut services, &first));
     services.camera_setup = camera_setup();
+    mark("camera, updates and own files composed");
     // The Go Live control (ADR-0072): the enabled destinations of the
     // destination service, over the program pipeline.
     let live = go_live(
@@ -368,6 +398,7 @@ fn main() {
     );
     let (conditions, rules) =
         routing_conditions(&mut services, &recorder, &live, &audio, &program, &inbox);
+    mark("go live and routing composed");
     let background = keep_clips(&mut services, &program, canvases.as_deref(), &shelf, &run);
     let readers = start_readers(&run, &mut services, program.outputs, canvases.as_deref());
     let saved_scenes = saved_scenes(&services);
@@ -375,6 +406,7 @@ fn main() {
     list_camera(&services, run.mode());
     services.startup = run.window_opens();
     services.startup.background = background;
+    mark("composition done");
     run_window(run, services, alone, rules, move |run| {
         // The threads that only read first, then the followers, in order.
         end_readers(run, readers);
@@ -383,6 +415,22 @@ fn main() {
         // budget (ADR-0265).
         run.exit(live, remux_jobs, camera, recorder, saved_scenes, audio);
     });
+}
+
+/// Keep the times of this start when `OPENRECORD_STARTUP_TRACE` is set, to
+/// say them once the window has drawn (ADR-0478). Its value may be the
+/// moment the process was asked for, in microseconds since the Unix epoch,
+/// by whoever started it: the times then count from there.
+fn trace_startup() {
+    if let Ok(origin) = std::env::var("OPENRECORD_STARTUP_TRACE") {
+        startup_trace::begin(origin.trim().parse().ok());
+        mark("main");
+    }
+    // A build made to be measured lists its heap when a file asks.
+    #[cfg(feature = "heap-sites")]
+    if let Some(prefix) = std::env::var_os("OPENRECORD_HEAP_SITES") {
+        openrecord_telemetry::heap_sites::answer_requests(prefix.into());
+    }
 }
 
 /// Run the window until it closes, then `end` the run; another start brings
@@ -1567,6 +1615,11 @@ fn previews_on(mut services: UiServices, clock: &Arc<dyn MediaClock>) -> UiServi
     services.source_reconnects = Some(reconnects);
     let capture =
         capture.map(|port| Arc::new(SharedCapturePort::new(port)) as Arc<dyn VideoCapturePort>);
+    // What is recorded on the previews' device reads their captures (ADR-0475).
+    #[cfg(windows)]
+    if let Some(port) = &capture {
+        recording::share_with_previews(Arc::clone(port), preview::CARD);
+    }
     let ports = move |renderer| PreviewPorts {
         capture: capture.clone(),
         capture_unavailable: capture_unavailable.clone(),
@@ -1729,7 +1782,8 @@ fn program_preview(
     media.apply(
         ProgramPreviewService::new(scenes, ports, PreviewConfig::DEFAULT)
             .with_filters(preview::filters())
-            .with_gpu_frames(),
+            .with_gpu_frames()
+            .with_kept_rows(openrecord_ui::preview_rows::keeper()),
     )
 }
 

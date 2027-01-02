@@ -109,7 +109,7 @@ impl ClipPlayer for FakePlayer {
             Arc::new(PreviewFrame {
                 width: 64,
                 height: 36,
-                bgra: Arc::new(vec![128; 64 * 36 * 4]),
+                bgra: vec![128; 64 * 36 * 4].into(),
                 sequence: 1,
             })
         })

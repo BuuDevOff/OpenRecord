@@ -1,0 +1,46 @@
+median 72.3 ms, P95 91.1 ms, 52.2 to 98.4 ms
+the floor from recordings 80-159 to the last 80: private +5.43 MiB, in RAM +5.88 MiB, handles 447 -> 459
+
+590 readings; the lowest count of each fifth
+(not readable)                 271   271   271   271   271
+ALPC Port                        7     7     7     7     7
+Desktop                          1     1     1     1     1
+Directory                        2     2     2     2     2
+Event                           45    49    51    53    55  <- rises
+File                            19    19    19    19    19
+IRTimer                          8     7     8     8     8  <- rises
+IoCompletion                     4     4     4     4     4
+Key                             23    23    23    23    23
+Mutant                          11    11    11    11    11
+Process                          3     3     3     3     3
+SchedulerSharedData              1     1     1     1     1
+Section                          6     6     6     6     6
+Semaphore                       14    14    14    14    14
+Thread                          12    16    18    20    22  <- rises
+Timer                            1     1     1     1     1
+TpWorkerFactory                  2     2     2     2     2
+WaitCompletionPacket             7     7     7     7     7
+WindowStation                    2     2     2     2     2
+all                            442   448   451   456   460
+
+590 samples; floor per fifth
+('(no name)', 'runs', 'combase.dll')                                                                 0 1 1 1 1
+('(no name)', 'runs', 'crypt32.dll')                                                                 1 1 1 1 1
+('(no name)', 'runs', 'ntdll.dll')                                                                   2 5 7 9 11
+('(no name)', 'runs', 'the test')                                             1 1 1 1 1
+('openrecord-audio-control', 'runs', 'the test')                              1 1 1 1 1
+('openrecord-audio-mixer', 'runs', 'the test')                                1 1 1 1 1
+('openrecord-audio-start', 'ended', 'the test')                               1 1 1 1 1
+('openrecord-audio-taps', 'runs', 'the test')                                 1 1 1 1 1
+('openrecord-monitor-output', 'runs', 'the test')                             1 1 1 1 1
+handles in the last sample on threads not seen in the first fifth:
+  tid 58808 ('(no name)', 'runs', 'ntdll.dll') 0x7ffa2fb14990
+  tid 64516 ('(no name)', 'runs', 'crypt32.dll') 0x7ffa2d69a220
+  tid 65540 ('(no name)', 'runs', 'ntdll.dll') 0x7ffa2fb14990
+  tid 6844 ('(no name)', 'runs', 'ntdll.dll') 0x7ffa2fb14990
+  tid 57548 ('(no name)', 'runs', 'ntdll.dll') 0x7ffa2fb14990
+  tid 41956 ('(no name)', 'runs', 'ntdll.dll') 0x7ffa2fb14990
+  tid 42692 ('(no name)', 'runs', 'ntdll.dll') 0x7ffa2fb14990
+  tid 64564 ('(no name)', 'runs', 'ntdll.dll') 0x7ffa2fb14990
+  tid 62792 ('(no name)', 'runs', 'ntdll.dll') 0x7ffa2fb14990
+tids with more than one handle in last sample: [65992]

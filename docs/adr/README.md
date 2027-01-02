@@ -381,6 +381,14 @@ supersede an earlier one; we never edit history.
 | [0471](0471-one-track-by-default-and-where-the-sound-ends.md) | One track by default, and the recording and the channels as boxes of the patchbay | Proposed |
 | [0472](0472-a-copy-for-the-microsoft-store.md) | A copy for the Microsoft Store: the same program in a package Microsoft signs, without the virtual camera | Proposed |
 | [0473](0473-a-scene-of-one-layer-has-no-canvas.md) | A scene of one layer has no canvas | Proposed |
+| [0474](0474-the-preview-is-shown-from-the-graphics-card.md) | The preview is shown from the graphics card: a swap chain under the window's content, nothing read back | Proposed |
+| [0475](0475-one-device-and-one-capture-for-what-is-shown-and-recorded.md) | One device and one capture for what is shown and recorded | Proposed |
+| [0478](0478-a-start-and-the-heap-say-what-they-take.md) | A start says its times, and a build to measure with says what holds the heap | Proposed |
+| [0479](0479-a-stop-waits-for-nothing-it-can-be-told.md) | A stop waits for nothing it can be told | Proposed |
+| [0484](0484-a-tap-keeps-its-two-seconds-in-a-ring-it-rarely-writes.md) | A tap keeps its two seconds in a ring it rarely writes | Proposed |
+| [0485](0485-the-mix-of-a-stream-opens-with-the-stream.md) | The mix of a stream opens with the stream | Proposed |
+| [0486](0486-nothing-wakes-for-a-picture-that-says-nothing-new.md) | Nothing wakes for a picture that says nothing new | Proposed |
+| [0487](0487-the-graphics-driver-loads-beside-the-start.md) | The graphics driver loads beside the start | Proposed |
 | [0489](0489-closing-on-air-asks-first.md) | Closing on air asks first, on every system | Proposed |
 | [0490](0490-a-text-chooses-its-plural.md) | A text chooses its own plural, and a language its numbers | Proposed |
 

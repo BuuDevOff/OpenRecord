@@ -102,12 +102,16 @@ mod vp9;
 mod late_whip;
 /// Go Live on the app's own pipelines to a server on loopback, with sound.
 mod live;
+/// Go Live in the middle of a recording: its sound, whole and in step.
+mod mid_stream;
 /// Record on the H.264 program Go Live streams from, with sound.
 mod shared_program;
 /// The computer sleeps during a recording.
 mod slept;
 /// An encoder that does not keep up (ADR-0349).
 mod slow_encoder;
+/// Many recordings, each stop timed and read back (ADR-0479).
+mod stops;
 
 // ---------------------------------------------------------------------------
 // Synthetic devices

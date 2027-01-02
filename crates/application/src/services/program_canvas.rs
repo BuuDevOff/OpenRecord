@@ -136,7 +136,7 @@ use crate::services::scene_sources::inputs::{InputPorts, Inputs};
 use crate::services::scene_sources::layers::Skipped;
 use crate::services::scene_sources::over::{LaidOver, Over, OverTrack};
 use crate::services::scene_sources::stage::Layout;
-use crate::services::scene_sources::{frame_interval, reasons, LATE_WAKE};
+use crate::services::scene_sources::{frame_interval, heard_before_a_tick, reasons};
 use crate::services::studio::motion::MotionStage;
 use crate::services::studio::CollectionOnAir;
 
@@ -1216,12 +1216,12 @@ fn stamp(now: Timestamp, late: Duration) -> Timestamp {
 }
 
 /// Wait until `slot`; `false` once told to stop. The end of the wait is
-/// slept, as a wait on a channel may end [`LATE_WAKE`] late.
+/// slept, as a wait on a channel may end late ([`heard_before_a_tick`]).
 fn wait_until(slot: Instant, stop: &Receiver<()>) -> bool {
     let left = slot.saturating_duration_since(Instant::now());
     crossbeam_channel::select! {
         recv(stop) -> _ => return false,
-        default(left.saturating_sub(LATE_WAKE)) => {}
+        default(heard_before_a_tick(left)) => {}
     }
     std::thread::sleep(slot.saturating_duration_since(Instant::now()));
     true

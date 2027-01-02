@@ -38,7 +38,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use openrecord_application::ports::compositor::{CompositorError, Scene};
-use openrecord_application::ports::program::PreviewRenderer;
+use openrecord_application::ports::program::{PreviewRenderer, RenderOutput, Rendered};
 use openrecord_media_core::{MediaClock, VideoFrame};
 use tracing::debug;
 
@@ -339,7 +339,8 @@ struct LastDrawn {
     scene: Scene,
     width: u32,
     height: u32,
-    rows: Vec<u8>,
+    /// Rows read back or a frame kept where it was drawn, as it was asked.
+    rows: Box<dyn std::any::Any + Send>,
 }
 
 struct State {
@@ -413,6 +414,47 @@ impl ThrottledPreviewRenderer {
     }
 }
 
+impl ThrottledPreviewRenderer {
+    /// A frame of either kind ([`RenderOutput`]), drawn the same way.
+    fn drawn<R: RenderOutput>(
+        &self,
+        scene: &Scene,
+        sources: &[VideoFrame],
+        width: u32,
+        height: u32,
+    ) -> Result<R, CompositorError> {
+        let pressure = self.pressure.get();
+        let start = since_epoch(self.clock.as_ref());
+        let asked = std::mem::take(&mut self.state().admitted);
+        if !asked {
+            let mut state = self.state();
+            let unchanged = state.last.as_ref().is_some_and(|last| {
+                last.width == width && last.height == height && last.scene == *scene
+            });
+            if !state.throttle.admit(start, pressure, !unchanged) {
+                if let Some(last) = &state.last {
+                    if let Some(rows) = last.rows.downcast_ref::<R>() {
+                        return Ok(rows.clone());
+                    }
+                }
+            }
+        }
+        let rows = R::draw(&*self.inner, scene, sources, width, height)?;
+        let end = since_epoch(self.clock.as_ref());
+        let mut state = self.state();
+        state.throttle.record_render(end.saturating_sub(start), end);
+        // Keep the frame only while requests may be skipped: at full rate,
+        // and for a caller that asks first, nothing is copied.
+        state.last = (!asked && state.throttle.stride(pressure) > 1).then(|| LastDrawn {
+            scene: scene.clone(),
+            width,
+            height,
+            rows: Box::new(rows.clone()),
+        });
+        Ok(rows)
+    }
+}
+
 impl PreviewRenderer for ThrottledPreviewRenderer {
     fn paced_at(&self, interval: Duration) {
         self.state().throttle.set_interval(interval);
@@ -436,33 +478,17 @@ impl PreviewRenderer for ThrottledPreviewRenderer {
         width: u32,
         height: u32,
     ) -> Result<Vec<u8>, CompositorError> {
-        let pressure = self.pressure.get();
-        let start = since_epoch(self.clock.as_ref());
-        let asked = std::mem::take(&mut self.state().admitted);
-        if !asked {
-            let mut state = self.state();
-            let unchanged = state.last.as_ref().is_some_and(|last| {
-                last.width == width && last.height == height && last.scene == *scene
-            });
-            if !state.throttle.admit(start, pressure, !unchanged) {
-                if let Some(last) = &state.last {
-                    return Ok(last.rows.clone());
-                }
-            }
-        }
-        let rows = self.inner.render(scene, sources, width, height)?;
-        let end = since_epoch(self.clock.as_ref());
-        let mut state = self.state();
-        state.throttle.record_render(end.saturating_sub(start), end);
-        // Keep the frame only while requests may be skipped: at full rate,
-        // and for a caller that asks first, nothing is copied.
-        state.last = (!asked && state.throttle.stride(pressure) > 1).then(|| LastDrawn {
-            scene: scene.clone(),
-            width,
-            height,
-            rows: rows.clone(),
-        });
-        Ok(rows)
+        self.drawn(scene, sources, width, height)
+    }
+
+    fn render_kept(
+        &self,
+        scene: &Scene,
+        sources: &[VideoFrame],
+        width: u32,
+        height: u32,
+    ) -> Result<Rendered, CompositorError> {
+        self.drawn(scene, sources, width, height)
     }
 }
 

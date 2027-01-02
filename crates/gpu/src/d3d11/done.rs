@@ -3,7 +3,7 @@
 //! of asking again and again (ADR-0358).
 
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
@@ -52,10 +52,22 @@ const LOOK_AGAIN: Duration = Duration::from_millis(50);
 /// wait with a limit may end 15.6 ms late.
 const SHORTLY: Duration = Duration::from_micros(200);
 
+/// Longest first sleep of a reader that goes by what the last frames took:
+/// a frame that is ready sooner is read that much later.
+const AT_MOST: Duration = Duration::from_millis(1);
+
+/// How many frames back a reader remembers what they took.
+const REMEMBERED: usize = 4;
+
 /// How a reader sleeps until the GPU has finished: on the event, or, once
 /// that has failed it, between short looks. With one driver the event often
 /// comes late or not at all, and a picture ready in under a millisecond
 /// then took the whole of [`LOOK_AGAIN`] (ADR-0372).
+///
+/// Between looks, the first sleep is as long as the last frames took, so a
+/// frame is most often there at the second look: each look more is a
+/// thread woken for nothing. It is a little shorter each time it was long
+/// enough, so it follows a GPU that got faster.
 #[derive(Debug, Default)]
 pub(super) struct Patience {
     /// The last wait ended without its event.
@@ -63,13 +75,22 @@ pub(super) struct Patience {
     /// A frame was ready and its event had not said so: events are not
     /// waited for any more.
     failed: bool,
+    /// When this frame was first found still drawn, and how many sleeps
+    /// it has had since.
+    waiting: Option<(Instant, u32)>,
+    /// What the last frames took, the newest at `next - 1`.
+    took: [Duration; REMEMBERED],
+    next: usize,
 }
 
 impl Patience {
     /// Sleep before the next look at the device.
     pub(super) fn sleep(&mut self, done: &Done) {
         if self.failed {
-            std::thread::sleep(SHORTLY);
+            let first = self.waiting.is_none();
+            let (_, sleeps) = self.waiting.get_or_insert_with(|| (Instant::now(), 0));
+            *sleeps += 1;
+            std::thread::sleep(if first { self.expected() } else { SHORTLY });
             return;
         }
         self.timed_out = !done.wait(LOOK_AGAIN);
@@ -87,6 +108,28 @@ impl Patience {
     /// The frame could be mapped.
     pub(super) fn mapped(&mut self) {
         self.failed |= std::mem::take(&mut self.timed_out);
+        if let Some((since, sleeps)) = self.waiting.take() {
+            self.learn(since.elapsed(), sleeps);
+        }
+    }
+
+    /// A frame was there after `sleeps` sleeps, `waited` after the first
+    /// look.
+    fn learn(&mut self, waited: Duration, sleeps: u32) {
+        // After one sleep, it may have been there for a while: try less.
+        let took = if sleeps == 1 {
+            self.expected().saturating_sub(SHORTLY / 2)
+        } else {
+            waited
+        };
+        self.took[self.next] = took;
+        self.next = (self.next + 1) % REMEMBERED;
+    }
+
+    /// The first sleep of a frame: the longest the last ones took.
+    fn expected(&self) -> Duration {
+        let longest = self.took.iter().copied().max().unwrap_or_default();
+        longest.clamp(SHORTLY, AT_MOST)
     }
 }
 
@@ -120,6 +163,28 @@ mod tests {
         patience.sleep(&done);
         patience.mapped();
         assert!(!patience.failed);
+    }
+
+    #[test]
+    fn the_first_sleep_follows_what_the_last_frames_took() {
+        let mut patience = Patience::default();
+        assert_eq!(patience.expected(), SHORTLY);
+        // Three looks were needed: the next frame sleeps that long at once.
+        patience.learn(Duration::from_micros(600), 3);
+        assert_eq!(patience.expected(), Duration::from_micros(600));
+        // Long enough each time: a little shorter, once the slow frame is
+        // forgotten.
+        for _ in 0..REMEMBERED {
+            patience.learn(Duration::from_micros(650), 1);
+        }
+        assert_eq!(patience.expected(), Duration::from_micros(500));
+        // Never longer than a frame can bear, never shorter than a look.
+        patience.learn(Duration::from_millis(30), 9);
+        assert_eq!(patience.expected(), AT_MOST);
+        for _ in 0..40 {
+            patience.learn(Duration::ZERO, 1);
+        }
+        assert_eq!(patience.expected(), SHORTLY);
     }
 
     #[test]

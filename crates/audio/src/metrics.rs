@@ -219,6 +219,9 @@ pub struct TapCounters {
     pub frames_delivered: AtomicU64,
     /// Blocks the mixer could not write (mixer thread).
     pub overflow_blocks: AtomicU64,
+    /// Blocks the mixer wrote to the long ring because the reader was
+    /// late (mixer thread, ADR-0484). None is lost by it.
+    pub spilled_blocks: AtomicU64,
     /// Silent blocks the pump inserted to cover overflows.
     pub filled_blocks: AtomicU64,
 }

@@ -1,6 +1,6 @@
 use crate::{Action, KeyBinding, KeyDownEvent, PlatformInput};
 use crate::{
-    AnyWindowHandle, App, Bounds, Element, ElementId, FocusHandle, FocusId, Focusable,
+    AnyWindowHandle, App, Bounds, Corners, Element, ElementId, FocusHandle, FocusId, Focusable,
     GlobalElementId, Hitbox, HitboxBehavior, HitboxId, Hsla, InspectorElementId,
     InteractiveElement, IntoElement, LayoutId, PaintNativeView, ParentElement, Pixels, Point,
     Style, Styled, Window, div,
@@ -174,11 +174,60 @@ impl IntoElement for NativeView {
         div()
             .track_focus(&self.0.focus_handle)
             .size_full()
-            .child(NativeViewElement(self))
+            .child(NativeViewElement(self, true, Pixels::ZERO))
     }
 }
 
-struct NativeViewElement(NativeView);
+/// The second field, added for Open Record, is whether the view takes the
+/// mouse where it shows: see [`NativeView::shown`].
+///
+/// The third, added for it too, is how far the corners of the view are
+/// rounded.
+struct NativeViewElement(NativeView, bool, Pixels);
+
+/// What a native view of Windows is made from: any COM object that
+/// DirectComposition takes as the content of a visual, such as a swap chain
+/// made with `CreateSwapChainForComposition`.
+///
+/// Not part of GPUI 0.3.0 as published: added for Open Record, see
+/// `vendor/README.md`.
+#[cfg(target_os = "windows")]
+pub use windows::core::IUnknown as NativeContent;
+
+#[cfg(target_os = "windows")]
+impl NativeView {
+    /// Shows `content` beneath the window's own content, wherever the
+    /// handle returned is used as an element. The window keeps a reference
+    /// to `content` until the last clone of the handle is dropped.
+    ///
+    /// Not part of GPUI 0.3.0 as published: added for Open Record, see
+    /// `vendor/README.md`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the window is not composed with DirectComposition.
+    pub fn from_com(content: &NativeContent, window: &mut Window, cx: &mut App) -> Result<Self> {
+        use windows::core::Interface as _;
+        let view = NonNull::new(content.as_raw()).context("a null COM object")?;
+        // SAFETY: `content` is a live COM object for the whole call, which is
+        // what a Windows window embeds; the window takes a reference of its
+        // own to it, and nothing else is asked of the pointer.
+        unsafe { Self::new(view, window, cx) }
+    }
+}
+
+impl NativeView {
+    /// An element that shows the view and nothing else: it takes neither
+    /// the mouse nor keyboard focus, so the elements behind it hear the
+    /// mouse as if the view were a picture. For a view that only displays,
+    /// such as video.
+    ///
+    /// Not part of GPUI 0.3.0 as published: added for Open Record, see
+    /// `vendor/README.md`.
+    pub fn shown(&self, corner_radius: Pixels) -> impl IntoElement + use<> {
+        NativeViewElement(self.clone(), false, corner_radius)
+    }
+}
 
 impl Element for NativeViewElement {
     type RequestLayoutState = ();
@@ -233,7 +282,7 @@ impl Element for NativeViewElement {
                 .any(|hitbox| hitbox.id == shown)
         });
         let shows_view = is_visible && !is_shown_elsewhere;
-        let behavior = if shows_view {
+        let behavior = if shows_view && self.1 {
             HitboxBehavior::BlockMouse
         } else {
             HitboxBehavior::Normal
@@ -268,6 +317,7 @@ impl Element for NativeViewElement {
             bounds,
             content_mask,
             background: self.0.0.background.get(),
+            corner_radii: Corners::all(self.2).scale(window.scale_factor()),
         });
     }
 }

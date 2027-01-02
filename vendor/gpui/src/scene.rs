@@ -1200,6 +1200,10 @@ pub struct PaintNativeView {
     /// The color to show where the view has not caught up with these bounds,
     /// or a transparent color for none.
     pub background: Hsla,
+    /// How far the corners of the view are rounded: what was painted
+    /// earlier stays in them. Added for Open Record (see
+    /// `vendor/README.md`), and followed by the Direct3D 11 renderer.
+    pub corner_radii: Corners<ScaledPixels>,
 }
 
 impl From<PaintNativeView> for Primitive {
@@ -1360,6 +1364,7 @@ mod tests {
             bounds: square(0.),
             content_mask: ContentMask { bounds: square(0.) },
             background: Hsla::default(),
+            corner_radii: Corners::default(),
         });
         scene.insert_primitive(quad(0.));
         // A quad beside the view shares nothing with it, so it isn't held back.
@@ -1380,6 +1385,7 @@ mod tests {
             bounds: square(x),
             content_mask: ContentMask { bounds: square(x) },
             background: Hsla::default(),
+            corner_radii: Corners::default(),
         };
         let first_hitbox = HitboxId::placeholder();
         let second_hitbox = first_hitbox.next();

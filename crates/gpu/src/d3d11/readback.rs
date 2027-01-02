@@ -9,7 +9,7 @@
 
 use std::fmt;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D11::{
     ID3D11Texture2D, D3D11_CPU_ACCESS_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ,
@@ -124,6 +124,77 @@ pub fn read_texture(
         format: source.Format,
         data,
     })
+}
+
+/// [`read_texture`] that waits for the GPU at most `limit`, without holding
+/// the context meanwhile: other threads draw while this one waits. Fails
+/// saying so when the copy is not there in time, as on a card that
+/// stopped answering; the texture is untouched either way.
+pub fn read_texture_within(
+    device: &D3d11Device,
+    texture: &ID3D11Texture2D,
+    limit: Duration,
+) -> Result<CpuImage, GpuError> {
+    let started = Instant::now();
+    let (source, staging) = {
+        let guard = device.lock_context();
+        let source = readable(&guard, texture)?;
+        let staging = staging_for(device, &source)?;
+        // SAFETY: both textures belong to the guard's device (checked above
+        // for the source, created from it for the staging one) and have the
+        // same size, format, mips and slices, as CopyResource requires. The
+        // guard gives this thread the context. The flush sends the copy to
+        // the card now: nothing else would before this thread looks.
+        unsafe {
+            guard.context().CopyResource(&staging, texture);
+            guard.context().Flush();
+        }
+        (source, staging)
+    };
+    let mapped = within(limit, "a texture to be read", || {
+        Mapped::try_map(device, &staging)
+    })?;
+    let len = mapped.row_pitch * rows(source.Format, source.Height) as usize;
+    // SAFETY: a mapped staging texture exposes `RowPitch` bytes for each of
+    // its rows at `pData`, valid until `mapped` is dropped, below.
+    let data = unsafe { std::slice::from_raw_parts(mapped.data, len) }.to_vec();
+    let stride = u32::try_from(mapped.row_pitch)
+        .map_err(|_| GpuError::Invalid("a row of the texture is too long".into()))?;
+    drop(mapped);
+    device
+        .transfer_counters()
+        .record_readback(data.len() as u64, started.elapsed());
+    Ok(CpuImage {
+        width: source.Width,
+        height: source.Height,
+        stride,
+        format: source.Format,
+        data,
+    })
+}
+
+/// Time between two looks at something the GPU has not finished.
+const LOOK_EVERY: Duration = Duration::from_millis(1);
+
+/// What `look` gives once it gives something, looked for every
+/// [`LOOK_EVERY`] for at most `limit`; an error naming `what` after that.
+fn within<T>(
+    limit: Duration,
+    what: &str,
+    mut look: impl FnMut() -> Result<Option<T>, GpuError>,
+) -> Result<T, GpuError> {
+    let started = Instant::now();
+    loop {
+        if let Some(found) = look()? {
+            return Ok(found);
+        }
+        if started.elapsed() >= limit {
+            return Err(GpuError::Invalid(format!(
+                "the GPU did not finish {what} within {limit:?}"
+            )));
+        }
+        std::thread::sleep(LOOK_EVERY);
+    }
 }
 
 /// The description of `texture`, when it can be read back on the device of
@@ -314,4 +385,45 @@ pub fn write_texture(
         .transfer_counters()
         .record_upload(needed as u64, started.elapsed());
     Ok(())
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::*;
+
+    #[test]
+    fn what_the_gpu_never_finishes_is_an_error_after_the_limit() {
+        let limit = Duration::from_millis(40);
+        let started = Instant::now();
+        let mut looks = 0;
+        let ended = within::<()>(limit, "a picture", || {
+            looks += 1;
+            Ok(None)
+        });
+        let took = started.elapsed();
+        let Err(GpuError::Invalid(said)) = ended else {
+            panic!("the wait ended with {ended:?}");
+        };
+        assert!(
+            said.contains("a picture") && said.contains("40ms"),
+            "{said}"
+        );
+        assert!(took >= limit, "gave up after {took:?}");
+        assert!(took < Duration::from_secs(2), "waited {took:?}");
+        assert!(looks > 1, "looked {looks} times");
+    }
+
+    #[test]
+    fn what_the_gpu_finishes_late_is_given_and_an_error_of_the_card_ends_the_wait() {
+        let mut looks = 0;
+        let found = within(Duration::from_secs(2), "a picture", || {
+            looks += 1;
+            Ok((looks == 3).then_some(looks))
+        });
+        assert!(matches!(found, Ok(3)));
+        let lost = within::<()>(Duration::from_secs(2), "a picture", || {
+            Err(GpuError::Invalid("gone".into()))
+        });
+        assert!(matches!(lost, Err(GpuError::Invalid(said)) if said == "gone"));
+    }
 }

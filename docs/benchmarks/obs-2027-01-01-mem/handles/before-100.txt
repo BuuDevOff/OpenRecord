@@ -1,0 +1,25 @@
+median 69.5 ms, P95 91.1 ms, 51.3 to 95.1 ms
+the floor from recordings 20-39 to the last 20: private +0.84 MiB, in RAM +1.02 MiB, handles 443 -> 449
+
+145 readings; the lowest count of each fifth
+(not readable)                 271   271   271   271   271
+ALPC Port                        9     7     7     7     7
+Desktop                          1     1     1     1     1
+Directory                        2     2     2     2     2
+Event                           45    46    48    49    50  <- rises
+File                            19    19    19    19    19
+IRTimer                          8     9     9     8     9
+IoCompletion                     4     4     4     4     4
+Key                             23    23    23    23    23
+Mutant                          11    11    11    11    11
+Process                          3     3     3     3     3
+SchedulerSharedData              1     1     1     1     1
+Section                          6     6     6     6     6
+Semaphore                       14    14    14    14    14
+Thread                          12    13    15    16    17  <- rises
+Timer                            1     1     1     1     1
+TpWorkerFactory                  2     2     2     2     2
+WaitCompletionPacket             7     7     7     7     7
+WindowStation                    2     2     2     2     2
+all                            442   444   446   447   450
+

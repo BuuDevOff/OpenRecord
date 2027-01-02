@@ -1,0 +1,220 @@
+== wake f0 1 rustc=1
+{"cpu":2.586,"switches":406,"ws":61.23,"private":93.59,"threads":31,"ok":true}
+    test scratch_wake ... DRAW 224 n630 p50 58 p95 82 p99 110 max 2040 us
+    DRAW 716 n630 p50 55 p95 67 p99 103 max 203 us
+== rec f0 1 rustc=1
+{"cpu":4.417,"switches":524,"ws":152.63,"private":245.63,"threads":33,"ok":true}
+    capture: 900 frames (60.0 fps), 0 dropped at the source
+    canvas: 900 presented, 0 repeated, 0 superseded, 0 late, 0 slots skipped
+    encode: 900 frames (60.0 fps), 0 skipped while the encoder was busy; latency mean 6.82 ms, p95 10.58 ms, max 18.03 ms over 900 packets
+    OBS columns: 900 encoded, 0 duplicated (0.00 %), 0 skipped (0.00 %), 23.2 MB
+    BENCH gpu-nvenc-h264-motion run=1 size=1920x1080 rc=CBR kbps_target=12000 fps_captured=60.0 fps_encoded=60.0 encoded=900 dropped=0 repeats=0 slots_skipped=0 superseded=0 late=0 busy=0 latency_mean_ms=6.82 latency_p95_ms=
+== wake f1 1 rustc=1
+{"cpu":2.413,"switches":215,"ws":58.39,"private":88.90,"threads":16,"ok":true}
+    test scratch_wake ... DRAW 716 n630 p50 204 p95 444 p99 3485 max 16352 us
+    DRAW 224 n630 p50 212 p95 723 p99 2756 max 11586 us
+== rec f1 1 rustc=1
+{"cpu":9.396,"switches":476,"ws":144.18,"private":239.46,"threads":18,"ok":true}
+    capture: 900 frames (60.0 fps), 0 dropped at the source
+    canvas: 897 presented, 3 repeated, 0 superseded, 3 late, 0 slots skipped
+    encode: 900 frames (60.0 fps), 0 skipped while the encoder was busy; latency mean 6.37 ms, p95 9.72 ms, max 19.62 ms over 900 packets
+    OBS columns: 900 encoded, 3 duplicated (0.33 %), 0 skipped (0.00 %), 23.2 MB
+    BENCH gpu-nvenc-h264-motion run=1 size=1920x1080 rc=CBR kbps_target=12000 fps_captured=60.0 fps_encoded=60.0 encoded=900 dropped=0 repeats=3 slots_skipped=0 superseded=0 late=3 busy=0 latency_mean_ms=6.37 latency_p95_ms=
+== wake f0 2 rustc=1
+{"cpu":3.429,"switches":466,"ws":62.25,"private":94.04,"threads":32,"ok":true}
+    test scratch_wake ... DRAW 224 n630 p50 110 p95 340 p99 433 max 2519 us
+    DRAW 716 n630 p50 125 p95 335 p99 503 max 2888 us
+== rec f0 2 rustc=1
+{"cpu":4.715,"switches":524,"ws":152.57,"private":246.48,"threads":33,"ok":true}
+    capture: 900 frames (60.0 fps), 0 dropped at the source
+    canvas: 900 presented, 0 repeated, 0 superseded, 0 late, 0 slots skipped
+    encode: 900 frames (60.0 fps), 0 skipped while the encoder was busy; latency mean 6.68 ms, p95 10.41 ms, max 20.79 ms over 900 packets
+    OBS columns: 900 encoded, 0 duplicated (0.00 %), 0 skipped (0.00 %), 23.2 MB
+    BENCH gpu-nvenc-h264-motion run=1 size=1920x1080 rc=CBR kbps_target=12000 fps_captured=60.0 fps_encoded=60.0 encoded=900 dropped=0 repeats=0 slots_skipped=0 superseded=0 late=0 busy=0 latency_mean_ms=6.68 latency_p95_ms=
+== wake f1 2 rustc=1
+{"cpu":1.883,"switches":278,"ws":58.11,"private":89.51,"threads":16,"ok":true}
+    test scratch_wake ... DRAW 716 n630 p50 260 p95 322 p99 362 max 2261 us
+    DRAW 224 n630 p50 169 p95 313 p99 362 max 2395 us
+== rec f1 2 rustc=1
+{"cpu":4.725,"switches":407,"ws":145.96,"private":237.49,"threads":18,"ok":true}
+    capture: 900 frames (60.0 fps), 0 dropped at the source
+    canvas: 900 presented, 0 repeated, 0 superseded, 0 late, 0 slots skipped
+    encode: 900 frames (60.0 fps), 0 skipped while the encoder was busy; latency mean 6.72 ms, p95 10.89 ms, max 22.38 ms over 900 packets
+    OBS columns: 900 encoded, 0 duplicated (0.00 %), 0 skipped (0.00 %), 23.2 MB
+    BENCH gpu-nvenc-h264-motion run=1 size=1920x1080 rc=CBR kbps_target=12000 fps_captured=60.0 fps_encoded=60.0 encoded=900 dropped=0 repeats=0 slots_skipped=0 superseded=0 late=0 busy=0 latency_mean_ms=6.72 latency_p95_ms=
+== wake f0 3 rustc=1
+{"cpu":2.413,"switches":445,"ws":62.28,"private":93.24,"threads":32,"ok":true}
+    test scratch_wake ... DRAW 716 n630 p50 65 p95 232 p99 271 max 2706 us
+    DRAW 224 n630 p50 74 p95 242 p99 271 max 3060 us
+== rec f0 3 rustc=1
+{"cpu":4.611,"switches":524,"ws":152.66,"private":245.47,"threads":33,"ok":true}
+    capture: 901 frames (60.1 fps), 0 dropped at the source
+    canvas: 901 presented, 0 repeated, 0 superseded, 0 late, 0 slots skipped
+    encode: 901 frames (60.1 fps), 0 skipped while the encoder was busy; latency mean 6.48 ms, p95 10.48 ms, max 19.65 ms over 901 packets
+    OBS columns: 901 encoded, 0 duplicated (0.00 %), 0 skipped (0.00 %), 23.3 MB
+    BENCH gpu-nvenc-h264-motion run=1 size=1920x1080 rc=CBR kbps_target=12000 fps_captured=60.1 fps_encoded=60.1 encoded=901 dropped=0 repeats=0 slots_skipped=0 superseded=0 late=0 busy=0 latency_mean_ms=6.48 latency_p95_ms=
+== wake f1 3 rustc=0
+{"cpu":2.883,"switches":266,"ws":58.31,"private":88.77,"threads":16,"ok":true}
+    test scratch_wake ... DRAW 224 n630 p50 188 p95 447 p99 783 max 3570 us
+    DRAW 716 n630 p50 246 p95 590 p99 814 max 1146 us
+== rec f1 3 rustc=0
+{"cpu":4.444,"switches":404,"ws":146.03,"private":240.46,"threads":18,"ok":true}
+    capture: 900 frames (60.0 fps), 0 dropped at the source
+    canvas: 900 presented, 0 repeated, 0 superseded, 0 late, 0 slots skipped
+    encode: 900 frames (60.0 fps), 0 skipped while the encoder was busy; latency mean 6.72 ms, p95 9.50 ms, max 18.93 ms over 900 packets
+    OBS columns: 900 encoded, 0 duplicated (0.00 %), 0 skipped (0.00 %), 23.2 MB
+    BENCH gpu-nvenc-h264-motion run=1 size=1920x1080 rc=CBR kbps_target=12000 fps_captured=60.0 fps_encoded=60.0 encoded=900 dropped=0 repeats=0 slots_skipped=0 superseded=0 late=0 busy=0 latency_mean_ms=6.72 latency_p95_ms=
+== wake f0 4 rustc=0
+{"cpu":2.296,"switches":453,"ws":61.68,"private":93.34,"threads":31,"ok":true}
+    test scratch_wake ... DRAW 224 n630 p50 79 p95 229 p99 313 max 1877 us
+    DRAW 716 n630 p50 64 p95 228 p99 304 max 2202 us
+== rec f0 4 rustc=0
+{"cpu":4.094,"switches":524,"ws":152.58,"private":245.19,"threads":33,"ok":true}
+    capture: 901 frames (60.1 fps), 0 dropped at the source
+    canvas: 901 presented, 0 repeated, 0 superseded, 0 late, 0 slots skipped
+    encode: 901 frames (60.1 fps), 0 skipped while the encoder was busy; latency mean 6.72 ms, p95 10.36 ms, max 19.69 ms over 901 packets
+    OBS columns: 901 encoded, 0 duplicated (0.00 %), 0 skipped (0.00 %), 23.3 MB
+    BENCH gpu-nvenc-h264-motion run=1 size=1920x1080 rc=CBR kbps_target=12000 fps_captured=60.1 fps_encoded=60.1 encoded=901 dropped=0 repeats=0 slots_skipped=0 superseded=0 late=0 busy=0 latency_mean_ms=6.72 latency_p95_ms=
+== wake f1 4 rustc=0
+{"cpu":1.699,"switches":230,"ws":58.20,"private":88.61,"threads":16,"ok":true}
+    test scratch_wake ... DRAW 716 n630 p50 131 p95 253 p99 284 max 2853 us
+    DRAW 224 n630 p50 126 p95 282 p99 382 max 2548 us
+== rec f1 4 rustc=0
+{"cpu":4.187,"switches":405,"ws":145.96,"private":238.85,"threads":18,"ok":true}
+    capture: 900 frames (60.0 fps), 0 dropped at the source
+    canvas: 900 presented, 0 repeated, 0 superseded, 0 late, 0 slots skipped
+    encode: 900 frames (60.0 fps), 0 skipped while the encoder was busy; latency mean 6.48 ms, p95 10.49 ms, max 22.22 ms over 900 packets
+    OBS columns: 900 encoded, 0 duplicated (0.00 %), 0 skipped (0.00 %), 23.2 MB
+    BENCH gpu-nvenc-h264-motion run=1 size=1920x1080 rc=CBR kbps_target=12000 fps_captured=60.0 fps_encoded=60.0 encoded=900 dropped=0 repeats=0 slots_skipped=0 superseded=0 late=0 busy=0 latency_mean_ms=6.48 latency_p95_ms=
+== wake f0 5 rustc=0
+{"cpu":2.210,"switches":436,"ws":62.23,"private":94.92,"threads":32,"ok":true}
+    test scratch_wake ... DRAW 716 n630 p50 60 p95 211 p99 248 max 2979 us
+    DRAW 224 n630 p50 58 p95 205 p99 259 max 2714 us
+== rec f0 5 rustc=0
+{"cpu":4.164,"switches":526,"ws":152.67,"private":245.93,"threads":34,"ok":true}
+    capture: 900 frames (60.0 fps), 0 dropped at the source
+    canvas: 900 presented, 0 repeated, 0 superseded, 0 late, 0 slots skipped
+    encode: 900 frames (60.0 fps), 0 skipped while the encoder was busy; latency mean 6.88 ms, p95 10.75 ms, max 23.38 ms over 900 packets
+    OBS columns: 900 encoded, 0 duplicated (0.00 %), 0 skipped (0.00 %), 23.2 MB
+    BENCH gpu-nvenc-h264-motion run=1 size=1920x1080 rc=CBR kbps_target=12000 fps_captured=60.0 fps_encoded=60.0 encoded=900 dropped=0 repeats=0 slots_skipped=0 superseded=0 late=0 busy=0 latency_mean_ms=6.88 latency_p95_ms=
+== wake f1 5 rustc=0
+{"cpu":1.735,"switches":275,"ws":58.05,"private":88.93,"threads":16,"ok":true}
+    test scratch_wake ... DRAW 716 n630 p50 216 p95 301 p99 377 max 1637 us
+    DRAW 224 n630 p50 183 p95 352 p99 444 max 1450 us
+== rec f1 5 rustc=0
+{"cpu":4.204,"switches":405,"ws":145.96,"private":239.55,"threads":18,"ok":true}
+    capture: 900 frames (60.0 fps), 0 dropped at the source
+    canvas: 900 presented, 0 repeated, 0 superseded, 0 late, 0 slots skipped
+    encode: 900 frames (60.0 fps), 0 skipped while the encoder was busy; latency mean 7.19 ms, p95 10.81 ms, max 20.17 ms over 900 packets
+    OBS columns: 900 encoded, 0 duplicated (0.00 %), 0 skipped (0.00 %), 23.2 MB
+    BENCH gpu-nvenc-h264-motion run=1 size=1920x1080 rc=CBR kbps_target=12000 fps_captured=60.0 fps_encoded=60.0 encoded=900 dropped=0 repeats=0 slots_skipped=0 superseded=0 late=0 busy=0 latency_mean_ms=7.19 latency_p95_ms=
+== wake f0 6 rustc=0
+{"cpu":2.372,"switches":415,"ws":61.72,"private":93.71,"threads":32,"ok":true}
+    test scratch_wake ... DRAW 716 n630 p50 55 p95 172 p99 223 max 2058 us
+    DRAW 224 n630 p50 52 p95 175 p99 221 max 1831 us
+== rec f0 6 rustc=0
+{"cpu":4.230,"switches":523,"ws":152.71,"private":246.41,"threads":33,"ok":true}
+    capture: 900 frames (60.0 fps), 0 dropped at the source
+    canvas: 900 presented, 0 repeated, 0 superseded, 0 late, 0 slots skipped
+    encode: 900 frames (60.0 fps), 0 skipped while the encoder was busy; latency mean 6.97 ms, p95 10.79 ms, max 22.81 ms over 900 packets
+    OBS columns: 900 encoded, 0 duplicated (0.00 %), 0 skipped (0.00 %), 23.2 MB
+    BENCH gpu-nvenc-h264-motion run=1 size=1920x1080 rc=CBR kbps_target=12000 fps_captured=60.0 fps_encoded=60.0 encoded=900 dropped=0 repeats=0 slots_skipped=0 superseded=0 late=0 busy=0 latency_mean_ms=6.97 latency_p95_ms=
+== wake f1 6 rustc=0
+{"cpu":1.711,"switches":270,"ws":58.30,"private":89.75,"threads":16,"ok":true}
+    test scratch_wake ... DRAW 716 n630 p50 157 p95 288 p99 321 max 937 us
+    DRAW 224 n630 p50 165 p95 332 p99 408 max 1154 us
+== rec f1 6 rustc=0
+{"cpu":4.331,"switches":404,"ws":146.09,"private":238.70,"threads":19,"ok":true}
+    capture: 900 frames (60.0 fps), 0 dropped at the source
+    canvas: 900 presented, 0 repeated, 0 superseded, 0 late, 0 slots skipped
+    encode: 900 frames (60.0 fps), 0 skipped while the encoder was busy; latency mean 6.60 ms, p95 9.79 ms, max 17.88 ms over 900 packets
+    OBS columns: 900 encoded, 0 duplicated (0.00 %), 0 skipped (0.00 %), 23.2 MB
+    BENCH gpu-nvenc-h264-motion run=1 size=1920x1080 rc=CBR kbps_target=12000 fps_captured=60.0 fps_encoded=60.0 encoded=900 dropped=0 repeats=0 slots_skipped=0 superseded=0 late=0 busy=0 latency_mean_ms=6.60 latency_p95_ms=
+== wake f0 7 rustc=0
+{"cpu":2.243,"switches":447,"ws":62.23,"private":94.51,"threads":31,"ok":true}
+    test scratch_wake ... DRAW 224 n630 p50 58 p95 224 p99 318 max 2539 us
+    DRAW 716 n630 p50 62 p95 220 p99 292 max 2276 us
+== rec f0 7 rustc=0
+{"cpu":4.161,"switches":524,"ws":152.50,"private":245.60,"threads":33,"ok":true}
+    capture: 901 frames (60.1 fps), 0 dropped at the source
+    canvas: 901 presented, 0 repeated, 0 superseded, 0 late, 0 slots skipped
+    encode: 901 frames (60.1 fps), 0 skipped while the encoder was busy; latency mean 7.04 ms, p95 11.07 ms, max 20.50 ms over 901 packets
+    OBS columns: 901 encoded, 0 duplicated (0.00 %), 0 skipped (0.00 %), 23.3 MB
+    BENCH gpu-nvenc-h264-motion run=1 size=1920x1080 rc=CBR kbps_target=12000 fps_captured=60.1 fps_encoded=60.1 encoded=901 dropped=0 repeats=0 slots_skipped=0 superseded=0 late=0 busy=0 latency_mean_ms=7.04 latency_p95_ms=
+== wake f1 7 rustc=0
+{"cpu":1.729,"switches":218,"ws":58.29,"private":88.52,"threads":16,"ok":true}
+    test scratch_wake ... DRAW 716 n630 p50 129 p95 172 p99 210 max 1064 us
+    DRAW 224 n630 p50 125 p95 186 p99 247 max 1207 us
+== rec f1 7 rustc=0
+{"cpu":4.352,"switches":405,"ws":145.93,"private":237.77,"threads":18,"ok":true}
+    capture: 900 frames (60.0 fps), 0 dropped at the source
+    canvas: 900 presented, 0 repeated, 0 superseded, 0 late, 0 slots skipped
+    encode: 900 frames (60.0 fps), 0 skipped while the encoder was busy; latency mean 6.82 ms, p95 9.80 ms, max 18.65 ms over 900 packets
+    OBS columns: 900 encoded, 0 duplicated (0.00 %), 0 skipped (0.00 %), 23.2 MB
+    BENCH gpu-nvenc-h264-motion run=1 size=1920x1080 rc=CBR kbps_target=12000 fps_captured=60.0 fps_encoded=60.0 encoded=900 dropped=0 repeats=0 slots_skipped=0 superseded=0 late=0 busy=0 latency_mean_ms=6.82 latency_p95_ms=
+== wake f0 8 rustc=0
+{"cpu":2.415,"switches":408,"ws":62.06,"private":93.90,"threads":32,"ok":true}
+    test scratch_wake ... DRAW 224 n630 p50 54 p95 73 p99 124 max 1952 us
+    DRAW 716 n630 p50 50 p95 72 p99 190 max 1727 us
+== rec f0 8 rustc=0
+{"cpu":4.166,"switches":524,"ws":152.69,"private":245.44,"threads":34,"ok":true}
+    capture: 900 frames (60.0 fps), 0 dropped at the source
+    canvas: 900 presented, 0 repeated, 0 superseded, 0 late, 0 slots skipped
+    encode: 900 frames (60.0 fps), 0 skipped while the encoder was busy; latency mean 6.62 ms, p95 11.20 ms, max 19.10 ms over 900 packets
+    OBS columns: 900 encoded, 0 duplicated (0.00 %), 0 skipped (0.00 %), 23.2 MB
+    BENCH gpu-nvenc-h264-motion run=1 size=1920x1080 rc=CBR kbps_target=12000 fps_captured=60.0 fps_encoded=60.0 encoded=900 dropped=0 repeats=0 slots_skipped=0 superseded=0 late=0 busy=0 latency_mean_ms=6.62 latency_p95_ms=
+== wake f1 8 rustc=0
+{"cpu":1.761,"switches":273,"ws":58.09,"private":89.36,"threads":16,"ok":true}
+    test scratch_wake ... DRAW 716 n630 p50 192 p95 312 p99 354 max 967 us
+    DRAW 224 n630 p50 178 p95 359 p99 443 max 1193 us
+== rec f1 8 rustc=0
+{"cpu":4.322,"switches":405,"ws":145.96,"private":237.86,"threads":18,"ok":true}
+    capture: 901 frames (60.1 fps), 0 dropped at the source
+    canvas: 901 presented, 0 repeated, 0 superseded, 0 late, 0 slots skipped
+    encode: 901 frames (60.1 fps), 0 skipped while the encoder was busy; latency mean 6.96 ms, p95 10.36 ms, max 19.84 ms over 901 packets
+    OBS columns: 901 encoded, 0 duplicated (0.00 %), 0 skipped (0.00 %), 23.3 MB
+    BENCH gpu-nvenc-h264-motion run=1 size=1920x1080 rc=CBR kbps_target=12000 fps_captured=60.1 fps_encoded=60.1 encoded=901 dropped=0 repeats=0 slots_skipped=0 superseded=0 late=0 busy=0 latency_mean_ms=6.96 latency_p95_ms=
+== wake f0 9 rustc=0
+{"cpu":2.467,"switches":412,"ws":61.82,"private":92.06,"threads":30,"ok":true}
+    test scratch_wake ... DRAW 224 n630 p50 53 p95 71 p99 84 max 2028 us
+    DRAW 716 n630 p50 50 p95 68 p99 122 max 1209 us
+== rec f0 9 rustc=0
+{"cpu":4.241,"switches":526,"ws":152.62,"private":244.87,"threads":31,"ok":true}
+    capture: 900 frames (60.0 fps), 0 dropped at the source
+    canvas: 900 presented, 0 repeated, 0 superseded, 0 late, 0 slots skipped
+    encode: 900 frames (60.0 fps), 0 skipped while the encoder was busy; latency mean 6.89 ms, p95 10.76 ms, max 18.98 ms over 900 packets
+    OBS columns: 900 encoded, 0 duplicated (0.00 %), 0 skipped (0.00 %), 23.2 MB
+    BENCH gpu-nvenc-h264-motion run=1 size=1920x1080 rc=CBR kbps_target=12000 fps_captured=60.0 fps_encoded=60.0 encoded=900 dropped=0 repeats=0 slots_skipped=0 superseded=0 late=0 busy=0 latency_mean_ms=6.89 latency_p95_ms=
+== wake f1 9 rustc=0
+{"cpu":1.691,"switches":218,"ws":58.38,"private":89.54,"threads":16,"ok":true}
+    test scratch_wake ... DRAW 716 n630 p50 130 p95 172 p99 196 max 987 us
+    DRAW 224 n630 p50 125 p95 194 p99 248 max 797 us
+== rec f1 9 rustc=0
+{"cpu":4.252,"switches":405,"ws":146.05,"private":240.75,"threads":19,"ok":true}
+    capture: 900 frames (60.0 fps), 0 dropped at the source
+    canvas: 900 presented, 0 repeated, 0 superseded, 0 late, 0 slots skipped
+    encode: 900 frames (60.0 fps), 0 skipped while the encoder was busy; latency mean 6.63 ms, p95 9.98 ms, max 19.24 ms over 900 packets
+    OBS columns: 900 encoded, 0 duplicated (0.00 %), 0 skipped (0.00 %), 23.2 MB
+    BENCH gpu-nvenc-h264-motion run=1 size=1920x1080 rc=CBR kbps_target=12000 fps_captured=60.0 fps_encoded=60.0 encoded=900 dropped=0 repeats=0 slots_skipped=0 superseded=0 late=0 busy=0 latency_mean_ms=6.63 latency_p95_ms=
+== wake f0 10 rustc=0
+{"cpu":2.369,"switches":416,"ws":61.98,"private":94.41,"threads":31,"ok":true}
+    test scratch_wake ... DRAW 224 n630 p50 56 p95 189 p99 227 max 2419 us
+    DRAW 716 n630 p50 54 p95 177 p99 229 max 2107 us
+== rec f0 10 rustc=0
+{"cpu":4.190,"switches":523,"ws":152.48,"private":244.75,"threads":32,"ok":true}
+    capture: 900 frames (60.0 fps), 0 dropped at the source
+    canvas: 900 presented, 0 repeated, 0 superseded, 0 late, 0 slots skipped
+    encode: 900 frames (60.0 fps), 0 skipped while the encoder was busy; latency mean 6.77 ms, p95 10.58 ms, max 19.58 ms over 900 packets
+    OBS columns: 900 encoded, 0 duplicated (0.00 %), 0 skipped (0.00 %), 23.2 MB
+    BENCH gpu-nvenc-h264-motion run=1 size=1920x1080 rc=CBR kbps_target=12000 fps_captured=60.0 fps_encoded=60.0 encoded=900 dropped=0 repeats=0 slots_skipped=0 superseded=0 late=0 busy=0 latency_mean_ms=6.77 latency_p95_ms=
+== wake f1 10 rustc=0
+{"cpu":1.684,"switches":259,"ws":58.53,"private":88.46,"threads":16,"ok":true}
+    test scratch_wake ... DRAW 224 n630 p50 148 p95 304 p99 408 max 3312 us
+    DRAW 716 n630 p50 146 p95 290 p99 345 max 3555 us
+== rec f1 10 rustc=0
+{"cpu":4.205,"switches":404,"ws":145.95,"private":237.87,"threads":18,"ok":true}
+    capture: 900 frames (60.0 fps), 0 dropped at the source
+    canvas: 900 presented, 0 repeated, 0 superseded, 0 late, 0 slots skipped
+    encode: 900 frames (60.0 fps), 0 skipped while the encoder was busy; latency mean 6.80 ms, p95 10.41 ms, max 20.48 ms over 900 packets
+    OBS columns: 900 encoded, 0 duplicated (0.00 %), 0 skipped (0.00 %), 23.2 MB
+    BENCH gpu-nvenc-h264-motion run=1 size=1920x1080 rc=CBR kbps_target=12000 fps_captured=60.0 fps_encoded=60.0 encoded=900 dropped=0 repeats=0 slots_skipped=0 superseded=0 late=0 busy=0 latency_mean_ms=6.80 latency_p95_ms=

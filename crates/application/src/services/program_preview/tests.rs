@@ -18,6 +18,7 @@ use crate::ports::capture::{
     VideoCaptureSession, VideoCaptureSourceDescriptor, VideoSourceKind,
 };
 use crate::ports::compositor::{CompositorError, Scene};
+use crate::ports::program::{KeptRows, ShownSurface};
 
 mod devices;
 mod effects;
@@ -426,6 +427,125 @@ fn subscribers_wake_once_per_frame_published() {
     drop(preview);
     assert_eq!(frames.next().now_or_never(), Some(false));
     assert_eq!(FrameSubscription::never().next().now_or_never(), None);
+}
+
+/// Frames that stay on a surface, the one numbered `surface`.
+#[derive(Default)]
+struct OnASurface {
+    surface: std::sync::atomic::AtomicU64,
+    drawn: AtomicUsize,
+}
+
+struct Kept(u64);
+
+impl KeptRows for Kept {
+    fn rows(&self) -> &[u8] {
+        &[]
+    }
+
+    fn as_any(&self) -> &(dyn std::any::Any + Send + Sync) {
+        self
+    }
+
+    fn surface(&self) -> Option<ShownSurface> {
+        Some(ShownSurface {
+            id: self.0,
+            content: Arc::new(|| Box::new(())),
+        })
+    }
+}
+
+impl PreviewRenderer for OnASurface {
+    fn render(
+        &self,
+        _: &Scene,
+        _: &[VideoFrame],
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, CompositorError> {
+        self.drawn.fetch_add(1, Ordering::SeqCst);
+        Ok(vec![0; (width * height * 4) as usize])
+    }
+
+    fn render_kept(
+        &self,
+        _: &Scene,
+        _: &[VideoFrame],
+        _: u32,
+        _: u32,
+    ) -> Result<Rendered, CompositorError> {
+        let surface = self.surface.load(Ordering::SeqCst);
+        self.drawn.fetch_add(1, Ordering::SeqCst);
+        Ok(Rendered::Kept(PreviewRows::kept(Arc::new(Kept(surface)))))
+    }
+}
+
+#[test]
+fn a_picture_shown_from_a_surface_wakes_its_view_only_when_it_tells_something() {
+    let f = fixture();
+    let renderer = Arc::new(OnASurface::default());
+    let preview = ProgramPreviewService::new(
+        Arc::clone(&f.scenes),
+        PreviewPorts {
+            capture: Some(Arc::clone(&f.capture) as Arc<dyn VideoCapturePort>),
+            capture_unavailable: "No capture here.".into(),
+            images: Arc::new(Images::default()),
+            renderer: Arc::clone(&renderer) as Arc<dyn PreviewRenderer>,
+        },
+        PreviewConfig {
+            frame_rate: FrameRate { num: 200, den: 1 },
+            ..PreviewConfig::DEFAULT
+        },
+    );
+    let display = SourceKind::Display {
+        target: Some(CaptureTarget {
+            key: DISPLAY_KEY.into(),
+            label: "Display one".into(),
+        }),
+        cursor: false,
+    };
+    f.scenes.add_source(f.scene, display, None).unwrap();
+    let mut frames = preview.subscribe();
+    preview.shown_from_surface(true);
+    preview.start(192, 108);
+    wait_for("the capture", || f.capture.opened() == 1);
+
+    // One more picture of the display, drawn.
+    let push = || {
+        let before = renderer.drawn.load(Ordering::SeqCst);
+        f.capture.push(1920, 1080);
+        wait_for("its frame", || {
+            renderer.drawn.load(Ordering::SeqCst) > before
+        });
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    push();
+    push();
+    assert_eq!(frames.next().now_or_never(), Some(true), "the first frames");
+    while frames.next().now_or_never().is_some() {}
+    let sequence = || preview.latest().unwrap().sequence;
+    let before = sequence();
+    for _ in 0..5 {
+        push();
+    }
+    assert!(sequence() >= before + 5, "each is published all the same");
+    assert_eq!(frames.next().now_or_never(), None, "and wakes nobody");
+
+    // Another surface, and an edit of the scene, do.
+    renderer.surface.store(7, Ordering::SeqCst);
+    push();
+    assert_eq!(frames.next().now_or_never(), Some(true));
+    f.scenes
+        .add_source(f.scene, SourceKindTag::Color.default_kind(), None)
+        .unwrap();
+    wait_for("the edit", || frames.next().now_or_never() == Some(true));
+
+    // Rows are for the view to draw: each wakes it.
+    preview.shown_from_surface(false);
+    for _ in 0..2 {
+        push();
+        assert_eq!(frames.next().now_or_never(), Some(true));
+    }
 }
 
 #[test]

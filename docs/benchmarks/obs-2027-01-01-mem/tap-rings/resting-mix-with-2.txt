@@ -1,0 +1,19 @@
+  463.2 /s  4.201 %   4 x (mfh264enc.dll)
+   80.3 /s  1.513 %  19 x (ntdll.dll)
+  101.9 /s  0.922 %   1 x openrecord-audio-encode-program-N-track-1
+  480.5 /s  0.459 %   1 x (H.exe)
+  102.5 /s  0.450 %   1 x openrecord-audio-mixer
+   60.7 /s  0.266 %   1 x openrecord-encode
+   93.9 /s  0.212 %   2 x openrecord-canvas
+  130.8 /s  0.172 %   1 x openrecord-audio-gate
+  100.9 /s  0.157 %   1 x openrecord-audio-taps
+   76.8 /s  0.098 %   1 x openrecord-fanout
+   76.8 /s  0.067 %   1 x openrecord-mux
+    3.9 /s  0.063 %   1 x openrecord-durability
+   21.4 /s  0.040 %   1 x openrecord-audio-control
+    0.1 /s  0.000 %   1 x (crypt32.dll)
+    0.0 /s  0.000 %   1 x (combase.dll)
+    0.0 /s  0.000 %   1 x main
+    0.0 /s  0.000 %   1 x openrecord-audio-encode-program-N-track-2
+    0.0 /s  0.000 %   1 x recording::sound_tests::stops::many_recordings_with_sound_st
+{"runs": 3, "ok": true, "games": false, "all_pct": 8.654, "all_switches": 1801, "named_pct": 2.44, "named_pct_runs": [2.371, 2.44, 2.5], "named_switches": 770, "private": 69.95, "ws": 78.21}

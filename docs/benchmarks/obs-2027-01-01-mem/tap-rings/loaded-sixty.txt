@@ -1,0 +1,9 @@
+== branch start (770290f0), sixty recordings while every core is taken
+median 79.8 ms, P95 90.5 ms, 61.3 to 100.5 ms
+the floor from recordings 12-23 to the last 12: private +0.31 MiB, in RAM +0.50 MiB, handles 495 -> 496
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 604 filtered out; finished in 80.36s
+== tip, sixty recordings while every core is taken
+median 80.3 ms, P95 96.8 ms, 53.9 to 99.5 ms
+taps: 57 blocks at most waited in the long ring of one, 0 lost
+the floor from recordings 12-23 to the last 12: private +0.09 MiB, in RAM +0.21 MiB, handles 497 -> 496
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 604 filtered out; finished in 78.10s

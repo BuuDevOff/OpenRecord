@@ -42,6 +42,7 @@ use windows::Win32::Graphics::Gdi::{RDW_INVALIDATE, RedrawWindow};
 struct TrackedWindow {
     handle: SafeHwnd,
     frame_signal: Arc<PlatformFrameSignal>,
+    frame_demand: Arc<FrameDemand>,
     /// Whether the window was presentable at the last vsync. Only the vsync
     /// thread uses it.
     presentable: AtomicBool,
@@ -60,6 +61,9 @@ pub struct WindowsPlatform {
     initial_windowing: RefCell<Option<WindowingRequest>>,
     /// Set to stop the current `VSyncProvider` thread, which runs while windowed.
     vsync_stop: RefCell<Option<Arc<AtomicBool>>>,
+    /// Ends the rest of that thread, which waits for no vsync while no window
+    /// wants a frame.
+    vsync_wake: Arc<VSyncWake>,
     // The below members will never change throughout the entire lifecycle of the app.
     /// Created with `headless()`: never windowed, and without a real text system.
     headless: bool,
@@ -278,6 +282,7 @@ impl WindowsPlatform {
             raw_window_handles,
             initial_windowing: RefCell::new(None),
             vsync_stop: RefCell::new(None),
+            vsync_wake: Arc::default(),
             headless,
             icon,
             background_executor,
@@ -332,6 +337,7 @@ impl WindowsPlatform {
             windows_build_number: self.windows_build_number,
             graphics,
             draw_coordinator: self.inner.state.draw_coordinator.clone(),
+            vsync_wake: self.vsync_wake.clone(),
         })
     }
 
@@ -468,13 +474,32 @@ impl WindowsPlatform {
         *self.vsync_stop.borrow_mut() = Some(stop.clone());
         let validation_number = self.inner.validation_number;
         let all_windows = Arc::downgrade(&self.raw_window_handles);
+        let wake = self.vsync_wake.clone();
 
         std::thread::Builder::new()
             .name("VSyncProvider".to_owned())
             .spawn(move || {
                 let vsync_provider = VSyncProvider::new();
+                let wanted = || {
+                    all_windows.upgrade().is_some_and(|windows| {
+                        let windows = windows.read();
+                        windows.iter().any(|window| window.frame_demand.is_wanted())
+                    })
+                };
                 loop {
-                    let signal_source = vsync_provider.wait_for_vsync();
+                    // While no window wants a frame the thread rests, and only
+                    // looks at the windows now and then. Once one does, it is
+                    // asked to draw at the next vsync, as it always was.
+                    let rested = !wanted();
+                    if rested {
+                        wake.rest(IDLE_LOOK);
+                    }
+                    let looks = rested && !wanted();
+                    let signal_source = if looks {
+                        FrameRequestSource::LocalSchedule
+                    } else {
+                        vsync_provider.wait_for_vsync(rested)
+                    };
                     let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
                     if stop.load(Ordering::Acquire) {
                         break;
@@ -506,6 +531,9 @@ impl WindowsPlatform {
                                 // paint until shown, so don't latch a signal.
                                 hwnd.frame_signal.take();
                             }
+                        }
+                        if !looks && !hwnd.frame_demand.is_wanted() {
+                            continue;
                         }
                         unsafe {
                             RedrawWindow(Some(hwnd.as_raw()), None, None, RDW_INVALIDATE)
@@ -782,8 +810,11 @@ impl Platform for WindowsPlatform {
         self.raw_window_handles.write().push(TrackedWindow {
             handle: handle.into(),
             frame_signal: window.state.frame_signal.clone(),
+            frame_demand: window.state.frame_demand.clone(),
             presentable: AtomicBool::new(false),
         });
+        // The thread may have looked just before the window was there.
+        self.vsync_wake.ask();
 
         Ok(Box::new(window))
     }
@@ -1544,6 +1575,8 @@ pub(crate) struct WindowCreationInfo {
     pub(crate) graphics: GraphicsSession,
     /// Shared with [`WindowsPlatformState::draw_coordinator`] and every other window.
     pub(crate) draw_coordinator: Rc<DrawCoordinator>,
+    /// Ends the rest of the vsync thread when a window wants a frame.
+    pub(crate) vsync_wake: Arc<VSyncWake>,
 }
 
 struct PlatformWindowCreateContext {

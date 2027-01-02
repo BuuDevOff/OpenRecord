@@ -807,3 +807,56 @@ fn the_rate_switches_while_the_session_runs() {
         );
     }
 }
+
+/// An H.264 encoder of 1920×1080 held open after a few pictures, so that
+/// the memory of the process can be read from outside
+/// (`tools/memory/regions.py PID`): the driver commits each output buffer
+/// whole, and the count of those regions is the count of buffers the
+/// encoder asked for.
+///
+/// ```text
+/// OPENRECORD_HOLD_SECONDS=30 cargo test -p openrecord-nvenc --test nvenc_live -- --ignored --nocapture an_open_encoder_is_held
+/// ```
+#[test]
+#[ignore = "holds an NVENC encoder open for a reading from outside; run by hand"]
+fn an_open_encoder_is_held_for_its_memory_to_be_read() {
+    let Some((device, backend, _probe)) = backend() else {
+        return;
+    };
+    let (width, height) = (1920, 1080);
+    let mut encoder = block_on(backend.open_video_encoder(
+        &BackendId::new(NVENC_BACKEND_ID),
+        config(VideoCodec::H264, width, height, 0),
+    ))
+    .expect("an H.264 encoder");
+    let pictures = Pictures::new(&device, width, height);
+    let mut packets = Vec::new();
+    for index in 0..30 {
+        encoder.feed(&pictures.frame(index, index)).unwrap();
+        encoder.drain(&mut packets).unwrap();
+    }
+    assert_eq!(packets.len(), 30, "a packet a picture, none held back");
+    let seconds = std::env::var("OPENRECORD_HOLD_SECONDS")
+        .ok()
+        .and_then(|seconds| seconds.parse().ok())
+        .unwrap_or(0);
+    println!(
+        "process {} holds the encoder for {seconds} s",
+        std::process::id()
+    );
+    std::thread::sleep(std::time::Duration::from_secs(seconds));
+    encoder.flush(&mut packets).unwrap();
+}
+
+/// With B-frames the encoder holds pictures back, and each one held keeps
+/// an output buffer: three hundred pictures with two B-frames, one of them
+/// fed twice before a read, never find the encoder without a buffer, and
+/// every one comes out.
+#[test]
+fn b_frames_never_run_out_of_output_buffers() {
+    let Some((device, backend, _probe)) = backend() else {
+        return;
+    };
+    let (_encoder, packets) = encode(&device, &backend, VideoCodec::H264, 2, 300);
+    check_stream(VideoCodec::H264, 2, 300, &packets);
+}

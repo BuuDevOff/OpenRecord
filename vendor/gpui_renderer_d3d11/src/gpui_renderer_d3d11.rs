@@ -2,6 +2,7 @@
 
 mod directx_atlas;
 mod directx_devices;
+mod directx_native_views;
 mod directx_renderer;
 
 use std::sync::{

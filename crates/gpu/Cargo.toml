@@ -22,6 +22,10 @@ naga = { workspace = true, features = ["hlsl-out"] }
 # device that Windows.Graphics.Capture frame pools are created from. The
 # compositor's shaders are compiled at run time by d3dcompiler_47.dll,
 # loaded from System32 on first use (Fxc constants, LibraryLoader).
+# The `windows` that GPUI is built with, for its COM pointer type alone: a
+# preview's swap chain is handed to the window that shows it as one
+# (ADR-0474). Already built for GPUI; no feature of it is asked for.
+windows-of-gpui = { package = "windows", version = "0.62", default-features = false }
 windows = { workspace = true, features = [
     "std",
     "Foundation",

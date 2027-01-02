@@ -99,7 +99,10 @@ fn measure(through_memory: bool, rate: u32) {
     let moved: u64 = std::iter::once(&capture)
         .chain(previews.iter().map(D3d11PreviewRenderer::device))
         .take(if through_memory { 1 + PREVIEWS } else { 1 })
-        .map(|device| device.transfers().upload_bytes + device.transfers().readback_bytes)
+        .map(|device| {
+            let moved = device.transfers();
+            moved.upload_bytes + moved.readback_bytes + moved.shown_readback_bytes
+        })
         .sum();
     println!(
         "through memory {through_memory}, {rate} a second: {:.1} reached, {:.2} ms a picture \

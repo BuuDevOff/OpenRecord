@@ -1,0 +1,8 @@
+G starting {"runs": 2, "ok": true, "games": false, "all_pct": 8.467, "all_switches": 1759, "named_pct": 2.42, "named_pct_runs": [2.485, 2.354], "named_switches": 764, "private": 70.12, "ws": 78.38}
+I starting {"runs": 2, "ok": true, "games": false, "all_pct": 8.39, "all_switches": 1753, "named_pct": 2.377, "named_pct_runs": [2.376, 2.378], "named_switches": 764, "private": 70.09, "ws": 77.16}
+G starting {"runs": 2, "ok": true, "games": false, "all_pct": 8.441, "all_switches": 1763, "named_pct": 2.328, "named_pct_runs": [2.32, 2.335], "named_switches": 763, "private": 69.98, "ws": 78.34}
+I starting {"runs": 2, "ok": true, "games": false, "all_pct": 8.267, "all_switches": 1747, "named_pct": 2.279, "named_pct_runs": [2.233, 2.324], "named_switches": 762, "private": 70.08, "ws": 76.98}
+G seven {"runs": 1, "ok": true, "games": false, "all_pct": 11.0, "all_switches": 2407, "named_pct": 4.863, "named_pct_runs": [4.863], "named_switches": 1409, "private": 86.87, "ws": 96.24}
+I seven {"runs": 1, "ok": true, "games": false, "all_pct": 10.926, "all_switches": 2385, "named_pct": 4.753, "named_pct_runs": [4.753], "named_switches": 1406, "private": 87.05, "ws": 91.36}
+G seven {"runs": 1, "ok": true, "games": false, "all_pct": 10.61, "all_switches": 2392, "named_pct": 4.618, "named_pct_runs": [4.618], "named_switches": 1401, "private": 86.99, "ws": 96.33}
+I seven {"runs": 1, "ok": true, "games": false, "all_pct": 10.903, "all_switches": 2424, "named_pct": 4.845, "named_pct_runs": [4.845], "named_switches": 1434, "private": 87.04, "ws": 91.6}

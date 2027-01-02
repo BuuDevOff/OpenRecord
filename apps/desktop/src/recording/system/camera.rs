@@ -41,7 +41,7 @@ use tracing::{error, info};
 
 use super::readback::ReadBack;
 use super::{with_scene_inputs, DisplayBackend, SceneSource};
-use crate::recording::graphics::{AdapterPreference, Device};
+use crate::recording::graphics::{self, AdapterPreference, Device};
 use crate::recording::plan::{CAPTURE_UNSUPPORTED, NO_CANVAS};
 
 /// `camera` fed with the active scene of `scene`, or the Program of
@@ -90,7 +90,7 @@ pub(super) fn format_canvas(
     program: Option<&FollowedProgram>,
     format: CameraFeedFormat,
 ) -> ProgramCanvas {
-    let device = Device::create(preference)
+    let device = graphics::card_device(preference)
         .inspect_err(|error| {
             info!(%error, "no Direct3D 11 device: the camera's canvas composes on the CPU");
         })

@@ -1,0 +1,27 @@
+process 37164: private 138.2 MiB committed, working set 61.8 MiB, 6323 MiB reserved and not committed
+  kind                         private    in RAM
+  other                           94.5      19.3
+  image: libraries                33.6      32.1
+  heap 0                           9.6       8.9
+  mapped                           0.0       1.2
+  stack                            0.4       0.2
+threads 15: stacks reserve 10 MiB, touched 0.25 MiB
+  by name: (no name) x13 (128 KiB), main x1 (20 KiB), an_open_encoder_is_held_for_its_memory_to_be_read x1 (104 KiB)
+libraries with the most in RAM (private written pages, in RAM), MiB:
+  nvwgf2umx.dll                         25.7    10.1
+  nvgpucomp64.dll                        3.4     4.6
+  ntdll.dll                              0.0     2.4
+  nvenc_live-bb82216104fc0a1e.exe        0.0     1.0
+  KernelBase.dll                         0.0     1.0
+  d3d11.dll                              0.0     0.9
+  windows.storage.dll                    0.0     0.9
+  shell32.dll                            0.0     0.6
+  crypt32.dll                            0.0     0.6
+  rpcrt4.dll                             0.0     0.5
+  ucrtbase.dll                           0.0     0.5
+  nvspcap64.dll                          0.1     0.5
+  NvMemMapStoragex.dll                   0.1     0.5
+  dxgi.dll                               0.0     0.5
+the largest allocations that are neither heap nor stack (committed, in RAM), MiB:
+  31.7/8.0, 24.0/0.0, 18.9/0.0, 3.0/3.0, 3.0/3.0, 3.0/3.0, 3.0/0.0, 3.0/0.0, 1.2/0.8, 1.0/0.0, 1.0/0.0, 0.3/0.3, 0.3/0.3, 0.1/0.1, 0.1/0.0, 0.1/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0, 0.0/0.0
+  by size of allocation: >=8 MiB 74.7, 1-8 MiB 18.3, 64 KiB-1 MiB 0.9, <64 KiB 0.6

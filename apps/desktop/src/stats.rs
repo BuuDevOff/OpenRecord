@@ -256,6 +256,31 @@ impl Pipelines {
     }
 }
 
+/// Pictures the previews drew and the window did not show, and frames
+/// shown from the card that were read back after all, since the
+/// application started: `(0, 0)` where no preview is shown from the card.
+pub(crate) fn preview_counts() -> (u64, u64) {
+    #[cfg(windows)]
+    {
+        (
+            openrecord_compositor::presents_not_taken(),
+            openrecord_compositor::late_reads(),
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        (0, 0)
+    }
+}
+
+/// What the previews counted, on one line, as a pipeline stops: a
+/// benchmark reads from it that a preview shown from the card (ADR-0474)
+/// showed every picture it drew.
+fn log_preview_counts() {
+    let (presents_not_taken, late_reads) = preview_counts();
+    tracing::info!(presents_not_taken, late_reads, "preview counts");
+}
+
 /// Add the report of every pipeline `outputs` and the canvases `beside`
 /// stop to `metrics`, once.
 fn feed_stopped_pipelines(
@@ -266,6 +291,7 @@ fn feed_stopped_pipelines(
     let metrics = Arc::clone(metrics);
     let hook: Arc<PipelineReports> = Arc::new(move |report: &PipelineReport| {
         metrics.observe_pipeline(report);
+        log_preview_counts();
     });
     let hooked = outputs.on_pipeline_stopped(Arc::clone(&hook))
         & beside.is_none_or(|canvases| canvases.on_pipelines_stopped(hook));

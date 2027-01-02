@@ -282,6 +282,7 @@ impl LaunchedRecording for Finishing {
             info!("the recording did not finish cleanly: it is left to the recovery");
             return Ok(file);
         }
+        let began = std::time::Instant::now();
         let parts = std::mem::take(&mut *parts.lock().unwrap_or_else(PoisonError::into_inner));
         let mut finished = 0;
         for media in std::iter::once(&first).chain(&parts) {
@@ -304,7 +305,11 @@ impl LaunchedRecording for Finishing {
                 remove_journal(media);
             }
         }
-        info!(files = finished, "the recording was finished");
+        info!(
+            files = finished,
+            took_ms = began.elapsed().as_secs_f64() * 1000.0,
+            "the recording was finished"
+        );
         Ok(file)
     }
 }

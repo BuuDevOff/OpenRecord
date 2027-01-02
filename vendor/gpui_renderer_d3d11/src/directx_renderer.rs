@@ -51,7 +51,7 @@ use windows::{
             Dxgi::{
                 Common::{
                     DXGI_ALPHA_MODE_IGNORE, DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT,
-                    DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_D32_FLOAT, DXGI_SAMPLE_DESC,
+                    DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_D16_UNORM, DXGI_FORMAT_D32_FLOAT, DXGI_SAMPLE_DESC,
                 },
                 DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_PRESENT, DXGI_SCALING_NONE, DXGI_SCALING_STRETCH,
                 DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
@@ -66,9 +66,14 @@ use windows::{
 use crate::FontRenderingParams;
 use crate::directx_atlas::DirectXAtlas;
 use crate::directx_devices::{DirectXDevices, try_to_recover_from_device_lost};
+use crate::directx_native_views::NativeViews;
 use crate::directx_renderer::shader_resources::{ShaderModule, ShaderStage, shader_bytes};
 
 const RENDER_TARGET_FORMAT: DXGI_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM;
+/// How many quads a 16-bit depth buffer tells apart. `quad_depth` sets them
+/// one step of 1/2^n apart; up to 2^14 steps, each is several values of the
+/// 65535 the format has. A scene with more takes 32 bits.
+const MOST_QUADS_IN_16_BITS: usize = (1 << 14) - 1;
 const MAX_INSTANCE_BUFFER_SIZE: usize = 256 * 1024 * 1024;
 
 /// Renders GPUI scenes into a window using Direct3D 11.
@@ -80,6 +85,8 @@ pub struct D3D11Renderer {
     globals: DirectXGlobalElements,
     pipelines: DirectXRenderPipelines,
     direct_composition: Option<DirectComposition>,
+    /// Open Record: the platform content shown beneath the window's own.
+    native_views: NativeViews,
     font_rendering_params: FontRenderingParams,
     invalidate_devices: Arc<AtomicBool>,
 
@@ -112,6 +119,8 @@ struct DirectXResources {
     render_target_view: Option<ID3D11RenderTargetView>,
     depth_stencil_texture: ID3D11Texture2D,
     depth_stencil_view: Option<ID3D11DepthStencilView>,
+    /// `DXGI_FORMAT_D16_UNORM` until a scene has too many quads for it.
+    depth_format: DXGI_FORMAT,
 
     // Cached viewport
     viewport: D3D11_VIEWPORT,
@@ -128,6 +137,8 @@ struct DirectXRenderPipelines {
     mono_sprites: PipelineState<MonochromeSprite>,
     subpixel_sprites: PipelineState<SubpixelSprite>,
     poly_sprites: PipelineState<PolychromeSprite>,
+    /// Open Record: quads that erase what is under a native view.
+    native_view_holes: PipelineState<Quad>,
 }
 
 struct DirectXGlobalElements {
@@ -153,7 +164,12 @@ impl Drop for Annotation<'_> {
 
 struct DirectComposition {
     comp_device: IDCompositionDevice,
+    /// Held for as long as the window shows `comp_root`.
+    #[allow(dead_code)]
     comp_target: IDCompositionTarget,
+    /// Open Record: what the target shows, the window's swap chain in front
+    /// of the native views.
+    comp_root: IDCompositionVisual,
     comp_visual: IDCompositionVisual,
 }
 
@@ -230,6 +246,7 @@ impl D3D11Renderer {
             globals,
             pipelines,
             direct_composition,
+            native_views: NativeViews::default(),
             font_rendering_params,
             invalidate_devices,
             width: 1,
@@ -298,6 +315,25 @@ impl D3D11Renderer {
             device_context
                 .PSSetConstantBuffers(0, Some(slice::from_ref(&self.globals.global_params_buffer)));
         }
+        Ok(())
+    }
+
+    /// Tell more quads apart, from this frame on.
+    fn use_deeper_depth(&mut self) -> Result<()> {
+        let devices = self.devices.as_ref().context("devices missing")?;
+        let resources = self.resources.as_mut().context("resources missing")?;
+        if resources.depth_format == DXGI_FORMAT_D32_FLOAT {
+            return Ok(());
+        }
+        let (texture, view) = create_depth_stencil_texture_and_view(
+            &devices.device,
+            self.width,
+            self.height,
+            DXGI_FORMAT_D32_FLOAT,
+        )?;
+        resources.depth_stencil_texture = texture;
+        resources.depth_stencil_view = view;
+        resources.depth_format = DXGI_FORMAT_D32_FLOAT;
         Ok(())
     }
 
@@ -391,6 +427,7 @@ impl D3D11Renderer {
         self.globals = globals;
         self.pipelines = pipelines;
         self.direct_composition = direct_composition;
+        self.native_views.forget_visuals();
         self.skip_draws = true;
         Ok(())
     }
@@ -407,7 +444,40 @@ impl D3D11Renderer {
             return Ok(());
         }
         self.render(scene, background_appearance)?;
+        if let Some(composition) = &self.direct_composition {
+            self.native_views
+                .place(
+                    scene,
+                    &composition.comp_device,
+                    &composition.comp_root,
+                    &composition.comp_visual,
+                )
+                .context("placing native views")
+                .log_err();
+        }
         self.present()
+    }
+
+    /// Open Record: shows `content`, a DirectComposition content such as a
+    /// composition swap chain, beneath the window's own content wherever a
+    /// scene paints the native view `id`. Returns whether the window can:
+    /// it cannot without DirectComposition.
+    pub fn attach_native_view(
+        &mut self,
+        id: gpui::NativeViewId,
+        content: windows::core::IUnknown,
+    ) -> bool {
+        if self.direct_composition.is_none() {
+            return false;
+        }
+        self.native_views.attach(id, content);
+        true
+    }
+
+    /// Open Record: stops showing the native view `id`, from the next
+    /// frame drawn.
+    pub fn detach_native_view(&mut self, id: gpui::NativeViewId) {
+        self.native_views.detach(id);
     }
 
     /// Clear the render target for `background_appearance` and encode every
@@ -420,6 +490,9 @@ impl D3D11Renderer {
         scene: &Scene,
         background_appearance: WindowBackgroundAppearance,
     ) -> Result<()> {
+        if scene.quads.len() > MOST_QUADS_IN_16_BITS {
+            self.use_deeper_depth()?;
+        }
         let depth_scale = quad_depth_scale(scene.quads.len());
         self.pre_draw(
             &match background_appearance {
@@ -487,8 +560,11 @@ impl D3D11Renderer {
                     self.draw_polychrome_sprites(texture_id, range.start, range.len())
                 }
                 PrimitiveBatch::Surfaces(range) => self.draw_surfaces(&scene.surfaces[range]),
-                // Native views are only composited on macOS.
-                PrimitiveBatch::NativeViews(_) => Ok(()),
+                // Open Record: what was painted before a native view is
+                // erased where the view is, so the view shows through.
+                PrimitiveBatch::NativeViews(range) => {
+                    self.draw_native_view_holes(range.start, range.len())
+                }
             }
             .with_context(|| {
                 format!(
@@ -687,6 +763,14 @@ impl D3D11Renderer {
                 &devices.device,
                 &devices.device_context,
                 &scene.quads,
+            )?;
+        }
+
+        if !scene.native_views.is_empty() {
+            self.pipelines.native_view_holes.update_buffer(
+                &devices.device,
+                &devices.device_context,
+                &crate::directx_native_views::holes(scene),
             )?;
         }
 
@@ -900,6 +984,22 @@ impl D3D11Renderer {
         )
     }
 
+    fn draw_native_view_holes(&mut self, start: usize, len: usize) -> Result<()> {
+        if len == 0 {
+            return Ok(());
+        }
+        let devices = self.devices.as_ref().context("devices missing")?;
+        self.pipelines.native_view_holes.draw_range(
+            &devices.device_context,
+            self.globals
+                .batch_params_buffer
+                .as_ref()
+                .context("batch params buffer missing")?,
+            start as u32,
+            len as u32,
+        )
+    }
+
     fn draw_surfaces(&mut self, surfaces: &[PaintSurface]) -> Result<()> {
         if surfaces.is_empty() {
             return Ok(());
@@ -973,7 +1073,7 @@ impl DirectXResources {
             depth_stencil_texture,
             depth_stencil_view,
             viewport,
-        ) = create_resources(devices, &swap_chain, width, height)?;
+        ) = create_resources(devices, &swap_chain, width, height, DXGI_FORMAT_D16_UNORM)?;
         set_rasterizer_state(&devices.device, &devices.device_context)?;
 
         Ok(Self {
@@ -982,6 +1082,7 @@ impl DirectXResources {
             render_target_view,
             depth_stencil_texture,
             depth_stencil_view,
+            depth_format: DXGI_FORMAT_D16_UNORM,
             viewport,
         })
     }
@@ -999,7 +1100,7 @@ impl DirectXResources {
             depth_stencil_texture,
             depth_stencil_view,
             viewport,
-        ) = create_resources(devices, &self.swap_chain, width, height)?;
+        ) = create_resources(devices, &self.swap_chain, width, height, self.depth_format)?;
         self.render_target = Some(render_target);
         self.render_target_view = render_target_view;
         self.depth_stencil_texture = depth_stencil_texture;
@@ -1063,6 +1164,13 @@ impl DirectXRenderPipelines {
             create_blend_state(device)?,
         )?;
         let opaque_quad_pipeline = OpaqueQuadPipeline::new(device)?;
+        let native_view_holes = PipelineState::new(
+            device,
+            "native_view_holes",
+            ShaderModule::Quad,
+            4,
+            crate::directx_native_views::create_hole_blend_state(device)?,
+        )?;
 
         Ok(Self {
             shadow_pipeline,
@@ -1075,6 +1183,7 @@ impl DirectXRenderPipelines {
             mono_sprites,
             subpixel_sprites,
             poly_sprites,
+            native_view_holes,
         })
     }
 }
@@ -1084,10 +1193,16 @@ impl DirectComposition {
         let comp_device = get_comp_device(dxgi_device)?;
         let comp_target = unsafe { comp_device.CreateTargetForHwnd(hwnd, false) }?;
         let comp_visual = unsafe { comp_device.CreateVisual() }?;
+        let comp_root = unsafe { comp_device.CreateVisual() }?;
+        unsafe {
+            comp_root.AddVisual(&comp_visual, true, None::<&IDCompositionVisual>)?;
+            comp_target.SetRoot(&comp_root)?;
+        }
 
         Ok(Self {
             comp_device,
             comp_target,
+            comp_root,
             comp_visual,
         })
     }
@@ -1095,7 +1210,6 @@ impl DirectComposition {
     pub fn set_swap_chain(&self, swap_chain: &IDXGISwapChain1) -> Result<()> {
         unsafe {
             self.comp_visual.SetContent(swap_chain)?;
-            self.comp_target.SetRoot(&self.comp_visual)?;
             self.comp_device.Commit()?;
         }
         Ok(())
@@ -1450,6 +1564,7 @@ fn create_resources(
     swap_chain: &IDXGISwapChain1,
     width: u32,
     height: u32,
+    depth_format: DXGI_FORMAT,
 ) -> Result<(
     ID3D11Texture2D,
     Option<ID3D11RenderTargetView>,
@@ -1460,7 +1575,7 @@ fn create_resources(
     let (render_target, render_target_view) =
         create_render_target_and_its_view(swap_chain, &devices.device)?;
     let (depth_stencil_texture, depth_stencil_view) =
-        create_depth_stencil_texture_and_view(&devices.device, width, height)?;
+        create_depth_stencil_texture_and_view(&devices.device, width, height, depth_format)?;
     let viewport = set_viewport(&devices.device_context, width as f32, height as f32);
     Ok((
         render_target,
@@ -1501,6 +1616,7 @@ fn create_depth_stencil_texture_and_view(
     device: &ID3D11Device,
     width: u32,
     height: u32,
+    format: DXGI_FORMAT,
 ) -> Result<(ID3D11Texture2D, Option<ID3D11DepthStencilView>)> {
     let texture = unsafe {
         let mut output = None;
@@ -1509,7 +1625,7 @@ fn create_depth_stencil_texture_and_view(
             Height: height,
             MipLevels: 1,
             ArraySize: 1,
-            Format: DXGI_FORMAT_D32_FLOAT,
+            Format: format,
             SampleDesc: DXGI_SAMPLE_DESC {
                 Count: 1,
                 Quality: 0,
@@ -1765,7 +1881,9 @@ fn report_live_objects(device: &ID3D11Device) -> Result<()> {
     Ok(())
 }
 
-const BUFFER_COUNT: usize = 3;
+// Open Record: the least a flip-model swap chain takes, one buffer of the
+// window fewer than upstream keeps (vendor/README.md).
+const BUFFER_COUNT: usize = 2;
 
 pub(crate) mod shader_resources {
     use anyhow::Result;

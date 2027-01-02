@@ -8,7 +8,9 @@
 //! since (GPU copies, uploads and readbacks, their bytes and time) once.
 //! Each reading is a handful of atomic loads; nothing is read at launch.
 //! Canvases composed beside the program share its device, so a run's
-//! figures cover theirs too.
+//! figures cover theirs too. The previews share it as well (ADR-0475):
+//! the pictures they read back are counted apart, and do not make a
+//! run that copied nothing to the CPU say it did.
 
 use std::fmt;
 use std::future::Future;
@@ -44,6 +46,8 @@ pub(super) fn to_log() -> TransferSink {
             readbacks = run.readbacks,
             readback_mib = run.readback_bytes / (1 << 20),
             readback_ms = run.readback_time.as_millis(),
+            shown_readbacks = run.shown_readbacks,
+            shown_readback_mib = run.shown_readback_bytes / (1 << 20),
             "what the program's device moved while the pipeline ran"
         );
     })

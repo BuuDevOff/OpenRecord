@@ -54,8 +54,12 @@ mod input;
 use input::{Held, Inputs};
 
 /// Bitstream buffers beyond `1 + B-frames`, so `feed` can run ahead of
-/// `drain` by a picture or two.
-const EXTRA_BITSTREAMS: usize = 2;
+/// `drain` by a picture. The driver commits each one whole and writes all
+/// of it: 3.05 MiB of memory at 1920×1080 on a GeForce RTX 3090 Ti, in RAM
+/// for as long as the encoder is open. The encode loop reads after every
+/// picture it submits, so one spare is the most it uses; a second one was
+/// memory for nothing.
+const EXTRA_BITSTREAMS: usize = 1;
 
 /// Bitstream buffers of an encoder making `b_frames` B-frames: the
 /// pictures that can be in flight at once.

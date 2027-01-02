@@ -8,6 +8,7 @@ use gpui::{
     WindowBounds, WindowOptions,
 };
 use gpui_platform::application;
+use openrecord_application::services::startup_trace;
 
 use crate::assets::Assets;
 use crate::exposure::INACTIVE_FRAME_INTERVAL;
@@ -36,7 +37,11 @@ const MIN_HEIGHT: f32 = 600.0;
 pub fn run(services: UiServices, finish: impl FnOnce(bool) + 'static) {
     let ending = Rc::new(Ending::new(finish));
     let in_app = Rc::clone(&ending);
-    application().with_assets(Assets).run(move |cx: &mut App| {
+    startup_trace::mark("interface asked");
+    let application = application().with_assets(Assets);
+    startup_trace::mark("interface platform made");
+    application.run(move |cx: &mut App| {
+        startup_trace::mark("interface loop runs");
         // Everywhere, the main window takes the others with it. GPUI keeps
         // an application without a window on macOS, where nothing would
         // open one again.
@@ -80,10 +85,14 @@ pub fn run(services: UiServices, finish: impl FnOnce(bool) + 'static) {
             ..Default::default()
         };
 
+        startup_trace::mark("window asked");
         let opening = cx.open_window(options, move |window, cx| {
+            startup_trace::mark("window made");
             opened_size::keep(bounds, window);
+            after_first_picture(window);
             cx.new(move |cx| {
                 let mut shell = Shell::new(settings, window, cx);
+                startup_trace::mark("shell made");
                 if let Some(error) = load_error {
                     shell.report_preferences_error(format!(
                         "Could not read the saved appearance, so defaults are used: {error}."
@@ -140,6 +149,24 @@ fn reach_as_it_quits(ending: Rc<Ending>, cx: &App) {
         async move { ending.reach() }
     })
     .detach();
+}
+
+/// Say the times of this start once the window has drawn three times,
+/// when they were kept (ADR-0478): the pictures after the first show that
+/// the loop answers.
+fn after_first_picture(window: &mut gpui::Window) {
+    window.on_next_frame(|window, _| {
+        startup_trace::mark("first frame begins");
+        window.on_next_frame(|window, _| {
+            startup_trace::mark("second frame begins");
+            window.on_next_frame(|_, _| {
+                startup_trace::mark("third frame begins");
+                if let Some(table) = startup_trace::report() {
+                    eprintln!("{table}");
+                }
+            });
+        });
+    });
 }
 
 /// Note in `opened` that the window `opening` gives is there, or call

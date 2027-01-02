@@ -1,0 +1,52 @@
+== branch start (770290f0)
+  100.4 /s  1.042 %   1 x openrecord-audio-encode-program-N-track-1
+  100.8 /s  0.471 %   1 x openrecord-audio-mixer
+   60.1 /s  0.306 %   1 x openrecord-encode
+   93.5 /s  0.263 %   2 x openrecord-canvas
+  130.5 /s  0.179 %   1 x openrecord-audio-gate
+  100.1 /s  0.163 %   1 x openrecord-audio-taps
+   76.3 /s  0.111 %   1 x openrecord-fanout
+    3.7 /s  0.080 %   1 x openrecord-durability
+   76.1 /s  0.074 %   1 x openrecord-mux
+   20.7 /s  0.042 %   1 x openrecord-audio-control
+    0.0 /s  0.000 %   1 x openrecord-audio-encode-program-N-track-2
+{"runs": 3, "ok": true, "games": false, "all_pct": 9.037, "all_switches": 1756, "named_pct": 2.75, "named_pct_runs": [2.75, 2.776, 2.658], "named_switches": 762, "private": 70.05, "ws": 78.43}
+== tip (a5f81d9c)
+  100.2 /s  1.097 %   1 x openrecord-audio-encode-program-N-track-1
+  100.9 /s  0.518 %   1 x openrecord-audio-mixer
+   60.2 /s  0.330 %   1 x openrecord-encode
+   93.4 /s  0.272 %   2 x openrecord-canvas
+  130.3 /s  0.207 %   1 x openrecord-audio-gate
+  100.0 /s  0.155 %   1 x openrecord-audio-taps
+   77.0 /s  0.128 %   1 x openrecord-fanout
+    3.7 /s  0.087 %   1 x openrecord-durability
+   77.0 /s  0.085 %   1 x openrecord-mux
+   21.5 /s  0.044 %   1 x openrecord-audio-control
+    0.0 /s  0.000 %   1 x openrecord-audio-encode-program-N-track-2
+{"runs": 3, "ok": true, "games": false, "all_pct": 9.378, "all_switches": 1756, "named_pct": 2.98, "named_pct_runs": [2.669, 3.036, 2.98], "named_switches": 765, "private": 70.02, "ws": 77.03}
+== branch start (770290f0)
+  100.5 /s  1.026 %   1 x openrecord-audio-encode-program-N-track-1
+  100.7 /s  0.486 %   1 x openrecord-audio-mixer
+   60.2 /s  0.300 %   1 x openrecord-encode
+   93.4 /s  0.250 %   2 x openrecord-canvas
+  130.3 /s  0.180 %   1 x openrecord-audio-gate
+  100.1 /s  0.162 %   1 x openrecord-audio-taps
+   76.5 /s  0.106 %   1 x openrecord-fanout
+    3.7 /s  0.082 %   1 x openrecord-durability
+   76.2 /s  0.074 %   1 x openrecord-mux
+   21.4 /s  0.042 %   1 x openrecord-audio-control
+    0.0 /s  0.000 %   1 x openrecord-audio-encode-program-N-track-2
+{"runs": 3, "ok": true, "games": false, "all_pct": 8.939, "all_switches": 1746, "named_pct": 2.687, "named_pct_runs": [2.687, 2.64, 2.773], "named_switches": 763, "private": 70.0, "ws": 78.13}
+== tip (a5f81d9c)
+  100.0 /s  1.004 %   1 x openrecord-audio-encode-program-N-track-1
+  100.4 /s  0.474 %   1 x openrecord-audio-mixer
+   60.2 /s  0.302 %   1 x openrecord-encode
+   93.3 /s  0.248 %   2 x openrecord-canvas
+  130.3 /s  0.189 %   1 x openrecord-audio-gate
+  100.0 /s  0.147 %   1 x openrecord-audio-taps
+   77.1 /s  0.112 %   1 x openrecord-fanout
+    3.8 /s  0.084 %   1 x openrecord-durability
+   76.9 /s  0.073 %   1 x openrecord-mux
+   21.6 /s  0.042 %   1 x openrecord-audio-control
+    0.0 /s  0.000 %   1 x openrecord-audio-encode-program-N-track-2
+{"runs": 3, "ok": true, "games": false, "all_pct": 9.042, "all_switches": 1758, "named_pct": 2.67, "named_pct_runs": [2.61, 2.67, 2.793], "named_switches": 764, "private": 69.97, "ws": 76.92}

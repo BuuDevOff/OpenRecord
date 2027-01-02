@@ -294,6 +294,29 @@ pub trait VideoCapturePort: Send + Sync {
     ) -> Result<VideoCaptureOpenResult, CaptureError>;
 }
 
+/// A port held by several: each of them opens its sessions through it.
+#[async_trait]
+impl<T: VideoCapturePort + ?Sized> VideoCapturePort for std::sync::Arc<T> {
+    async fn enumerate(&self) -> Result<Vec<VideoCaptureSourceDescriptor>, ApplicationError> {
+        (**self).enumerate().await
+    }
+
+    async fn permission_state(
+        &self,
+        kind: PermissionKind,
+    ) -> Result<PermissionState, ApplicationError> {
+        (**self).permission_state(kind).await
+    }
+
+    async fn open(
+        &self,
+        source: &VideoCaptureSourceDescriptor,
+        config: VideoCaptureConfig,
+    ) -> Result<VideoCaptureOpenResult, CaptureError> {
+        (**self).open(source, config).await
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Audio capture
 // ---------------------------------------------------------------------------

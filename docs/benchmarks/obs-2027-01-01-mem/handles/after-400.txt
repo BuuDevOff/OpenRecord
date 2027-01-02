@@ -1,0 +1,32 @@
+median 64.9 ms, P95 72.0 ms, 51.4 to 81.2 ms
+audio_ms     median   52.3 ms, P95   59.2 ms  (400 read)
+canvas_ms    median    0.6 ms, P95    0.7 ms  (400 read)
+capture_ms   median    0.6 ms, P95    0.7 ms  (400 read)
+drained_ms   median   57.1 ms, P95   63.9 ms  (400 read)
+encode_ms    median    2.1 ms, P95    2.1 ms  (400 read)
+fanout_ms    median   57.1 ms, P95   63.9 ms  (400 read)
+file_ms      median    8.4 ms, P95    9.9 ms  (400 read)
+total_ms     median   57.1 ms, P95   63.9 ms  (400 read)
+the floor from recordings 80-159 to the last 80: private +0.07 MiB, in RAM +0.56 MiB, handles 501 -> 499
+
+474 readings; the lowest count of each fifth
+(not readable)                 273   273   273   273   273
+ALPC Port                        7     6     6     6     6
+Desktop                          1     1     1     1     1
+Directory                        2     2     2     2     2
+Event                           79    88    87    87    88
+File                            20    20    20    20    20
+IRTimer                         11    11    10    10    11
+IoCompletion                     5     5     5     5     5
+Key                             26    26    26    26    26
+Mutant                          11    11    11    11    11
+Process                          3     3     3     3     3
+SchedulerSharedData              1     1     1     1     1
+Section                          6     6     6     6     6
+Semaphore                       14    14    14    14    14
+Thread                          11    13    13    13    14  <- rises
+Timer                            1     1     0     0     0
+TpWorkerFactory                  3     3     3     3     3
+WaitCompletionPacket            14    14    14    14    14
+WindowStation                    2     2     2     2     2
+all                            494   501   499   498   501

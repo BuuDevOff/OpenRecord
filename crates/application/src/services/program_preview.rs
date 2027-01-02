@@ -70,7 +70,8 @@ use crate::ports::network_video::NetworkVideoReader;
 use crate::ports::plugin_pictures::PluginPictures;
 use crate::ports::program::{
     CaptureTargets, DrawnFrame, FrameSubscription, ImageFolderReader, NotDrawn, PreviewFrame,
-    PreviewRenderer, PreviewStatus, ProgramPreview, StillImageLoader, VideoFileReader,
+    PreviewRenderer, PreviewRows, PreviewStatus, ProgramPreview, Rendered, RowsKeeper,
+    StillImageLoader, VideoFileReader,
 };
 use crate::ports::resources::RenderMetrics;
 use crate::ports::text::TextRasterizer;
@@ -85,7 +86,7 @@ use crate::services::scene_sources::inputs::alert_widget::AlertPorts;
 use crate::services::scene_sources::inputs::chat_widget::{system_wall_clock, ChatPorts};
 use crate::services::scene_sources::inputs::{InputPorts, Inputs};
 use crate::services::scene_sources::over::{LaidOver, Over, Shown};
-use crate::services::scene_sources::{frame_interval, reasons, LATE_WAKE};
+use crate::services::scene_sources::{frame_interval, heard_before_a_tick, reasons};
 use crate::services::source_status::SourceReconnects;
 use crate::services::studio::motion::{LaidOut, Layout, MotionStage};
 use crate::services::studio::{CollectionOnAir, ProgramTrack, StudioService};
@@ -149,7 +150,8 @@ struct Shared {
     /// Pictures a second its window presents for now, when fewer.
     presented: Option<FrameRate>,
     sequence: u64,
-    /// Woken with every frame published.
+    /// Woken with every frame published, but for those a surface shows that
+    /// say nothing new ([`Shared::says_something`]).
     subscribers: Vec<mpsc::Sender<()>>,
     /// Who waits for a picture at the size of the canvas
     /// ([`ProgramPreview::picture`]).
@@ -157,6 +159,28 @@ struct Shared {
 }
 
 impl Shared {
+    /// Whether `next`, published with `status` and `other_formats`, tells a
+    /// view anything: always for rows, which the view draws. A frame on the
+    /// surface of the one before, drawn from the same scenes at the same
+    /// sizes, is on screen already, and the view draws nothing for it.
+    fn says_something(
+        &self,
+        next: &DrawnFrame,
+        status: &PreviewStatus,
+        other_formats: &HashMap<SourceId, VideoModeChoice>,
+    ) -> bool {
+        let (Some(before), Some(surface)) = (&self.drawn, next.frame.bgra.surface()) else {
+            return true;
+        };
+        let size = |frame: &PreviewFrame| (frame.width, frame.height);
+        before.frame.bgra.surface().map(|on| on.id) != Some(surface.id)
+            || size(&before.frame) != size(&next.frame)
+            || (before.scene, before.revision) != (next.scene, next.revision)
+            || !Arc::ptr_eq(&before.sizes, &next.sizes)
+            || self.status != *status
+            || self.other_formats != *other_formats
+    }
+
     /// `sizes`, in the allocation of the frame before when they are the
     /// same.
     fn kept_sizes(&self, sizes: HashMap<SourceId, Size>) -> Arc<HashMap<SourceId, Size>> {
@@ -261,6 +285,11 @@ struct Inner {
     /// Where the rate of the canvas shown is read; without it the
     /// preview runs at its configuration's.
     rates: Option<RateSource>,
+    /// Makes what holds the rows of each frame; the buffer itself without.
+    keeper: Option<RowsKeeper>,
+    /// Whether a window shows the frames from the surface they are
+    /// presented on: the renderer is then asked to keep them there.
+    on_surface: AtomicBool,
     config: PreviewConfig,
     shared: Mutex<Shared>,
 }
@@ -314,6 +343,8 @@ impl ProgramPreviewService {
                 sound_clock: None,
                 timings: PreviewTimings::default(),
                 rates: None,
+                keeper: None,
+                on_surface: AtomicBool::new(false),
                 config,
                 shared: Mutex::new(Shared {
                     status: PreviewStatus::Stopped,
@@ -540,6 +571,14 @@ impl ProgramPreviewService {
         self
     }
 
+    /// The same preview, the rows of each frame held by what `keeper`
+    /// makes of their buffer: the one who shows them then copies nothing.
+    #[must_use]
+    pub fn with_kept_rows(mut self, keeper: RowsKeeper) -> Self {
+        self.inner_mut().keeper = Some(keeper);
+        self
+    }
+
     /// Play `stinger` over the Program changes whose transition is a
     /// stinger, or none: such a change is then shown as a cut. Does
     /// nothing on a preview that does not follow a Program.
@@ -673,6 +712,10 @@ impl ProgramPreview for ProgramPreviewService {
 
     fn other_formats(&self) -> HashMap<SourceId, VideoModeChoice> {
         self.inner.shared().other_formats.clone()
+    }
+
+    fn shown_from_surface(&self, shown: bool) {
+        self.inner.on_surface.store(shown, Ordering::Relaxed);
     }
 
     fn subscribe(&self) -> FrameSubscription {
@@ -911,7 +954,11 @@ impl Inner {
         while now < pace.tick {
             let until = pace.tick.min(pace.read + rate::READ_EVERY);
             let mut left = until.saturating_duration_since(now);
-            if left <= LATE_WAKE {
+            // A tick is kept to the millisecond, with a sleep of its own
+            // at the end; a look at the rates may come late, and one
+            // wake-up is enough for it.
+            let exact = until == pace.tick;
+            if exact && heard_before_a_tick(left).is_zero() {
                 std::thread::sleep(left);
                 left = Duration::ZERO;
             }
@@ -924,7 +971,7 @@ impl Inner {
                     pace.tick = next_tick(Instant::now(), pace.interval);
                     false
                 }
-                default(left.saturating_sub(LATE_WAKE)) => false,
+                default(if exact { heard_before_a_tick(left) } else { left }) => false,
             };
             now = Instant::now();
             if now.saturating_duration_since(pace.read) >= rate::READ_EVERY {
@@ -941,6 +988,60 @@ impl Inner {
             }
         }
         true
+    }
+
+    /// Wake the views that wait for a frame, once it can be read: a view
+    /// that wakes while this thread still holds what it reads waits for
+    /// it, and is woken twice for one frame.
+    fn wake_views(&self) {
+        let mut subscribers = std::mem::take(&mut self.shared().subscribers);
+        wake_subscribers(&mut subscribers);
+        // Those who subscribed meanwhile come after.
+        let mut shared = self.shared();
+        subscribers.append(&mut shared.subscribers);
+        shared.subscribers = subscribers;
+    }
+
+    /// The rows of a frame, held by the keeper the preview was given.
+    /// The rows of a frame: those of a mix, or `scene` drawn, kept where
+    /// the renderer presents it when the views show it from there, so
+    /// that nothing is read back. `None`, and `problem` says so, when the
+    /// scene could not be drawn.
+    fn rows_of(
+        &self,
+        mixed: Option<Vec<u8>>,
+        scene: &Scene,
+        frames: &[VideoFrame],
+        size: Size,
+        problem: &mut Option<String>,
+    ) -> Option<PreviewRows> {
+        let drawn = match mixed {
+            Some(bgra) => Ok(Rendered::Rows(bgra)),
+            None if self.on_surface.load(Ordering::Relaxed) => {
+                self.renderer
+                    .render_kept(scene, frames, size.width, size.height)
+            }
+            None => self
+                .renderer
+                .render(scene, frames, size.width, size.height)
+                .map(Rendered::Rows),
+        };
+        match drawn {
+            Ok(Rendered::Rows(bgra)) => Some(self.keep(bgra, size.width, size.height)),
+            Ok(Rendered::Kept(rows)) => Some(rows),
+            Err(error) => {
+                warn!(%error, "the preview could not be drawn");
+                *problem = Some("The preview could not be drawn.".to_owned());
+                None
+            }
+        }
+    }
+
+    fn keep(&self, bgra: Vec<u8>, width: u32, height: u32) -> PreviewRows {
+        match &self.keeper {
+            Some(keeper) => keeper(bgra, width, height),
+            None => bgra.into(),
+        }
     }
 
     /// Whether a fade or a wipe plays now. One that has ended held canvases
@@ -1154,6 +1255,7 @@ impl Inner {
             over,
         } = *frame;
         let mut problem = None;
+        let moving = shot.moving;
         let scale = scale_of(size, self.config.canvas);
         let mut scene = Scene {
             background: self.config.background,
@@ -1209,42 +1311,38 @@ impl Inner {
                 &mut problem,
             )
         });
-        let drawn = match mixed {
-            Some(bgra) => Ok(bgra),
-            None => self
-                .renderer
-                .render(&scene, &frames, size.width, size.height),
-        };
-        let bgra = match drawn {
-            Ok(bgra) => Some(bgra),
-            Err(error) => {
-                warn!(%error, "the preview could not be drawn");
-                problem = Some("The preview could not be drawn.".to_owned());
-                None
-            }
-        };
+        let bgra = self.rows_of(mixed, &scene, &frames, size, &mut problem);
+        let status = PreviewStatus::Running { not_drawn, problem };
+        let other_formats = inputs.other_formats();
         let mut shared = self.shared();
         let published = bgra.is_some();
+        // An item that moves is outlined where it is: each frame tells.
+        let mut tells = moving;
         if let Some(bgra) = bgra {
             let sizes = shared.kept_sizes(sizes);
             shared.sequence += 1;
-            shared.drawn = Some(DrawnFrame {
+            let next = DrawnFrame {
                 frame: Arc::new(PreviewFrame {
                     width: size.width,
                     height: size.height,
-                    bgra: Arc::new(bgra),
+                    bgra,
                     sequence: shared.sequence,
                 }),
                 collection: Arc::clone(&on_air.scenes),
                 scene: shot.scene,
                 sizes,
                 revision,
-            });
+            };
+            tells |= shared.says_something(&next, &status, &other_formats);
+            shared.drawn = Some(next);
         }
-        shared.status = PreviewStatus::Running { not_drawn, problem };
-        shared.other_formats = inputs.other_formats();
+        shared.status = status;
+        shared.other_formats = other_formats;
+        drop(shared);
+        if published && tells {
+            self.wake_views();
+        }
         if published {
-            wake_subscribers(&mut shared.subscribers);
             self.timings.published(inputs);
         }
         true

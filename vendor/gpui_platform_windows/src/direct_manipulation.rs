@@ -1,5 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use gpui::*;
@@ -26,7 +27,13 @@ pub(crate) struct DirectManipulationHandler {
     window: HWND,
     scale_factor: Rc<Cell<f32>>,
     pending_events: Rc<RefCell<Vec<PlatformInput>>>,
+    /// When fingers last came onto the touchpad.
+    touched_at: Cell<Option<Instant>>,
 }
+
+/// How long after fingers came onto the touchpad their gesture is looked for
+/// at every vsync; a later one is found by the vsync thread's idle look.
+const GESTURE_AWAITED: Duration = Duration::from_secs(5);
 
 impl DirectManipulationHandler {
     pub fn new(window: HWND, scale_factor: f32) -> Result<Self> {
@@ -86,8 +93,22 @@ impl DirectManipulationHandler {
                 window,
                 scale_factor,
                 pending_events,
+                touched_at: Cell::new(None),
             })
         }
+    }
+
+    /// Whether a gesture goes on, its inertia included, or may begin.
+    pub fn is_followed(&self) -> bool {
+        let Some(touched_at) = self.touched_at.get() else {
+            return false;
+        };
+        // SAFETY: the viewport lives as long as this handler, which the
+        // thread of its window alone uses; the call only reads its state.
+        let moves = unsafe { self.viewport.GetStatus() }.is_ok_and(|status| {
+            status == DIRECTMANIPULATION_RUNNING || status == DIRECTMANIPULATION_INERTIA
+        });
+        moves || touched_at.elapsed() < GESTURE_AWAITED
     }
 
     pub fn set_scale_factor(&self, scale_factor: f32) {
@@ -101,6 +122,7 @@ impl DirectManipulationHandler {
             if GetPointerType(pointer_id, &mut pointer_type).is_ok() && pointer_type == PT_TOUCHPAD
             {
                 self.viewport.SetContact(pointer_id).log_err();
+                self.touched_at.set(Some(Instant::now()));
             }
         }
     }
