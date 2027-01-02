@@ -102,6 +102,8 @@ mod vp9;
 mod late_whip;
 /// Go Live on the app's own pipelines to a server on loopback, with sound.
 mod live;
+/// Go Live in the middle of a recording: its sound, whole and in step.
+mod mid_stream;
 /// Record on the H.264 program Go Live streams from, with sound.
 mod shared_program;
 /// The computer sleeps during a recording.

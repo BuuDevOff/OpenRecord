@@ -237,10 +237,17 @@ impl AudioStreamHandle {
     }
 }
 
+/// What an encoder announces before its first packet: its codec
+/// configuration record and its delay in samples.
+pub type EncoderRecord = (Option<Bytes>, u32);
+
 /// Runs shared audio encoders.
 pub struct AudioEncodeHub {
     encoding: Arc<dyn EncodingPort>,
     streams: Mutex<HashMap<AudioStreamKey, Weak<StreamState>>>,
+    /// What the encoders opened so far announced, by their settings alone
+    /// (the key's source is empty): a handful, however many recordings.
+    records: Mutex<HashMap<AudioStreamKey, EncoderRecord>>,
 }
 
 impl std::fmt::Debug for AudioEncodeHub {
@@ -258,7 +265,34 @@ impl AudioEncodeHub {
         Self {
             encoding,
             streams: Mutex::new(HashMap::new()),
+            records: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// What an encoder of `key` announces, whatever its source: the one an
+    /// encoder with the same settings gave before, else one is opened,
+    /// asked and let go of.
+    ///
+    /// # Errors
+    ///
+    /// Why an encoder with these settings does not open.
+    pub async fn record_of(&self, key: &AudioStreamKey) -> Result<EncoderRecord, EncoderError> {
+        let settings = settings_of(key);
+        let known = self.records().get(&settings).cloned();
+        if let Some(record) = known {
+            return Ok(record);
+        }
+        let encoder = self
+            .encoding
+            .open_audio_encoder(&key.backend, key.config())
+            .await?;
+        let record = (encoder.codec_config(), encoder.delay_samples());
+        self.records().insert(settings, record.clone());
+        Ok(record)
+    }
+
+    fn records(&self) -> MutexGuard<'_, HashMap<AudioStreamKey, EncoderRecord>> {
+        self.records.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Where the encoders come from, for one opened apart from the shared
@@ -326,6 +360,8 @@ impl AudioEncodeHub {
             packets: AtomicU64::new(0),
             report: Mutex::new(None),
         });
+        let record = (state.codec_config.clone(), state.delay_samples);
+        self.records().insert(settings_of(&key), record);
         let subscription = state
             .join(delivery, capacity, false)
             .ok_or_else(|| EncoderError::InitializationFailed("stream closed at once".into()))?;
@@ -344,6 +380,14 @@ impl AudioEncodeHub {
         streams.insert(key, Arc::downgrade(&state));
         drop(streams);
         Ok(subscription)
+    }
+}
+
+/// `key` without its source: the settings of its encoder.
+fn settings_of(key: &AudioStreamKey) -> AudioStreamKey {
+    AudioStreamKey {
+        source: String::new(),
+        ..key.clone()
     }
 }
 
@@ -620,6 +664,28 @@ mod tests {
         assert_eq!(report.frames_encoded, 5);
         assert_eq!(first.handle.stream_packets(), 5);
         assert_eq!(hub.active_streams(), 0);
+    }
+
+    #[test]
+    fn what_an_encoder_announces_is_asked_of_one_encoder() {
+        let port = Arc::new(EchoPort::default());
+        let hub = AudioEncodeHub::new(Arc::clone(&port) as Arc<dyn EncodingPort>);
+        let announced = (Some(Bytes::from_static(&[0x11, 0x90])), 7);
+        // Nobody opened one yet: one is opened for it, once.
+        for source in ["a", "b"] {
+            let record = block_on(hub.record_of(&key(source, 160))).unwrap();
+            assert_eq!(record, announced);
+        }
+        assert_eq!(port.opened.load(Ordering::Relaxed), 1);
+        assert_eq!(hub.active_streams(), 0);
+        // A stream that runs already said it; other settings say their own.
+        let (_input, frames) = bounded(1);
+        let _stream =
+            block_on(hub.subscribe(key("c", 128), Delivery::Reliable, 1, || Ok(frames))).unwrap();
+        block_on(hub.record_of(&key("d", 128))).unwrap();
+        assert_eq!(port.opened.load(Ordering::Relaxed), 2);
+        block_on(hub.record_of(&key("d", 96))).unwrap();
+        assert_eq!(port.opened.load(Ordering::Relaxed), 3);
     }
 
     #[test]

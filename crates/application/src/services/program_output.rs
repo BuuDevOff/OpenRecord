@@ -103,7 +103,8 @@ use crate::services::recording::{
     SplitLimits, SplitLog, SplitPlan, SplitSetup, CANVAS_QUEUE_CAPACITY, RECORDING_TIMESCALE,
 };
 use crate::services::recording_audio::{
-    timeline, AudioRecordingReport, AudioRuntime, OnDemand, OpenedAudio, OriginProbe,
+    timeline, AudioPackets, AudioRecordingReport, AudioRuntime, LateTracks, OpenedAudio,
+    OriginProbe,
     RecordingAudio,
 };
 use crate::services::replay_buffer::{spawn_save, ReplayBuffer, ReplayError, StoredRates};
@@ -465,6 +466,8 @@ struct Branches {
     /// the stream's audio tracks while an Instant Delay or the replay
     /// buffer holds the store, and costs one check per packet otherwise.
     store: Option<StoreTap>,
+    /// A stream is about to join: its sound is opened before it does.
+    joining: bool,
     /// The fan-out ended: nothing can join any more.
     closed: bool,
 }
@@ -473,6 +476,7 @@ impl Branches {
     /// Whether anything takes the audio only a stream carries.
     fn take_stream_audio(&self) -> bool {
         self.stream.is_some()
+            || self.joining
             || self
                 .store
                 .as_ref()
@@ -601,6 +605,8 @@ impl AudioRoutes {
 enum Source {
     Video,
     Audio(usize),
+    /// An audio track opened while the program runs.
+    Joined,
 }
 
 /// How a send to a recording's queue ended.
@@ -665,7 +671,7 @@ fn cut_recording(branches: &Mutex<Branches>, counters: &Arc<BranchCounters>) {
 #[allow(clippy::too_many_lines)] // One loop, one arm a source.
 fn run_fanout(
     input: &Receiver<EncodedPacket>,
-    audio: Vec<Receiver<EncodedPacket>>,
+    audio: AudioPackets,
     routes: &AudioRoutes,
     branches: &Mutex<Branches>,
     keyframe: &AtomicBool,
@@ -674,8 +680,10 @@ fn run_fanout(
 ) -> FanOutReport {
     let mut report = FanOutReport::default();
     let mut video_open = true;
-    let mut audio: Vec<Option<Receiver<EncodedPacket>>> = audio.into_iter().map(Some).collect();
-    let mut sources = Vec::with_capacity(audio.len() + 1);
+    let AudioPackets { packets, joined } = audio;
+    let mut audio: Vec<Option<Receiver<EncodedPacket>>> = packets.into_iter().map(Some).collect();
+    audio.resize(audio.len().max(routes.streamed.len()), None);
+    let mut sources = Vec::with_capacity(audio.len() + 2);
     // What the packet received gives the recording; kept between packets.
     let mut deliveries = Vec::new();
     loop {
@@ -693,6 +701,10 @@ fn run_fanout(
                 select.recv(packets);
                 sources.push(Source::Audio(index));
             }
+        }
+        if let Some(joined) = &joined {
+            select.recv(joined);
+            sources.push(Source::Joined);
         }
         let cancelled = select.recv(cancel.receiver());
         let operation = select.select();
@@ -733,6 +745,16 @@ fn run_fanout(
                     );
                 } else {
                     audio[track] = None;
+                }
+            }
+            Source::Joined => {
+                // In place of what it was before: a track nothing took
+                // has closed, and its last packets are nobody's.
+                let track = joined.as_ref().and_then(|from| operation.recv(from).ok());
+                if let Some((track, packets)) = track {
+                    if let Some(slot) = audio.get_mut(track) {
+                        *slot = Some(packets);
+                    }
                 }
             }
         }
@@ -975,6 +997,9 @@ pub struct ProgramPipeline {
     /// The packet store's track of each recorded track, in file order.
     stored_tracks: Box<[TrackIndex]>,
     audio: Option<AudioRuntime>,
+    /// The audio tracks only a stream carries, when the program records:
+    /// open while something takes them (ADR-0485).
+    late: Option<Arc<LateTracks>>,
     packet_queue_capacity: usize,
     drain_timeout: Duration,
     /// How a clip is encoded as this pipeline encodes (ADR-0301).
@@ -1065,7 +1090,15 @@ impl ProgramPipeline {
                 static PIPELINES: AtomicU64 = AtomicU64::new(1);
                 let number = PIPELINES.fetch_add(1, Ordering::Relaxed);
                 let owner = format!("program-{number}");
-                let opened = OpenedAudio::open(&owner, &program.audio).await?;
+                // What only a stream carries is opened while there is one,
+                // or while a delay keeps it for one (ADR-0485). A program
+                // without a recorded track runs for a stream from the
+                // start.
+                let late_from = match program.recorded {
+                    0 => program.audio.plan.tracks.len(),
+                    recorded => recorded,
+                };
+                let opened = OpenedAudio::open(&owner, &program.audio, late_from).await?;
                 let configs = opened.codec_configs();
                 let plan = &program.audio.plan;
                 sound.recorded = configs
@@ -1167,19 +1200,13 @@ impl ProgramPipeline {
             }
         };
         let branches = Arc::new(Mutex::new(Branches::default()));
+        let late = opened.as_ref().and_then(OpenedAudio::late);
         let (audio_runtime, audio_packets) = match opened {
             Some(opened) => {
-                // What only a stream carries is encoded while there is one,
-                // or while a delay keeps it for one (ADR-0358). A program
-                // without a recorded track runs for a stream from the
-                // start.
                 let outputs = Arc::clone(&branches);
-                let on_demand = (routes.recorded > 0).then(|| OnDemand {
-                    from: routes.recorded,
-                    wanted: Box::new(move || lock(&outputs).take_stream_audio()),
-                });
+                let wanted = Box::new(move || lock(&outputs).take_stream_audio());
                 let pause = Some(Arc::clone(&pause));
-                match opened.spawn(timeline_rx, pause, on_demand, token.clone()) {
+                match opened.spawn(timeline_rx, pause, wanted, token.clone()) {
                     Ok((runtime, packets)) => (Some(runtime), packets),
                     Err(error) => {
                         canceller.cancel();
@@ -1189,7 +1216,7 @@ impl ProgramPipeline {
                     }
                 }
             }
-            None => (None, Vec::new()),
+            None => (None, AudioPackets::default()),
         };
         let stored_tracks = routes.stored.clone();
         let fanout = {
@@ -1262,6 +1289,7 @@ impl ProgramPipeline {
             recorded_taps,
             stored_tracks,
             audio: audio_runtime,
+            late,
             packet_queue_capacity: plan.packet_queue_capacity,
             drain_timeout: plan.drain_timeout,
             clips,
@@ -1487,15 +1515,25 @@ impl ProgramPipeline {
     /// the fan-out one atomic load per packet while the store sleeps.
     pub fn attach_store(&self, hook: &Arc<StoreHook>) -> bool {
         let tracks = self.store_tracks();
-        let mut branches = lock(&self.branches);
-        if branches.closed {
-            return false;
+        let held = {
+            let mut branches = lock(&self.branches);
+            if branches.closed {
+                return false;
+            }
+            branches.store = Some(StoreTap::new(
+                Arc::clone(hook),
+                tracks,
+                Arc::clone(&self.clock),
+            ));
+            branches.take_stream_audio()
+        };
+        // A delay already holds it: its sound at once, not when the gate
+        // comes to it. The picture does not wait for a sound that fails.
+        if let Some(late) = self.late.as_ref().filter(|_| held) {
+            if let Err(error) = late.open() {
+                warn!(%error, "the delay's sound did not open");
+            }
         }
-        branches.store = Some(StoreTap::new(
-            Arc::clone(hook),
-            tracks,
-            Arc::clone(&self.clock),
-        ));
         true
     }
 
@@ -1546,6 +1584,29 @@ impl ProgramPipeline {
             );
         }
         short
+    }
+
+    /// Open the sound only a stream carries, ahead of the stream that is
+    /// about to be attached: the sound of its first picture is then in the
+    /// encoder already. It closes again if what this gives is dropped and
+    /// no stream came. Blocks while the encoders open.
+    ///
+    /// # Errors
+    ///
+    /// Why a tap or an encoder did not open; what was attached goes on.
+    fn prepare_stream_sound(&self) -> Result<JoiningStream, RecordingError> {
+        lock(&self.branches).joining = true;
+        let joining = JoiningStream(Arc::clone(&self.branches));
+        if let Some(late) = &self.late {
+            late.open()?;
+        }
+        Ok(joining)
+    }
+
+    /// Whether the sound only a stream carries is open.
+    #[cfg(test)]
+    fn stream_sound_is_open(&self) -> bool {
+        self.late.as_ref().is_some_and(|late| late.is_open())
     }
 
     /// Offer every later packet to `sink` through a timestamp guard of
@@ -1689,6 +1750,16 @@ impl ProgramPipeline {
         report.log_counts();
         ends.log();
         report
+    }
+}
+
+/// Keeps the sound of a stream that is about to be attached open until it
+/// is, or until it is refused.
+struct JoiningStream(Arc<Mutex<Branches>>);
+
+impl Drop for JoiningStream {
+    fn drop(&mut self) {
+        lock(&self.0).joining = false;
     }
 }
 
@@ -2920,7 +2991,10 @@ impl ProgramOutputs {
         start: impl FnOnce(StreamLayout, AudioSelection) -> Result<StreamSession, StreamingError>,
     ) -> Result<ProgramVideo, OutputError> {
         let wanted = ProgramRate::Stream { max_kbps };
-        self.pipeline(outputs, wanted)?;
+        // Before the encoder leaves a recording's rate: a stream whose
+        // sound does not open changes nothing of it. Held until the stream
+        // is attached.
+        let _joining = self.pipeline(outputs, wanted)?.prepare_stream_sound()?;
         self.switch_to(outputs, wanted)?;
         outputs.stream_rate = self.launcher.rate_control(wanted);
         let bitrate_kbps = outputs.rate.and_then(|(_, kbps)| kbps);

@@ -463,12 +463,17 @@ impl Recording {
         let mut tracks = vec![TrackConfig::Video(track)];
         let mut audio_side = None;
         if let Some(audio) = &audio {
-            let opened = OpenedAudio::open(&format!("recording-{}", plan.id.get()), audio).await?;
-            for (index, (codec_config, delay)) in opened.codec_configs().into_iter().enumerate() {
+            let opened = OpenedAudio::open(
+                &format!("recording-{}", plan.id.get()),
+                audio,
+                audio.plan.tracks.len(),
+            )
+            .await?;
+            for (index, (codec_config, delay)) in opened.codec_configs().iter().enumerate() {
                 tracks.push(TrackConfig::Audio(audio.plan.container_track(
                     index,
-                    codec_config,
-                    delay,
+                    codec_config.clone(),
+                    *delay,
                 )));
             }
             audio_side = Some(opened);
@@ -556,11 +561,17 @@ impl Recording {
             )
             .map_err(thread_error)?;
             let (runtime, audio_packets) = opened
-                .spawn(events_rx, Some(Arc::clone(&pause)), None, token.clone())
+                .spawn(
+                    events_rx,
+                    Some(Arc::clone(&pause)),
+                    Box::new(|| true),
+                    token.clone(),
+                )
                 .map_err(thread_error)?;
             let mut inputs = vec![(0, packets_rx)];
             inputs.extend(
                 audio_packets
+                    .packets
                     .into_iter()
                     .enumerate()
                     .map(|(index, packets)| (index + 1, packets)),

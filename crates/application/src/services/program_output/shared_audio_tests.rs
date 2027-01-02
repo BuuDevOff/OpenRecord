@@ -12,7 +12,7 @@ use openrecord_domain::stream::Protocol;
 
 use super::fakes::{
     streaming, wait_until, AudioSeen, FakeAudio, FakeEngine, FakeLauncher, KeepingMuxing,
-    LaneTransport,
+    LaneTransport, AUDIO_BLOCK,
 };
 use super::*;
 use crate::ports::destinations::Secret;
@@ -166,10 +166,11 @@ fn two_canvases_never_share_an_audio_encode() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // one recording, two streams
 fn a_stream_that_starts_during_a_recording_has_its_own_mix_from_then_on() {
     let engine = Arc::new(FakeEngine::default());
-    // The first track is recorded, the second only streamed: its encoder
-    // rests until the stream starts (ADR-0358).
+    // The first track is recorded, the second only streamed: it is opened
+    // when the stream starts (ADR-0485).
     let launcher = Arc::new(FakeLauncher::with_audio(FakeAudio {
         engine: Arc::clone(&engine),
         tracks: 2,
@@ -178,6 +179,7 @@ fn a_stream_that_starts_during_a_recording_has_its_own_mix_from_then_on() {
         routed: None,
         plan: None,
     }));
+    let encoders = || launcher.encoding.audio_opens.load(Ordering::SeqCst);
     let muxing = Arc::new(KeepingMuxing::default());
     let outputs = ProgramOutputs::new(
         Arc::clone(&launcher) as Arc<dyn ProgramLauncher>,
@@ -197,6 +199,13 @@ fn a_stream_that_starts_during_a_recording_has_its_own_mix_from_then_on() {
             });
         }
     };
+    let sound_open = || {
+        let outputs = lock(&outputs.outputs);
+        outputs
+            .pipeline
+            .as_ref()
+            .is_some_and(ProgramPipeline::stream_sound_is_open)
+    };
     outputs
         .start_recording(RecordingTarget {
             container: Container::FMp4,
@@ -208,49 +217,103 @@ fn a_stream_that_starts_during_a_recording_has_its_own_mix_from_then_on() {
         })
         .expect("the recording starts");
     feed(40);
-    let transport = Arc::new(LaneTransport::default());
-    let service = streaming(Arc::clone(&transport));
-    // Pictures go on while it starts: the encoder takes the stream's rate
-    // with its next one.
-    let started = AtomicBool::new(false);
-    std::thread::scope(|scope| {
-        scope.spawn(|| {
-            while !started.load(Ordering::SeqCst) {
-                feed(1);
-            }
+    assert_eq!((engine.taps(), encoders()), (1, 1), "the recorded track's");
+    // The second one finds its mix closed again, and opens it again.
+    for stream in 1..=2 {
+        let before = launcher.capture.next_index();
+        let transport = Arc::new(LaneTransport::default());
+        let service = streaming(Arc::clone(&transport));
+        // Pictures go on while it starts: the encoder takes the stream's
+        // rate with its next one.
+        let started = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !started.load(Ordering::SeqCst) {
+                    feed(1);
+                }
+            });
+            let stream = outputs.start_stream(None, |layout| {
+                let config = &layout.audio[0].decoder_config;
+                assert_eq!(config[..], [0x11, 0x90], "announced before it runs");
+                service.start(vec![target(DESTINATION)], layout)
+            });
+            started.store(true, Ordering::SeqCst);
+            stream.expect("the stream starts");
         });
-        let stream = outputs.start_stream(None, |layout| {
-            service.start(vec![target(DESTINATION)], layout)
+        assert_eq!((engine.taps(), encoders()), (1 + stream, 1 + stream));
+        wait_until("the destination to go live", || {
+            feed(1);
+            service
+                .statuses()
+                .iter()
+                .any(|status| matches!(status.status, LinkStatus::Live { .. }))
         });
-        started.store(true, Ordering::SeqCst);
-        stream.expect("the stream starts");
-    });
-    wait_until("the destination to go live", || {
-        feed(1);
-        service
-            .statuses()
-            .iter()
-            .any(|status| matches!(status.status, LinkStatus::Live { .. }))
-    });
-    feed(40);
-    let end = launcher.capture.next_index() * SAMPLES_PER_FRAME;
-    wait_until("the stream's sound", || {
-        transport
-            .received_audio(DESTINATION)
-            .last()
-            .is_some_and(|seen| seen.pts + seen.samples >= end - 2 * SAMPLES_PER_FRAME)
-    });
-    let sound = transport.received_audio(DESTINATION);
-    // Without a hole from its first packet on, and none of what played
-    // before the stream.
-    assert!(
-        sound
-            .windows(2)
-            .all(|pair| pair[0].pts + pair[0].samples == pair[1].pts),
-        "{sound:?}"
-    );
-    assert!(sound[0].pts >= 38 * SAMPLES_PER_FRAME, "{sound:?}");
-    outputs.stop_stream().expect("the stream stops");
+        feed(40);
+        let end = launcher.capture.next_index() * SAMPLES_PER_FRAME;
+        wait_until("the stream's sound", || {
+            transport
+                .received_audio(DESTINATION)
+                .last()
+                .is_some_and(|seen| seen.pts + seen.samples >= end - 2 * SAMPLES_PER_FRAME)
+        });
+        let sound = transport.received_audio(DESTINATION);
+        // Without a hole from its first packet on, none of what played
+        // before the stream, and there with the first picture.
+        assert!(
+            sound
+                .windows(2)
+                .all(|pair| pair[0].pts + pair[0].samples == pair[1].pts),
+            "{sound:?}"
+        );
+        assert!(
+            sound[0].pts >= (before - 2) * SAMPLES_PER_FRAME,
+            "{sound:?}"
+        );
+        let (picture, keyframe) = transport.received(DESTINATION)[0];
+        assert!(keyframe);
+        assert!(
+            sound[0].pts < picture * SAMPLES_PER_FRAME + AUDIO_BLOCK,
+            "the picture at {} has no sound: {sound:?}",
+            picture * SAMPLES_PER_FRAME
+        );
+        outputs.stop_stream().expect("the stream stops");
+        wait_until("the stream's sound to close", || {
+            feed(1);
+            !sound_open()
+        });
+        feed(5);
+    }
     let report = outputs.stop_recording().expect("the recording stops");
     assert_eq!(report.state, RecordingState::Stopped);
+    assert!(report.pipeline.is_some_and(|pipeline| pipeline.healthy()));
+}
+
+#[test]
+fn a_refused_stream_leaves_a_recording_without_its_mix() {
+    let engine = Arc::new(FakeEngine::default());
+    let launcher = FakeLauncher::with_audio(FakeAudio {
+        engine: Arc::clone(&engine),
+        tracks: 2,
+        recorded: 1,
+        streamed: Some(1),
+        routed: None,
+        plan: None,
+    });
+    let pipeline = launcher.launch(ProgramRate::Recording).unwrap();
+    let joining = pipeline.prepare_stream_sound().unwrap();
+    assert!(pipeline.stream_sound_is_open());
+    for frame in 1..=3 {
+        engine.feed_until(frame * SAMPLES_PER_FRAME);
+        assert_eq!(launcher.capture.feed(1), 1);
+    }
+    assert!(pipeline.stream_sound_is_open(), "the stream is on its way");
+    // It never came.
+    drop(joining);
+    wait_until("the stream's sound to close", || {
+        let next = launcher.capture.next_index() + 1;
+        engine.feed_until(next * SAMPLES_PER_FRAME);
+        assert_eq!(launcher.capture.feed(1), 1);
+        !pipeline.stream_sound_is_open()
+    });
+    let _ = pipeline.stop();
 }

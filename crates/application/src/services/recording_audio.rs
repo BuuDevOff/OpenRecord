@@ -41,7 +41,11 @@ use crate::services::pause::PauseTimeline;
 use crate::services::recording::RecordingError;
 
 mod lossless;
+mod on_demand;
 mod track_layouts;
+
+pub(crate) use on_demand::{JoinedPackets, LateTracks};
+use on_demand::{in_layout, JoinedTrack, JoinedTracks, OpenedTrack};
 
 pub use lossless::port_codec;
 
@@ -682,11 +686,14 @@ impl AudioRecordingReport {
     #[must_use]
     pub fn healthy(&self) -> bool {
         let gate = match self.gate.exit {
-            AudioGateExit::Ended => self.tracks.iter().all(|track| track.gate.reached_end),
+            AudioGateExit::Ended => self
+                .tracks
+                .iter()
+                .all(|track| track.gate.reached_end || track.gate.at_rest),
             AudioGateExit::NoVideo => true,
             AudioGateExit::VideoStopped | AudioGateExit::Cancelled => false,
         };
-        gate && self.tracks.iter().all(|track| {
+        gate && self.tracks.iter().filter(|track| !track.gate.at_rest).all(|track| {
             track
                 .encode
                 .as_ref()
@@ -698,129 +705,259 @@ impl AudioRecordingReport {
 /// The audio tracks of an output, opened but not yet running: each
 /// track's tap and its shared encoder.
 pub(crate) struct OpenedAudio {
-    taps: Vec<Receiver<CapturedAudioFrame>>,
-    inputs: Vec<Sender<CapturedAudioFrame>>,
-    /// Whether each track is encoded in mono from a stereo tap.
-    mixed_down: Vec<bool>,
-    subscriptions: Vec<AudioSubscription>,
+    /// The tracks open from the start, in plan order.
+    tracks: Vec<OpenedTrack>,
+    /// Every track's name, in plan order.
     names: Vec<String>,
+    /// Every track's codec configuration record and encoder delay.
+    records: Vec<(Option<bytes::Bytes>, u32)>,
+    /// The tracks after those, opened while something takes them.
+    late: Option<Late>,
     hold_blocks: usize,
     end_grace: Duration,
 }
 
-impl OpenedAudio {
-    /// Open each track of `audio`: its tap and its encoder, subscribed
-    /// under `owner` so that an output shares an encoder only with
-    /// outputs of the same owner with exactly the same track and
-    /// settings. A failure releases what was opened: dropping the encoder
-    /// inputs ends their streams.
-    pub(crate) async fn open(owner: &str, audio: &RecordingAudio) -> Result<Self, RecordingError> {
-        let mut opened = Self {
-            taps: Vec::new(),
-            inputs: Vec::new(),
-            mixed_down: Vec::new(),
-            subscriptions: Vec::new(),
-            names: Vec::new(),
-            hold_blocks: audio.plan.hold_blocks,
-            end_grace: audio.plan.end_grace,
+/// The tracks of an [`OpenedAudio`] that wait, and where they join.
+struct Late {
+    tracks: Arc<LateTracks>,
+    joined: JoinedTracks,
+    packets: JoinedPackets,
+}
+
+/// Opens the tracks of one output.
+struct TrackOpener {
+    owner: String,
+    plan: AudioRecordingPlan,
+    engine: Arc<dyn AudioEnginePort>,
+    hub: Arc<AudioEncodeHub>,
+}
+
+impl TrackOpener {
+    /// The stream of track `index`, `opening` telling a track opened again
+    /// from the one before, whose encoder may still be ending.
+    fn key(&self, index: usize, opening: u64) -> AudioStreamKey {
+        let track = &self.plan.tracks[index];
+        let mut source = format!("{}-track-{}", self.owner, index + 1);
+        if opening > 0 {
+            source = format!("{source}-{}", opening + 1);
+        }
+        let backend = self.plan.backend_of(track).clone();
+        AudioStreamKey::new(source, backend, &track.encoder)
+    }
+
+    /// Open track `index`: its tap and its encoder. `late`: the program
+    /// runs, and the mix may have taken another layout since it started.
+    async fn open(
+        &self,
+        index: usize,
+        opening: u64,
+        late: bool,
+    ) -> Result<(OpenedTrack, (Option<bytes::Bytes>, u32)), RecordingError> {
+        let track = &self.plan.tracks[index];
+        let stream = self
+            .engine
+            .open_tap(track.tap, self.plan.tap)
+            .map_err(|error| RecordingError::Audio(format!("tap {}: {error}", track.tap)))?;
+        // A destination may take its mix in mono (ADR-0321): the gate
+        // then averages the two channels.
+        let mixed_down = stream.layout == ChannelLayout::Stereo && track.encoder.channels == 1;
+        let fits = stream.layout.channel_count() == track.encoder.channels || mixed_down;
+        let fit = layout_of(track.encoder.channels).filter(|_| late && !fits);
+        if stream.sample_rate != track.encoder.sample_rate || (!fits && fit.is_none()) {
+            return Err(RecordingError::Audio(format!(
+                "tap {} delivers {} Hz {:?}, track {} is encoded at {} Hz with {} channels",
+                track.tap,
+                stream.sample_rate,
+                stream.layout,
+                track.name,
+                track.encoder.sample_rate,
+                track.encoder.channels
+            )));
+        }
+        let (input, frames) = crossbeam_channel::bounded(self.plan.encoder_queue_blocks);
+        let subscription = self
+            .hub
+            .subscribe(
+                self.key(index, opening),
+                Delivery::Reliable,
+                self.plan.packet_queue_capacity,
+                move || Ok(frames),
+            )
+            .await?;
+        let record = (subscription.codec_config.clone(), subscription.delay_samples);
+        let opened = OpenedTrack {
+            index,
+            joined: JoinedTrack {
+                tap: stream.frames,
+                output: input,
+                mixed_down,
+                fit,
+            },
+            packets: subscription.packets,
+            handle: Some(subscription.handle),
         };
-        for (index, track) in audio.plan.tracks.iter().enumerate() {
-            let backend = audio.plan.backend_of(track).clone();
-            let stream = audio
-                .engine
-                .open_tap(track.tap, audio.plan.tap)
-                .map_err(|error| RecordingError::Audio(format!("tap {}: {error}", track.tap)))?;
-            // A destination may take its mix in mono (ADR-0321): the gate
-            // then averages the two channels.
-            let mixed_down = stream.layout == ChannelLayout::Stereo && track.encoder.channels == 1;
-            if stream.sample_rate != track.encoder.sample_rate
-                || (stream.layout.channel_count() != track.encoder.channels && !mixed_down)
-            {
+        Ok((opened, record))
+    }
+
+    /// Open every track from `from` on, whose `records` were given to the
+    /// outputs when the program started: an encoder that says something
+    /// else now would make a sound they cannot read.
+    async fn open_late(
+        &self,
+        from: usize,
+        opening: u64,
+        records: &[(Option<bytes::Bytes>, u32)],
+    ) -> Result<Vec<OpenedTrack>, RecordingError> {
+        let mut opened = Vec::with_capacity(records.len());
+        for (index, expected) in (from..).zip(records) {
+            let (track, record) = self.open(index, opening, true).await?;
+            if record != *expected {
                 return Err(RecordingError::Audio(format!(
-                    "tap {} delivers {} Hz {:?}, track {} is encoded at {} Hz with {} channels",
-                    track.tap,
-                    stream.sample_rate,
-                    stream.layout,
-                    track.name,
-                    track.encoder.sample_rate,
-                    track.encoder.channels
+                    "track {} is not encoded as it was announced",
+                    self.plan.tracks[index].name
                 )));
             }
-            let (input, frames) = crossbeam_channel::bounded(audio.plan.encoder_queue_blocks);
-            let key = AudioStreamKey::new(
-                format!("{owner}-track-{}", index + 1),
-                backend,
-                &track.encoder,
-            );
-            let subscription = audio
-                .hub
-                .subscribe(
-                    key,
-                    Delivery::Reliable,
-                    audio.plan.packet_queue_capacity,
-                    move || Ok(frames),
-                )
-                .await?;
-            opened.taps.push(stream.frames);
-            opened.inputs.push(input);
-            opened.mixed_down.push(mixed_down);
-            opened.subscriptions.push(subscription);
-            opened.names.push(track.name.clone());
+            opened.push(track);
         }
         Ok(opened)
+    }
+}
+
+impl OpenedAudio {
+    /// Open each track of `audio` below `late_from`: its tap and its
+    /// encoder, subscribed under `owner` so that an output shares an
+    /// encoder only with outputs of the same owner with exactly the same
+    /// track and settings. A failure releases what was opened: dropping
+    /// the encoder inputs ends their streams.
+    ///
+    /// The tracks from `late_from` on are opened while something takes
+    /// them ([`OnDemand`]); only what their encoders announce is read now.
+    pub(crate) async fn open(
+        owner: &str,
+        audio: &RecordingAudio,
+        late_from: usize,
+    ) -> Result<Self, RecordingError> {
+        let opener = TrackOpener {
+            owner: owner.to_owned(),
+            plan: audio.plan.clone(),
+            engine: Arc::clone(&audio.engine),
+            hub: Arc::clone(&audio.hub),
+        };
+        let count = audio.plan.tracks.len();
+        let late_from = late_from.min(count);
+        let mut tracks = Vec::with_capacity(late_from);
+        let mut records = Vec::with_capacity(count);
+        for index in 0..late_from {
+            let (track, record) = opener.open(index, 0, false).await?;
+            tracks.push(track);
+            records.push(record);
+        }
+        for index in late_from..count {
+            records.push(audio.hub.record_of(&opener.key(index, 0)).await?);
+        }
+        let late = (late_from < count).then(|| {
+            let expected = records[late_from..].to_vec();
+            let (tracks, joined, packets) = LateTracks::new(Box::new(move |opening| {
+                futures::executor::block_on(opener.open_late(late_from, opening, &expected))
+            }));
+            Late {
+                tracks,
+                joined,
+                packets,
+            }
+        });
+        let names = audio.plan.tracks.iter().map(|track| track.name.clone());
+        Ok(Self {
+            tracks,
+            names: names.collect(),
+            records,
+            late,
+            hold_blocks: audio.plan.hold_blocks,
+            end_grace: audio.plan.end_grace,
+        })
     }
 
     /// Each track's codec configuration record and encoder delay, in
     /// plan order.
-    pub(crate) fn codec_configs(&self) -> Vec<(Option<bytes::Bytes>, u32)> {
-        self.subscriptions
-            .iter()
-            .map(|subscription| {
-                (
-                    subscription.codec_config.clone(),
-                    subscription.delay_samples,
-                )
-            })
-            .collect()
+    pub(crate) fn codec_configs(&self) -> &[(Option<bytes::Bytes>, u32)] {
+        &self.records
+    }
+
+    /// The tracks that wait to be taken, when there are some.
+    pub(crate) fn late(&self) -> Option<Arc<LateTracks>> {
+        self.late.as_ref().map(|late| Arc::clone(&late.tracks))
     }
 
     /// Start the gate, trimming every track to the video's timeline read
-    /// from `events`. Returns the running side and each track's encoded
-    /// packets, in plan order.
+    /// from `events`. `wanted` says whether something takes the tracks that
+    /// wait ([`OnDemand::wanted`]).
     pub(crate) fn spawn(
         self,
         events: TimelineReceiver,
         pause: Option<Arc<PauseTimeline>>,
-        on_demand: Option<OnDemand>,
+        wanted: Box<dyn Fn() -> bool + Send>,
         cancel: CancellationToken,
-    ) -> std::io::Result<(AudioRuntime, Vec<Receiver<EncodedPacket>>)> {
-        let mut packets = Vec::with_capacity(self.subscriptions.len());
-        let mut tracks = Vec::with_capacity(self.subscriptions.len());
-        for (subscription, name) in self.subscriptions.into_iter().zip(self.names) {
-            packets.push(subscription.packets);
-            tracks.push((name, subscription.handle));
-        }
-        let gate = AudioGate {
-            taps: self.taps,
-            outputs: self.inputs,
-            mixed_down: self.mixed_down,
+    ) -> std::io::Result<(AudioRuntime, AudioPackets)> {
+        let mut gate = AudioGate {
+            taps: Vec::with_capacity(self.tracks.len()),
+            outputs: Vec::with_capacity(self.tracks.len()),
+            mixed_down: Vec::with_capacity(self.tracks.len()),
             events,
             hold_blocks: self.hold_blocks,
             end_grace: self.end_grace,
             pause,
-            on_demand,
+            on_demand: None,
             cancel,
+        };
+        let mut packets = Vec::with_capacity(self.tracks.len());
+        let mut handles = Vec::with_capacity(self.tracks.len());
+        for track in self.tracks {
+            gate.taps.push(track.joined.tap);
+            gate.outputs.push(track.joined.output);
+            gate.mixed_down.push(track.joined.mixed_down);
+            packets.push(track.packets);
+            handles.extend(track.handle);
         }
-        .spawn("openrecord-audio-gate")?;
-        Ok((AudioRuntime { gate, tracks }, packets))
+        let (mut late, mut joined) = (None, None);
+        if let Some(waiting) = self.late {
+            late = Some(Arc::clone(&waiting.tracks));
+            joined = Some(waiting.packets);
+            gate.on_demand = Some(OnDemand {
+                tracks: self.names.len() - packets.len(),
+                wanted,
+                late: waiting.tracks,
+                joined: waiting.joined,
+            });
+        }
+        let runtime = AudioRuntime {
+            gate: gate.spawn("openrecord-audio-gate")?,
+            names: self.names,
+            handles,
+            late,
+        };
+        Ok((runtime, AudioPackets { packets, joined }))
     }
+}
+
+/// The encoded packets of an output's tracks.
+#[derive(Debug, Default)]
+pub(crate) struct AudioPackets {
+    /// Those of the tracks open from the start, in plan order.
+    pub(crate) packets: Vec<Receiver<EncodedPacket>>,
+    /// Where those of a track opened later come, with its place in the
+    /// plan.
+    pub(crate) joined: Option<JoinedPackets>,
 }
 
 /// The audio threads of a running output.
 #[derive(Debug)]
 pub(crate) struct AudioRuntime {
     gate: JoinHandle<AudioGateReport>,
-    tracks: Vec<(String, AudioStreamHandle)>,
+    /// Every track's name, in plan order.
+    names: Vec<String>,
+    /// The streams of the tracks open from the start.
+    handles: Vec<AudioStreamHandle>,
+    late: Option<Arc<LateTracks>>,
 }
 
 impl AudioRuntime {
@@ -835,15 +972,20 @@ impl AudioRuntime {
             .gate
             .join()
             .map_err(|_| RecordingError::Thread("audio gate thread panicked".into()))?;
+        let (handles, late) = (self.handles, self.late);
         let tracks = self
-            .tracks
+            .names
             .into_iter()
             .enumerate()
-            .map(|(index, (name, handle))| AudioTrackReport {
-                name,
-                gate: gate.tracks.get(index).copied().unwrap_or_default(),
-                packets: handle.stream_packets(),
-                encode: handle.encode_report(),
+            .map(|(index, name)| {
+                let late = || late.as_ref()?.handle(index);
+                let handle = handles.get(index).cloned().or_else(late);
+                AudioTrackReport {
+                    name,
+                    gate: gate.tracks.get(index).copied().unwrap_or_default(),
+                    packets: handle.as_ref().map_or(0, AudioStreamHandle::stream_packets),
+                    encode: handle.and_then(|handle| handle.encode_report()),
+                }
             })
             .collect();
         Ok(AudioRecordingReport { gate, tracks })
@@ -889,6 +1031,9 @@ pub struct AudioGateTrackReport {
     pub reached_end: bool,
     /// Whether the encoder went away before the track was complete.
     pub encoder_closed: bool,
+    /// Whether it was not open when the gate stopped, because nothing took
+    /// it ([`OnDemand`]).
+    pub at_rest: bool,
 }
 
 /// What the gate did.
@@ -922,34 +1067,31 @@ pub struct AudioGate {
     /// The spans a recording was paused for, cut out of every track
     /// as they are out of the video (TASK.md 8.1b); `None`: never paused.
     pub pause: Option<Arc<PauseTimeline>>,
-    /// The tracks encoded only while something takes them; `None`: every
-    /// track always is.
+    /// The tracks open only while something takes them; `None`: there is
+    /// none.
     pub on_demand: Option<OnDemand>,
     /// Cancellation.
     pub cancel: CancellationToken,
 }
 
-/// Tracks whose encoder rests while nothing takes what it makes: the
-/// stream's mixes of a program that only records (ADR-0358).
-///
-/// Their sound is left out before the encoder, which goes over the hole
-/// as it does over a computer's sleep: what it makes afterwards is at its
-/// place in time.
+/// Tracks that are open only while something takes what they make: the
+/// stream's mixes of a program that only records (ADR-0485). They follow
+/// the tracks that are always open.
 pub struct OnDemand {
-    /// The first of these tracks; those before it are always encoded.
-    pub from: usize,
+    /// How many there are.
+    tracks: usize,
     /// Whether something takes them now. Asked for each block.
-    pub wanted: Box<dyn Fn() -> bool + Send>,
+    wanted: Box<dyn Fn() -> bool + Send>,
+    /// Opens them, and is told when the gate closes them.
+    late: Arc<LateTracks>,
+    /// Where they come once open.
+    joined: JoinedTracks,
 }
-
-/// A resting encoder still gets one block this often, in engine samples:
-/// a hole of more than a day would end it.
-const RESTING_BLOCK_EVERY: i64 = 3_600 * ENGINE_SAMPLE_RATE as i64;
 
 impl std::fmt::Debug for OnDemand {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("OnDemand")
-            .field("from", &self.from)
+            .field("tracks", &self.tracks)
             .finish_non_exhaustive()
     }
 }
@@ -1091,17 +1233,43 @@ fn to_mono(frame: CapturedAudioFrame) -> CapturedAudioFrame {
 struct Track {
     /// Averaged to mono for its encoder.
     mixed_down: bool,
+    /// See [`JoinedTrack::fit`].
+    fit: Option<ChannelLayout>,
     tap: Option<Receiver<CapturedAudioFrame>>,
     output: Option<Sender<CapturedAudioFrame>>,
     held: VecDeque<CapturedAudioFrame>,
     /// End of the audio forwarded so far, in engine samples.
     forwarded_until: Option<i64>,
-    /// Start of the last block its encoder was given.
-    encoded_at: Option<i64>,
     report: AudioGateTrackReport,
 }
 
 impl Track {
+    /// A track that is not open: it joins once something takes it.
+    fn waiting() -> Self {
+        Self {
+            mixed_down: false,
+            fit: None,
+            tap: None,
+            output: None,
+            held: VecDeque::new(),
+            forwarded_until: None,
+            report: AudioGateTrackReport {
+                at_rest: true,
+                ..AudioGateTrackReport::default()
+            },
+        }
+    }
+
+    fn join(&mut self, joined: JoinedTrack) {
+        self.mixed_down = joined.mixed_down;
+        self.fit = joined.fit;
+        self.tap = Some(joined.tap);
+        self.output = Some(joined.output);
+        self.held.clear();
+        self.forwarded_until = None;
+        self.report.at_rest = false;
+    }
+
     fn close(&mut self) {
         self.tap = None;
         self.output = None;
@@ -1138,6 +1306,8 @@ impl GateRun {
         let samples = u64::from(frame.frame.samples_per_channel);
         let frame = if track.mixed_down {
             to_mono(frame)
+        } else if let Some(layout) = track.fit {
+            in_layout(frame, layout)
         } else {
             frame
         };
@@ -1222,11 +1392,8 @@ impl GateRun {
                 );
                 self.tracks[index].held.push_front(rest);
             }
-            if !self.rests(index, start + skip) {
-                self.tracks[index].encoded_at = Some(start + skip);
-                if let Sent::Cancelled = self.send(index, piece) {
-                    return Sent::Cancelled;
-                }
+            if let Sent::Cancelled = self.send(index, piece) {
+                return Sent::Cancelled;
             }
             self.tracks[index].forwarded_until = Some(take_until);
             if !self.tracks[index].open() {
@@ -1285,20 +1452,23 @@ impl GateRun {
         on_demand: Option<OnDemand>,
         cancel: CancellationToken,
     ) -> Self {
+        let waiting = on_demand.as_ref().map_or(0, |on_demand| on_demand.tracks);
         Self {
             tracks: taps
                 .into_iter()
                 .zip(outputs)
                 .zip(mixed_down.into_iter().chain(std::iter::repeat(false)))
-                .map(|((tap, output), mixed_down)| Track {
-                    mixed_down,
-                    tap: Some(tap),
-                    output: Some(output),
-                    held: VecDeque::new(),
-                    forwarded_until: None,
-                    encoded_at: None,
-                    report: AudioGateTrackReport::default(),
+                .map(|((tap, output), mixed_down)| {
+                    let mut track = Track::waiting();
+                    track.join(JoinedTrack {
+                        tap,
+                        output,
+                        mixed_down,
+                        fit: None,
+                    });
+                    track
                 })
+                .chain(std::iter::repeat_with(Track::waiting).take(waiting))
                 .collect(),
             origin: None,
             progress: None,
@@ -1308,17 +1478,29 @@ impl GateRun {
         }
     }
 
-    /// Whether track `index`'s encoder rests instead of taking the block
-    /// that starts at `start`.
-    fn rests(&self, index: usize, start: i64) -> bool {
+    /// Have the tracks on demand opened when something takes them, and
+    /// close them when nothing does any more. Called for each block that
+    /// comes.
+    fn follow_demand(&mut self) {
         let Some(on_demand) = &self.on_demand else {
-            return false;
+            return;
         };
-        index >= on_demand.from
-            && self.tracks[index]
-                .encoded_at
-                .is_some_and(|last| start - last < RESTING_BLOCK_EVERY)
-            && !(on_demand.wanted)()
+        // Once the video has ended nothing joins, and what is open ends
+        // with it.
+        if self.end.is_some() {
+            return;
+        }
+        let first = self.tracks.len() - on_demand.tracks;
+        if !self.tracks[first..].iter().any(Track::open) {
+            if (on_demand.wanted)() {
+                on_demand.late.ask();
+            }
+        } else if !(on_demand.wanted)() && on_demand.late.close_unless(&on_demand.wanted) {
+            for track in &mut self.tracks[first..] {
+                track.close();
+                track.report.at_rest = true;
+            }
+        }
     }
 
     /// Take in the video's timeline; `Some` stops the gate.
@@ -1410,6 +1592,7 @@ impl AudioGate {
             on_demand,
             cancel,
         } = self;
+        let joined = on_demand.as_ref().map(|late| late.joined.clone());
         let mut run = GateRun::new(taps, outputs, mixed_down, on_demand, cancel);
         let mut wake = Some(events.wake.clone());
         let mut deadline: Option<Instant> = None;
@@ -1437,6 +1620,7 @@ impl AudioGate {
                 select.recv(tap);
             }
             let timeline_index = timeline.as_ref().map(|receiver| select.recv(receiver));
+            let joining = joined.as_ref().map(|joined| select.recv(joined));
             let cancelled = select.recv(&cancel);
             let selected = match deadline {
                 Some(at) => select.select_deadline(at).ok(),
@@ -1454,6 +1638,17 @@ impl AudioGate {
             if index == cancelled {
                 let _ = operation.recv(&cancel);
                 break AudioGateExit::Cancelled;
+            }
+            if Some(index) == joining {
+                let track = joined.as_ref().and_then(|from| operation.recv(from).ok());
+                // One that comes once the video has ended is let go of: a
+                // stop waits for nothing that only just began.
+                if let Some((index, track)) = track.filter(|_| run.end.is_none()) {
+                    if let Some(slot) = run.tracks.get_mut(index) {
+                        slot.join(track);
+                    }
+                }
+                continue;
             }
             if Some(index) == timeline_index {
                 let Some(receiver) = timeline.as_ref() else {
@@ -1473,6 +1668,7 @@ impl AudioGate {
             let (track_index, tap) = &taps[index];
             let track_index = *track_index;
             if let Ok(frame) = operation.recv(tap) {
+                run.follow_demand();
                 let kept = match &pause {
                     Some(pause) => paused_pieces(pause, frame),
                     None => vec![frame],
@@ -1514,6 +1710,8 @@ mod tests {
     use openrecord_media_core::ChannelLayout;
 
     use super::*;
+    use std::sync::atomic::AtomicBool;
+
     use crate::cancellation::cancellation_pair;
     use crate::ports::capture::CaptureSourceId;
 
@@ -1802,69 +2000,181 @@ mod tests {
         assert_eq!(to_mono(block(7)).frame.data, block(7).frame.data);
     }
 
+    /// A late track whose tap and encoder input the test holds, each
+    /// opening sent to `opened`.
+    type Opened = (Sender<CapturedAudioFrame>, Receiver<CapturedAudioFrame>);
+
+    fn late_track(opened: Sender<Opened>) -> (OnDemand, Arc<LateTracks>, Arc<AtomicBool>) {
+        let (late, joined, _packets) = LateTracks::new(Box::new(move |_| {
+            let (tap_tx, tap) = unbounded();
+            let (output, output_rx) = unbounded();
+            let (_, packets) = unbounded();
+            let _ = opened.send((tap_tx, output_rx));
+            Ok(vec![OpenedTrack {
+                index: 1,
+                joined: JoinedTrack {
+                    tap,
+                    output,
+                    mixed_down: false,
+                    fit: None,
+                },
+                packets,
+                handle: None,
+            }])
+        }));
+        let live = Arc::new(AtomicBool::new(false));
+        let asked = Arc::clone(&live);
+        let on_demand = OnDemand {
+            tracks: 1,
+            wanted: Box::new(move || asked.load(Ordering::Acquire)),
+            late: Arc::clone(&late),
+            joined,
+        };
+        (on_demand, late, live)
+    }
+
     #[test]
-    fn a_track_nobody_takes_is_left_out_until_somebody_does() {
+    fn a_track_is_open_only_while_something_takes_it() {
         let (tap, tap_rx) = unbounded();
-        let (stream_tap, stream_tap_rx) = unbounded();
         let (output_tx, output) = unbounded();
-        let (stream_tx, stream) = unbounded();
         let (events, events_rx) = timeline();
         let (_canceller, cancel) = cancellation_pair();
-        let live = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let asked = Arc::clone(&live);
+        let (opened_tx, opened) = unbounded();
+        let (on_demand, late, live) = late_track(opened_tx);
         let gate = AudioGate {
-            taps: vec![tap_rx, stream_tap_rx],
-            outputs: vec![output_tx, stream_tx],
+            taps: vec![tap_rx],
+            outputs: vec![output_tx],
             mixed_down: Vec::new(),
             events: events_rx,
             hold_blocks: 100,
             end_grace: Duration::from_secs(5),
             pause: None,
-            on_demand: Some(OnDemand {
-                from: 1,
-                wanted: Box::new(move || asked.load(std::sync::atomic::Ordering::Acquire)),
-            }),
+            on_demand: Some(on_demand),
             cancel,
         }
         .spawn("test-gate")
         .unwrap();
         events.send(TimelineEvent::Origin(Timestamp::new(0, 30)));
         events.send(TimelineEvent::Progress(Timestamp::new(30, 30)));
-        // The stream's block first: once the recorded one came out, the
-        // gate has dealt with both.
         let step = |start: i64| {
-            stream_tap.send(block(start)).unwrap();
             tap.send(block(start)).unwrap();
             let taken = output.recv_timeout(Duration::from_secs(5)).unwrap();
             assert_eq!(taken.frame.pts.ticks, start);
-            while !stream_tap.is_empty() {
-                std::thread::yield_now();
-            }
         };
-        for start in [0, 480, 960, 1_440] {
+        for start in [0, 480, 960] {
             step(start);
         }
-        live.store(true, std::sync::atomic::Ordering::Release);
-        for start in [1_920, 2_400] {
-            step(start);
+        assert!(opened.is_empty(), "nothing takes it: it is not open");
+
+        // Something does: the next block has it opened, beside the gate.
+        live.store(true, Ordering::Release);
+        step(1_440);
+        let (late_tap, late_output) = opened.recv_timeout(Duration::from_secs(5)).unwrap();
+        for start in [1_440, 1_920, 2_400] {
+            late_tap.send(block(start)).unwrap();
         }
-        events.send(TimelineEvent::End(Timestamp::new(2, 30)));
-        for tap in [&tap, &stream_tap] {
-            tap.send(block(2_880)).unwrap();
+        for start in [1_440, 1_920, 2_400] {
+            let taken = late_output.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(taken.frame.pts.ticks, start, "none is left out");
         }
+
+        // Nothing does any more: it closes, and the recorded one goes on.
+        live.store(false, Ordering::Release);
+        step(2_880);
+        assert!(late_output.recv_timeout(Duration::from_secs(5)).is_err());
+        assert!(!late.is_open());
+        step(3_360);
+
+        // Opened by who wants it, not by the gate, it is not opened twice.
+        live.store(true, Ordering::Release);
+        late.open().unwrap();
+        step(3_840);
+        assert_eq!(opened.len(), 1);
+
+        events.send(TimelineEvent::End(Timestamp::new(3, 30)));
+        drop(opened.try_recv().unwrap());
+        tap.send(block(4_800)).unwrap();
         let report = gate.join().unwrap();
         assert_eq!(report.exit, AudioGateExit::Ended);
-        assert!(report.tracks.iter().all(|track| track.reached_end));
-        let starts: Vec<i64> = stream.iter().map(|frame| frame.frame.pts.ticks).collect();
-        // The first block tells the encoder where the sound starts. Whether
-        // the last one before going live is still taken is a matter of
-        // when the gate came to it.
-        assert_eq!(starts.first(), Some(&0));
-        assert!(
-            !starts.contains(&480) && !starts.contains(&960),
-            "{starts:?}"
+        assert!(report.tracks[0].reached_end && !report.tracks[0].at_rest);
+    }
+
+    #[test]
+    fn a_stop_waits_for_no_track_that_is_not_open() {
+        let (tap, tap_rx) = unbounded();
+        let (output_tx, output) = unbounded();
+        let (events, events_rx) = timeline();
+        let (_canceller, cancel) = cancellation_pair();
+        let (opened_tx, opened) = unbounded();
+        let (on_demand, _late, _live) = late_track(opened_tx);
+        let gate = AudioGate {
+            taps: vec![tap_rx],
+            outputs: vec![output_tx],
+            mixed_down: Vec::new(),
+            events: events_rx,
+            hold_blocks: 100,
+            // Waited for, it would hold the gate for longer than the test.
+            end_grace: Duration::from_secs(600),
+            pause: None,
+            on_demand: Some(on_demand),
+            cancel,
+        }
+        .spawn("test-gate")
+        .unwrap();
+        events.send(TimelineEvent::Origin(Timestamp::new(0, 30)));
+        events.send(TimelineEvent::End(Timestamp::new(1, 30)));
+        for start in (0..2_400).step_by(480) {
+            tap.send(block(start)).unwrap();
+        }
+        let gate = gate.join().unwrap();
+        assert_eq!(output.try_iter().count(), 4);
+        assert!(opened.is_empty());
+        assert!(gate.tracks[1].at_rest && !gate.tracks[1].reached_end);
+        // Nothing of the recording is missing for it.
+        let ended = EncodeLoopReport {
+            frames_encoded: 4,
+            frames_skipped_busy: 0,
+            frames_paused: 0,
+            packets_forwarded: 4,
+            feed_to_packet: crate::services::encode_loop::LatencyHistogram::default(),
+            frames_over_budget: 0,
+            output: crate::services::encode_loop::EncodeOutput::default(),
+            exit: EncodeLoopExit::InputClosed,
+        };
+        let track = |index: usize, encode| AudioTrackReport {
+            name: String::new(),
+            gate: gate.tracks[index],
+            packets: 0,
+            encode,
+        };
+        let tracks = vec![track(0, Some(ended)), track(1, None)];
+        assert!(AudioRecordingReport { gate, tracks }.healthy());
+    }
+
+    #[test]
+    fn a_mix_that_changed_layout_keeps_the_channels_its_encoder_takes() {
+        let stereo = CapturedAudioFrame {
+            frame: AudioFrame {
+                layout: ChannelLayout::Stereo,
+                samples_per_channel: 2,
+                data: [1.0_f32, 2.0, 3.0, 4.0]
+                    .iter()
+                    .flat_map(|sample| sample.to_le_bytes())
+                    .collect(),
+                ..block(7).frame
+            },
+            ..block(7)
+        };
+        let wide = in_layout(stereo.clone(), ChannelLayout::FivePointOne);
+        assert_eq!(wide.frame.layout, ChannelLayout::FivePointOne);
+        assert_eq!(wide.frame.pts, stereo.frame.pts);
+        assert_eq!(
+            values(&wide),
+            [1.0, 2.0, 0.0, 0.0, 0.0, 0.0, 3.0, 4.0, 0.0, 0.0, 0.0, 0.0]
         );
-        assert!(starts.ends_with(&[1_920, 2_400, 2_880]), "{starts:?}");
+        let back = in_layout(wide, ChannelLayout::Stereo);
+        assert_eq!(back.frame.data, stereo.frame.data);
+        assert_eq!(values(&in_layout(back, ChannelLayout::Mono)), [1.0, 3.0]);
     }
 
     #[test]
