@@ -2965,6 +2965,14 @@ keys! {
     AreaKeepClips = "notification_area.keep_clips",
     /// It: ends Open Record.
     AreaQuit = "notification_area.quit",
+    /// Asked when Open Record is closed while something records or streams.
+    QuitAskTitle = "quit.ask.title",
+    /// It: what closing would do.
+    QuitAskBody = "quit.ask.body",
+    /// It: the answer that ends nothing.
+    QuitAskKeep = "quit.ask.keep",
+    /// It: the answer that ends everything.
+    QuitAskEnd = "quit.ask.end",
     /// The menu of the clips' length: its name and heading.
     PanelClipLength = "production.panels.clip_length",
     /// A length under a minute, or not in whole minutes: `{n}` seconds.
@@ -3338,6 +3346,11 @@ keys! {
     SystemNoticeNoSound = "notifications.system.no_sound",
     /// Its body.
     SystemNoticeNoSoundBody = "notifications.system.no_sound_body",
+    /// What the system shows of a recording or a stream in which nothing
+    /// was heard since it started.
+    SystemNoticeNothingHeard = "notifications.system.nothing_heard",
+    /// Its body.
+    SystemNoticeNothingHeardBody = "notifications.system.nothing_heard_body",
     /// The window's title of a missing `{input}`, and of its return.
     NotifyInputMissing = "notifications.input_missing",
     NotifyInputBack = "notifications.input_back",

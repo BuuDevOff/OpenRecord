@@ -53,6 +53,8 @@ pub enum BackgroundEvent {
     InputBack,
     /// A recording or a stream started without any sound.
     NoSound,
+    /// Nothing was heard in a recording or a stream since it started.
+    NothingHeard,
     /// What the viewers of a delayed stream did not see was saved.
     DelayClipSaved,
     /// It could not be saved.
@@ -151,7 +153,7 @@ impl SettingsNews {
 
 impl BackgroundEvent {
     /// Every event.
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 36] = [
         Self::ReplaySaved,
         Self::ReplayFailed,
         Self::RemuxFinished,
@@ -169,6 +171,7 @@ impl BackgroundEvent {
         Self::InputMissing,
         Self::InputBack,
         Self::NoSound,
+        Self::NothingHeard,
         Self::DelayClipSaved,
         Self::DelayClipFailed,
         Self::ClipsNearLimit,
@@ -200,7 +203,9 @@ impl BackgroundEvent {
                 NoticeTopic::Recording
             }
             Self::TitleNotSet(_) | Self::ChannelDropped => NoticeTopic::Stream,
-            Self::InputMissing | Self::InputBack | Self::NoSound => NoticeTopic::Sound,
+            Self::InputMissing | Self::InputBack | Self::NoSound | Self::NothingHeard => {
+                NoticeTopic::Sound
+            }
             Self::ClipsNearLimit
             | Self::ClipsRemoved
             | Self::ClipsNotRemoved
@@ -261,6 +266,10 @@ impl BackgroundEvent {
             ),
             Self::InputBack => (Key::SystemNoticeInputBack, Key::SystemNoticeInputBackBody),
             Self::NoSound => (Key::SystemNoticeNoSound, Key::SystemNoticeNoSoundBody),
+            Self::NothingHeard => (
+                Key::SystemNoticeNothingHeard,
+                Key::SystemNoticeNothingHeardBody,
+            ),
             Self::DelayClipSaved => (Key::SystemNoticeDelayClip, Key::SystemNoticeDelayClipBody),
             Self::DelayClipFailed => (
                 Key::SystemNoticeDelayClipFailed,
@@ -331,6 +340,7 @@ impl BackgroundEvent {
             | Self::ClipsNearLimit
             | Self::ClipsNotRemoved
             | Self::InputMissing
+            | Self::NothingHeard
             | Self::SetAside(_)
             | Self::Settings(_)
             | Self::RuleTurnedOff => NotificationTone::Warning,

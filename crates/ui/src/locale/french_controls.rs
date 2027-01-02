@@ -105,6 +105,22 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Quitter",
     ),
     (
+        Key::QuitAskTitle,
+        "Fermer Open Record\u{a0}?",
+    ),
+    (
+        Key::QuitAskBody,
+        "Un enregistrement ou un direct est en cours. Fermer Open Record y met fin.",
+    ),
+    (
+        Key::QuitAskKeep,
+        "Continuer",
+    ),
+    (
+        Key::QuitAskEnd,
+        "Arrêter et fermer",
+    ),
+    (
         Key::PanelClipLength,
         "Durée des clips",
     ),

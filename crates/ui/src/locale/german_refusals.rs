@@ -249,11 +249,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::RefusedTrimRange,
-        "{node}: der Eingangspegel muss zwischen Stille und +24\u{a0}dB liegen",
+        "der Eingangspegel von {node} muss zwischen Stille und +24\u{a0}dB liegen",
     ),
     (
         Key::RefusedSyncRange,
-        "{node}: die Verzögerung muss zwischen 0 und 1000\u{a0}ms liegen",
+        "die Verzögerung von {node} muss zwischen 0 und 1000\u{a0}ms liegen",
     ),
     (
         Key::RefusedLinkGainRange,
@@ -352,9 +352,15 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::RefusedDefaultTrack,
         "die Standardspur muss eine der aufgenommenen Spuren sein",
     ),
-    (Key::RefusedRouteNoTrack, "{route}: Spur {id} gibt es nicht"),
+    (
+        Key::RefusedRouteNoTrack,
+        "Spur {id} der Route {route} gibt es nicht",
+    ),
     (Key::RefusedTrackTwice, "Spur {id} wird zweimal aufgenommen"),
-    (Key::RefusedRouteNoBus, "{route}: {bus} gibt es nicht"),
+    (
+        Key::RefusedRouteNoBus,
+        "die Route {route} verweist auf {bus}, den es nicht gibt",
+    ),
     (Key::RefusedNotMonitorBus, "{bus} ist kein Mithörbus"),
     (Key::RefusedNotDeviceOutput, "{bus} ist keine Geräteausgabe"),
     (Key::RefusedTwoMasters, "es gibt mehr als einen Master-Bus"),

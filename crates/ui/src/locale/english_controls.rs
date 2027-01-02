@@ -92,6 +92,22 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Quit",
     ),
     (
+        Key::QuitAskTitle,
+        "Close Open Record?",
+    ),
+    (
+        Key::QuitAskBody,
+        "A recording or a stream is running. Closing Open Record ends it.",
+    ),
+    (
+        Key::QuitAskKeep,
+        "Keep running",
+    ),
+    (
+        Key::QuitAskEnd,
+        "End and close",
+    ),
+    (
         Key::PanelClipLength,
         "Clip length",
     ),

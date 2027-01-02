@@ -8,6 +8,7 @@ use openrecord_application::ports::performance_reports::{
     InMemoryStatisticsChoices, StatisticsChoices, StatisticsLevel,
 };
 use openrecord_application::ports::second_start::SecondStarts;
+use openrecord_application::ports::system_quit::SystemQuit;
 use openrecord_application::ports::telemetry_consent::{
     InMemoryTelemetryConsent, TelemetryConsent, TelemetryConsentStore,
 };
@@ -58,6 +59,9 @@ pub struct StartupServices {
     /// What keeps Open Record without its window (ADR-0391). `None` where
     /// the system has no notification area: closing the window ends it.
     pub background: Option<BackgroundServices>,
+    /// The requests to quit that the window does not hear (ADR-0489).
+    /// `None` where it hears them all.
+    pub system_quit: Option<Arc<dyn SystemQuit>>,
     /// Called from the interface's thread about once a second, to say it
     /// answers (ADR-0470). `None`: nothing watches it.
     pub pulse: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -87,6 +91,7 @@ impl StartupServices {
             welcome: None,
             second_starts: None,
             background: None,
+            system_quit: None,
             pulse: None,
             quitting: None,
         }

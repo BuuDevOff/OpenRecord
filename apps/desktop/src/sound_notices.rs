@@ -1,7 +1,7 @@
 //! What the window says of sound missing from a recording or a stream: an
 //! input whose device was unplugged, or was never there, and a recording
-//! or a stream started without any sound. Without it the user learns of a
-//! silent track when they play the file.
+//! or a stream started without any sound, or in which nothing is heard.
+//! Without it the user learns of a silent track when they play the file.
 //!
 //! The routing conditions' watch steps what is made here while something
 //! runs ([`SoundWatch`]); nothing is read before.
@@ -9,6 +9,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use openrecord_application::ports::recorder::Recorder;
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_domain::audio_routing::single_track_document;
 use openrecord_ui::{BackgroundEvent, InputNews, NotificationInbox};
@@ -22,15 +23,18 @@ pub type SilentStream = Box<dyn Fn() -> bool + Send>;
 /// Post to `inbox` what is missing from the sound of `audio`: the inputs
 /// of `routing` (the default routing without one, as the engine runs it),
 /// and all of it when the engine did not start or `silent` says the
-/// stream has none.
+/// stream has none. And that nothing is heard since the recording of
+/// `main`, or the stream, started.
 #[must_use]
 pub fn sound_watch(
     audio: &Arc<AppAudio>,
     routing: Option<Arc<AudioRoutingService>>,
     silent: SilentStream,
+    main: Arc<dyn Recorder>,
     inbox: Arc<NotificationInbox>,
 ) -> SoundWatch {
     let audio = Arc::clone(audio);
+    let meters = audio.meter_levels();
     SoundWatch::new(
         Box::new(move || {
             routing
@@ -43,10 +47,13 @@ pub fn sound_watch(
             let engine = audio.engine(Duration::ZERO).err();
             engine.is_some_and(|reason| reason != NoSound::Starting) || (live && silent())
         }),
+        Box::new(move |levels| meters.levels(levels)),
+        Box::new(move || main.status()),
         Box::new(move |news| match news {
             SoundNews::Missing(input) => inbox.post_input_news(InputNews { input, back: false }),
             SoundNews::Back(input) => inbox.post_input_news(InputNews { input, back: true }),
             SoundNews::Silent => inbox.post_event(BackgroundEvent::NoSound),
+            SoundNews::Quiet => inbox.post_event(BackgroundEvent::NothingHeard),
         }),
     )
 }

@@ -294,6 +294,17 @@ mod tests {
     }
 
     #[test]
+    fn a_host_name_may_hold_an_underscore() {
+        for (protocol, url) in [
+            (Protocol::Rtmp, "rtmp://my_server/live"),
+            (Protocol::Rtmps, "rtmps://my_server/live"),
+        ] {
+            let endpoint = parse(protocol, url);
+            assert_eq!((endpoint.host(), endpoint.tc_url()), ("my_server", url));
+        }
+    }
+
+    #[test]
     fn documented_server_shapes_split_into_app_and_tc_url() {
         let cases = [
             (

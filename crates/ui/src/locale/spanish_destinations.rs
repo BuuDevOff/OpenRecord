@@ -161,7 +161,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::DestIpv6, "Escribe la dirección IPv6 como [2001:db8::1]."),
     (Key::DestPort, "Usa un puerto entre 1 y 65535."),
     (Key::DestHostMissing, "Añade el nombre del servidor después de {scheme}://."),
-    (Key::DestHost, "Usa solo letras, números, puntos y guiones en el nombre del servidor."),
+    (Key::DestHost, "Usa solo letras, números, puntos, guiones y guiones bajos en el nombre del servidor."),
     (Key::DestSrtPort, "SRT necesita un puerto, como {example}."),
     (Key::DestPathMissing, "Añade la ruta después del nombre del servidor, como {example}."),
     (Key::DestPassphraseEmpty, "Escribe una frase de contraseña o deja el campo vacío."),

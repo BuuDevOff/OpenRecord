@@ -16,6 +16,7 @@ use openrecord_application::ports::window_backdrop::CORNER_RADIUS;
 use super::import_report::{ImportReportEvent, ImportReportView};
 use super::input_sign::{sign, InputSign};
 use super::kept::{follows, Kept};
+use super::leave_question::LeaveQuestion;
 use super::library::LibraryTab;
 use super::marketplace::{MarketplaceEvent, MarketplaceView};
 use super::production::ProductionEvent;
@@ -135,6 +136,8 @@ pub struct Shell {
     update_question: Entity<UpdateQuestion>,
     /// The report of an import, over every tab (ADR-0457).
     import_report: Entity<ImportReportView>,
+    /// The question before it closes on air, over every tab (ADR-0489).
+    leave_question: Entity<LeaveQuestion>,
     /// Changes made to the settings, counted.
     edits: u64,
     /// The count of changes last saved.
@@ -246,7 +249,8 @@ impl Shell {
         let notifications = cx.new(Notifications::from_services);
         // What brings this window forward: another start (ADR-0314), and
         // the icon it hides behind (ADR-0391).
-        background::watch(&production, window, cx);
+        let leave_question = cx.new(LeaveQuestion::new);
+        background::watch(&production, &leave_question, window, cx);
         // The adaptive policy's preview cap and steps (ADR-0266).
         crate::adaptive::follow(cx);
         // A software encoder that does not keep up (ADR-0349).
@@ -277,7 +281,7 @@ impl Shell {
             &update,
             &update_question,
             &import_report,
-            &welcome,
+            (&welcome, &leave_question),
             cx,
         );
         let rounded = backdrop::native_window(window)
@@ -293,6 +297,7 @@ impl Shell {
             update,
             update_question,
             import_report,
+            leave_question,
             settings_view,
             welcome,
             rounded,
@@ -623,13 +628,15 @@ pub(super) mod display_settings;
 
 impl Shell {
     /// What is drawn over the tab: the toasts and the open notification
-    /// centre (ADR-0206), then the report of an import (ADR-0457) and the
-    /// question of an update (ADR-0363).
-    fn over_the_tab(&self) -> [gpui::AnyElement; 3] {
+    /// centre (ADR-0206), then the report of an import (ADR-0457), the
+    /// question of an update (ADR-0363) and the one before it closes on air
+    /// (ADR-0489).
+    fn over_the_tab(&self) -> [gpui::AnyElement; 4] {
         [
             self.notifications.clone().into_any_element(),
             self.import_report.clone().into_any_element(),
             self.update_question.clone().into_any_element(),
+            self.leave_question.clone().into_any_element(),
         ]
     }
 
@@ -795,11 +802,11 @@ fn leave_focus_in_notices(
     update: &Entity<UpdateView>,
     question: &Entity<UpdateQuestion>,
     report: &Entity<ImportReportView>,
-    welcome: &Entity<Welcome>,
+    (welcome, leave): (&Entity<Welcome>, &Entity<LeaveQuestion>),
     cx: &mut App,
 ) {
     let (recovery, update, question) = (recovery.clone(), update.clone(), question.clone());
-    let (report, welcome) = (report.clone(), welcome.clone());
+    let (report, welcome, leave) = (report.clone(), welcome.clone(), leave.clone());
     production.update(cx, |production, _| {
         production.leave_focus_while(move |window, cx| {
             recovery.read(cx).holds_focus(window)
@@ -807,6 +814,7 @@ fn leave_focus_in_notices(
                 || question.read(cx).holds_focus(window, cx)
                 || report.read(cx).holds_focus(window, cx)
                 || welcome.read(cx).holds_focus(window, cx)
+                || leave.read(cx).holds_focus(window, cx)
         });
     });
 }

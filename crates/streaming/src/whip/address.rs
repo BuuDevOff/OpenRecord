@@ -133,6 +133,7 @@ mod tests {
         assert_eq!(read("http://127.0.0.1:81/x").port, 81);
         assert_eq!(read("http://[::1]/x").host, "::1");
         assert_eq!(read("http://localhost/x").port, 80);
+        assert_eq!(read("https://my_server/x").host, "my_server");
     }
 
     #[test]

@@ -145,6 +145,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SystemNoticeNoSoundBody,
         "Só a imagem continua. Pare, veja em Configurações, Áudio, e inicie de novo.",
     ),
+    (Key::SystemNoticeNothingHeard, "Nenhum som até agora"),
+    (Key::SystemNoticeNothingHeardBody, "A gravação ou transmissão está em silêncio. Se deveria ter som, veja em Configurações, Áudio."),
     (Key::NotifyInputMissing, "Sem som de {input}"),
     (Key::NotifyInputBack, "O som de {input} voltou"),
     (

@@ -753,7 +753,7 @@ pub(crate) fn measured(written: String) -> String {
 /// capital or a number, after an opening mark if it has one.
 #[cfg(test)]
 pub(crate) fn starts_a_sentence(text: &str) -> bool {
-    text.trim_start_matches(['¿', '¡', '«', '„', '“', '"'])
+    text.trim_start_matches(['¿', '¡', '«', '\u{a0}', '„', '“', '"'])
         .starts_with(|c: char| c.is_uppercase() || c.is_numeric() || c == '{')
 }
 

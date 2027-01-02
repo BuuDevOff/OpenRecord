@@ -19,7 +19,7 @@ use crate::components::{
 use crate::locale::{say, say_with, Key};
 use crate::theme::Palette;
 use crate::tokens::{font_size, icon_size, px, radius, spacing};
-use crate::views::production::layout::header_meta;
+use crate::views::production::layout::header_count;
 
 /// Border of the buttons, for their focus rings.
 const BORDER: f32 = 1.0;
@@ -117,7 +117,7 @@ impl ScenesRail {
                     .text_color(palette.text)
                     .child(canvas_name(canvas)),
             )
-            .child(header_meta(count.to_string(), palette))
+            .child(header_count(count.to_string(), palette))
             .child(div().flex_1())
             .child(self.add_to_canvas_button(canvas, palette, cx));
         let list = if rows.is_empty() {

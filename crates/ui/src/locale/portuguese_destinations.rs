@@ -244,7 +244,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::DestHost,
-        "Use apenas letras, números, pontos e hifens no nome do servidor.",
+        "Use apenas letras, números, pontos, hifens e sublinhados no nome do servidor.",
     ),
     (Key::DestSrtPort, "SRT exige uma porta, como {example}."),
     (

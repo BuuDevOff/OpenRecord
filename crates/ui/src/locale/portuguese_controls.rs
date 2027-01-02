@@ -69,6 +69,13 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AreaSaveClip, "Salvar um clipe"),
     (Key::AreaKeepClips, "Clipes ativados"),
     (Key::AreaQuit, "Sair"),
+    (Key::QuitAskTitle, "Fechar o Open Record?"),
+    (
+        Key::QuitAskBody,
+        "Há uma gravação ou transmissão em andamento. Fechar o Open Record encerra tudo.",
+    ),
+    (Key::QuitAskKeep, "Manter aberto"),
+    (Key::QuitAskEnd, "Encerrar e fechar"),
     (Key::PanelClipLength, "Duração dos clipes"),
     (Key::PanelClipSeconds, "{n} s"),
     (Key::PanelClipMinutes, "{n} min"),

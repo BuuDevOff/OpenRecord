@@ -11,6 +11,11 @@ track, so the file plays on without a gap. When a recording cannot be
 paused, the button says so. The status line under the controls names
 the file being written and, once it is saved, offers **Show in folder**.
 
+Closing Open Record while it records or streams asks first. **Keep running**
+changes nothing; **End and close** ends both at once, finishes the file and
+closes. What an Instant Delay still holds is then not shown to the viewers: to
+let it play out, use **End Live** first.
+
 What gets recorded:
 
 - **The picture:** the active scene, or studio mode's Program, composed at
@@ -225,7 +230,7 @@ on or off, and quits. Two choices, off at first, use it:
 
 - **Keep clipping when the window closes** hides the window instead of ending
   Open Record, while clips are on. During a recording or a stream, closing the
-  window still ends Open Record.
+  window asks first, as below.
 - **Start with Windows** opens Open Record with your session, hidden if it keeps
   clipping without its window. If you turned it off in the settings of Windows,
   turn it back on there. Turn it off before you uninstall Open Record.

@@ -10,7 +10,7 @@ use gpui::{px, size, DisplayId, Task, TestAppContext, WindowBounds};
 use openrecord_application::in_memory::InMemoryPreferencesStore;
 use openrecord_application::ports::preferences::{PreferencesStore, WindowPlacement};
 
-use super::{await_window, opening_place};
+use super::{await_window, opening_place, reach_as_it_quits, Ending};
 use crate::services::UiServices;
 
 /// The start of the app over `store`, up to where its window opens.
@@ -46,6 +46,44 @@ fn kept_id(app: &TestAppContext, id: DisplayId) -> String {
             .expect("the display")
             .to_string()
     })
+}
+
+/// A view that saves as its window goes.
+struct Saving;
+
+impl gpui::Render for Saving {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<'_, Self>,
+    ) -> impl gpui::IntoElement {
+        gpui::div()
+    }
+}
+
+#[test]
+fn where_quitting_ends_the_process_the_run_ends_once_its_views_are_gone() {
+    let mut app = TestAppContext::single();
+    let done = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let ending = Rc::new(Ending::new({
+        let done = Rc::clone(&done);
+        move |opened| {
+            done.borrow_mut()
+                .push(format!("finished, opened: {opened}"));
+        }
+    }));
+    ending.opened.set(true);
+    app.update(|cx| reach_as_it_quits(Rc::clone(&ending), cx));
+    let saved = Rc::clone(&done);
+    let _window = app.open_window(size(px(300.0), px(200.0)), move |_, cx| {
+        cx.on_release(move |_, _| saved.borrow_mut().push("saved".to_owned()))
+            .detach();
+        Saving
+    });
+    app.update(gpui::App::shutdown);
+    // What `run` does where the event loop returns.
+    ending.reach();
+    assert_eq!(*done.borrow(), ["saved", "finished, opened: true"]);
 }
 
 #[test]

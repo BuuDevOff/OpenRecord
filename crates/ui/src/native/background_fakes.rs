@@ -81,11 +81,10 @@ impl SystemStarts for FakeStarts {
     }
 }
 
-/// The services over `area` and `starts`, with nothing on air.
+/// The services over `area` and `starts`.
 pub fn services(area: &Arc<FakeArea>, starts: Option<Arc<FakeStarts>>) -> BackgroundServices {
     BackgroundServices {
         area: Arc::clone(area) as _,
-        on_air: Arc::new(|| false),
         starts: starts.map(|starts| starts as _),
         started_by_system: false,
     }

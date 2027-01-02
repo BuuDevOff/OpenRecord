@@ -138,6 +138,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SystemNoticeNoSoundBody,
         "Идёт только изображение. Остановите, откройте «Настройки», «Звук» и начните снова.",
     ),
+    (Key::SystemNoticeNothingHeard, "Звука пока нет"),
+    (
+        Key::SystemNoticeNothingHeardBody,
+        "В записи или трансляции пока тишина. Если звук должен быть, откройте «Настройки», «Звук».",
+    ),
     (Key::NotifyInputMissing, "Нет звука с входа {input}"),
     (Key::NotifyInputBack, "Звук с входа {input} вернулся"),
     (

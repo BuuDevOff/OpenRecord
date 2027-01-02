@@ -1115,7 +1115,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceRecoveryFileFailed,
-        "não foi possível ler, gravar ou remover “{name}” ({reason})",
+        "“{name}” não pôde ser lido, gravado ou removido ({reason})",
     ),
     (
         Key::ServiceRecoveryFileHeld,
@@ -1647,7 +1647,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceCannotBeMonitored,
-        "não é possível monitorar {name}: {reason}",
+        "{name} não pode ser monitorado: {reason}",
     ),
     (Key::ServiceThereIsNothingToPaste, "não há nada para colar"),
     (

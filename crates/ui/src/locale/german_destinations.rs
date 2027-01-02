@@ -251,7 +251,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::DestHost,
-        "Im Servernamen sind nur Buchstaben, Ziffern, Punkte und Bindestriche erlaubt.",
+        "Im Servernamen sind nur Buchstaben, Ziffern, Punkte, Bindestriche und Unterstriche erlaubt.",
     ),
     (Key::DestSrtPort, "SRT braucht einen Port, etwa {example}."),
     (

@@ -89,6 +89,7 @@ pub mod system_contrast;
 pub mod system_languages;
 pub mod system_motion;
 pub mod system_permissions;
+pub mod system_quit;
 pub mod system_start;
 pub mod telemetry_consent;
 pub mod text;

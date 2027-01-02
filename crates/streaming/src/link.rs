@@ -606,6 +606,13 @@ mod tests {
     }
 
     #[test]
+    fn tls_takes_a_host_name_with_an_underscore() {
+        // The name a certificate is checked against, for RTMPS and WHIP.
+        let name = ServerName::try_from("my_server").unwrap();
+        assert!(matches!(name, ServerName::DnsName(_)));
+    }
+
+    #[test]
     fn socket_errors_map_by_kind() {
         let cases = [
             (

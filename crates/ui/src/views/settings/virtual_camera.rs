@@ -129,7 +129,7 @@ fn install_state(status: Option<&VirtualCameraStatus>, language: Language) -> Sh
         Some(
             VirtualCameraStatus::NotInstalled { reason }
             | VirtualCameraStatus::Unsupported { reason },
-        ) => reason.clone().into(),
+        ) => Reason::from(reason.clone()).said_in(language).into(),
     }
 }
 
@@ -626,7 +626,14 @@ mod tests {
         );
         assert_eq!(
             install_state(Some(&not_installed()), Language::French),
-            "The camera is not installed yet.",
+            "La caméra n’est pas encore installée."
+        );
+        let unknown = VirtualCameraStatus::NotInstalled {
+            reason: "Nobody translated this.".into(),
+        };
+        assert_eq!(
+            install_state(Some(&unknown), Language::French),
+            "Nobody translated this.",
             "the service's own words"
         );
     }

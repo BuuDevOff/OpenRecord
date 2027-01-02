@@ -123,6 +123,7 @@ mod tests {
         assert_eq!(plain.latency, Duration::from_millis(120));
         assert_eq!(plain.key_size, KeySize::Unspecified);
         assert!(plain.stream_id.is_none() && plain.passphrase.is_none());
+        assert_eq!(address("srt://my_server:9000").unwrap().host, "my_server");
 
         let asked = address("srt://[2001:db8::1]:9000/?latency=400&pbkeylen=32").unwrap();
         assert_eq!(asked.to_string(), "srt://[2001:db8::1]:9000");

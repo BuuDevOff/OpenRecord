@@ -150,6 +150,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Nur das Bild läuft weiter. Beenden, unter Einstellungen, „Audio“ nachsehen und \
          neu starten.",
     ),
+    (Key::SystemNoticeNothingHeard, "Bisher ist nichts zu hören"),
+    (Key::SystemNoticeNothingHeardBody, "Aufnahme oder Stream ist bisher still. Falls Ton da sein sollte, sehen Sie unter Einstellungen, „Audio“ nach."),
     (Key::NotifyInputMissing, "Kein Ton von {input}"),
     (Key::NotifyInputBack, "Ton von {input} ist zurück"),
     (

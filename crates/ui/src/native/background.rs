@@ -6,6 +6,10 @@
 //! clipping, clips are on, nothing records or streams, and the icon is there
 //! to bring the window back. A start made with the system opens hidden in the
 //! same case.
+//!
+//! Closing it, or quitting from the icon or from the system, asks first while
+//! something records or streams (ADR-0489), with or without an icon: nothing
+//! ends until the user says so.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -22,6 +26,7 @@ use super::second_start;
 use crate::backdrop::native_window;
 use crate::locale::{language, text, Key, Locale};
 use crate::services::UiServices;
+use crate::views::leave_question::{on_air, LeaveQuestion};
 use crate::ProductionView;
 
 #[cfg(test)]
@@ -37,8 +42,6 @@ const ICON_WAIT: Duration = Duration::from_secs(60);
 pub struct BackgroundServices {
     /// The icon and the hidden windows.
     pub area: Arc<dyn NotificationArea>,
-    /// Whether something records or streams.
-    pub on_air: Arc<dyn Fn() -> bool + Send + Sync>,
     /// The programs the system starts; `None` where it starts none.
     pub starts: Option<Arc<dyn SystemStarts>>,
     /// The system made this start.
@@ -93,11 +96,22 @@ pub(crate) fn begin(cx: &mut App) {
 
 /// Show the icon as long as the main `window` is open, run what its menu
 /// asks of `production`, and hide the windows instead of closing them where
-/// the user chose that. Without a notification area only another start
-/// (ADR-0314) is heard.
-pub(crate) fn watch(production: &Entity<ProductionView>, window: &mut Window, cx: &mut App) {
+/// the user chose that. On air, closing and quitting ask `leave` first.
+/// Without a notification area only that, and another start (ADR-0314), is
+/// heard.
+pub(crate) fn watch(
+    production: &Entity<ProductionView>,
+    leave: &Entity<LeaveQuestion>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     second_start::watch(window, cx);
     super::pulse::start(cx);
+    window.on_window_should_close(cx, {
+        let leave = leave.clone();
+        move |window, cx| may_leave(&leave, window, cx) && !hide_instead(window, cx)
+    });
+    ask_before_the_system_quits(leave, window, cx);
     let Some(area) = services(cx).map(|services| Arc::clone(&services.area)) else {
         return;
     };
@@ -123,20 +137,23 @@ pub(crate) fn watch(production: &Entity<ProductionView>, window: &mut Window, cx
     })
     .detach();
     cx.observe_global::<Locale>(move |cx| say(cx)).detach();
-    window.on_window_should_close(cx, |window, cx| !hide_instead(window, cx));
     if is_hidden(cx) {
         show_without_icon(Arc::clone(&area), window, cx);
     }
     let Some(mut commands) = area.commands() else {
         return;
     };
-    let production = production.downgrade();
+    let (production, leave) = (production.downgrade(), leave.clone());
     window
         .spawn(cx, async move |cx| {
             while let Some(command) = commands.next().await {
                 let ran = cx.update(|window, cx| match command {
                     AreaCommand::Open => come_forward(window, cx),
-                    AreaCommand::Quit => cx.quit(),
+                    AreaCommand::Quit => {
+                        if may_leave(&leave, window, cx) {
+                            cx.quit();
+                        }
+                    }
                     AreaCommand::SaveClip => {
                         let _ = production.update(cx, ProductionView::save_clip_from_area);
                     }
@@ -166,13 +183,46 @@ fn menu(clipping: Option<bool>, cx: &App) -> AreaMenu {
     }
 }
 
+/// Whether Open Record may close now. While something records or streams it
+/// may not: `leave` asks, in front, and closes it if the user says so.
+fn may_leave(leave: &Entity<LeaveQuestion>, window: &mut Window, cx: &mut App) -> bool {
+    if !on_air(cx) {
+        return true;
+    }
+    come_forward(window, cx);
+    leave.update(cx, |leave, cx| leave.ask(window, cx));
+    false
+}
+
+/// Ask `leave` too where the system quits without closing the main `window`,
+/// as the Dock of macOS does.
+fn ask_before_the_system_quits(leave: &Entity<LeaveQuestion>, window: &Window, cx: &App) {
+    let Some(system) = cx
+        .try_global::<UiServices>()
+        .and_then(|services| services.startup.system_quit.clone())
+    else {
+        return;
+    };
+    let leave = leave.downgrade();
+    let mut window = window.to_async(cx);
+    system.ask_first(Box::new(move || {
+        window
+            .update(|window, cx| {
+                let leave = leave.upgrade();
+                leave.is_none_or(|leave| may_leave(&leave, window, cx))
+            })
+            // The window is closed: nothing holds the end up.
+            .unwrap_or(true)
+    }));
+}
+
 /// Hide the windows instead of closing the main `window`, where the user
-/// chose that. Whether it did.
+/// chose that; not asked on air. Whether it did.
 fn hide_instead(window: &Window, cx: &mut App) -> bool {
     let Some(services) = services(cx).cloned() else {
         return false;
     };
-    if !keeps_clipping(cx) || (services.on_air)() || !services.area.is_shown() {
+    if !keeps_clipping(cx) || !services.area.is_shown() {
         return false;
     }
     cx.set_global(Hidden(true));
