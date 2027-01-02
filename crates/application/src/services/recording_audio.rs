@@ -16,7 +16,7 @@
 //! with the last one.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -501,11 +501,19 @@ const UNKNOWN: i64 = i64::MIN;
 /// thread and read by the gate. Atomics and a one-slot wake channel
 /// instead of a queue of events: the video thread never blocks on the
 /// gate and nothing grows while the gate is busy.
+///
+/// Sound comes after the picture it plays with, so the gate seldom holds
+/// any when a picture passes: it is woken for its progress only while it
+/// does. The progress and `holding` are written and read in one order by
+/// both sides: either the video sees that the gate holds sound, or the gate
+/// sees the progress.
 #[derive(Debug)]
 struct TimelineState {
     origin: AtomicI64,
     progress: AtomicI64,
     end: AtomicI64,
+    /// Whether the gate holds sound the video has not come to.
+    holding: AtomicBool,
 }
 
 /// Where the video is, in engine samples.
@@ -541,6 +549,7 @@ pub fn timeline() -> (TimelineSender, TimelineReceiver) {
         origin: AtomicI64::new(UNKNOWN),
         progress: AtomicI64::new(UNKNOWN),
         end: AtomicI64::new(UNKNOWN),
+        holding: AtomicBool::new(false),
     });
     let (wake_tx, wake_rx) = crossbeam_channel::bounded(1);
     (
@@ -556,8 +565,9 @@ pub fn timeline() -> (TimelineSender, TimelineReceiver) {
 }
 
 impl TimelineSender {
-    /// Publish `event` and wake the reader. Never blocks. The origin is
-    /// kept from the first report, progress only moves forward.
+    /// Publish `event` and wake the reader, for a progress only while it
+    /// holds sound. Never blocks. The origin is kept from the first report,
+    /// progress only moves forward.
     pub fn send(&self, event: TimelineEvent) {
         let samples = |at: Timestamp| at.rescale(ENGINE_SAMPLE_RATE).ok().map(|at| at.ticks);
         match event {
@@ -573,7 +583,10 @@ impl TimelineSender {
             }
             TimelineEvent::Progress(at) => {
                 if let Some(at) = samples(at) {
-                    self.state.progress.fetch_max(at, Ordering::AcqRel);
+                    self.state.progress.fetch_max(at, Ordering::SeqCst);
+                }
+                if !self.state.holding.load(Ordering::SeqCst) {
+                    return;
                 }
             }
             TimelineEvent::End(at) => {
@@ -588,6 +601,18 @@ impl TimelineSender {
 }
 
 impl TimelineReceiver {
+    /// Say whether the gate holds sound. What it is told before it waits:
+    /// the progress as it is after that, so that none is missed.
+    fn hold(&self, holding: bool) -> Option<i64> {
+        self.state.holding.store(holding, Ordering::SeqCst);
+        self.progress()
+    }
+
+    /// The end of the video fed so far.
+    fn progress(&self) -> Option<i64> {
+        Some(self.state.progress.load(Ordering::SeqCst)).filter(|at| *at != UNKNOWN)
+    }
+
     /// The timeline as published so far.
     #[must_use]
     pub fn snapshot(&self) -> TimelineSnapshot {
@@ -1605,6 +1630,16 @@ impl AudioGate {
                     AudioGateExit::Ended
                 };
             }
+            // Sound that waits for the video has this thread woken by it.
+            let holding = run.tracks.iter().any(|track| !track.held.is_empty());
+            let progress = events.hold(holding);
+            if holding && wake.is_some() && progress > run.progress {
+                run.progress = progress;
+                if let Sent::Cancelled = run.pump_all() {
+                    break AudioGateExit::Cancelled;
+                }
+                continue;
+            }
             // `Select` matches a receive with the very receiver it was
             // registered with, so it works on these local handles while
             // the tracks stay free to change.
@@ -1669,6 +1704,8 @@ impl AudioGate {
             let track_index = *track_index;
             if let Ok(frame) = operation.recv(tap) {
                 run.follow_demand();
+                // The video went on without waking this thread.
+                run.progress = run.progress.max(events.progress());
                 let kept = match &pause {
                     Some(pause) => paused_pieces(pause, frame),
                     None => vec![frame],
@@ -1710,7 +1747,6 @@ mod tests {
     use openrecord_media_core::ChannelLayout;
 
     use super::*;
-    use std::sync::atomic::AtomicBool;
 
     use crate::cancellation::cancellation_pair;
     use crate::ports::capture::CaptureSourceId;
@@ -1961,6 +1997,62 @@ mod tests {
             .sum();
         assert_eq!(early + late, 7200);
         assert_eq!(report.tracks[0].samples_after_end, 2400);
+    }
+
+    #[test]
+    fn the_video_wakes_the_gate_only_for_sound_that_waits_for_it() {
+        let at = |samples| Timestamp::new(samples, ENGINE_SAMPLE_RATE);
+        let (events, events_rx) = timeline();
+        // Nobody holds sound: the progress is there to be read.
+        events.send(TimelineEvent::Progress(at(480)));
+        assert!(events_rx.wake.is_empty());
+        assert_eq!(events_rx.progress(), Some(480));
+        // Told before the gate waits, or after it began to.
+        assert_eq!(events_rx.hold(true), Some(480));
+        events.send(TimelineEvent::Progress(at(960)));
+        assert!(events_rx.wake.try_recv().is_ok());
+        events_rx.hold(false);
+        // Where the video starts and ends always is.
+        for event in [TimelineEvent::Origin(at(0)), TimelineEvent::End(at(960))] {
+            events.send(event);
+            assert!(events_rx.wake.try_recv().is_ok(), "{event:?}");
+        }
+    }
+
+    #[test]
+    fn sound_passes_as_soon_as_the_video_did_however_they_interleave() {
+        // The picture and the sound of each step come from two threads, so
+        // that each side is often between the other's two looks.
+        const STEPS: i64 = 20_000;
+        let h = harness(1, 1_000);
+        let at = |samples| Timestamp::new(samples, ENGINE_SAMPLE_RATE);
+        h.events.send(TimelineEvent::Origin(at(0)));
+        let (tap, output) = (h.taps[0].clone(), h.outputs[0].clone());
+        let events = Arc::new(h.events);
+        let video = Arc::clone(&events);
+        let (go, step) = bounded::<i64>(0);
+        let pictures = std::thread::spawn(move || {
+            for start in step {
+                video.send(TimelineEvent::Progress(Timestamp::new(
+                    start + 480,
+                    ENGINE_SAMPLE_RATE,
+                )));
+            }
+        });
+        for start in (0..STEPS).map(|step| step * 480) {
+            go.send(start).unwrap();
+            tap.send(block(start)).unwrap();
+            // Nothing else comes to free it: a wake lost would hold it.
+            let passed = output
+                .recv_timeout(Duration::from_secs(10))
+                .expect("the sound of a picture that passed is let through");
+            assert_eq!(passed.frame.pts.ticks, start);
+        }
+        drop(go);
+        pictures.join().unwrap();
+        events.send(TimelineEvent::End(at(STEPS * 480)));
+        tap.send(block(STEPS * 480)).unwrap();
+        assert!(h.gate.join().unwrap().tracks[0].reached_end);
     }
 
     #[test]
