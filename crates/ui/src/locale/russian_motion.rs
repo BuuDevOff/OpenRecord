@@ -1,0 +1,121 @@
+//! The Russian texts of `english_motion.rs`.
+
+use super::Key;
+
+/// The keys of the motion settings with their Russian text.
+pub(super) const TABLE: &[(Key, &str)] = &[
+    (Key::StudioKindMotion, "Движение"),
+    (
+        Key::MotionHelp,
+        "Источники, которые есть в обеих сценах, перемещаются со своего места в старой на место в \
+         новой.",
+    ),
+    (Key::MotionPreset, "Готовые варианты"),
+    (Key::MotionPresetSmooth, "Плавно"),
+    (Key::MotionPresetQuick, "Быстро"),
+    (Key::MotionPresetSpring, "Пружина"),
+    (Key::MotionPresetPush, "Толчок"),
+    (Key::MotionDelay, "Задержка в миллисекундах"),
+    (Key::MotionEasing, "Скорость"),
+    (Key::MotionEasingLinear, "Равномерно"),
+    (Key::MotionEasingIn, "Медленное начало"),
+    (Key::MotionEasingOut, "Медленный конец"),
+    (Key::MotionEasingInOut, "Медленные начало и конец"),
+    (Key::MotionEasingCurve, "Своя кривая"),
+    (Key::MotionCurve, "Кривая: x1 y1 x2 y2"),
+    (
+        Key::MotionCurveHelp,
+        "Две точки кубической кривой Безье. x от 0 до 1, y от -1 до 2.",
+    ),
+    (
+        Key::MotionCurveWrong,
+        "Введите четыре числа, например 0.4 0 0.2 1. x от 0 до 1, y от -1 до 2.",
+    ),
+    (Key::MotionTurn, "Поворот"),
+    (Key::MotionTurnShortest, "Кратчайшим путём"),
+    (Key::MotionTurnClockwise, "По часовой стрелке"),
+    (Key::MotionTurnCounterclockwise, "Против часовой стрелки"),
+    (Key::MotionEnter, "Источники только новой сцены появляются"),
+    (Key::MotionLeave, "Источники только старой сцены уходят"),
+    (Key::MotionFade, "Затуханием"),
+    (Key::MotionLeft, "Слева"),
+    (Key::MotionRight, "Справа"),
+    (Key::MotionTop, "Сверху"),
+    (Key::MotionBottom, "Снизу"),
+    (Key::MotionScale, "Изменением размера"),
+    (Key::PairFrom, "Из сцены"),
+    (Key::PairTo, "В сцену"),
+    (Key::PairAny, "Любая сцена"),
+    (
+        Key::PairShared,
+        "Эти две сцены используют переход холста. Измените его здесь, чтобы задать им собственный.",
+    ),
+    (
+        Key::PairOwn,
+        "У этих двух сцен свой переход в этом направлении.",
+    ),
+    (Key::PairForget, "Использовать переход холста"),
+    (Key::PairList, "Сцены со своим переходом"),
+    (Key::PairLine, "{from} → {to}, {canvas}: {transition}"),
+    (
+        Key::RefusedMotionCurve,
+        "точка кривой вне допустимых пределов",
+    ),
+    (
+        Key::RefusedMotionDelay,
+        "движение ждёт не больше {max} {max:миллисекунды|миллисекунд|миллисекунд}",
+    ),
+    (
+        Key::RefusedPairStinger,
+        "стингер выбирается для всего холста, а не для двух сцен",
+    ),
+    (
+        Key::RefusedTooManyPairs,
+        "свой переход может быть не больше чем у {max} {max:пары|пар|пар} сцен",
+    ),
+    (Key::AnimationTitle, "Анимация"),
+    (Key::AnimationAdd, "Анимировать этот элемент"),
+    (Key::AnimationAddKey, "Добавить ключ"),
+    (Key::AnimationRemoveKey, "Удалить этот ключ"),
+    (Key::AnimationClear, "Удалить анимацию"),
+    (Key::AnimationPlay, "Воспроизвести"),
+    (Key::AnimationKeys, "Ключи анимации"),
+    (Key::AnimationKeyAt, "Ключ на {ms}\u{a0}мс"),
+    (
+        Key::AnimationHelp,
+        "Числа отсчитываются от собственного места элемента, где анимация заканчивается.",
+    ),
+    (Key::AnimationLength, "Длина (мс)"),
+    (Key::AnimationTime, "Время (мс)"),
+    (Key::AnimationRight, "Вправо (пкс)"),
+    (Key::AnimationDown, "Вниз (пкс)"),
+    (Key::AnimationTurn, "Поворот (°)"),
+    (Key::AnimationSize, "Размер (%)"),
+    (Key::AnimationOpacity, "Непрозрачность (%)"),
+    (Key::AnimationOnStart, "Воспроизводить в начале сцены"),
+    (Key::AnimationRepeats, "Повторять"),
+    (Key::AnimationNumber, "Введите число."),
+    (Key::AnimationTaken, "В это время уже есть другой ключ."),
+    (
+        Key::AnimationNoRoom,
+        "Между этими двумя ключами нет места для ещё одного.",
+    ),
+    (Key::RefusedTooManyKeys, "в анимации больше 64 ключей"),
+    (
+        Key::RefusedAnimationLength,
+        "длительность анимации должна быть от 100 миллисекунд до 10 минут",
+    ),
+    (
+        Key::RefusedKeyOrder,
+        "ключи анимации идут не по порядку до её конца",
+    ),
+    (
+        Key::RefusedKeyValue,
+        "значение анимации вне допустимых пределов",
+    ),
+    (
+        Key::RefusedKeyOpacity,
+        "прозрачные ключи есть только у элемента, который показывает источник",
+    ),
+    (Key::RefusedAnimation, "анимация отклонена: {error}"),
+];
