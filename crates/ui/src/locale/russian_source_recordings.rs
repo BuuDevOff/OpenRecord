@@ -85,11 +85,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SourceRecFileNameHelp,
         "{date}, {time}, {scene} и {counter} подставляются при создании файла.",
     ),
-    (Key::SourceRecShortcut, "Горячая клавиша"),
+    (Key::SourceRecShortcut, "Клавиши"),
     (Key::SourceRecShortcutNone, "Нет"),
     (Key::SourceRecShortcutSet, "Выбрать клавиши"),
     (Key::SourceRecShortcutPress, "Нажмите клавиши…"),
-    (Key::SourceRecShortcutClear, "Без горячей клавиши"),
+    (Key::SourceRecShortcutClear, "Без клавиш"),
     (
         Key::SourceRecKeysHeld,
         "{keys} уже начинает и останавливает вашу запись {name}.",

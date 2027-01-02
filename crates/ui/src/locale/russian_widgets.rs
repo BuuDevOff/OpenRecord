@@ -94,7 +94,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AlertKindSubscription, "Подписки"),
     (Key::AlertKindGifted, "Подарочные подписки"),
     (Key::AlertKindRaid, "Рейды"),
-    (Key::AlertKindCheer, "Cheers (Bits)"),
+    (Key::AlertKindCheer, "Bits"),
     (Key::AlertKindDonation, "Донаты"),
     (Key::AlertWidgetTestSection, "Тестовые оповещения"),
     (

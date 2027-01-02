@@ -19,7 +19,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::StudioKindStinger, "Стингер"),
     (Key::StudioTimed, "{kind}, {ms}\u{a0}мс"),
     (Key::StudioWiped, "{kind}, {ms}\u{a0}мс · {direction}"),
-    (Key::StudioDirection, "Куда движется шторка"),
+    (Key::StudioDirection, "Направление шторки"),
     (Key::StudioWipeLeft, "Влево"),
     (Key::StudioWipeRight, "Вправо"),
     (Key::StudioWipeUp, "Вверх"),
@@ -38,7 +38,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (Key::StudioStingerFolder, "Папка: {folder}"),
     (Key::StudioStingerReading, "Чтение изображений…"),
-    (Key::StudioStingerRate, "Изображений в секунду"),
+    (Key::StudioStingerRate, "Кадров в секунду"),
     (Key::StudioStingerCut, "Точка склейки в миллисекундах"),
     (
         Key::StudioStingerCutHelp,

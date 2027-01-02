@@ -15,7 +15,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::SetupCamera, "Виртуальная камера"),
     (
         Key::SetupCameraHelp,
-        "Показывает вашу сцену как веб-камеру в звонках и других программах.",
+        "Показывает вашу сцену как веб-камеру в звонках и других приложениях.",
     ),
     (Key::SetupCameraNeeds, "Требуется Windows 11."),
     (Key::SetupDesktop, "Ярлык на рабочем столе"),
@@ -34,7 +34,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::SetupUninstall, "Удалить Open Record"),
     (
         Key::SetupUninstallHelp,
-        "Программа, её ярлыки и виртуальная камера будут удалены. Ваши настройки и записи \
+        "Приложение, его ярлыки и виртуальная камера будут удалены. Ваши настройки и записи \
          останутся.",
     ),
     (Key::SetupUninstalled, "Open Record удалён"),
@@ -54,7 +54,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::SetupCameraInUse,
-        "Виртуальную камеру использует другая программа. Закройте её и повторите попытку.",
+        "Виртуальную камеру использует другое приложение. Закройте его и повторите попытку.",
     ),
     (
         Key::SetupNoSpace,
@@ -80,7 +80,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SetupTermsBeta,
         "Это бета-версия на стадии тестирования: функции ещё могут меняться или не работать.",
     ),
-    (Key::SetupTermsAsIsTitle, "Предоставляется как есть"),
+    (Key::SetupTermsAsIsTitle, "Как есть"),
     (
         Key::SetupTermsAsIs,
         "Open Record бесплатен и распространяется по лицензии MIT, без каких-либо гарантий. В \
@@ -118,13 +118,13 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (Key::SetupActionInstall, "Установить"),
     (Key::SetupActionUninstall, "Удалить"),
-    (Key::SetupActionOpen, "Открыть программу"),
+    (Key::SetupActionOpen, "Открыть приложение"),
     (Key::SetupActionRetry, "Повторить"),
     (Key::SetupActionCancel, "Отмена"),
     (Key::SetupActionClose, "Закрыть"),
     (
         Key::SetupTagline,
-        "Записи, трансляции и клипы из одной студии.",
+        "Записи, трансляции и клипы в одном приложении.",
     ),
     (Key::SetupStepChoose, "Ваш выбор"),
     (Key::SetupStepInstall, "Установка"),
@@ -138,7 +138,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "При первом запуске Open Record поможет вам:",
     ),
     (Key::SetupNextTheme, "Выбрать тему"),
-    (Key::SetupNextTour, "Освоиться в студии"),
+    (Key::SetupNextTour, "Освоиться в приложении"),
     (Key::SetupNextChannels, "Добавить каналы"),
     (Key::SetupPlace, "Установить в"),
     (Key::SetupPlaceHint, "Папка, например D:\\Apps"),
@@ -186,7 +186,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::SetupPlaceOpen,
-        "Программы без прав администратора могут изменить эту папку или папку выше. Выберите \
+        "Приложения без прав администратора могут изменить эту папку или папку выше. Выберите \
          корень диска, например D:\\, или папку, которую могут менять только администраторы.",
     ),
     (

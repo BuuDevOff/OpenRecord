@@ -89,7 +89,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (Key::SimpleMicrophones, "Микрофоны"),
     (Key::SimpleDesktopAudio, "Звук рабочего стола"),
-    (Key::SimpleApplications, "Программы"),
+    (Key::SimpleApplications, "Приложения"),
     (
         Key::SimpleSourceGone,
         "Этого источника больше нет в маршрутизации.",
@@ -101,7 +101,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::SimpleEmpty,
-        "Нет ни микрофона, ни звука рабочего стола, ни программы",
+        "Нет ни микрофона, ни звука рабочего стола, ни приложения",
     ),
     (
         Key::SimpleEmptyDetail,
@@ -188,8 +188,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::MonitorAndOutput, "Я и трансляция"),
     (Key::MonitorNotChanged, "Прослушивание не изменено: {error}"),
     (Key::MonitorMenuName, "Прослушивание"),
-    (Key::ListenTo, "Прослушивать {name}"),
-    (Key::ListenToStop, "Не прослушивать {name}"),
+    (Key::ListenTo, "Слушать {name}"),
+    (Key::ListenToStop, "Не слушать {name}"),
     (Key::ListenOff, "Нет прослушивания"),
     (Key::ListenWho, "Вы слышите: {names}"),
     (Key::ListenWhere, "на {device}"),
@@ -204,7 +204,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (Key::ListenMore, "{names} и ещё {count}"),
     (Key::ListenDevices, "{device} и ещё {count}"),
-    (Key::ListenStop, "Не прослушивать"),
+    (Key::ListenStop, "Не слушать"),
     (Key::ListenStopShort, "Стоп"),
     (Key::ListenStopName, "Отключить всё прослушивание"),
     (Key::ListenMenu, "Слушать через"),
@@ -223,11 +223,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::StripAppGone,
-        "Программа {device} не открыта. Выбрать другую для {name}",
+        "Приложение {device} не открыто. Выбрать другое для {name}",
     ),
     (Key::StripDeviceMenu, "Устройство"),
     (Key::StripDeviceReading, "Поиск устройств…"),
-    (Key::StripCaptures, "Звук берётся с"),
+    (Key::StripCaptures, "Источник звука"),
     (Key::StripPlays, "Звучит на"),
     (Key::StripNoDevice, "Нет устройства"),
     (Key::StripDefaultMic, "Микрофон по умолчанию"),
@@ -243,7 +243,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::MixerAddSourceName, "Добавить источник звука"),
     (
         Key::MixerAddApplications,
-        "Программы, которые сейчас звучат",
+        "Приложения, которые сейчас звучат",
     ),
     (Key::MixerAddDevices, "Микрофоны и устройства"),
     (Key::MixerAddPlugins, "Плагины"),
@@ -285,7 +285,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PatchNothingToFit, "Показывать нечего"),
     (Key::PatchUnmute, "Включить звук"),
     (Key::PatchNoFader, "У обработчика нет фейдера"),
-    (Key::PatchGroup, "Сгруппировать"),
+    (Key::PatchGroup, "В группу"),
     (
         Key::PatchGroupNodes,
         "Сгруппировать {count} {count:блок|блока|блоков}",
@@ -373,7 +373,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PatchFind, "Найти блок"),
     (Key::PatchFindTip, "Найти по имени (Ctrl+F)"),
     (Key::PatchAddTip, "Добавить микс, дорожку или эффект"),
-    (Key::PatchTidyTip, "Навести порядок (L)"),
+    (Key::PatchTidyTip, "Упорядочить (L)"),
     (Key::PatchFitTip, "Показать всё (F)"),
     (Key::PatchZoomIn, "Увеличить (+)"),
     (Key::PatchZoomOut, "Уменьшить (-)"),
@@ -437,7 +437,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AudioSourcesTitle, "Источники"),
     (
         Key::AudioSourcesCaption,
-        "Задержите источник, чтобы его звук совпал с запаздывающим изображением. Звук программы \
+        "Задержите источник, чтобы его звук совпал с запаздывающим изображением. Звук приложения \
          входит и в звук рабочего стола: заглушите что-то одно.",
     ),
     (Key::AudioSourcesAdd, "Добавить источник"),
@@ -452,7 +452,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::AudioSourcesRefused,
-        "На этом компьютере нельзя захватывать звук программ: {reason}",
+        "На этом компьютере нельзя захватывать звук приложений: {reason}",
     ),
     (Key::AudioSourceAdd, "Добавить"),
     (Key::AudioSourceAddName, "Добавить {source}"),
@@ -465,8 +465,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::AudioSourceDefaultPlayback,
         "Звук компьютера (выход по умолчанию)",
     ),
-    (Key::AudioSourcePlayedBy, "Звук устройства {device}"),
-    (Key::AudioSourceApplication, "Программа {name}"),
+    (Key::AudioSourcePlayedBy, "Звук: {device}"),
+    (Key::AudioSourceApplication, "Приложение {name}"),
     (
         Key::AudioSourceNetwork,
         "Звук с адреса {address}, пока он передаётся",
@@ -557,7 +557,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (Key::AudioMixStream, "Микс трансляции"),
     (Key::AudioMixOwn, "Свой микс"),
-    (Key::AudioMixName, "Микс канала {channel}"),
+    (Key::AudioMixName, "Микс: {channel}"),
     (Key::AudioMixCarries, "Передаёт {mix}."),
     (
         Key::AudioMixCarriesOwn,

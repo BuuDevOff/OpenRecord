@@ -202,10 +202,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::RefusedSendLevel,
         "уровень должен быть от тишины до +24\u{a0}дБ ({link})",
     ),
-    (
-        Key::RefusedLimitReached,
-        "превышен предел: {what}, не больше {most}",
-    ),
+    (Key::RefusedLimitReached, "можно не больше {most}: {what}"),
     (
         Key::RefusedPasteLimit,
         "после вставки будет превышен предел: {what}, не больше {most}",

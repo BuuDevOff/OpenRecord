@@ -12,7 +12,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::DelayQuickProtectedTo, "Защищено, {delay} → {target}"),
     (Key::DelayQuickPartly, "Частично защищено, {delay}"),
     (Key::DelayQuickLowering, "Снижение до {delay}"),
-    (Key::DelayQuickReturning, "Возврат в прямой эфир"),
+    (Key::DelayQuickReturning, "Возврат в эфир"),
     (Key::DelayQuickReconnecting, "Переподключение"),
     (Key::DelayQuickStopping, "Остановка"),
     (
@@ -21,10 +21,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (Key::DelayQuickFinishing, "Завершение, осталось {left}"),
     (Key::DelayQuickDegraded, "Ухудшено"),
-    (
-        Key::DelayQuickSuspended,
-        "Приостановлено: запасных вариантов нет",
-    ),
+    (Key::DelayQuickSuspended, "Приостановлено: нечем заменить"),
     (Key::DelayQuickStorageLost, "Ухудшено: нет хранилища"),
     (Key::DelayQuickNotProtected, "Не защищено"),
     (Key::DelayQuickProtectionOff, "Защита выключена"),
@@ -138,7 +135,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::DelayQuickSaveChannel,
         "{name}: остановить сейчас и сохранить накопленное",
     ),
-    (Key::DelayQuickReturnToLive, "Вернуться в прямой эфир"),
+    (Key::DelayQuickReturnToLive, "В прямой эфир"),
     (Key::DelayQuickEmergency, "Экстренная защита"),
     (
         Key::DelayQuickQuestion,

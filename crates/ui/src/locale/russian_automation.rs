@@ -47,7 +47,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::AutomationExportNote,
-        "В экспортированном файле есть имена программ, сцен, источников и звуков, которые \
+        "В экспортированном файле есть имена приложений, сцен, источников и звуков, которые \
          используют ваши правила.",
     ),
     (Key::AutomationExported, "Правила экспортированы."),
@@ -213,7 +213,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::AutomationNoPrograms,
-        "Условия с программами и окнами пока работают только в Windows.",
+        "Условия с приложениями и окнами пока работают только в Windows.",
     ),
     (
         Key::AutomationMoved,
@@ -267,7 +267,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::AutomationWrongNotNamed,
-        "Укажите программу, окно, переменную или событие.",
+        "Укажите приложение, окно, переменную или событие.",
     ),
     (Key::AutomationWrongNoDay, "Выберите хотя бы один день."),
     (Key::AutomationWrongDates, "Последний день раньше первого."),
@@ -322,10 +322,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AutomationCheckShown, "Источник виден в своей сцене"),
     (Key::AutomationCheckSound, "Уровень звука"),
     (Key::AutomationCheckInFront, "Окно на переднем плане"),
-    (Key::AutomationCheckRuns, "Программа запущена"),
-    (Key::AutomationCheckStarts, "Программа запускается"),
-    (Key::AutomationCheckEnds, "Программа закрывается"),
-    (Key::AutomationCheckTime, "Время суток"),
+    (Key::AutomationCheckRuns, "Приложение запущено"),
+    (Key::AutomationCheckStarts, "Приложение запускается"),
+    (Key::AutomationCheckEnds, "Приложение закрывается"),
+    (Key::AutomationCheckTime, "Время"),
     (Key::AutomationCheckDates, "Дата"),
     (Key::AutomationCheckVariable, "Переменная"),
     (Key::AutomationCheckPlugin, "Событие плагина"),
@@ -343,8 +343,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AutomationStepSetVariable, "Задать переменную"),
     (Key::AutomationStepAddVariable, "Прибавить к переменной"),
     (Key::AutomationStepWait, "Подождать"),
-    (Key::AutomationProgram, "Программа"),
-    (Key::AutomationOpenPrograms, "Открытые программы"),
+    (Key::AutomationProgram, "Приложение"),
+    (Key::AutomationOpenPrograms, "Открытые приложения"),
     (Key::AutomationTitleHolds, "заголовок содержит"),
     (Key::AutomationTitle, "Часть заголовка окна"),
     (Key::AutomationSound, "Звук"),
@@ -378,7 +378,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AutomationBoth, "ПК и мобильный"),
     (Key::AutomationPc, "ПК"),
     (Key::AutomationMobile, "Мобильный"),
-    (Key::AutomationState, "Состояние"),
+    (Key::AutomationState, "Статус"),
     (Key::AutomationLive, "В эфире"),
     (Key::AutomationReconnecting, "Канал переподключается"),
     (Key::AutomationChannelFailed, "Канал остановился"),

@@ -8,10 +8,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::StreamNoProtocol, "Протокол не подходит"),
     (Key::StreamNoCodec, "Кодек не принят"),
     (Key::StreamNoAac, "Нет кодировщика AAC"),
-    (Key::StreamBadUrl, "Негодный адрес сервера"),
+    (Key::StreamBadUrl, "Адрес не подходит"),
     (Key::StreamNoHost, "Сервер не найден"),
     (Key::StreamRefused, "В соединении отказано"),
-    (Key::StreamTimedOut, "Время ожидания вышло"),
+    (Key::StreamTimedOut, "Сервер не ответил"),
     (Key::StreamLost, "Соединение потеряно"),
     (Key::StreamStalled, "Сеть не отвечает"),
     (Key::StreamCertificate, "Сертификат отклонён"),
@@ -191,10 +191,13 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::StreamFailedOnMany, "Сбой: {channels}"),
     (Key::StreamOnAir, "В эфире уже {time}"),
     (Key::StreamNoteJoin, "{first}; {second}"),
-    (Key::StreamLostFramesOne, "программа потеряла {count} кадр"),
+    (
+        Key::StreamLostFramesOne,
+        "в «Программе» потерян {count} кадр",
+    ),
     (
         Key::StreamLostFramesMany,
-        "программа потеряла {count} {count:кадр|кадра|кадров}",
+        "в «Программе» {count:потерян|потеряно|потеряно} {count} {count:кадр|кадра|кадров}",
     ),
     (
         Key::StreamLeftOutOne,
@@ -229,11 +232,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::ChannelDetail, "{status} · {platform} · {protocol}"),
     (Key::ChannelUnnamed, "Канал без имени"),
     (Key::PlatformUnknown, "Неизвестная платформа"),
-    (Key::ChannelRetryName, "Повторить подключение: {channel}"),
-    (
-        Key::ChannelSwitchName,
-        "Вести трансляцию на канал {channel}",
-    ),
+    (Key::ChannelRetryName, "Повторить: {channel}"),
+    (Key::ChannelSwitchName, "Транслировать на {channel}"),
     (Key::NotifyDroppedOne, "Канал отключился: {reason}."),
     (Key::NotifyDroppedNamed, "Отключился {channel}: {reason}."),
     (

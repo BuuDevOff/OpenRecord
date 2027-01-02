@@ -10,7 +10,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceTheProgramViewIsNotAvailable,
-        "Просмотр программы недоступен в этой сборке.",
+        "Просмотр «Программы» недоступен в этой сборке.",
     ),
     (
         Key::ServiceThePreviewIsNotAvailableIn,
@@ -148,7 +148,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceOneEncoderMoreCouldNotStart,
-        "Не удалось запустить кодировщик: закройте другие программы, которые ведут запись или \
+        "Не удалось запустить кодировщик: закройте другие приложения, которые ведут запись или \
          трансляцию, либо выключите ненужный холст и повторите попытку.",
     ),
     (
@@ -265,7 +265,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceTheEncoderRefusesASetting,
-        "Кодировщик не принимает одну из настроек.",
+        "Кодировщик отклонил настройку.",
     ),
     (
         Key::Service1SourceOfTheSceneIs,
@@ -463,11 +463,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceTheProgramPipelineHasEnded,
-        "Обработка программы завершилась.",
+        "Обработка «Программы» завершилась.",
     ),
     (
         Key::ServiceTheProgramPipelineEnded,
-        "обработка программы завершилась",
+        "обработка «Программы» завершилась",
     ),
     (Key::ServiceARecordingIsAlreadyRunning, "запись уже идёт"),
     (Key::ServiceAStreamIsAlreadyRunning, "трансляция уже идёт"),
@@ -599,12 +599,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceThereIsNoProgramPictureTo,
-        "Пока нет изображения программы для сохранения: оно берётся из предпросмотра холста ПК, \
+        "Пока нет изображения «Программы» для сохранения: оно берётся из предпросмотра холста ПК, \
          поэтому включите его и держите на виду.",
     ),
     (
         Key::ServiceTheProgramPictureCannotBeSaved,
-        "Изображение программы нельзя сохранить.",
+        "Изображение «Программы» нельзя сохранить.",
     ),
     (
         Key::ServiceThereIsNotEnoughFreeDiskSpace,
@@ -790,7 +790,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceTheSystemDidNotMoveThe,
-        "Система не переместила файл. Возможно, он открыт в другой программе.",
+        "Система не переместила файл. Возможно, он открыт в другом приложении.",
     ),
     (
         Key::ServiceAnotherRecoveryStepIsStillRunning,
@@ -1075,7 +1075,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceRecoveryFileHeld,
-        "«{name}» открыт в другой программе; закройте его там и повторите попытку",
+        "«{name}» открыт в другом приложении; закройте его там и повторите попытку",
     ),
     (
         Key::ServiceRecoveryFileGone,
@@ -1087,7 +1087,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceRecoveryAnotherProgram,
-        "Этот файл открыт в другой программе.",
+        "Этот файл открыт в другом приложении.",
     ),
     (
         Key::ServiceRecoveryFolderGone,
@@ -1257,7 +1257,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::ServiceMacosKeepsFromRecordingTheScreen,
         "Open Record пока не может записывать экран. Разрешите это в «Системные настройки», \
-         «Конфиденциальность и безопасность», затем откройте программу снова.",
+         «Конфиденциальность и безопасность», затем откройте приложение снова.",
     ),
     (
         Key::ServiceTheSystemDoesNotAllowDisplays,
@@ -1391,7 +1391,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceTheVideoFileIsInUse,
-        "Видеофайл занят другой программой.",
+        "Видеофайл занят другим приложением.",
     ),
     (
         Key::ServiceWindowsCannotReadThisKindOf,
@@ -1450,7 +1450,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::ServiceStudioModeIsOff, "режим студии выключен"),
     (
         Key::ServiceInStudioModeTheProgramChanges,
-        "в режиме студии программа меняется только через переход",
+        "в режиме студии «Программа» меняется только через переход",
     ),
     (Key::ServiceSceneDoesNotExist, "сцены {id} не существует"),
     (
@@ -1497,7 +1497,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceAnAppIsUsingTheCamera,
-        "Камеру использует другая программа. Закройте такие программы и повторите попытку.",
+        "Камеру использует другое приложение. Закройте такие приложения и повторите попытку.",
     ),
     (
         Key::ServiceCouldNotSaveTheName,
@@ -1510,7 +1510,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceTheProgramStoppedSendingPicturesTo,
-        "Программа перестала отправлять изображение в камеру.",
+        "«Программа» перестала отправлять изображение в камеру.",
     ),
     (
         Key::ServiceTheCameraAskedForAPicture,
@@ -1518,7 +1518,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceTheProgramHasNoPictureFor,
-        "У программы нет изображения для камеры.",
+        "В «Программе» нет изображения для камеры.",
     ),
     (
         Key::ServiceCannotStoreTheAudioRouting,
@@ -1748,11 +1748,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceARecordingIsRunningStopIt,
-        "идёт запись. Остановите её, затем обновите программу",
+        "идёт запись. Остановите её, затем обновите приложение",
     ),
     (
         Key::ServiceAStreamIsRunningEndIt,
-        "идёт трансляция. Завершите её, затем обновите программу",
+        "идёт трансляция. Завершите её, затем обновите приложение",
     ),
     (
         Key::ServiceCannotListTheReleasesOnGithub,
@@ -1943,7 +1943,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceAnotherApplicationIsUsingTheCamera,
-        "Камеру или карту захвата использует другая программа.",
+        "Камеру или карту захвата использует другое приложение.",
     ),
     (
         Key::ServiceCameraAccessIsTurnedOffIn,
@@ -2025,8 +2025,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceMacosTakesASignedCamera,
-        "В macOS у Open Record нет виртуальной камеры: macOS принимает её только от программы, \
-         подписанной платным аккаунтом разработчика Apple, а у Open Record его нет.",
+        "В macOS у Open Record нет виртуальной камеры: macOS принимает её только от приложения, \
+         подписанного платным аккаунтом разработчика Apple, а у Open Record его нет.",
     ),
     (
         Key::ServiceTheStoreCopyHasNoCamera,

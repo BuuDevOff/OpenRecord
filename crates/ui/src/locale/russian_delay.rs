@@ -34,7 +34,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::DelayUnitMinutes, "Минутах и секундах"),
     (Key::DelaySecondsLabel, "Задержка в секундах"),
     (Key::DelaySecondsHelp, "Целые секунды, от 0 до 1200."),
-    (Key::DelayMinutesLabel, "Задержка в формате ММ:СС"),
+    (Key::DelayMinutesLabel, "Задержка в ММ:СС"),
     (
         Key::DelayMinutesHelp,
         "Минуты и секунды, от 00:00 до 20:00.",
@@ -137,11 +137,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::DelayPresetKeysPress, "Нажмите клавиши"),
     (
         Key::DelayPresetKeysPressName,
-        "Нажмите клавиши, которые будут применять {name} на вкладке «Студия». Esc — отмена.",
+        "Нажмите клавиши, которые будут применять {name} на вкладке «Пульт». Esc — отмена.",
     ),
     (
         Key::DelayPresetKeysHeld,
-        "{keys} занято другим сочетанием вкладки «Студия»: см. страницу «Горячие клавиши».",
+        "{keys} занято другим сочетанием вкладки «Пульт»: см. страницу «Горячие клавиши».",
     ),
     (
         Key::DelayPresetKeysHeldBy,

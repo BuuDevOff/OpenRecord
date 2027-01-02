@@ -100,7 +100,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::MarketplaceTrending, "В тренде"),
     (Key::MarketplaceFresh, "Новые"),
     (Key::MarketplaceUpdated, "Недавно обновлённые"),
-    (Key::MarketplaceFeatured, "Рекомендуемые"),
+    (Key::MarketplaceFeatured, "Рекомендуем"),
     (Key::MarketplaceAllPlugins, "Все плагины"),
     (Key::MarketplaceResults, "Результаты"),
     (Key::MarketplaceDetails, "Подробнее"),
@@ -113,7 +113,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::MarketplaceDownloadOne, "1 скачивание"),
     (Key::MarketplaceVersion, "Версия {version}"),
     (Key::MarketplacePermissions, "Разрешения"),
-    (Key::MarketplacePictures, "Изображения"),
+    (Key::MarketplacePictures, "Картинки"),
     (Key::MarketplaceBefore, "Назад в ряду «{row}»"),
     (Key::MarketplaceAfter, "Вперёд в ряду «{row}»"),
     (

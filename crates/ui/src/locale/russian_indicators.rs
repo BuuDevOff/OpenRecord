@@ -17,8 +17,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::IndicatorReadout,
         "Open Record использует: {figures}. Показывает подробности.",
     ),
-    (Key::IndicatorAlsoHigh, "Тоже высокие: {figures}."),
-    (Key::IndicatorCaptionEncoder, "Код"),
+    (Key::IndicatorAlsoHigh, "Также много: {figures}."),
+    (Key::IndicatorCaptionEncoder, "Кодер"),
     (Key::IndicatorCaptionDropped, "Потери"),
     (Key::IndicatorCaptionDisk, "Диск"),
     (Key::IndicatorProcessor, "процессор"),
@@ -26,12 +26,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::IndicatorBusyVeryHigh,
         "{label}: {what}, общая загрузка {system}; кадры, скорее всего, теряются. Закройте другие \
-         программы или снизьте настройки вывода.",
+         приложения или снизьте настройки вывода.",
     ),
     (
         Key::IndicatorBusyHigh,
         "{label}: {what}, общая загрузка {system}; кадры могут теряться. Закройте другие \
-         программы или снизьте настройки вывода.",
+         приложения или снизьте настройки вывода.",
     ),
     (
         Key::IndicatorBusyBoth,
@@ -52,7 +52,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::IndicatorMemoryFull,
-        "Память: {in_use}, почти вся; система может замедлиться. Закройте другие программы.",
+        "Память: {in_use}, почти вся; система может замедлиться. Закройте другие приложения.",
     ),
     (
         Key::IndicatorMemoryBoth,
@@ -84,13 +84,13 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::IndicatorDroppedRising,
-        "Потери: {counted} с запуска вывода{share}, и они продолжаются. Закройте другие программы \
-         или снизьте настройки вывода.",
+        "Потери: {counted} с запуска вывода{share}, и они продолжаются. Закройте другие \
+         приложения или снизьте настройки вывода.",
     ),
     (
         Key::IndicatorDroppedMany,
-        "Потери: {counted} с запуска вывода{share}, много прямо сейчас. Закройте другие программы \
-         или снизьте настройки вывода.",
+        "Потери: {counted} с запуска вывода{share}, много прямо сейчас. Закройте другие \
+         приложения или снизьте настройки вывода.",
     ),
     (
         Key::IndicatorDiskAmple,

@@ -4,20 +4,20 @@ use super::Key;
 
 /// The keys with their Russian text.
 pub(super) const TABLE: &[(Key, &str)] = &[
-    (Key::OtherTitle, "Из другой программы"),
+    (Key::OtherTitle, "Из другого приложения"),
     (
         Key::OtherIntro,
-        "Open Record только читает файлы других программ. Ключи потока никогда не читаются.",
+        "Open Record только читает файлы других приложений. Ключи потока никогда не читаются.",
     ),
-    (Key::OtherLooking, "Поиск файлов других программ…"),
+    (Key::OtherLooking, "Поиск файлов других приложений…"),
     (
         Key::OtherNothing,
         "На этом компьютере не найдено ни коллекций сцен, ни профилей OBS Studio.",
     ),
     (
         Key::OtherMore,
-        "Здесь не показано ещё {count}. Команда «Импортировать коллекцию» на панели сцен \
-         открывает любой файл.",
+        "Здесь не показано ещё {count}. Команда «Импорт коллекции» на панели сцен открывает любой \
+         файл.",
     ),
     (
         Key::OtherCollectionAbout,
@@ -35,7 +35,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::OtherProfileAbout,
         "Настройки записи и видео из профиля OBS Studio. Сначала вы увидите изменения.",
     ),
-    (Key::OtherImport, "Импортировать"),
+    (Key::OtherImport, "Импорт"),
     (Key::OtherImporting, "Импорт…"),
     (Key::OtherSee, "Посмотреть изменения"),
     (Key::OtherReading, "Чтение…"),

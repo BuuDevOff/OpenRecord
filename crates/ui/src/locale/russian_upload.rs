@@ -54,10 +54,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::UploadRelayKeySaved,
         "Ключ сохранён; введите новый, чтобы заменить его",
     ),
-    (
-        Key::UploadRelaySwitch,
-        "Вести трансляцию через ретранслятор",
-    ),
+    (Key::UploadRelaySwitch, "Передавать через ретранслятор"),
     (
         Key::UploadRelaySwitchHelp,
         "Если выключено, трансляция отправляется напрямую на каждую включённую площадку.",

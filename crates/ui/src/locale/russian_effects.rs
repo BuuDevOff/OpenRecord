@@ -4,7 +4,7 @@ use super::Key;
 
 /// The keys of the mixer's effect editor and its presets with their Russian text.
 pub(super) const TABLE: &[(Key, &str)] = &[
-    (Key::FxEq, "Эквалайзер"),
+    (Key::FxEq, "EQ"),
     (Key::FxCompressor, "Компрессор"),
     (Key::FxLimiter, "Лимитер"),
     (Key::FxGate, "Гейт"),
@@ -158,7 +158,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::FxPresetNotImported, "Пресет не импортирован: {error}"),
     (Key::FxPresetField, "Имя пресета"),
     (Key::FxFileName, "Пресет эффектов.json"),
-    (Key::FxImportPrompt, "Импортировать"),
+    (Key::FxImportPrompt, "Импорт"),
     (Key::FxNoDialog, "Не удалось открыть окно выбора файла."),
     (Key::FxFileNotImported, "Пресет не импортирован: {error}."),
     (Key::FxFileNotExported, "Пресет не экспортирован: {error}."),

@@ -169,7 +169,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::SettingsNewsScenesBody,
         "Они сохранены и видны в меню коллекций. Если их сохранил более новый Open Record, \
-         обновите программу.",
+         обновите приложение.",
     ),
     (Key::SettingsNewsImported, "Настройки импортированы"),
     (

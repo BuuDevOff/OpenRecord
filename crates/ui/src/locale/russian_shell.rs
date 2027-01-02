@@ -43,7 +43,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::MarketplaceRights,
-        "Плагин работает как программа с вашими правами или в песочнице, только с теми \
+        "Плагин работает как приложение с вашими правами или в песочнице, только с теми \
          разрешениями, которые запросил. Open Record сообщает, как именно, проверяет файлы \
          плагина и подпись издателя и спрашивает вас перед запуском.",
     ),
@@ -281,7 +281,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AppearanceLayoutTitle, "Расположение"),
     (
         Key::AppearanceLayoutCaption,
-        "Сразу меняет расположение на вкладке «Студия».",
+        "Сразу меняет расположение на вкладке «Пульт».",
     ),
     (Key::AppearanceLayoutDefault, "По умолчанию"),
     (Key::AppearanceLayoutPreview, "Упор на предпросмотр"),
@@ -340,7 +340,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AudioDevicesRefusedTitle, "Что здесь нельзя прослушать"),
     (Key::AudioDevicesMeansOpening, "Открытие…"),
     (Key::AudioDevicesBufferLabel, "Буфер"),
-    (Key::AudioDevicesBufferName, "Буфер устройства {name}"),
+    (Key::AudioDevicesBufferName, "Буфер: {name}"),
     (
         Key::AudioDevicesMeansReconnecting,
         "Переподключение: звук прервался.",
@@ -351,7 +351,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::AudioDevicesMeansClosed,
-        "Эта программа не открыта. Звук вернётся, когда она откроется.",
+        "Это приложение не открыто. Звук вернётся, когда оно откроется.",
     ),
     (
         Key::AudioDevicesBufferShared,
@@ -430,7 +430,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::WorkspaceNotSaved,
-        "Не удалось сохранить расположение вкладки «Студия»; оно действует, пока Open Record не \
+        "Не удалось сохранить расположение вкладки «Пульт»; оно действует, пока Open Record не \
          закроется: {reason}.",
     ),
 ];

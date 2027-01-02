@@ -44,7 +44,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::EffectWhyOff,
         "Его плагин выключен. Включите его в разделе «Настройки > Плагины».",
     ),
-    (Key::EffectWhyPreparing, "Он подготавливается."),
+    (Key::EffectWhyPreparing, "Он готовится."),
     (Key::EffectWhyNoFile, "Файл шейдера не выбран."),
     (
         Key::EffectWhyFile,
