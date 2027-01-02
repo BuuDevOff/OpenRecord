@@ -6,7 +6,7 @@ use super::Key;
 pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::LayersTitle, "Couches au-dessus de toutes les scènes"),
     (Key::LayersNone, "Un logo, une webcam ou des alertes qui restent quand la scène change."),
-    (Key::LayersShowOverAll, "Afficher au-dessus de toutes les scènes"),
+    (Key::LayersShowOverAll, "Afficher sur chaque scène"),
     (Key::LayersAddName, "Ajouter une couche au-dessus de toutes les scènes"),
     (Key::LayersAddScene, "Ajouter {name} comme couche"),
     (Key::LayersNewScene, "Nouvelle scène vide"),

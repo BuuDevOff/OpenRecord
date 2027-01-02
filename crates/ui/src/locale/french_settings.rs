@@ -278,7 +278,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PlatformProfessional, "Professionnel"),
     (Key::PlatformSelfHosted, "Auto-hébergé"),
     (Key::AuthKeyOnly, "Clé de stream"),
-    (Key::AuthEither, "Connexion ou clé"),
+    (Key::AuthEither, "Compte ou clé"),
     (
         Key::AuthOAuth,
         "Connexion uniquement\u{a0}: pas encore disponible",

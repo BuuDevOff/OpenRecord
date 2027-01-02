@@ -121,7 +121,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AccountsConnected, "Подключено"),
     (Key::AccountsConnectedName, "{platform} подключено"),
     (Key::AccountsNotYet, "Вход пока недоступен"),
-    (Key::AccountsUseKeyButton, "Указать ключ потока"),
+    (Key::AccountsUseKeyButton, "Указать ключ"),
     (
         Key::AccountsUseKeyName,
         "Добавить {platform} с ключом потока",

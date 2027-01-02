@@ -377,9 +377,10 @@ pub(super) fn panel_header(title: &'static str, palette: &Palette) -> Div {
         .line_height(px(GHOST_LINE_HEIGHT))
         .child(
             div()
-                .flex_1()
-                .min_w(px(0.0))
-                .truncate()
+                // Whole before anything else: what follows gives way.
+                .flex_grow(1.0)
+                .flex_shrink(0.0)
+                .whitespace_nowrap()
                 .text_size(px(12.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(palette.text_muted)
@@ -387,11 +388,13 @@ pub(super) fn panel_header(title: &'static str, palette: &Palette) -> Div {
         )
 }
 
-/// Metadata at the end of a panel header, such as a count.
+/// Metadata at the end of a panel header, such as a count. It is cut
+/// before the title is.
 pub(super) fn header_meta(text: impl Into<SharedString>, palette: &Palette) -> Div {
     div()
-        .flex_none()
-        .whitespace_nowrap()
+        .flex_shrink(1.0)
+        .min_w(px(0.0))
+        .truncate()
         .text_size(px(font_size::CAPTION))
         .text_color(palette.text_faint)
         .child(text.into())

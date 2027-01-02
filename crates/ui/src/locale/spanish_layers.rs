@@ -9,7 +9,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::LayersNone,
         "Un logo, una cámara web o alertas que siguen ahí al cambiar de escena.",
     ),
-    (Key::LayersShowOverAll, "Mostrar sobre todas las escenas"),
+    (Key::LayersShowOverAll, "Sobre todas las escenas"),
     (
         Key::LayersAddName,
         "Añadir una capa sobre todas las escenas",
