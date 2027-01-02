@@ -58,6 +58,7 @@ pub struct WindowsWindowState {
 
     pub callbacks: Callbacks,
     pub frame_signal: Arc<PlatformFrameSignal>,
+    pub(crate) frame_demand: Arc<FrameDemand>,
     pub input_handler: Cell<Option<PlatformInputHandler>>,
     pub ime_enabled: Cell<bool>,
     pub pending_surrogate: Cell<Option<u16>>,
@@ -125,6 +126,7 @@ impl WindowsWindowState {
         min_size: Option<Size<Pixels>>,
         appearance: WindowAppearance,
         draw_coordinator: Rc<DrawCoordinator>,
+        frame_demand: Arc<FrameDemand>,
     ) -> Result<Self> {
         let scale_factor = {
             let monitor_dpi = unsafe { GetDpiForWindow(hwnd) } as f32;
@@ -174,6 +176,7 @@ impl WindowsWindowState {
             min_size,
             callbacks,
             frame_signal: Arc::new(PlatformFrameSignal::new()),
+            frame_demand,
             input_handler: Cell::new(input_handler),
             ime_enabled: Cell::new(true),
             pending_surrogate: Cell::new(pending_surrogate),
@@ -286,6 +289,7 @@ impl WindowsWindowInner {
             context.min_size,
             context.appearance,
             context.draw_coordinator.clone(),
+            Arc::new(FrameDemand::new(context.vsync_wake.clone())),
         )?;
 
         Ok(Rc::new(Self {
@@ -440,6 +444,7 @@ struct WindowCreateContext {
     windows_build_number: u32,
     graphics: GraphicsSession,
     draw_coordinator: Rc<DrawCoordinator>,
+    vsync_wake: Arc<VSyncWake>,
     parent_hwnd: Option<HWND>,
 }
 
@@ -468,6 +473,7 @@ impl WindowsWindow {
             windows_build_number,
             graphics,
             draw_coordinator,
+            vsync_wake,
         } = creation_info;
         register_window_class(icon);
         let parent_hwnd = if params.kind == WindowKind::Dialog {
@@ -553,6 +559,7 @@ impl WindowsWindow {
             windows_build_number,
             graphics,
             draw_coordinator,
+            vsync_wake,
             parent_hwnd,
         };
         let creation_result = unsafe {
@@ -1090,6 +1097,15 @@ impl PlatformWindow for WindowsWindow {
             .then(|| {
                 Box::new(Attachment(Rc::downgrade(&self.inner), id)) as Box<dyn std::any::Any>
             })
+    }
+
+    fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
+        let demand = self.state.frame_demand.clone();
+        Some(Rc::new(move || demand.want()))
+    }
+
+    fn schedule_frame(&self) {
+        self.state.frame_demand.want();
     }
 
     fn draw(&self, scene: &Scene) {
