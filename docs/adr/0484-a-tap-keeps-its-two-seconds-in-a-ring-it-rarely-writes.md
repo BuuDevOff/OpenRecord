@@ -78,7 +78,8 @@ output, ADR-0199) stays one ring.
   the 2 s for a track that does not take its blocks. But when it is the
   thread of the taps that does not run (a processor taken by a game), the
   mixer would lose blocks after 0.5 s instead of 2 s. Refused: a
-  recording next to a game is what this is for.
+  recording next to a game is what this is for, and with every core
+  kept busy the thread was seen 730 ms late.
 - **The long ring made when it is needed.** The mixer cannot allocate,
   and the thread that could is not running at that moment either.
 - **One block of memory cut in slots, handed over by number.** The same

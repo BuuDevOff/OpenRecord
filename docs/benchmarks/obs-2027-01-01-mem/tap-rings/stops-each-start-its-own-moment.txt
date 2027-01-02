@@ -1,0 +1,18 @@
+== tip, each start at its own moment, starting
+median 70.3 ms, P95 78.0 ms, 60.6 to 82.6 ms
+taps: 0 blocks at most waited in the long ring of one, 0 lost
+audio_ms     median   61.3 ms, P95   67.9 ms  (100 read)
+drained_ms   median   62.8 ms, P95   70.1 ms  (100 read)
+file_ms      median    7.8 ms, P95    9.1 ms  (100 read)
+total_ms     median   62.8 ms, P95   70.0 ms  (100 read)
+the floor from recordings 20-39 to the last 20: private +0.14 MiB, in RAM +0.34 MiB, handles 496 -> 498
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 604 filtered out; finished in 122.14s
+== tip, each start at its own moment, seven
+median 63.8 ms, P95 88.7 ms, 52.6 to 96.4 ms
+taps: 2 blocks at most waited in the long ring of one, 0 lost
+audio_ms     median   52.1 ms, P95   75.3 ms  (100 read)
+drained_ms   median   56.4 ms, P95   79.6 ms  (100 read)
+file_ms      median    8.4 ms, P95   10.0 ms  (100 read)
+total_ms     median   56.4 ms, P95   79.6 ms  (100 read)
+the floor from recordings 20-39 to the last 20: private +0.38 MiB, in RAM +0.54 MiB, handles 497 -> 499
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 604 filtered out; finished in 122.23s

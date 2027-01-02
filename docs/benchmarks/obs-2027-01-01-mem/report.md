@@ -296,13 +296,37 @@ and the unnamed one that feeds the simulated devices (479 wakes).
 
 | Commit | Change | Measured alone |
 |---|---|---|
-| ad6eb9a6 | a tap keeps its 2 s of room in a ring it writes only while its reader is late (ADR-0484) | working set 78.4 → 77.1 MiB with one track (two taps), 96.3 → 91.5 MiB with six (seven taps): 0.67 MiB a tap. Private bytes unchanged (70.0, 87.0): the room is still asked for. Cycles unchanged. While a build took every core: 9 blocks at most went to the long ring in sixty recordings, none lost |
+| ad6eb9a6 | a tap keeps its 2 s of room in a ring it writes only while its reader is late (ADR-0484) | working set 78.4 → 77.1 MiB with one track (two taps), 96.3 → 91.5 MiB with six (seven taps): 0.67 MiB a tap. Private bytes unchanged (70.0, 87.0): the room is still asked for. Cycles unchanged. Sixty recordings while every core was kept busy (`loaded-sixty.txt`): 57 blocks at most went to the long ring of a tap, none lost; during a workspace build, 9 at most, none lost |
 | a5f81d9c | the taps thread makes a frame with one allocation, not two | that thread: 0.188 and 0.171 % of a core before, 0.147 and 0.137 % after (three runs each, twice); wakes unchanged. Tip against the start of the branch (`tip-against-start.txt`): 0.163 and 0.162 %, then 0.155 and 0.147 %; the other sound threads move by more than that from one run to the next (gate 0.15 to 0.21 %), so 0.01 to 0.04 % of a core is all that can be said |
 
 Together, tip against start, one track: working set 78.4 and 78.1 MiB,
 then 77.0 and 76.9 MiB; private bytes 70.0; wakes of our threads 763 a
 second before and after; their cycles within the spread of the runs (2.61
 to 3.04 % of a core on both sides).
+
+The stop, a hundred quiet recordings each (`stops-start-and-tip.txt`),
+start of the branch then tip: 75.2 then 74.2 ms with one track (P95 83.0,
+82.7), 68.4 then 67.1 ms with six (P95 75.5, 75.3). The two commits do
+not move it. Two things do, and neither is explained:
+
+- the one-track routing stops 7 ms later than the six-track one, at the
+  start of the branch as at the tip (the sound's stage: 66 against
+  56 ms);
+- a wait of 0 to 10 ms before each recording, tried and not kept
+  (`stops-each-start-its-own-moment.txt`), takes 4 ms off both (70.3 and
+  63.8 ms).
+
+So the headless stop compares two builds run the same way and says
+nothing else; the 64.9 ms of the second round was the six-track routing
+on another base.
+
+Under load the test was run three times with sixty recordings. During a
+workspace build it failed its own check of growth once, at the tip
+(private +4.65 MiB between fifths, handles 461 → 495: the first
+recordings were still making what is made once; 495 is where quiet runs
+stay). With every core kept busy by a loop it passed at the start of the
+branch and at the tip (private +0.31 and +0.09 MiB, handles 495 → 496 and
+497 → 496).
 
 GPU: nothing here touches a graphics device; no figure of it can move.
 
@@ -333,8 +357,9 @@ GPU: nothing here touches a graphics device; no figure of it can move.
   in the code that keeps sound and picture together. Not done.
 - **A shorter tap ring**, with the wait of a full track moved to the
   pump's queue, would give 0.55 MiB a tap back to the private bytes too.
-  Refused (ADR-0484): under a build that took every core the pump was up
-  to 250 ms late; next to a game, half a second is too close.
+  Refused (ADR-0484): with every core kept busy the pump was up to
+  730 ms late (57 blocks behind the 16 of the short ring); a ring of
+  half a second would have lost sound there.
 - **A graphics device made without the driver's own threads**
   (`D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS`), one
   run of the device test of the first round, not committed, `crates/gpu`
