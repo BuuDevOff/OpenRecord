@@ -723,7 +723,7 @@ fn authority_error(authority: &str, protocol: Protocol) -> Option<String> {
                 &[("scheme", scheme(protocol))],
             ));
         }
-        let is_host = |ch: char| ch.is_ascii_alphanumeric() || ch == '-' || ch == '.';
+        let is_host = |ch: char| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '.' | '_');
         if !host.chars().all(is_host) {
             return Some(say(Key::DestHost).to_owned());
         }
@@ -1004,8 +1004,15 @@ mod tests {
         );
         assert_eq!(
             url_error("rtmp://live_example!.com/app", Protocol::Rtmp).as_deref(),
-            Some("Use only letters, digits, dots and hyphens in the server name.")
+            Some("Use only letters, digits, dots, hyphens and underscores in the server name.")
         );
+        for (url, protocol) in [
+            ("rtmp://my_server/live", Protocol::Rtmp),
+            ("srt://my_server:9000", Protocol::Srt),
+            ("https://my_server/whip", Protocol::Whip),
+        ] {
+            assert_eq!(url_error(url, protocol), None, "{url}");
+        }
         for port in ["0", "65536", "", "12a", "99999999999"] {
             assert_eq!(
                 url_error(
