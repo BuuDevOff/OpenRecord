@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use windows::core::Interface;
@@ -14,8 +14,10 @@ use windows::Win32::Graphics::Direct3D::{
 };
 use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Multithread, ID3D11Texture2D,
-    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_SDK_VERSION,
-    D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_FLAG,
+    D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS,
+    D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC,
+    D3D11_USAGE_DEFAULT,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::{
@@ -199,6 +201,28 @@ fn split_level(level: D3D_FEATURE_LEVEL) -> (u32, u32) {
     ((level >> 12) & 0xF, (level >> 8) & 0xF)
 }
 
+/// How a device on `preference` is made. `alone`: its driver starts no
+/// worker threads, and does their work on the thread that draws.
+fn device_flags(preference: AdapterPreference, alone: bool) -> D3D11_CREATE_DEVICE_FLAG {
+    let mut flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+    if matches!(preference, AdapterPreference::Video(_)) {
+        flags |= D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
+    }
+    if alone {
+        flags |= D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
+    }
+    flags
+}
+
+/// Whether `OPENRECORD_GPU_NO_DRIVER_THREADS` is `1`: for measurements
+/// only, until what it does to the time of a draw is known. Read once.
+fn without_driver_threads() -> bool {
+    static ASKED: OnceLock<bool> = OnceLock::new();
+    *ASKED.get_or_init(|| {
+        std::env::var_os("OPENRECORD_GPU_NO_DRIVER_THREADS").is_some_and(|value| value == "1")
+    })
+}
+
 fn dxgi_adapters() -> Result<Vec<IDXGIAdapter1>, GpuError> {
     // SAFETY: CreateDXGIFactory1 has no preconditions.
     let factory: IDXGIFactory1 =
@@ -368,12 +392,7 @@ impl D3d11Device {
         let maker = std::panic::Location::caller();
         super::inventory::watch();
         let (adapter, driver) = adapter_and_driver(preference)?;
-        let flags = match preference {
-            AdapterPreference::Video(_) => {
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT
-            }
-            _ => D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-        };
+        let flags = device_flags(preference, without_driver_threads());
         let levels = DEVICE_LEVELS;
         let mut device = None;
         let mut context = None;
@@ -726,6 +745,21 @@ mod tests {
         spare.change();
         spare.since -= SETTLED_AFTER / 2;
         assert!(!spare.take_settled(), "it changed again meanwhile");
+    }
+
+    #[test]
+    fn the_drivers_threads_are_left_out_only_when_asked() {
+        let alone = D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
+        for preference in [AdapterPreference::Default, AdapterPreference::Video(7)] {
+            let usual = device_flags(preference, false);
+            assert!(!usual.contains(alone));
+            assert_eq!(device_flags(preference, true), usual | alone);
+        }
+        let video = D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
+        assert!(device_flags(AdapterPreference::Video(7), false).contains(video));
+        assert!(!device_flags(AdapterPreference::Default, false).contains(video));
+        // A device of each kind is still made.
+        D3d11Device::create(AdapterPreference::Warp).unwrap();
     }
 
     #[test]
