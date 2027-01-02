@@ -388,7 +388,25 @@ pub(super) fn panel_header(title: &'static str, palette: &Palette) -> Div {
         )
 }
 
-/// Metadata at the end of a panel header, such as a count. It is cut
+/// A count in a panel header: whole, or left out where the title and the
+/// buttons leave it no room. Three dots would say nothing.
+pub(super) fn header_count(text: impl Into<SharedString>, palette: &Palette) -> Div {
+    let line = || div().flex_none().h(px(GHOST_LINE_HEIGHT));
+    // One line high: what does not fit wraps to a second one, unseen.
+    div()
+        .flex()
+        .flex_wrap()
+        .flex_shrink(1.0)
+        .min_w(px(0.0))
+        .h(px(GHOST_LINE_HEIGHT))
+        .overflow_hidden()
+        .text_size(px(font_size::CAPTION))
+        .text_color(palette.text_faint)
+        .child(line())
+        .child(line().whitespace_nowrap().child(text.into()))
+}
+
+/// Metadata at the end of a panel header, such as a note. It is cut
 /// before the title is.
 pub(super) fn header_meta(text: impl Into<SharedString>, palette: &Palette) -> Div {
     div()

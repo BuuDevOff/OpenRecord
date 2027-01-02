@@ -34,7 +34,7 @@ use openrecord_domain::stream::{
     addressed_plugin, simultaneous, Destination, DestinationState, Protocol,
 };
 
-use super::layout::{header_meta, panel_header};
+use super::layout::{header_count, panel_header};
 use super::stream_status::{link_line, CongestionWatch};
 use super::transport::reachable;
 use super::{ProductionEvent, ProductionView};
@@ -611,7 +611,7 @@ pub(super) fn render(
     let rows = list.rows();
     let mut header = panel_header(say(Key::PanelChannels), palette);
     if !rows.is_empty() {
-        header = header.child(header_meta(list.meta().clone(), palette));
+        header = header.child(header_count(list.meta().clone(), palette));
     }
     let manage = ghost_button("channels-manage", false, false, palette)
         .role(Role::Button)

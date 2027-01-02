@@ -198,8 +198,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::RailStatusNotShown, "Não exibida"),
     (Key::RailReconnect, "Reconectar"),
     (Key::RailScenes, "Cenas"),
-    (Key::RailOneScene, "{count}"),
-    (Key::RailManyScenes, "{count}"),
+    (Key::RailOneScene, "{count} cena"),
+    (Key::RailManyScenes, "{count} cenas"),
     (
         Key::RailNotSaved,
         "Cenas não salvas: {reason}. Sua próxima alteração tenta de novo.",

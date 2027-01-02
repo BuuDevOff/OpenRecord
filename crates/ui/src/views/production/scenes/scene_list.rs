@@ -27,7 +27,7 @@ use crate::components::{
 use crate::locale::{current, say, say_with, Key, Language};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
-use crate::views::production::layout::{header_meta, panel_header};
+use crate::views::production::layout::{header_count, panel_header};
 
 /// Most of the rail the scene list takes; the sources get the rest.
 const MAX_SHARE: f32 = 0.5;
@@ -80,7 +80,7 @@ impl ScenesRail {
         );
         let mut header = panel_header(say(Key::RailScenes), palette);
         if !rows.is_empty() {
-            header = header.child(header_meta(
+            header = header.child(header_count(
                 count_label(rows.len(), Key::RailOneScene, Key::RailManyScenes),
                 palette,
             ));

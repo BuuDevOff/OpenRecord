@@ -28,7 +28,7 @@ use crate::components::{
 use crate::locale::{say, say_with, Key};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
-use crate::views::production::layout::{header_meta, panel_header};
+use crate::views::production::layout::{header_count, panel_header};
 use crate::views::production::selection::ItemOn;
 
 /// Left padding of a row at the root.
@@ -93,7 +93,7 @@ impl ScenesRail {
                 openrecord_domain::scene::walk(&scene.items).count()
             });
             if items > 0 {
-                header = header.child(header_meta(
+                header = header.child(header_count(
                     count_label(items, Key::RailOneItem, Key::RailManyItems),
                     palette,
                 ));
