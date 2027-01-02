@@ -16,9 +16,10 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - What a copy for the Microsoft Store needs (ADR-0472): the same program in a
   package, without the virtual camera, updated by the Store, with reports and
   statistics as a choice. It is not in the Store yet.
-- The interface in Brazilian Portuguese, in **Settings > General > Language**,
-  and by itself where the system's display language is Portuguese. The chat's
-  picker finds an emoji by its Portuguese words too, with or without accents.
+- The interface in Brazilian Portuguese, Spanish, German and Russian, in
+  **Settings > General > Language**, and by itself where the system's display
+  language is one of them; the installer too. The chat's picker finds an emoji
+  by its words in each language, with or without accents.
 
 ### Changed
 
@@ -31,6 +32,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Fixed
 
+- In French, the decimals of the mixer, the effects, the filters and the
+  library come after a comma, as on the other pages.
 - Two things grew with every recording over a long session and no longer
   do: a Windows handle now and then, because Media Foundation was shut down
   and started again each time (it now stays started, which keeps about 55

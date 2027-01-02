@@ -220,7 +220,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::HotkeysMovesInListsMac,
-        "{keys} bewegt sich durch die Listen. Mit Cmd, Strg oder Wahl kombinieren.",
+        "{keys} bewegt sich durch die Listen. Mit Cmd, Ctrl oder Wahl kombinieren.",
     ),
     (
         Key::HotkeysMixerKeys,
@@ -247,7 +247,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::HotkeysNeedsModifierMac,
-        "{keys} würde das Tippen stören. Halten Sie Cmd oder Strg dazu oder nutzen Sie \
+        "{keys} würde das Tippen stören. Halten Sie Cmd oder Ctrl dazu oder nutzen Sie \
          eine Funktionstaste.",
     ),
     (

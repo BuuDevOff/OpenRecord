@@ -7455,7 +7455,6 @@ mod tests {
         "Audio-Bitrate",
         "Audio-Routing",
         "Audiogeräte",
-        "Auf",
         "Aufnahme",
         "Aufnahmeformat",
         "Aufnahmen",
@@ -7514,16 +7513,13 @@ mod tests {
         "Szenensammlungen",
         "Titel",
         "Ton",
-        "Unscharfen",
         "Verbindung",
         "Verbindungen",
         "Video",
         "Video-Bitrate",
         "Videospeicher",
-        "Vorlieben",
         "Ziel",
         "Ziele",
-        "Zugriff",
     ];
 
     /// Whether `text` starts as its English does: with a capital, a
