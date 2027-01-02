@@ -16,6 +16,9 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - What a copy for the Microsoft Store needs (ADR-0472): the same program in a
   package, without the virtual camera, updated by the Store, with reports and
   statistics as a choice. It is not in the Store yet.
+- **A silent recording is told.** When nothing is heard in the first 10 seconds
+  of a recording or a stream, a notification says so once, and where to check the
+  microphone.
 
 ### Changed
 

@@ -69,6 +69,12 @@ recording or the stream goes on. An input that is muted, or only
 listened to, is not reported. A recording or a stream started without any
 sound is reported too.
 
+**When nothing is heard.** If a recording or a stream is silent for its first
+10 seconds, Open Record says so once. A new profile has Desktop Audio alone, so
+a voice is not recorded until you add a microphone. A microphone that removes
+noise can be silent until you speak, and is reported too. A silence after a first
+sound is not reported, nor is one while every input is muted.
+
 **Lining sound up with a picture.** Each source has a delay from 0 to
 1000 ms, in steps of 10 ms, beside its name in **Sources**: raise it for
 the microphone when your camera's picture arrives late.

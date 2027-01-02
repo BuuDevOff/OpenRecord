@@ -3346,6 +3346,11 @@ keys! {
     SystemNoticeNoSound = "notifications.system.no_sound",
     /// Its body.
     SystemNoticeNoSoundBody = "notifications.system.no_sound_body",
+    /// What the system shows of a recording or a stream in which nothing
+    /// was heard since it started.
+    SystemNoticeNothingHeard = "notifications.system.nothing_heard",
+    /// Its body.
+    SystemNoticeNothingHeardBody = "notifications.system.nothing_heard_body",
     /// The window's title of a missing `{input}`, and of its return.
     NotifyInputMissing = "notifications.input_missing",
     NotifyInputBack = "notifications.input_back",

@@ -130,6 +130,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SystemNoticeNoSoundBody,
         "Seule l’image continue. Arrêtez, voyez Paramètres, Audio, puis relancez.",
     ),
+    (Key::SystemNoticeNothingHeard, "Aucun son pour l’instant"),
+    (
+        Key::SystemNoticeNothingHeardBody,
+        "Tout est muet depuis le début. Vérifiez votre micro dans Paramètres, Audio.",
+    ),
     (Key::NotifyInputMissing, "Aucun son de l’entrée {input}"),
     (Key::NotifyInputBack, "Le son de l’entrée {input} est revenu"),
     (Key::SystemNoticeAudioAside, "Impossible de lire vos réglages audio"),

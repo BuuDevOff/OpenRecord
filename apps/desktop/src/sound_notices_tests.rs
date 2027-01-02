@@ -213,3 +213,17 @@ fn a_recording_without_any_sound_is_told() {
     rig.hears("Event(NoSound)");
     assert!(!rig.told().contains("InputNews"));
 }
+
+#[test]
+fn a_recording_in_which_nothing_is_heard_is_told() {
+    let backend = speakers();
+    plug_microphone(&backend);
+    let rig = Rig::on(&backend);
+    wait_until("the microphone", || captured(&backend));
+    rig.record.start().unwrap();
+    // Both devices work, and neither gives a sound.
+    rig.hears("Event(NothingHeard)");
+    let told = rig.told();
+    assert!(!told.contains("NoSound") && !told.contains("InputNews"));
+    assert!(rig.audio.stop());
+}

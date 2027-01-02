@@ -1,7 +1,7 @@
 //! What the window says of sound missing from a recording or a stream: an
 //! input whose device was unplugged, or was never there, and a recording
-//! or a stream started without any sound. Without it the user learns of a
-//! silent track when they play the file.
+//! or a stream started without any sound, or in which nothing is heard.
+//! Without it the user learns of a silent track when they play the file.
 //!
 //! The routing conditions' watch steps what is made here while something
 //! runs ([`SoundWatch`]); nothing is read before.
@@ -31,6 +31,7 @@ pub fn sound_watch(
     inbox: Arc<NotificationInbox>,
 ) -> SoundWatch {
     let audio = Arc::clone(audio);
+    let meters = audio.meter_levels();
     SoundWatch::new(
         Box::new(move || {
             routing
@@ -43,10 +44,16 @@ pub fn sound_watch(
             let engine = audio.engine(Duration::ZERO).err();
             engine.is_some_and(|reason| reason != NoSound::Starting) || (live && silent())
         }),
+        Box::new(move || {
+            let mut levels = Vec::new();
+            meters.levels(&mut levels);
+            levels
+        }),
         Box::new(move |news| match news {
             SoundNews::Missing(input) => inbox.post_input_news(InputNews { input, back: false }),
             SoundNews::Back(input) => inbox.post_input_news(InputNews { input, back: true }),
             SoundNews::Silent => inbox.post_event(BackgroundEvent::NoSound),
+            SoundNews::Quiet => inbox.post_event(BackgroundEvent::NothingHeard),
         }),
     )
 }
