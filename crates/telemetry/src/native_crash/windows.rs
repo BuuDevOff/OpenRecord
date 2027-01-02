@@ -35,7 +35,7 @@ use windows_sys::Win32::System::LibraryLoader::{
 use windows_sys::Win32::System::ProcessStatus::{
     K32EnumProcessModules, K32GetModuleInformation, MODULEINFO,
 };
-use windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
+use windows_sys::Win32::System::SystemInformation::GetSystemTimePreciseAsFileTime;
 use windows_sys::Win32::System::Threading::{
     CreateEventW, GetCurrentProcess, GetCurrentThreadId, GetThreadDescription, OpenThread,
     SetEvent, WaitForSingleObject, INFINITE, THREAD_QUERY_LIMITED_INFORMATION,
@@ -263,13 +263,16 @@ unsafe fn wait_for_a_crash(state: &mut State) {
     }
 }
 
+/// The clock the start of a run is read from. The other one of Windows is up
+/// to 16 ms behind it: a crash right after the start was then older than its
+/// own run, which was told of a second time as one that did not close.
 fn now_ms() -> u64 {
     let mut time = FILETIME {
         dwLowDateTime: 0,
         dwHighDateTime: 0,
     };
     // SAFETY: writes the one structure given.
-    unsafe { GetSystemTimeAsFileTime(&raw mut time) };
+    unsafe { GetSystemTimePreciseAsFileTime(&raw mut time) };
     let ticks = (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
     ticks.saturating_sub(EPOCH_GAP) / 10_000
 }
@@ -491,5 +494,27 @@ fn name_thread(name: &mut Text<MAX_NAME>) {
             LocalFree(described.cast());
         }
         CloseHandle(handle);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::now_ms;
+
+    #[test]
+    fn a_crash_is_never_older_than_what_came_before_it() {
+        let clock = || {
+            let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+            u64::try_from(since.as_millis()).unwrap()
+        };
+        // Longer than one step of the clock that is behind.
+        let end = clock() + 40;
+        while clock() < end {
+            let before = clock();
+            let crash = now_ms();
+            assert!(crash >= before, "{crash} is before {before}");
+        }
     }
 }
