@@ -282,7 +282,11 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::FolderResetDescription,
-        "Voltar a gravar em Open Record, na sua pasta Vídeos.",
+        if cfg!(target_os = "macos") {
+            "Voltar a gravar em Open Record, na sua pasta Filmes."
+        } else {
+            "Voltar a gravar em Open Record, na sua pasta Vídeos."
+        },
     ),
     (Key::FolderOpen, "Abrir pasta"),
     (Key::FolderOpenDescription, "Abrir a pasta das gravações."),
@@ -295,11 +299,19 @@ const TABLE: &[(Key, &str)] = &[
     (Key::FolderOriginChosen, "Escolhida por você."),
     (
         Key::FolderOriginDefault,
-        "O padrão: Open Record na sua pasta Vídeos.",
+        if cfg!(target_os = "macos") {
+            "O padrão: Open Record na sua pasta Filmes."
+        } else {
+            "O padrão: Open Record na sua pasta Vídeos."
+        },
     ),
     (
         Key::FolderOriginNoVideos,
-        "Este sistema não indica uma pasta Vídeos. Escolha uma.",
+        if cfg!(target_os = "macos") {
+            "Este sistema não indica uma pasta Filmes. Escolha uma."
+        } else {
+            "Este sistema não indica uma pasta Vídeos. Escolha uma."
+        },
     ),
     (
         Key::FolderOriginUnreadable,
@@ -321,7 +333,14 @@ const TABLE: &[(Key, &str)] = &[
         Key::FolderUnavailable,
         "Escolher uma pasta de gravações não está disponível nesta versão.",
     ),
-    (Key::FolderProblemNoFolder, "Não há uma pasta Vídeos."),
+    (
+        Key::FolderProblemNoFolder,
+        if cfg!(target_os = "macos") {
+            "Não há uma pasta Filmes."
+        } else {
+            "Não há uma pasta Vídeos."
+        },
+    ),
     (
         Key::FolderProblemSettingUnreadable,
         "Não é possível ler a configuração da pasta.",

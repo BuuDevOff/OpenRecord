@@ -37,7 +37,7 @@ mod tests {
         for failure in StreamFailure::ALL {
             let english = stream_advice(failure, Language::English);
             assert!(english.ends_with('.'), "{english}");
-            for language in [Language::French, Language::Portuguese] {
+            for language in Language::ALL.into_iter().skip(1) {
                 let said = stream_advice(failure, language);
                 assert!(said.ends_with('.'), "{said}");
                 assert_ne!(english, said);
@@ -48,6 +48,9 @@ mod tests {
             (Language::English, "stream"),
             (Language::French, "stream"),
             (Language::Portuguese, "chave de transmissão"),
+            (Language::Spanish, "clave de transmisión"),
+            (Language::German, "Streamschlüssel"),
+            (Language::Russian, "ключ потока"),
         ] {
             let lost = stream_advice(StreamFailure::ConnectionLost, language);
             assert!(lost.contains(key), "{lost}");

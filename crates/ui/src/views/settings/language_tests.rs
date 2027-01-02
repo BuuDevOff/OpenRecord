@@ -83,7 +83,7 @@ fn field_names(view: &Entity<SettingsView>, cx: &mut VisualTestContext) -> Vec<S
 
 #[test]
 fn the_recording_page_switches_language_without_closing() {
-    let (mut cx, view) = open(&["de-DE"]);
+    let (mut cx, view) = open(&["nl-NL"]);
     assert_eq!(cx.update(|_, cx| locale::language(cx)), Language::English);
     assert_eq!(
         field_names(&view, &mut cx),
@@ -218,7 +218,7 @@ fn start(
 #[test]
 fn the_chosen_language_is_saved_and_comes_back_at_the_next_start() {
     let preferences = Arc::new(InMemoryPreferencesStore::default());
-    let (mut cx, view) = start(&preferences, &["de-DE"]);
+    let (mut cx, view) = start(&preferences, &["nl-NL"]);
     assert_eq!(cx.update(|_, cx| locale::language(cx)), Language::English);
     assert_eq!(preferences.interface_language().expect("readable"), None);
 
@@ -243,7 +243,7 @@ fn the_chosen_language_is_saved_and_comes_back_at_the_next_start() {
     drop((cx, view));
 
     // The next start, on the same preferences, speaks French at once.
-    let (mut cx, view) = start(&preferences, &["de-DE"]);
+    let (mut cx, view) = start(&preferences, &["nl-NL"]);
     assert_eq!(cx.update(|_, cx| locale::language(cx)), Language::French);
     assert_eq!(
         cx.update(|_, cx| cx.global::<Locale>().choice()),
@@ -275,7 +275,7 @@ fn the_chosen_language_is_saved_and_comes_back_at_the_next_start() {
 fn a_saved_language_this_build_does_not_have_follows_the_system() {
     let preferences = Arc::new(InMemoryPreferencesStore::default());
     preferences
-        .save_interface_language(Some("de"))
+        .save_interface_language(Some("nl"))
         .expect("a valid tag");
     let (mut cx, _view) = start(&preferences, &["fr-FR"]);
     assert_eq!(
@@ -288,7 +288,7 @@ fn a_saved_language_this_build_does_not_have_follows_the_system() {
             .interface_language()
             .expect("readable")
             .as_deref(),
-        Some("de"),
+        Some("nl"),
         "kept as it is until the user chooses"
     );
     cx.update(|_, cx| locale::choose(LanguageChoice::Fixed(Language::English), cx));

@@ -881,10 +881,10 @@ pub fn row(entry: &LibraryEntry, now: SystemTime, language: Language) -> Row {
         details.push(format!("{width} × {height}"));
     }
     if let Some(duration) = entry.duration {
-        details.push(plain_duration(duration));
+        details.push(language.number(plain_duration(duration)));
     }
     if let Some(bytes) = entry.bytes {
-        details.push(plain_bytes(bytes));
+        details.push(language.number(plain_bytes(bytes)));
     }
     if let Some(container) = entry.container {
         details.push(container_label(container, language).to_owned());
@@ -893,7 +893,7 @@ pub fn row(entry: &LibraryEntry, now: SystemTime, language: Language) -> Row {
         details.push(text(Key::LibraryBrought, language).to_owned());
     }
     let mut summary = details[..1].to_vec();
-    summary.extend(entry.bytes.map(plain_bytes));
+    summary.extend(entry.bytes.map(|bytes| language.number(plain_bytes(bytes))));
     let badge = match entry.pixels {
         Some((width, height)) => Some(format!("{width} × {height}")),
         None => entry.duration.map(clock),

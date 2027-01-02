@@ -187,7 +187,11 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::FolderResetDescription,
-        "Снова записывать в папку Open Record внутри папки «Видео».",
+        if cfg!(target_os = "macos") {
+            "Снова записывать в папку Open Record внутри папки «Фильмы»."
+        } else {
+            "Снова записывать в папку Open Record внутри папки «Видео»."
+        },
     ),
     (Key::FolderOpen, "Открыть папку"),
     (Key::FolderOpenDescription, "Открыть папку записей."),
@@ -200,11 +204,19 @@ const TABLE: &[(Key, &str)] = &[
     (Key::FolderOriginChosen, "Выбрано вами."),
     (
         Key::FolderOriginDefault,
-        "По умолчанию: Open Record в вашей папке «Видео».",
+        if cfg!(target_os = "macos") {
+            "По умолчанию: Open Record в вашей папке «Фильмы»."
+        } else {
+            "По умолчанию: Open Record в вашей папке «Видео»."
+        },
     ),
     (
         Key::FolderOriginNoVideos,
-        "В этой системе не указана папка «Видео». Выберите папку.",
+        if cfg!(target_os = "macos") {
+            "В этой системе не указана папка «Фильмы». Выберите папку."
+        } else {
+            "В этой системе не указана папка «Видео». Выберите папку."
+        },
     ),
     (
         Key::FolderOriginUnreadable,
@@ -226,7 +238,14 @@ const TABLE: &[(Key, &str)] = &[
         Key::FolderUnavailable,
         "Выбор папки записей недоступен в этой сборке.",
     ),
-    (Key::FolderProblemNoFolder, "Папки «Видео» нет."),
+    (
+        Key::FolderProblemNoFolder,
+        if cfg!(target_os = "macos") {
+            "Папки «Фильмы» нет."
+        } else {
+            "Папки «Видео» нет."
+        },
+    ),
     (
         Key::FolderProblemSettingUnreadable,
         "Не удаётся прочитать настройку папки.",

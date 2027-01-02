@@ -158,6 +158,21 @@ fn nothing_leaves_its_column_in_the_smallest_window_in_portuguese() {
 }
 
 #[test]
+fn nothing_leaves_its_column_in_the_smallest_window_in_spanish() {
+    check(Language::Spanish, 960.0, 600.0);
+}
+
+#[test]
+fn nothing_leaves_its_column_in_the_smallest_window_in_german() {
+    check(Language::German, 960.0, 600.0);
+}
+
+#[test]
+fn nothing_leaves_its_column_in_the_smallest_window_in_russian() {
+    check(Language::Russian, 960.0, 600.0);
+}
+
+#[test]
 fn nothing_leaves_its_column_as_soon_as_there_are_two() {
     check(Language::French, 1_140.0, 700.0);
 }

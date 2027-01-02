@@ -136,8 +136,11 @@ pub(super) fn speed_text(speed: u16, language: Language) -> String {
     let written = written.trim_end_matches('0').trim_end_matches('.');
     let written = language.number(written.to_owned());
     match language {
-        Language::English | Language::Portuguese => format!("{written}x"),
+        Language::English | Language::Portuguese | Language::Spanish | Language::German => {
+            format!("{written}x")
+        }
         Language::French => format!("{written}\u{a0}×"),
+        Language::Russian => format!("{written}×"),
     }
 }
 

@@ -132,6 +132,174 @@ mod french_upload;
 mod french_welcome;
 mod french_widgets;
 mod key_names;
+mod german;
+mod german_adaptive;
+mod german_audio;
+mod german_automation;
+mod german_backup;
+mod german_browser;
+mod german_card_effects;
+mod german_causes;
+mod german_chat;
+mod german_controls;
+mod german_delay;
+mod german_delay_control;
+mod german_destinations;
+mod german_effects;
+mod german_hotkeys;
+mod german_import_report;
+mod german_indicators;
+mod german_inputs;
+mod german_inspect;
+mod german_inspector;
+mod german_keys;
+mod german_layers;
+mod german_library;
+mod german_marketplace;
+mod german_motion;
+mod german_notices;
+mod german_other_programs;
+mod german_output;
+mod german_panels;
+mod german_platforms;
+mod german_plugin_actions;
+mod german_plugins;
+mod german_processing;
+mod german_production;
+mod german_projectors;
+mod german_rail;
+mod german_recovery;
+mod german_refusals;
+mod german_scenes;
+mod german_search;
+mod german_service;
+mod german_setting_controls;
+mod german_settings;
+mod german_setup;
+mod german_shell;
+mod german_software_encoding;
+mod german_source_recordings;
+mod german_startup;
+mod german_stats;
+mod german_studio;
+mod german_transform;
+mod german_transports;
+mod german_upkeep;
+mod german_upload;
+mod german_welcome;
+mod german_widgets;
+mod russian;
+mod russian_adaptive;
+mod russian_audio;
+mod russian_automation;
+mod russian_backup;
+mod russian_browser;
+mod russian_card_effects;
+mod russian_causes;
+mod russian_chat;
+mod russian_controls;
+mod russian_delay;
+mod russian_delay_control;
+mod russian_destinations;
+mod russian_effects;
+mod russian_hotkeys;
+mod russian_import_report;
+mod russian_indicators;
+mod russian_inputs;
+mod russian_inspect;
+mod russian_inspector;
+mod russian_keys;
+mod russian_layers;
+mod russian_library;
+mod russian_marketplace;
+mod russian_motion;
+mod russian_notices;
+mod russian_other_programs;
+mod russian_output;
+mod russian_panels;
+mod russian_platforms;
+mod russian_plugin_actions;
+mod russian_plugins;
+mod russian_processing;
+mod russian_production;
+mod russian_projectors;
+mod russian_rail;
+mod russian_recovery;
+mod russian_refusals;
+mod russian_scenes;
+mod russian_search;
+mod russian_service;
+mod russian_setting_controls;
+mod russian_settings;
+mod russian_setup;
+mod russian_shell;
+mod russian_software_encoding;
+mod russian_source_recordings;
+mod russian_startup;
+mod russian_stats;
+mod russian_studio;
+mod russian_transform;
+mod russian_transports;
+mod russian_upkeep;
+mod russian_upload;
+mod russian_welcome;
+mod russian_widgets;
+mod spanish;
+mod spanish_adaptive;
+mod spanish_audio;
+mod spanish_automation;
+mod spanish_backup;
+mod spanish_browser;
+mod spanish_card_effects;
+mod spanish_causes;
+mod spanish_chat;
+mod spanish_controls;
+mod spanish_delay;
+mod spanish_delay_control;
+mod spanish_destinations;
+mod spanish_effects;
+mod spanish_hotkeys;
+mod spanish_import_report;
+mod spanish_indicators;
+mod spanish_inputs;
+mod spanish_inspect;
+mod spanish_inspector;
+mod spanish_keys;
+mod spanish_layers;
+mod spanish_library;
+mod spanish_marketplace;
+mod spanish_motion;
+mod spanish_notices;
+mod spanish_other_programs;
+mod spanish_output;
+mod spanish_panels;
+mod spanish_platforms;
+mod spanish_plugin_actions;
+mod spanish_plugins;
+mod spanish_processing;
+mod spanish_production;
+mod spanish_projectors;
+mod spanish_rail;
+mod spanish_recovery;
+mod spanish_refusals;
+mod spanish_scenes;
+mod spanish_search;
+mod spanish_service;
+mod spanish_setting_controls;
+mod spanish_settings;
+mod spanish_setup;
+mod spanish_shell;
+mod spanish_software_encoding;
+mod spanish_source_recordings;
+mod spanish_startup;
+mod spanish_stats;
+mod spanish_studio;
+mod spanish_transform;
+mod spanish_transports;
+mod spanish_upkeep;
+mod spanish_upload;
+mod spanish_welcome;
+mod spanish_widgets;
 mod plural;
 mod portuguese;
 mod portuguese_adaptive;
@@ -251,11 +419,24 @@ pub enum Language {
     French,
     /// Portuguese, as Brazil writes it.
     Portuguese,
+    /// Spanish, in words Spain and Latin America share.
+    Spanish,
+    /// German.
+    German,
+    /// Russian.
+    Russian,
 }
 
 impl Language {
     /// Every language, in the order Settings offers them.
-    pub const ALL: [Self; 3] = [Self::English, Self::French, Self::Portuguese];
+    pub const ALL: [Self; 6] = [
+        Self::English,
+        Self::French,
+        Self::Portuguese,
+        Self::Spanish,
+        Self::German,
+        Self::Russian,
+    ];
 
     /// The language's name in itself, as a language menu shows it.
     pub fn native_name(self) -> &'static str {
@@ -263,6 +444,9 @@ impl Language {
             Self::English => "English",
             Self::French => "Français",
             Self::Portuguese => "Português (Brasil)",
+            Self::Spanish => "Español",
+            Self::German => "Deutsch",
+            Self::Russian => "Русский",
         }
     }
 
@@ -272,14 +456,20 @@ impl Language {
             Self::English => "en",
             Self::French => "fr",
             Self::Portuguese => "pt",
+            Self::Spanish => "es",
+            Self::German => "de",
+            Self::Russian => "ru",
         }
     }
 
     /// How words follow a number in the language.
     const fn plural_rule(self) -> plural::PluralRule {
         match self {
-            Self::English | Self::Portuguese => plural::PluralRule::OneOrMore,
+            Self::English | Self::Portuguese | Self::Spanish | Self::German => {
+                plural::PluralRule::OneOrMore
+            }
             Self::French => plural::PluralRule::UnderTwo,
+            Self::Russian => plural::PluralRule::Slavic,
         }
     }
 
@@ -287,18 +477,20 @@ impl Language {
     pub(crate) const fn decimal_mark(self) -> char {
         match self {
             Self::English => '.',
-            Self::French | Self::Portuguese => ',',
+            Self::French | Self::Portuguese | Self::Spanish | Self::German | Self::Russian => ',',
         }
     }
 
     /// `written`, a number with a point before its decimals, its unit
-    /// after it if it has one, with the language's own mark: "1.5 ms" is
-    /// "1,5 ms" in French.
+    /// after it if it has one, as the language writes them: "1.5 ms" is
+    /// "1,5 ms" in French and "1,5 мс" in Russian.
     pub(crate) fn number(self, written: String) -> String {
-        if self.decimal_mark() == '.' {
-            written
-        } else {
-            service::decimal_comma(&written)
+        match self {
+            Self::English => written,
+            Self::French | Self::Portuguese | Self::Spanish | Self::German => {
+                service::decimal_comma(&written)
+            }
+            Self::Russian => cyrillic_units(&service::decimal_comma(&written)),
         }
     }
 
@@ -343,11 +535,14 @@ pub enum LanguageChoice {
 
 impl LanguageChoice {
     /// Every choice, in the order Settings offers them.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 7] = [
         Self::System,
         Self::Fixed(Language::English),
         Self::Fixed(Language::French),
         Self::Fixed(Language::Portuguese),
+        Self::Fixed(Language::Spanish),
+        Self::Fixed(Language::German),
+        Self::Fixed(Language::Russian),
     ];
 }
 
@@ -525,6 +720,29 @@ pub fn choose(choice: LanguageChoice, cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// `written` with its unit symbols in the letters Russian writes them in.
+fn cyrillic_units(written: &str) -> String {
+    written
+        .split(' ')
+        .map(|word| match word {
+            "h" => "ч",
+            "min" => "мин",
+            "s" => "с",
+            "ms" => "мс",
+            "dB" => "дБ",
+            "Hz" => "Гц",
+            "kHz" => "кГц",
+            "byte" | "bytes" => "Б",
+            "KB" => "КБ",
+            "MB" => "МБ",
+            "GB" => "ГБ",
+            "TB" => "ТБ",
+            other => other,
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// `written`, a number and the symbol of its unit as English writes them,
 /// in the language of the moment: "-6.0 dB" is "-6,0 dB" in French.
 pub(crate) fn measured(written: String) -> String {
@@ -560,6 +778,15 @@ mod tests {
         for tag in ["pt", "pt-BR", "pt_BR.UTF-8", "PT-br", "pt-PT", "pt_PT.UTF-8"] {
             assert_eq!(Language::from_tag(tag), Some(Language::Portuguese), "{tag}");
         }
+        for (language, tags) in [
+            (Language::Spanish, ["es", "es-ES", "es-MX", "es_AR.UTF-8"]),
+            (Language::German, ["de", "de-DE", "de-AT", "de_CH.UTF-8"]),
+            (Language::Russian, ["ru", "ru-RU", "ru-KZ", "ru_RU.UTF-8"]),
+        ] {
+            for tag in tags {
+                assert_eq!(Language::from_tag(tag), Some(language), "{tag}");
+            }
+        }
         for tag in ["en", "en-US", "en_GB.UTF-8", "EN"] {
             assert_eq!(Language::from_tag(tag), Some(Language::English), "{tag}");
         }
@@ -567,10 +794,10 @@ mod tests {
             "",
             "C",
             "POSIX",
-            "de-DE",
+            "nl-NL",
             "fra",
             "frisian",
-            "es_ES.UTF-8",
+            "it_IT.UTF-8",
             "-fr",
         ] {
             assert_eq!(Language::from_tag(tag), None, "{tag}");
@@ -578,16 +805,35 @@ mod tests {
     }
 
     #[test]
+    fn a_number_and_its_unit_are_written_as_the_language_does() {
+        let said = |language: Language| language.number("-1.5 dB".to_owned());
+        assert_eq!(said(Language::English), "-1.5 dB");
+        for language in [
+            Language::French,
+            Language::Portuguese,
+            Language::Spanish,
+            Language::German,
+        ] {
+            assert_eq!(said(language), "-1,5 dB", "{language:?}");
+        }
+        assert_eq!(said(Language::Russian), "-1,5 дБ");
+        assert_eq!(
+            Language::Russian.number("2 min 05 s".to_owned()),
+            "2 мин 05 с"
+        );
+    }
+
+    #[test]
     fn the_first_language_the_interface_has_wins() {
         assert_eq!(
-            Language::first_supported(["de-DE", "fr-CH", "en-US"]),
+            Language::first_supported(["nl-NL", "fr-CH", "en-US"]),
             Some(Language::French)
         );
         assert_eq!(
             Language::first_supported(["en-GB", "fr-FR"]),
             Some(Language::English)
         );
-        assert_eq!(Language::first_supported(["de", "ja-JP"]), None);
+        assert_eq!(Language::first_supported(["nl", "ja-JP"]), None);
         assert_eq!(Language::first_supported(Vec::<String>::new()), None);
     }
 
@@ -611,7 +857,7 @@ mod tests {
             Language::French
         );
 
-        let unknown = Locale::from_system(&FixedLanguages::new(["de-DE"]));
+        let unknown = Locale::from_system(&FixedLanguages::new(["nl-NL"]));
         assert_eq!(unknown.system(), SystemLanguage::Unsupported);
         assert_eq!(unknown.language(), Language::English);
         let unread = Locale::from_system(&FixedLanguages::none());
@@ -642,7 +888,7 @@ mod tests {
             stored_tag(LanguageChoice::Fixed(Language::French)),
             Some("fr")
         );
-        store.save_interface_language(Some("de")).expect("valid");
+        store.save_interface_language(Some("nl")).expect("valid");
         assert_eq!(saved_choice(&store), LanguageChoice::System);
     }
 

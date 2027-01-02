@@ -46,10 +46,39 @@ const VAGUE_WORDS: &[&str] = &[
     "inválida",
     "inválidos",
     "inválidas",
+    // Spanish, whose other words are the English or the Portuguese ones.
+    "errores",
+    "fallo",
+    "fallos",
+    "falló",
+    "fallaron",
+    // German.
+    "fehler",
+    "fehlgeschlagen",
+    "gescheitert",
+    "ungültig",
+    "ungültige",
+    "ungültiger",
+    "ungültiges",
+    // Russian. Its plural "сбоев" and "сбоях" are left out: they name the
+    // crash reports.
+    "ошибка",
+    "ошибки",
+    "ошибок",
+    "сбой",
+    "сбои",
+    "неверный",
+    "неверно",
 ];
 
 /// Phrases that name a failure without saying what it was.
-const VAGUE_PHRASES: &[&str] = &["went wrong", "s’est mal passé", "s'est mal passé", "deu errado"];
+const VAGUE_PHRASES: &[&str] = &["went wrong", "s’est mal passé", "s'est mal passé",
+    "deu errado",
+    "salió mal",
+    "schiefgegangen",
+    "schiefgelaufen",
+    "что-то пошло не так",
+];
 
 /// Words that apologize instead of saying what to do. Never allowed.
 const APOLOGIES: &[&str] = &[
@@ -60,6 +89,16 @@ const APOLOGIES: &[&str] = &[
     "malheureusement",
     "desculpe",
     "infelizmente",
+    "lamentablemente",
+    "desafortunadamente",
+    "perdón",
+    "leider",
+    "entschuldigung",
+    "bedauerlicherweise",
+    "извините",
+    "простите",
+    "сожалению",
+    "упс",
 ];
 
 /// Slots that the caller fills with the cause.

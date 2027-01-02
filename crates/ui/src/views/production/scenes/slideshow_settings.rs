@@ -15,7 +15,7 @@ use openrecord_domain::source::{
 
 use super::menus::{entry, hinted, Command, MenuLine};
 use super::{Pane, ScenesRail};
-use crate::locale::{current, fill, text, Key};
+use crate::locale::{current, fill, text, Key, Language};
 use crate::native::file_dialog::{pick_paths, OpenRequest, Picked};
 
 /// Durations the Duration entry steps through, in milliseconds.
@@ -27,6 +27,16 @@ pub(super) const SLIDE_DURATIONS: [(&str, u32); 6] = [
     ("30 s", 30_000),
     ("1 min", 60_000),
 ];
+/// The same in the letters Russian writes the units in.
+const RUSSIAN_DURATIONS: [&str; 6] = ["2 с", "3 с", "5 с", "10 с", "30 с", "1 мин"];
+
+/// The duration at `at` of [`SLIDE_DURATIONS`], as `language` writes it.
+fn slide_duration(at: usize, language: Language) -> &'static str {
+    match language {
+        Language::Russian => RUSSIAN_DURATIONS[at],
+        _ => SLIDE_DURATIONS[at].0,
+    }
+}
 
 /// A change to one setting of a slideshow source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,7 +111,7 @@ pub(super) fn slideshow_lines(source: SourceId, show: &Slideshow) -> Vec<MenuLin
                 &[],
                 command(SlideshowEdit::Duration(next_duration)),
             ),
-            Some(duration.map_or(say(Key::SlideshowOther), |at| SLIDE_DURATIONS[at].0)),
+            Some(duration.map_or(say(Key::SlideshowOther), |at| slide_duration(at, current()))),
         ),
         hinted(
             entry(

@@ -206,7 +206,14 @@ const TABLE: &[(Key, &str)] = &[
     (Key::FolderChosenMissing, "No se encuentra esta carpeta. Si está en otro disco, conéctalo."),
     (Key::FolderChoose, "Elegir…"),
     (Key::FolderChooseDescription, "Elegir la carpeta de las grabaciones."),
-    (Key::FolderResetDescription, "Volver a grabar en Open Record, dentro de tu carpeta Videos."),
+    (
+        Key::FolderResetDescription,
+        if cfg!(target_os = "macos") {
+            "Volver a grabar en Open Record, dentro de tu carpeta Películas."
+        } else {
+            "Volver a grabar en Open Record, dentro de tu carpeta Videos."
+        },
+    ),
     (Key::FolderOpen, "Abrir carpeta"),
     (Key::FolderOpenDescription, "Abrir la carpeta de grabaciones."),
     (Key::FolderPrompt, "Elegir"),
@@ -216,8 +223,22 @@ const TABLE: &[(Key, &str)] = &[
          elección se aplicará cuando quites la variable.",
     ),
     (Key::FolderOriginChosen, "Elegida por ti."),
-    (Key::FolderOriginDefault, "Predeterminada: Open Record dentro de tu carpeta Videos."),
-    (Key::FolderOriginNoVideos, "Este sistema no indica ninguna carpeta Videos. Elige una."),
+    (
+        Key::FolderOriginDefault,
+        if cfg!(target_os = "macos") {
+            "Predeterminada: Open Record dentro de tu carpeta Películas."
+        } else {
+            "Predeterminada: Open Record dentro de tu carpeta Videos."
+        },
+    ),
+    (
+        Key::FolderOriginNoVideos,
+        if cfg!(target_os = "macos") {
+            "Este sistema no indica ninguna carpeta Películas. Elige una."
+        } else {
+            "Este sistema no indica ninguna carpeta Videos. Elige una."
+        },
+    ),
     (
         Key::FolderOriginUnreadable,
         "Elige una carpeta, o usa la predeterminada, para volver a guardar el ajuste.",
@@ -226,7 +247,14 @@ const TABLE: &[(Key, &str)] = &[
     (Key::FolderNotSavedDefault, "No se pudo guardar la carpeta predeterminada: {reason}."),
     (Key::FolderNotSavedChosen, "No se pudo guardar esa carpeta: {reason}."),
     (Key::FolderUnavailable, "En esta versión no se puede elegir la carpeta de grabaciones."),
-    (Key::FolderProblemNoFolder, "No hay carpeta Videos."),
+    (
+        Key::FolderProblemNoFolder,
+        if cfg!(target_os = "macos") {
+            "No hay carpeta Películas."
+        } else {
+            "No hay carpeta Videos."
+        },
+    ),
     (Key::FolderProblemSettingUnreadable, "No se puede leer el ajuste de la carpeta."),
     (Key::FolderProblemUnavailable, "La carpeta no está disponible."),
     (Key::FolderProblemNotAFolder, "Un archivo tiene el nombre de la carpeta."),

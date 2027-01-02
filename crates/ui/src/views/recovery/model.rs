@@ -685,7 +685,7 @@ fn sentence(clause: &str) -> String {
 
 /// What a checked copy holds, for its row, in `language`.
 fn repaired(copy: &RepairedCopy, language: Language) -> String {
-    let kept = plain_duration(copy.kept);
+    let kept = language.number(plain_duration(copy.kept));
     let said = match &copy.missing {
         None => fill(
             Key::RecoveryRepairedWhole,
@@ -737,7 +737,7 @@ fn question(name: &str, copy: &RepairedCopy, language: Language) -> String {
             &[
                 ("name", name),
                 ("copy", &copy.name),
-                ("kept", &plain_duration(copy.kept)),
+                ("kept", &language.number(plain_duration(copy.kept))),
                 ("missing", &missing_end(missing, language)),
             ],
         ),
@@ -763,14 +763,14 @@ fn missing_end(missing: &MissingEnd, language: Language) -> String {
             fill(
                 Key::RecoveryAtLeastEnd,
                 language,
-                &[("duration", &plain_duration(at_least))],
+                &[("duration", &language.number(plain_duration(at_least)))],
             )
         },
     );
     if missing.bytes == 0 {
         what
     } else {
-        format!("{what} ({})", plain_bytes(missing.bytes))
+        format!("{what} ({})", language.number(plain_bytes(missing.bytes)))
     }
 }
 

@@ -103,6 +103,9 @@ fn folded(text: &str) -> String {
                 'ó' | 'ô' | 'õ' | 'ö' => out.push('o'),
                 'ù' | 'ú' | 'û' | 'ü' => out.push('u'),
                 'œ' => out.push_str("oe"),
+                'ñ' => out.push('n'),
+                'ß' => out.push_str("ss"),
+                'ё' => out.push('е'),
                 '’' => out.push('\''),
                 other => out.push(other),
             }
@@ -622,6 +625,16 @@ mod tests {
         assert!(names("coracao azul", Language::Portuguese).contains(&"💙".into()));
         assert!(names("aviao", Language::Portuguese).contains(&"✈️".into()));
         assert!(names("lampada", Language::Portuguese).contains(&"💡".into()));
+        for (language, [heart, plane, bulb]) in [
+            (Language::Spanish, ["corazon azul", "avion", "bombilla"]),
+            (Language::German, ["blaues herz", "flugzeug", "gluhbirne"]),
+            (Language::Russian, ["синее сердце", "самолет", "лампочка"]),
+        ] {
+            assert!(names(heart, language).contains(&"💙".into()), "{heart}");
+            assert!(names(plane, language).contains(&"✈️".into()), "{plane}");
+            assert!(names(bulb, language).contains(&"💡".into()), "{bulb}");
+        }
+        assert!(names("fussball", Language::German).contains(&"⚽".into()));
         assert_eq!(names("kap", Language::English)[0], "Kappa");
         assert_eq!(names("zzzzzz", Language::English), [""; 0]);
     }

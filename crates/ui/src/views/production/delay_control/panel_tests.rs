@@ -424,6 +424,15 @@ fn the_panel_says_where_the_delay_of_a_running_stream_is() {
             "Protegido, 1 min. Atraso atual 1 min, meta 1 min.",
             "Preparando. Atraso atual 12 s, meta 1 min.",
             "Emergência: tudo retido. Atraso atual 1 min, meta 1 min.",
+            "Protegido, 1\u{a0}min. Retraso actual 1\u{a0}min, objetivo 1\u{a0}min.",
+            "Formándose. Retraso actual 12\u{a0}s, objetivo 1\u{a0}min.",
+            "Emergencia: todo retenido. Retraso actual 1\u{a0}min, objetivo 1\u{a0}min.",
+            "Geschützt, 1\u{a0}min. Delay jetzt 1\u{a0}min, Ziel 1\u{a0}min.",
+            "Aufbau. Delay jetzt 12\u{a0}s, Ziel 1\u{a0}min.",
+            "Notfall: zurückgehalten. Delay jetzt 1\u{a0}min, Ziel 1\u{a0}min.",
+            "Защищено, 1\u{a0}мин. Текущая задержка 1\u{a0}мин, цель 1\u{a0}мин.",
+            "Накопление. Текущая задержка 12\u{a0}с, цель 1\u{a0}мин.",
+            "Экстренно: всё удержано. Текущая задержка 1\u{a0}мин, цель 1\u{a0}мин.",
         ]
     );
 }

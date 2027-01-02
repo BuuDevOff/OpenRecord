@@ -264,32 +264,62 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     (
         "views/production/scenes/slideshow_settings.rs",
         "2 s",
-        "a duration in unit symbols, written the same in English and French",
+        "a duration in unit symbols, the same wherever they are in Latin letters",
     ),
     (
         "views/production/scenes/slideshow_settings.rs",
         "3 s",
-        "a duration in unit symbols, written the same in English and French",
+        "a duration in unit symbols, the same wherever they are in Latin letters",
     ),
     (
         "views/production/scenes/slideshow_settings.rs",
         "5 s",
-        "a duration in unit symbols, written the same in English and French",
+        "a duration in unit symbols, the same wherever they are in Latin letters",
     ),
     (
         "views/production/scenes/slideshow_settings.rs",
         "10 s",
-        "a duration in unit symbols, written the same in English and French",
+        "a duration in unit symbols, the same wherever they are in Latin letters",
     ),
     (
         "views/production/scenes/slideshow_settings.rs",
         "30 s",
-        "a duration in unit symbols, written the same in English and French",
+        "a duration in unit symbols, the same wherever they are in Latin letters",
     ),
     (
         "views/production/scenes/slideshow_settings.rs",
         "1 min",
-        "a duration in unit symbols, written the same in English and French",
+        "a duration in unit symbols, the same wherever they are in Latin letters",
+    ),
+    (
+        "views/production/scenes/slideshow_settings.rs",
+        "2 с",
+        "a duration in the unit symbols of Russian",
+    ),
+    (
+        "views/production/scenes/slideshow_settings.rs",
+        "3 с",
+        "a duration in the unit symbols of Russian",
+    ),
+    (
+        "views/production/scenes/slideshow_settings.rs",
+        "5 с",
+        "a duration in the unit symbols of Russian",
+    ),
+    (
+        "views/production/scenes/slideshow_settings.rs",
+        "10 с",
+        "a duration in the unit symbols of Russian",
+    ),
+    (
+        "views/production/scenes/slideshow_settings.rs",
+        "30 с",
+        "a duration in the unit symbols of Russian",
+    ),
+    (
+        "views/production/scenes/slideshow_settings.rs",
+        "1 мин",
+        "a duration in the unit symbols of Russian",
     ),
     (
         "views/production/panels/mod.rs",

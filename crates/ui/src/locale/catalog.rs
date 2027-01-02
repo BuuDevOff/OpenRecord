@@ -11,7 +11,7 @@
 
 use std::sync::LazyLock;
 
-use super::{english, french, portuguese, Language};
+use super::{english, french, german, portuguese, russian, spanish, Language};
 
 /// Declares [`Key`], [`Key::ALL`] and [`Key::id`] from one list, so a key
 /// and its identifier cannot drift apart.
@@ -7250,6 +7250,9 @@ pub(super) fn tables(language: Language) -> &'static [&'static [(Key, &'static s
         Language::English => english::TABLES,
         Language::French => french::TABLES,
         Language::Portuguese => portuguese::TABLES,
+        Language::Spanish => spanish::TABLES,
+        Language::German => german::TABLES,
+        Language::Russian => russian::TABLES,
     }
 }
 
@@ -7278,6 +7281,15 @@ static FRENCH: LazyLock<Box<[&'static str]>> =
 static PORTUGUESE: LazyLock<Box<[&'static str]>> =
     LazyLock::new(|| build(tables(Language::Portuguese), |key| ENGLISH[key.index()]));
 
+static SPANISH: LazyLock<Box<[&'static str]>> =
+    LazyLock::new(|| build(tables(Language::Spanish), |key| ENGLISH[key.index()]));
+
+static GERMAN: LazyLock<Box<[&'static str]>> =
+    LazyLock::new(|| build(tables(Language::German), |key| ENGLISH[key.index()]));
+
+static RUSSIAN: LazyLock<Box<[&'static str]>> =
+    LazyLock::new(|| build(tables(Language::Russian), |key| ENGLISH[key.index()]));
+
 /// The text of `key` in `language`.
 pub(crate) fn text(key: Key, language: Language) -> &'static str {
     #[cfg(test)]
@@ -7286,6 +7298,9 @@ pub(crate) fn text(key: Key, language: Language) -> &'static str {
         Language::English => &ENGLISH,
         Language::French => &FRENCH,
         Language::Portuguese => &PORTUGUESE,
+        Language::Spanish => &SPANISH,
+        Language::German => &GERMAN,
+        Language::Russian => &RUSSIAN,
     };
     table[key.index()]
 }
@@ -7429,11 +7444,98 @@ mod tests {
         Key::UpdateProblemOther,
     ];
 
+    /// The nouns and names a German clause starts with: they keep their
+    /// capital inside a sentence. Another word with one is a clause written
+    /// as a sentence.
+    const GERMAN_NOUNS: &[&str] = &[
+        "Alpha",
+        "Animation",
+        "Anordnung",
+        "Audio",
+        "Audio-Bitrate",
+        "Audio-Routing",
+        "Audiogeräte",
+        "Auf",
+        "Aufnahme",
+        "Aufnahmeformat",
+        "Aufnahmen",
+        "Aufnahmequalität",
+        "Aufteilen",
+        "Beta",
+        "Bildaufnahme",
+        "Bilder",
+        "Bildgröße",
+        "Bildrate",
+        "Datenträger",
+        "Deckkraft",
+        "Ebene",
+        "Effekt",
+        "Effekt-Preset",
+        "Effekte",
+        "Effektketten",
+        "Eingang",
+        "Eingänge",
+        "Element",
+        "Elemente",
+        "Encoder",
+        "Entwicklermodus",
+        "Filter",
+        "Gruppe",
+        "Gruppen",
+        "Knoten",
+        "Länge",
+        "Metadaten",
+        "Mischmodus",
+        "Mithören",
+        "Mixe",
+        "Name",
+        "Neuverbindung",
+        "Pause",
+        "Position",
+        "Preset",
+        "Programm-Thread",
+        "Prozessor",
+        "Quelle",
+        "RAM",
+        "Rückkopplung",
+        "Sammlung",
+        "Schreiben",
+        "Sekunden",
+        "Skalierungsfilter",
+        "Software",
+        "Software-Rasterizer",
+        "Spur",
+        "Spuren",
+        "Stereo",
+        "Stream",
+        "Stream-Delay",
+        "Szene",
+        "Szenen",
+        "Szenensammlungen",
+        "Titel",
+        "Ton",
+        "Unscharfen",
+        "Verbindung",
+        "Verbindungen",
+        "Video",
+        "Video-Bitrate",
+        "Videospeicher",
+        "Vorlieben",
+        "Ziel",
+        "Ziele",
+        "Zugriff",
+    ];
+
     /// Whether `text` starts as its English does: with a capital, a
     /// number, a slot or an opening mark, or small for a clause.
     fn starts_well(text: &str, fragment: bool, language: Language) -> bool {
         if fragment {
-            return text.starts_with(char::is_lowercase) || nouns_have_capitals(language);
+            let word = text
+                .split(|c: char| !c.is_alphanumeric() && c != '-')
+                .next()
+                .unwrap_or_default();
+            return text.starts_with(char::is_lowercase)
+                || (language == Language::German && GERMAN_NOUNS.contains(&word));
         }
         // The rule is about words: a number may have a "less than" sign
         // before it, as "< 1 MiB" does.
@@ -7443,14 +7545,6 @@ mod tests {
             || text
                 .strip_prefix('<')
                 .is_some_and(|rest| rest.trim_start().starts_with(char::is_numeric))
-    }
-
-    /// Whether a noun starts with a capital in `language`, a clause that
-    /// starts with one included.
-    fn nouns_have_capitals(language: Language) -> bool {
-        match language {
-            Language::English | Language::French | Language::Portuguese => false,
-        }
     }
 
     #[test]
@@ -7508,6 +7602,9 @@ mod tests {
                         .any(|list| list.contains(&key))
             }
             Language::Portuguese => portuguese::SAME_AS_ENGLISH.contains(&key),
+            Language::Spanish => spanish::SAME_AS_ENGLISH.contains(&key),
+            Language::German => german::SAME_AS_ENGLISH.contains(&key),
+            Language::Russian => russian::SAME_AS_ENGLISH.contains(&key),
         }
     }
 
@@ -7568,6 +7665,9 @@ mod tests {
         assert_eq!(text(Key::CommonSave, Language::English), "Save");
         assert_eq!(text(Key::CommonSave, Language::French), "Enregistrer");
         assert_eq!(text(Key::CommonSave, Language::Portuguese), "Salvar");
+        assert_eq!(text(Key::CommonSave, Language::Spanish), "Guardar");
+        assert_eq!(text(Key::CommonSave, Language::German), "Speichern");
+        assert_eq!(text(Key::CommonSave, Language::Russian), "Сохранить");
         assert_eq!(
             fill(
                 Key::NamesExample,

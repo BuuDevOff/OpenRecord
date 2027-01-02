@@ -4,7 +4,14 @@ use super::Key;
 
 /// The keys of the names of keys in a shortcut with their German text.
 pub(super) const TABLE: &[(Key, &str)] = &[
-    (Key::KeyNameCtrl, "Strg"),
+    (
+        Key::KeyNameCtrl,
+        if cfg!(target_os = "macos") {
+            "Ctrl"
+        } else {
+            "Strg"
+        },
+    ),
     (Key::KeyNameCmd, "Cmd"),
     (Key::KeyNameCommand, "Befehl"),
     (Key::KeyNameShift, "Umschalt"),

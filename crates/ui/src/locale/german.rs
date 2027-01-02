@@ -146,6 +146,9 @@ pub(super) const SAME_AS_ENGLISH: &[Key] = &[
     Key::InspectorBlendNormal,
     Key::InspectorGamma,
     Key::InspectorKnobName,
+    // The keyboards of a Mac say "ctrl" in German too.
+    #[cfg(target_os = "macos")]
+    Key::KeyNameCtrl,
     Key::KeyNameCmd,
     Key::KeyNameAlt,
     Key::KeyNameEsc,
@@ -301,7 +304,11 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::FolderResetDescription,
-        "Wieder in „Open Record“ in Ihrem Ordner „Videos“ aufnehmen.",
+        if cfg!(target_os = "macos") {
+            "Wieder in „Open Record“ in Ihrem Ordner „Filme“ aufnehmen."
+        } else {
+            "Wieder in „Open Record“ in Ihrem Ordner „Videos“ aufnehmen."
+        },
     ),
     (Key::FolderOpen, "Ordner öffnen"),
     (Key::FolderOpenDescription, "Den Aufnahmeordner öffnen."),
@@ -314,11 +321,19 @@ const TABLE: &[(Key, &str)] = &[
     (Key::FolderOriginChosen, "Von Ihnen gewählt."),
     (
         Key::FolderOriginDefault,
-        "Standard: „Open Record“ in Ihrem Ordner „Videos“.",
+        if cfg!(target_os = "macos") {
+            "Standard: „Open Record“ in Ihrem Ordner „Filme“."
+        } else {
+            "Standard: „Open Record“ in Ihrem Ordner „Videos“."
+        },
     ),
     (
         Key::FolderOriginNoVideos,
-        "Dieses System nennt keinen Ordner „Videos“. Wählen Sie einen Ordner.",
+        if cfg!(target_os = "macos") {
+            "Dieses System nennt keinen Ordner „Filme“. Wählen Sie einen Ordner."
+        } else {
+            "Dieses System nennt keinen Ordner „Videos“. Wählen Sie einen Ordner."
+        },
     ),
     (
         Key::FolderOriginUnreadable,
@@ -342,7 +357,11 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::FolderProblemNoFolder,
-        "Es gibt keinen Ordner „Videos“.",
+        if cfg!(target_os = "macos") {
+            "Es gibt keinen Ordner „Filme“."
+        } else {
+            "Es gibt keinen Ordner „Videos“."
+        },
     ),
     (
         Key::FolderProblemSettingUnreadable,

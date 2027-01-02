@@ -418,6 +418,7 @@ pub(super) fn fold(text: &str) -> String {
             'œ' => folded.push_str("oe"),
             'æ' => folded.push_str("ae"),
             'ß' => folded.push_str("ss"),
+            'ё' => folded.push('е'),
             _ => folded.push(ch),
         }
     }

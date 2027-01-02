@@ -168,11 +168,27 @@ mod tests {
         };
         assert_eq!(
             labels(EN),
-            ["System", "English", "Français", "Português (Brasil)"]
+            [
+                "System",
+                "English",
+                "Français",
+                "Português (Brasil)",
+                "Español",
+                "Deutsch",
+                "Русский"
+            ]
         );
         assert_eq!(
             labels(FR),
-            ["Système", "English", "Français", "Português (Brasil)"]
+            [
+                "Système",
+                "English",
+                "Français",
+                "Português (Brasil)",
+                "Español",
+                "Deutsch",
+                "Русский"
+            ]
         );
     }
 
