@@ -45,6 +45,15 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   window, on recordings of 20 s: 1.3 MiB less working set with the one
   track a profile starts with (78.4 to 77.1 MiB), 4.8 MiB less with six
   tracks (96.3 to 91.5 MiB); private bytes and processor time unchanged.
+- A recording no longer opens the mix only a stream carries (its reader,
+  its AAC encoder and their thread): it opens with Go Live, ahead of the
+  stream's first picture, or with an Instant Delay, and closes after them
+  (ADR-0485).
+- On Windows the window's thread rests while nothing of the window
+  changes: it is no longer woken at each refresh of the display, nor by
+  each picture of a preview the graphics card shows by itself (ADR-0486).
+- On Windows the driver of the graphics card loads while the settings are
+  read at the start, not after (ADR-0487).
 - The thread that hands the mixed sound to the tracks allocates once for
   each block instead of twice. Measured with no window on a recording of
   one track, that thread takes 0.01 to 0.04 % of a core less (0.16 to
