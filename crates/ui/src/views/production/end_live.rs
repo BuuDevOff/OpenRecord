@@ -16,10 +16,12 @@ use gpui::{
 };
 
 use super::controls::{elapsed, LiveAction};
+use super::live::LiveDelay;
 use super::transport::reachable;
 use super::ProductionView;
 use crate::components::{button, menu_fill, rim, ButtonKind};
 use crate::locale::{say, say_with, Key};
+use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 
@@ -110,6 +112,17 @@ impl ProductionView {
         };
         self.run_live(action, cx);
     }
+}
+
+/// How much of the stream its viewers, whom Instant Delay keeps behind, have
+/// yet to see; `None` when nothing streams or they are not behind.
+pub(in crate::views) fn yet_to_see(services: &UiServices) -> Option<String> {
+    let control = services.instant_delay.as_deref()?;
+    if !services.live.status().is_on_air() {
+        return None;
+    }
+    let delay = LiveDelay::read(Some(control));
+    delay.finishing.or(delay.behind).map(elapsed)
 }
 
 /// The open dialog, to place as a child of Go Live's `relative()` area.

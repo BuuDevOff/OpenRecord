@@ -4,8 +4,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    point, prelude::*, px, size, App, Bounds, DisplayId, Task, TitlebarOptions, WindowBounds,
-    WindowOptions,
+    point, prelude::*, px, size, App, Bounds, DisplayId, QuitMode, Task, TitlebarOptions,
+    WindowBounds, WindowOptions,
 };
 use gpui_platform::application;
 
@@ -27,15 +27,23 @@ const MIN_HEIGHT: f32 = 600.0;
 
 /// Run the Open Record GPUI event loop until the main window closes.
 ///
-/// Called from the desktop composition root. Returns only when the user
-/// closes the last window or the OS terminates the process, or when the
-/// main window could not open. `services` are the ports the views call,
-/// wired by the composition root. Whether the main window opened.
-#[must_use]
-pub fn run(services: UiServices) -> bool {
-    let opened = Rc::new(Cell::new(false));
-    let main_window = Rc::clone(&opened);
+/// Called from the desktop composition root. Ends when the user closes the
+/// main window, or when it could not open. `services` are the ports the
+/// views call, wired by the composition root. `finish` is called once the
+/// windows are gone, with whether the main one opened: it ends what runs
+/// outside the interface. Nothing may be left to do after this function,
+/// which does not return on macOS.
+pub fn run(services: UiServices, finish: impl FnOnce(bool) + 'static) {
+    let ending = Rc::new(Ending::new(finish));
+    let in_app = Rc::clone(&ending);
     application().with_assets(Assets).run(move |cx: &mut App| {
+        // Everywhere, the main window takes the others with it. GPUI keeps
+        // an application without a window on macOS, where nothing would
+        // open one again.
+        cx.set_quit_mode(QuitMode::LastWindowClosed);
+        if ENDS_THE_PROCESS {
+            reach_as_it_quits(Rc::clone(&in_app), cx);
+        }
         // The saved appearance, read before the window opens: its
         // background material is fixed at creation.
         let saved = services.preferences.appearance();
@@ -84,13 +92,54 @@ pub fn run(services: UiServices) -> bool {
                 shell
             })
         });
-        await_window(opening, main_window, App::quit, cx);
+        await_window(opening, Rc::clone(&in_app.opened), App::quit, cx);
 
         if !hidden {
             cx.activate(true);
         }
     });
-    opened.get()
+    ending.reach();
+}
+
+/// Whether quitting ends the process inside the event loop, which then never
+/// returns: `terminate:` of macOS.
+const ENDS_THE_PROCESS: bool = cfg!(target_os = "macos");
+
+/// Told whether the main window opened.
+type Finish = Box<dyn FnOnce(bool)>;
+
+/// What is left to do once the windows are gone.
+struct Ending {
+    /// Whether the main window opened.
+    opened: Rc<Cell<bool>>,
+    finish: Cell<Option<Finish>>,
+}
+
+impl Ending {
+    fn new(finish: impl FnOnce(bool) + 'static) -> Self {
+        Self {
+            opened: Rc::default(),
+            finish: Cell::new(Some(Box::new(finish))),
+        }
+    }
+
+    /// Do it, the first time.
+    fn reach(&self) {
+        if let Some(finish) = self.finish.take() {
+            finish(self.opened.get());
+        }
+    }
+}
+
+/// Reach `ending` while `cx` quits, after the views saved what they keep and
+/// went with their windows. GPUI polls what its quit handlers return only
+/// then, and for the first time however long it takes.
+fn reach_as_it_quits(ending: Rc<Ending>, cx: &App) {
+    cx.on_app_quit(move |_| {
+        let ending = Rc::clone(&ending);
+        async move { ending.reach() }
+    })
+    .detach();
 }
 
 /// Note in `opened` that the window `opening` gives is there, or call

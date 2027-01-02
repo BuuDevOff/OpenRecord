@@ -91,6 +91,15 @@ pub enum RecorderStatus {
     },
 }
 
+impl RecorderStatus {
+    /// Whether a recording starts or runs, paused included. Not one that
+    /// closes its file: nothing more is recorded then.
+    #[must_use]
+    pub const fn is_on_air(&self) -> bool {
+        matches!(self, Self::Starting | Self::Recording { .. })
+    }
+}
+
 /// Errors of [`Recorder`].
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum RecorderError {

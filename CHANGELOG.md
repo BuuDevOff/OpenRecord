@@ -29,8 +29,12 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   3090 Ti. The picture is converted for the encoder with no canvas in
   between, to the same bytes (ADR-0473). The preview of such a scene does
   the same.
-- On Windows, closing Open Record while it records or streams asks first, from
-  the window and from the icon near the clock. It used to end both at once.
+- Closing Open Record while it records or streams asks first, on Windows, macOS
+  and Linux: from the window, its keys, the icon near the clock and the Dock. It
+  used to end both at once (ADR-0489). Checked by automated tests, not yet seen
+  on screen by a person.
+- On macOS, closing the window ends Open Record, as on the other systems: it
+  stayed open with no window.
 
 ### Fixed
 
@@ -41,8 +45,12 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   in the audio encoders' list of streams.
 - A source recording stopped by hand at the very moment the main recording
   started could be given up and never record with it. It now starts.
+- On macOS, quitting during a recording or a stream finishes the file and ends
+  the stream first. Not yet tried on a Mac.
 - **Settings > Virtual camera** says in the language of the interface that the
   camera is not installed, or why it cannot be. It said it in English.
+- The server of a destination may have an underscore in its name, as a local or
+  a container network gives one (`rtmp://my_server/live`).
 
 ## [1.0.0-beta.1.1] - 2026-12-31
 

@@ -183,7 +183,7 @@ pub fn services(
 }
 
 /// Whether `program` or one of the `canvases` beside it records or streams.
-pub(crate) fn on_air(
+fn on_air(
     program: &crate::recording::Program,
     canvases: Option<&crate::recording::canvases::Canvases>,
 ) -> impl Fn() -> bool + Send + Sync + 'static {

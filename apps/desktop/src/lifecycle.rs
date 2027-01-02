@@ -300,6 +300,7 @@ impl Run {
             welcome: self.welcome.clone(),
             second_starts: None,
             background: None,
+            system_quit: None,
             pulse: Some(self.trace.beat()),
             quitting: Some(self.trace.quitting()),
         }

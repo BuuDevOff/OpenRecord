@@ -103,7 +103,7 @@ mod windows_only {
                     ..ThemeSettings::default().to_preferences()
                 })
                 .expect("kept in memory");
-            assert!(run(services), "the window opened");
+            run(services, |opened| assert!(opened, "the window opened"));
             return;
         }
         let (task, takes) = match what {

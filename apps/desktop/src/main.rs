@@ -375,30 +375,38 @@ fn main() {
     list_camera(&services, run.mode());
     services.startup = run.window_opens();
     services.startup.background = background;
-    run_window(&run, services, &alone, &rules);
-    // The threads that only read first, then the followers, in order.
-    end_readers(&run, readers);
-    end_followers(&run, replay_settings, conditions);
-    // Skipped when the operating system ends the process instead; in four
-    // phases within one budget (ADR-0265).
-    run.exit(live, remux_jobs, camera, recorder, saved_scenes, audio);
-    info!("openrecord desktop exiting");
+    run_window(run, services, alone, rules, move |run| {
+        // The threads that only read first, then the followers, in order.
+        end_readers(run, readers);
+        end_followers(run, replay_settings, conditions);
+        // Skipped when Windows ends the session; in four phases within one
+        // budget (ADR-0265).
+        run.exit(live, remux_jobs, camera, recorder, saved_scenes, audio);
+    });
 }
 
-/// Run the window until it closes; another start brings it forward
-/// meanwhile. The rules act no more then, before the recording is stopped:
-/// one could start it again (ADR-0466).
+/// Run the window until it closes, then `end` the run; another start brings
+/// it forward meanwhile. The rules act no more then, before the recording is
+/// stopped: one could start it again (ADR-0466). The interface calls the end
+/// itself: macOS ends the process without a return from there (ADR-0489).
 fn run_window(
-    run: &lifecycle::Run,
+    run: lifecycle::Run,
     mut services: UiServices,
-    alone: &one_instance::Alone,
-    rules: &automation::RulesSlot,
+    alone: one_instance::Alone,
+    rules: automation::RulesSlot,
+    end: impl FnOnce(&lifecycle::Run) + 'static,
 ) {
     alone.hand_to(&mut services);
+    services.startup.system_quit =
+        openrecord_platform::SystemQuitRequests::hear().map(|requests| Arc::new(requests) as _);
     leave(Breadcrumb::of(Step::Ready));
-    run.window_ran(openrecord_ui::run(services));
-    automation::end(rules);
-    alone.window_closed();
+    openrecord_ui::run(services, move |opened| {
+        run.window_ran(opened);
+        automation::end(&rules);
+        alone.window_closed();
+        end(&run);
+        info!("openrecord desktop exiting");
+    });
 }
 
 /// Give `services` the Record control, and the disk space left, in the
@@ -1785,8 +1793,7 @@ fn end_adaptive(run: &lifecycle::Run, adaptive: Option<AdaptiveLoop>) {
 /// switch asks for it (ADR-0364), or a game `shelf` sees is open and the
 /// user has clips start with games (ADR-0389), until the exit of `run` stops their
 /// capture with the outputs. Not on a safe start, which captures nothing
-/// by itself. Returned is what keeps them without the window, while
-/// neither `program` nor one of `canvases` records or streams (ADR-0391).
+/// by itself. Returned is what keeps them without the window (ADR-0391).
 fn keep_clips(
     services: &mut UiServices,
     program: &recording::Program,
@@ -1794,11 +1801,7 @@ fn keep_clips(
     shelf: &clip_shelf::ClipShelf,
     run: &lifecycle::Run,
 ) -> Option<openrecord_ui::BackgroundServices> {
-    let on_air = media::on_air(program, canvases);
-    let sources = services.source_recordings.clone();
-    let background = background::services(move || {
-        on_air() || sources.as_ref().is_some_and(|sources| sources.any_runs())
-    });
+    let background = background::services();
     if run.mode().is_safe() {
         return background;
     }

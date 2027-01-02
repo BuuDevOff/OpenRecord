@@ -46,6 +46,16 @@ pub enum LiveStatus {
     Stopping,
 }
 
+impl LiveStatus {
+    /// Whether a stream starts or runs: while its channels connect or
+    /// connect again, and while it plays out what Instant Delay holds too.
+    /// Not one that was ended and sends its last packets.
+    #[must_use]
+    pub const fn is_on_air(&self) -> bool {
+        matches!(self, Self::Starting | Self::Live { .. })
+    }
+}
+
 /// How the program side of a running stream fares, the same for every
 /// destination (ADR-0100, ADR-0132). Each destination's own connection,
 /// congestion and reconnections are in its status

@@ -286,6 +286,19 @@ impl UiServices {
         }
     }
 
+    /// Whether something records or streams: the main recording, paused
+    /// included, one of a source or of a canvas, or the stream, from its
+    /// start to its end (ADR-0489). The same on every system.
+    #[must_use]
+    pub fn on_air(&self) -> bool {
+        // The recordings of sources apart: they can go on while the main
+        // one closes its file.
+        let sources = self.source_recordings.as_ref();
+        self.recorder.status().is_on_air()
+            || sources.is_some_and(|sources| sources.any_runs())
+            || self.live.status().is_on_air()
+    }
+
     /// These services with `studio` shared by the studio row, the
     /// Program view drawing `program` and the stingers (ADR-0194).
     /// `studio` must be over [`SceneServices::service`] as it is now.

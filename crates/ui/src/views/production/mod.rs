@@ -71,6 +71,7 @@ mod transport_tests;
 mod upload_warning_tests;
 mod workspace;
 
+pub(in crate::views) use self::end_live::yet_to_see;
 use self::hotkeys::{ask_plugin, AskPlugin};
 pub(crate) use self::scenes::alert_phrases;
 pub(in crate::views) use self::scenes::collections::add_from_file;
