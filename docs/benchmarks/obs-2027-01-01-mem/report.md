@@ -246,6 +246,105 @@ once the harness shows a gain.
 `opus_tracks_are_recorded_in_mp4_matroska_and_webm`: thirty runs alone on
 the tip with 6fc29398, thirty passes.
 
+## Third round: branch `w-final-2`, on origin/w-final 96d65efa
+
+Without a window, on 2027-01-02. The measure is the headless test of the
+second round with `OPENRECORD_STOP_ROUTING=starting`: the routing a new
+profile starts with, which is what the decision runs record. It opens
+**two taps**, not one: Track 1, and the Master mix a stream would carry,
+whose encoder rests while nothing streams (ADR-0358). Each figure is one
+recording of 20 s read from outside for 12 s (`tools/memory/thread_cost.py`):
+context switches and cycles of each thread, cycles as a share of one core.
+The picture is 640×360 at 30 a second on WARP and Microsoft's software
+encoder, so only the sound's threads say something about the application.
+Raw output in `tap-rings/`.
+
+### The threads of a recording, one track
+
+Median of three runs (`tap-rings/threads-starting-routing.txt`):
+
+| Thread | Wakes /s | % of a core | Wakes for |
+|---|---|---|---|
+| `openrecord-audio-encode-…-track-1` | 100 | 0.91 | each block of 10 ms; the AAC encoder itself is 0.75 % (`bench_aac`) |
+| `openrecord-audio-mixer` | 100 | 0.46 | each block; the resampler that follows a device's clock is most of it (`bench_mix`: 18 µs an input) |
+| `openrecord-audio-gate` | 130 | 0.17 | each block, and each picture (30 here): sound is let through up to the picture |
+| `openrecord-audio-taps` | 100 | 0.16 | each block (after c2f50a27) |
+| `openrecord-fanout`, `openrecord-mux` | 77 each | 0.10, 0.07 | each packet: 30 pictures and 47 of sound |
+| `openrecord-audio-control` | 21 | 0.04 | its period of 50 ms |
+| `openrecord-audio-encode-…-track-2` | 0 | 0 | rests |
+| `openrecord-canvas` (two), `openrecord-encode` | 94, 60 | 0.22, 0.27 | the picture: the `perf` job's |
+
+The sound is 1.7 % of a core here, of the 9.6 % the application takes.
+The other threads of the process are the test's: four of `mfh264enc.dll`
+(4.2 %), nineteen pool threads (1.5 %, not named: WARP and the software encoder
+use the pool),
+and the unnamed one that feeds the simulated devices (479 wakes).
+
+- **No thread of ours polls faster than its work comes**, but the control
+  thread, which is a period: 21 wakes a second, 0.04 % of a core. The 177
+  wakes a second that the `perf` job saw on it are not there with
+  simulated devices. Of a device's property changes only that of its
+  format is passed on to it. Not explained without a window.
+- The six-track routing: each track that is fed costs one more encode
+  thread at 100 wakes; tracks 3 to 6, which nothing feeds, take far less
+  processor than tracks 1 and 2 (read in 15 ms ticks only: 1 against 14
+  ms a second).
+
+### Kept
+
+| Commit | Change | Measured alone |
+|---|---|---|
+| ad6eb9a6 | a tap keeps its 2 s of room in a ring it writes only while its reader is late (ADR-0480) | working set 78.4 → 77.1 MiB with one track (two taps), 96.3 → 91.5 MiB with six (seven taps): 0.67 MiB a tap. Private bytes unchanged (70.0, 87.0): the room is still asked for. Cycles unchanged. While a build took every core: 9 blocks at most went to the long ring in sixty recordings, none lost |
+| a5f81d9c | the taps thread makes a frame with one allocation, not two | that thread: 0.188 and 0.171 % of a core before, 0.147 and 0.137 % after (three runs each, twice); wakes unchanged. Tip against the start of the branch (`tip-against-start.txt`): 0.163 and 0.162 %, then 0.155 and 0.147 %; the other sound threads move by more than that from one run to the next (gate 0.15 to 0.21 %), so 0.01 to 0.04 % of a core is all that can be said |
+
+Together, tip against start, one track: working set 78.4 and 78.1 MiB,
+then 77.0 and 76.9 MiB; private bytes 70.0; wakes of our threads 763 a
+second before and after; their cycles within the spread of the runs (2.61
+to 3.04 % of a core on both sides).
+
+GPU: nothing here touches a graphics device; no figure of it can move.
+
+### Found, not changed
+
+- **The mix a stream would carry, in a program that only records.** With
+  it left out of the plan (a probe, not committed; `resting-mix-*.txt`,
+  build before the two rings): private bytes 70.0 → 68.75 MiB, working
+  set 78.3 → 73.4 MiB, and 0.06 % of a core less (gate 0.17 → 0.15, taps
+  0.157 → 0.140, mixer 0.457 → 0.438). 0.7 MiB of that working set is the
+  ring, now given back; the rest is a second AAC encoder and its thread.
+  Opening them only when a stream starts changes ADR-0358 and ADR-0090:
+  the track's codec record is read when the program starts, and Go Live
+  in the middle of a recording must find its sound at once. It needs a
+  window and a real stream to be checked. The largest thing left that
+  this job can name.
+- **The ring of each sound source** (device to mixer) is 0.73 MiB for a
+  stereo device, all in memory two seconds after the engine starts, at
+  rest too (`ring_pair`, 1.47 MiB for two devices). The same two rings
+  would keep 0.67 MiB of each out of memory, but the mixer reads it as
+  one stream next to the marks that carry the device's clock: a change
+  in the code that keeps sound and picture together. Not done.
+- **A shorter tap ring**, with the wait of a full track moved to the
+  pump's queue, would give 0.55 MiB a tap back to the private bytes too.
+  Refused (ADR-0480): under a build that took every core the pump was up
+  to 250 ms late; next to a game, half a second is too close.
+- **A graphics device made without the driver's own threads**
+  (`D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS`), one
+  run of the device test of the first round, not committed, `crates/gpu`
+  being the `vram` job's: 16 threads → 13, working set with one NVENC
+  encoder open 61.6 → 58.0 MiB, private bytes unchanged (137.2 → 137.1),
+  wakes unchanged. What it does to the time of a draw is not known.
+- **The 18 MiB that grow while the application records are not in the
+  recording pipeline.** Headless, a recording of seven taps adds 6.3 MiB
+  to our heap, 5.1 of it the rings; everything else our code asks for is
+  under 1.2 MiB (`heap-headless/`). So they are in what only the window
+  has (capture, previews, interface) or in the driver, and the
+  `heap-sites` build has to be read with the window open.
+- **At launch**, the sound engine holds 3.4 MiB of heap before any
+  recording (two devices): the two source rings above, 0.76 MiB of
+  parameter, meter and command tables sized for the largest graph, and
+  the resamplers. None belongs to a feature that is off. What the
+  interface allocates at launch cannot be read without a window.
+
 ## Not verified
 
 - Every figure against the targets and against OBS: ten passes of
