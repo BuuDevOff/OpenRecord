@@ -73,7 +73,9 @@ sound is reported too.
 10 seconds, Open Record says so once. A new profile has Desktop Audio alone, so
 a voice is not recorded until you add a microphone. A microphone that removes
 noise can be silent until you speak, and is reported too. A silence after a first
-sound is not reported, nor is one while every input is muted.
+sound is not reported, nor is one that you chose: every input muted, or the
+track or the mix itself. A paused recording counts no time, and a recording
+started during a stream has its own first 10 seconds.
 
 **Lining sound up with a picture.** Each source has a delay from 0 to
 1000 ms, in steps of 10 ms, beside its name in **Sources**: raise it for

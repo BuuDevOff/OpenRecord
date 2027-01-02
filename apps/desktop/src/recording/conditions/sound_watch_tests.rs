@@ -111,7 +111,8 @@ fn silence_is_said_once_for_what_runs_and_again_for_the_next() {
         Box::new(default_document),
         // A stream without sound; a recording alone has some.
         Box::new(|live| live),
-        Box::new(Vec::new),
+        Box::new(Vec::clear),
+        Box::new(|| recording(false)),
         Box::new(move |news| heard.lock().unwrap().push(news)),
     );
     let steps = STEPS_PER_READ * 4;
@@ -143,65 +144,233 @@ fn meter(target: MeterTarget, peak: f32) -> MeterLevels {
     }
 }
 
+const NOTHING: f32 = f32::NEG_INFINITY;
+
 /// How many times the silence is said over `reads`.
-fn quiet_said(heard: &mut Heard, sounds: Option<bool>, reads: u32) -> usize {
-    (0..reads).filter(|_| heard.read(sounds)).count()
+fn quiet_said(heard: &mut Heard, peak: Option<f32>, reads: u32) -> usize {
+    (0..reads).filter(|_| heard.read(peak)).count()
 }
 
 #[test]
 fn a_silence_from_the_start_is_said_once() {
     let mut heard = Heard::default();
-    assert_eq!(quiet_said(&mut heard, Some(false), QUIET_READS - 1), 0);
-    assert_eq!(quiet_said(&mut heard, Some(false), QUIET_READS * 3), 1);
+    assert_eq!(quiet_said(&mut heard, Some(NOTHING), QUIET_READS - 1), 0);
+    assert_eq!(quiet_said(&mut heard, Some(NOTHING), QUIET_READS * 3), 1);
 }
 
 #[test]
-fn a_pause_after_a_sound_is_not_said() {
+fn a_silence_after_a_sound_is_not_said() {
     let mut heard = Heard::default();
-    assert_eq!(quiet_said(&mut heard, Some(false), QUIET_READS - 1), 0);
-    assert_eq!(quiet_said(&mut heard, Some(true), 1), 0);
-    assert_eq!(quiet_said(&mut heard, Some(false), QUIET_READS * 3), 0);
+    assert_eq!(quiet_said(&mut heard, Some(NOTHING), QUIET_READS - 1), 0);
+    assert_eq!(quiet_said(&mut heard, Some(-40.0), 1), 0);
+    assert_eq!(quiet_said(&mut heard, Some(NOTHING), QUIET_READS * 3), 0);
+    // A word as soon as it starts, over what played before.
+    let mut heard = Heard::default();
+    for peak in [-20.0, -32.0, -30.0, -42.0] {
+        assert!(!heard.read(Some(peak)));
+    }
+    assert_eq!(quiet_said(&mut heard, Some(NOTHING), QUIET_READS * 3), 0);
 }
 
 #[test]
 fn a_meter_still_falling_at_the_start_hides_no_silence() {
     let mut heard = Heard::default();
-    assert_eq!(quiet_said(&mut heard, Some(true), SETTLING_READS), 0);
-    assert_eq!(quiet_said(&mut heard, Some(false), QUIET_READS), 1);
+    for peak in [0.0, -12.0, -24.0, -36.0, -48.0, -60.0, -72.0] {
+        assert!(!heard.read(Some(peak)));
+    }
+    assert_eq!(quiet_said(&mut heard, Some(NOTHING), QUIET_READS), 1);
 }
 
 #[test]
 fn what_is_not_measured_is_not_silent() {
     let mut heard = Heard::default();
     assert_eq!(quiet_said(&mut heard, None, QUIET_READS * 3), 0);
-    assert_eq!(sounds(&default_document(), true, &[]), None);
+    for output in [Output::Recording, Output::Stream] {
+        assert_eq!(highest_peak(&default_document(), output, &[]), None);
+    }
 }
 
 #[test]
 fn only_what_is_recorded_or_streamed_counts() {
     let document = default_document();
     let track = MeterTarget::Track(document.tracks[0].id);
-    let nothing = f32::NEG_INFINITY;
-    // The Master bus is streamed; a recording alone does not hold it.
-    let levels = [meter(track, nothing), meter(MeterTarget::Master, -12.0)];
-    assert_eq!(sounds(&document, false, &levels), Some(false));
-    assert_eq!(sounds(&document, true, &levels), Some(true));
+    // The Master bus is streamed; a recording does not hold it.
+    let levels = [meter(track, NOTHING), meter(MeterTarget::Master, -12.0)];
+    let peak = |output, levels: &[MeterLevels]| highest_peak(&document, output, levels);
+    assert_eq!(peak(Output::Recording, &levels), Some(NOTHING));
+    assert_eq!(peak(Output::Stream, &levels), Some(-12.0));
     // An input heard that reaches neither.
     let input = MeterTarget::Source(SourceKey(document.inputs[0].id.get()));
-    let levels = [meter(track, nothing), meter(input, -12.0)];
-    assert_eq!(sounds(&document, true, &levels), Some(false));
-    // The noise of a microphone is a sound; what is left under it is not.
-    let levels = [meter(track, -70.0)];
-    assert_eq!(sounds(&document, false, &levels), Some(true));
-    let levels = [meter(track, -91.0)];
-    assert_eq!(sounds(&document, false, &levels), Some(false));
+    let levels = [meter(track, NOTHING), meter(input, -12.0)];
+    assert_eq!(peak(Output::Recording, &levels), Some(NOTHING));
+    assert_eq!(peak(Output::Stream, &levels), None);
 }
 
 #[test]
-fn inputs_the_user_silenced_are_not_reported() {
-    let mut document = default_document();
+fn the_noise_of_a_microphone_is_a_sound_and_what_is_left_under_it_is_not() {
+    let mut heard = Heard::default();
+    assert_eq!(quiet_said(&mut heard, Some(-70.0), 2), 0);
+    assert!(heard.settled);
+    let mut heard = Heard::default();
+    assert_eq!(quiet_said(&mut heard, Some(-91.0), QUIET_READS), 1);
+}
+
+#[test]
+fn what_the_user_silenced_is_not_reported() {
+    let document = default_document();
     let track = MeterTarget::Track(document.tracks[0].id);
-    document.inputs[0].strip.muted = true;
-    let levels = [meter(track, f32::NEG_INFINITY)];
-    assert_eq!(sounds(&document, false, &levels), None);
+    let levels = [meter(track, NOTHING), meter(MeterTarget::Master, NOTHING)];
+    let silenced = |change: &dyn Fn(&mut RoutingDocument), output| {
+        let mut document = document.clone();
+        change(&mut document);
+        highest_peak(&document, output, &levels)
+    };
+    for output in [Output::Recording, Output::Stream] {
+        assert_eq!(silenced(&|_| {}, output), Some(NOTHING));
+        let muted = silenced(&|document| document.inputs[0].strip.muted = true, output);
+        assert_eq!(muted, None, "the input, in {output:?}");
+        let down = silenced(&|document| document.inputs[0].strip.gain = 0.0, output);
+        assert_eq!(down, None, "its fader, in {output:?}");
+    }
+    let tracks = |document: &mut RoutingDocument| {
+        for track in &mut document.tracks {
+            track.strip.muted = true;
+        }
+    };
+    assert_eq!(silenced(&tracks, Output::Recording), None);
+    let buses = |document: &mut RoutingDocument| {
+        for bus in &mut document.buses {
+            bus.strip.muted = true;
+        }
+    };
+    assert_eq!(silenced(&buses, Output::Stream), None);
+}
+
+fn recording(paused: bool) -> RecorderStatus {
+    RecorderStatus::Recording {
+        path: "recording.mkv".into(),
+        recorded: std::time::Duration::ZERO,
+        note: None,
+        paused,
+    }
+}
+
+/// A watch over the default routing whose meters show `peak`, and the main
+/// recording.
+struct Listening {
+    watch: SoundWatch,
+    main: Arc<Mutex<RecorderStatus>>,
+    peak: Arc<Mutex<f32>>,
+    /// How often the meters were read.
+    looks: Arc<Mutex<u32>>,
+    said: Arc<Mutex<Vec<SoundNews>>>,
+}
+
+impl Listening {
+    fn to(main: RecorderStatus, peak: f32) -> Self {
+        let main = Arc::new(Mutex::new(main));
+        let peak = Arc::new(Mutex::new(peak));
+        let looks = Arc::new(Mutex::new(0));
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let track = MeterTarget::Track(default_document().tracks[0].id);
+        let watch = SoundWatch::new(
+            Box::new(default_document),
+            Box::new(|_| false),
+            Box::new({
+                let (peak, looks) = (Arc::clone(&peak), Arc::clone(&looks));
+                move |levels| {
+                    *looks.lock().unwrap() += 1;
+                    let peak = *peak.lock().unwrap();
+                    levels.clear();
+                    levels.extend([meter(track, peak), meter(MeterTarget::Master, peak)]);
+                }
+            }),
+            Box::new({
+                let main = Arc::clone(&main);
+                move || main.lock().unwrap().clone()
+            }),
+            Box::new({
+                let said = Arc::clone(&said);
+                move |news| said.lock().unwrap().push(news)
+            }),
+        );
+        Self {
+            watch,
+            main,
+            peak,
+            looks,
+            said,
+        }
+    }
+
+    /// How many times the silence was said so far, `reads` reads later.
+    fn after(&mut self, reads: u32, live: bool) -> usize {
+        for _ in 0..reads {
+            self.watch.listen(&default_document(), live);
+        }
+        self.said.lock().unwrap().len()
+    }
+
+    fn main_is(&self, status: RecorderStatus) {
+        *self.main.lock().unwrap() = status;
+    }
+
+    fn sounds(&self, peak: f32) {
+        *self.peak.lock().unwrap() = peak;
+    }
+}
+
+fn nothing_recorded() -> RecorderStatus {
+    RecorderStatus::Ready {
+        setup: String::new(),
+        last: None,
+        problem: None,
+    }
+}
+
+#[test]
+fn a_paused_recording_counts_neither_its_silence_nor_its_sound() {
+    let mut listening = Listening::to(recording(false), NOTHING);
+    assert_eq!(listening.after(QUIET_READS - 1, false), 0);
+    listening.main_is(recording(true));
+    assert_eq!(listening.after(QUIET_READS * 3, false), 0, "paused");
+    // Somebody speaks while it is paused: the file holds none of it.
+    listening.sounds(-12.0);
+    assert_eq!(listening.after(3, false), 0);
+    listening.sounds(NOTHING);
+    listening.main_is(recording(false));
+    assert_eq!(listening.after(1, false), 1);
+}
+
+#[test]
+fn a_recording_started_during_a_stream_has_its_own_first_seconds() {
+    let mut listening = Listening::to(nothing_recorded(), -12.0);
+    assert_eq!(listening.after(5, true), 0, "the stream is heard");
+    listening.sounds(NOTHING);
+    assert_eq!(listening.after(QUIET_READS * 3, true), 0);
+    listening.main_is(recording(false));
+    assert_eq!(listening.after(QUIET_READS - 1, true), 0);
+    assert_eq!(listening.after(QUIET_READS * 3, true), 1, "said once");
+}
+
+#[test]
+fn a_stream_and_a_recording_silent_together_are_said_once() {
+    let mut listening = Listening::to(nothing_recorded(), NOTHING);
+    assert_eq!(listening.after(5, true), 0);
+    listening.main_is(recording(false));
+    assert_eq!(listening.after(QUIET_READS * 3, true), 1);
+}
+
+#[test]
+fn the_recordings_of_sources_alone_are_not_listened_to() {
+    let mut listening = Listening::to(nothing_recorded(), NOTHING);
+    assert_eq!(listening.after(QUIET_READS * 3, false), 0);
+    assert_eq!(*listening.looks.lock().unwrap(), 0);
+}
+
+#[test]
+fn the_meters_are_read_no_more_once_something_was_heard() {
+    let mut listening = Listening::to(recording(false), -12.0);
+    assert_eq!(listening.after(QUIET_READS, true), 0);
+    assert_eq!(*listening.looks.lock().unwrap(), 2);
 }

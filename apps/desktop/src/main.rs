@@ -657,6 +657,7 @@ fn routing_conditions(
         audio,
         services.audio.routing.clone(),
         program.silent_stream(),
+        Arc::clone(recorder),
         Arc::clone(inbox),
     );
     let audio = Arc::clone(audio);

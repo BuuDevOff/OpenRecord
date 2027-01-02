@@ -17,8 +17,9 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   package, without the virtual camera, updated by the Store, with reports and
   statistics as a choice. It is not in the Store yet.
 - **A silent recording is told.** When nothing is heard in the first 10 seconds
-  of a recording or a stream, a notification says so once, and where to check the
-  microphone.
+  of a recording or a stream, a notification says so once. Not while you muted
+  the sound or paused the recording, and not after a first sound. Checked by
+  automated tests.
 
 ### Changed
 

@@ -95,12 +95,23 @@ struct Rig {
 }
 
 impl Rig {
-    fn new(audio: Arc<AppAudio>, routing: Arc<AudioRoutingService>, silent: SilentStream) -> Self {
+    fn new(
+        audio: Arc<AppAudio>,
+        routing: Arc<AudioRoutingService>,
+        silent: SilentStream,
+        every: Duration,
+    ) -> Self {
         let mut services = UiServices::in_memory();
         let inbox = crate::notices::hand_inbox(&mut services);
-        let sound = sound_watch(&audio, Some(routing), silent, Arc::clone(&inbox));
-        let engine = Arc::clone(&audio);
         let recorder: Arc<dyn Recorder> = Arc::new(Record::default());
+        let sound = sound_watch(
+            &audio,
+            Some(routing),
+            silent,
+            Arc::clone(&recorder),
+            Arc::clone(&inbox),
+        );
+        let engine = Arc::clone(&audio);
         let watch = follow_conditions_awake(
             Arc::clone(&recorder),
             Arc::clone(&services.live),
@@ -110,7 +121,7 @@ impl Rig {
             }),
             (Some(sound), None),
             Arc::new(InMemoryKeepAwake::default()),
-            crate::recording::CONDITIONS_POLL,
+            every,
         );
         Self {
             audio,
@@ -121,6 +132,10 @@ impl Rig {
     }
 
     fn on(backend: &FakeDeviceBackend) -> Self {
+        Self::read_every(crate::recording::CONDITIONS_POLL, backend)
+    }
+
+    fn read_every(every: Duration, backend: &FakeDeviceBackend) -> Self {
         let routing = routing();
         let parts = EngineParts {
             config: AudioEngineConfig::default(),
@@ -130,7 +145,7 @@ impl Rig {
         };
         let audio = AppAudio::start(parts, Some(Arc::clone(&routing)), encoders());
         audio.engine(Duration::from_secs(30)).unwrap();
-        Self::new(Arc::new(audio), routing, Box::new(|| false))
+        Self::new(Arc::new(audio), routing, Box::new(|| false), every)
     }
 
     /// What waits for the window.
@@ -208,7 +223,8 @@ fn a_microphone_gone_since_the_last_launch_is_told_once_recording() {
 #[test]
 fn a_recording_without_any_sound_is_told() {
     let audio = Arc::new(AppAudio::unavailable(NoSound::EngineFailed, encoders()));
-    let rig = Rig::new(audio, routing(), Box::new(|| false));
+    let every = crate::recording::CONDITIONS_POLL;
+    let rig = Rig::new(audio, routing(), Box::new(|| false), every);
     rig.record.start().unwrap();
     rig.hears("Event(NoSound)");
     assert!(!rig.told().contains("InputNews"));
@@ -218,7 +234,8 @@ fn a_recording_without_any_sound_is_told() {
 fn a_recording_in_which_nothing_is_heard_is_told() {
     let backend = speakers();
     plug_microphone(&backend);
-    let rig = Rig::on(&backend);
+    // Its reads come sooner than in the app, which takes 10 seconds.
+    let rig = Rig::read_every(Duration::from_millis(10), &backend);
     wait_until("the microphone", || captured(&backend));
     rig.record.start().unwrap();
     // Both devices work, and neither gives a sound.

@@ -137,7 +137,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::SystemNoticeNothingHeard, "Nothing is heard yet"),
     (
         Key::SystemNoticeNothingHeardBody,
-        "The recording or stream is silent so far. Check your microphone in Settings, Audio.",
+        "The recording or stream is silent so far. If you expect sound, look in Settings, Audio.",
     ),
     (Key::NotifyInputMissing, "No sound from {input}"),
     (Key::NotifyInputBack, "Sound back from {input}"),
