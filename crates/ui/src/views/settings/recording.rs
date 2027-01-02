@@ -25,7 +25,7 @@ use super::appearance::preferences_persistence;
 use super::page::{column, error_note, note, page_note};
 use super::{program_facts, SettingsCategory, SettingsView};
 use crate::components::{button, ButtonKind};
-use crate::locale::{self, fill, text, Key, Language};
+use crate::locale::{self, fill, text, Key, Language, Reason};
 use crate::native::file_dialog::{pick_path, OpenRequest, Picked};
 use crate::services::{Persistence, UiServices};
 use crate::theme::Palette;
@@ -302,11 +302,11 @@ pub(super) fn problem_key(problem: FolderProblem) -> Key {
 }
 
 /// `error` in one sentence of `language`. A reason the adapter wrote
-/// itself (`NotSaved`) is shown as it came, in English.
+/// itself (`NotSaved`) keeps its own words when the catalog has no others.
 fn error_text(error: &RecordingsFolderError, language: Language) -> String {
     match error {
         RecordingsFolderError::Problem(problem) => text(problem_key(*problem), language).to_owned(),
-        RecordingsFolderError::NotSaved(reason) => reason.clone(),
+        RecordingsFolderError::NotSaved(reason) => Reason::from(reason.clone()).said_in(language),
         RecordingsFolderError::Unavailable => text(Key::FolderUnavailable, language).to_owned(),
     }
 }
@@ -900,6 +900,9 @@ mod tests {
         }
         let unavailable = RecordingsFolderError::Unavailable;
         assert_eq!(error_text(&unavailable, EN), unavailable.to_string());
+        let full = RecordingsFolderError::NotSaved("The disk is full.".into());
+        assert_eq!(error_text(&full, EN), "The disk is full.");
+        assert_eq!(error_text(&full, FR), "Le disque est plein.");
     }
 
     #[test]

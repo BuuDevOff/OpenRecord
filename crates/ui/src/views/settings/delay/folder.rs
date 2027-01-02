@@ -21,7 +21,7 @@ use super::super::page::{error_note, note};
 use super::super::recording::{path_box, problem_key};
 use super::super::SettingsView;
 use crate::components::{button, ButtonKind};
-use crate::locale::{self, fill, text, Key, Language};
+use crate::locale::{self, fill, text, Key, Language, Reason};
 use crate::native::file_dialog::{pick_path, OpenRequest, Picked};
 use crate::services::UiServices;
 use crate::theme::Palette;
@@ -164,7 +164,7 @@ pub(super) fn error_text(
             language,
             &[("problem", text(problem_key(*problem), language))],
         ),
-        // The adapter's own reason, shown as it came.
+        // The adapter's own reason.
         DelayFolderError::NotSaved(reason) => match action {
             Some(FolderAction::Reset) => fill(
                 Key::FolderNotSavedDefault,
@@ -176,7 +176,7 @@ pub(super) fn error_text(
                 language,
                 &[("reason", reason.as_str())],
             ),
-            None => reason.clone(),
+            None => Reason::from(reason.clone()).said_in(language),
         },
         DelayFolderError::Unavailable => text(Key::DelayFolderUnavailable, language).to_owned(),
     }
@@ -441,6 +441,11 @@ mod tests {
         assert_eq!(
             error_text(Some(FolderAction::Reset), &unsaved, EN),
             "Could not save the default folder: disk full."
+        );
+        let unread = DelayFolderError::NotSaved("The disk is full.".into());
+        assert_eq!(
+            error_text(None, &unread, Language::French),
+            "Le disque est plein."
         );
     }
 
